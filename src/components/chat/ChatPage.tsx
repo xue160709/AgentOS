@@ -508,7 +508,7 @@ export const ChatPage = forwardRef<ChatPageHandle, ChatPageProps>(function ChatP
     width: number
     maxHeight: number
   } | null>(null)
-  const newThreadModelPick = projectHomeModelPick ?? projectDefaultModelPick
+  const newThreadModelPick = projectHomeModelPick ?? projectDefaultModelPick ?? projectModelCatalog?.projectDefaultModelPick
   const scrollIntentRef = useRef<'none' | 'force-bottom'>('none')
   /** 取消 / Esc 关闭编辑时抑制贴底，避免 ResizeObserver 误判 isNearBottom 把视口滚到底 */
   const suppressTranscriptResizeStickRef = useRef(false)

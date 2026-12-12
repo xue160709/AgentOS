@@ -120,18 +120,19 @@ export class AgentBackendSettingsStore {
     return this.filePath
   }
 
-  load(): CliAgentBackendSettings {
+  load(options?: { forEditing?: boolean }): CliAgentBackendSettings {
     if (this.cached) return cloneSettings(this.cached)
     try {
-      if (!fs.existsSync(this.filePath)) {
-        this.cached = createDefaultCliAgentBackendSettings()
-        return cloneSettings(this.cached)
-      }
       const rawText = fs.readFileSync(this.filePath, 'utf8')
       const parsed = JSON.parse(rawText) as unknown
       this.cached = normalizeCliAgentBackendSettings(parsed)
       return cloneSettings(this.cached)
-    } catch {
+    } catch (error) {
+      if (!(error instanceof SyntaxError) && (error as NodeJS.ErrnoException).code !== 'ENOENT') {
+        // 临时 I/O 故障不能缓存为默认配置，否则后续自动保存会覆盖真实数据。
+        if (options?.forEditing) throw error
+        return createDefaultCliAgentBackendSettings()
+      }
       // AC-BACKEND-002: 损坏的 JSON 安全回退默认配置，不抛出未捕获异常
       this.cached = createDefaultCliAgentBackendSettings()
       return cloneSettings(this.cached)

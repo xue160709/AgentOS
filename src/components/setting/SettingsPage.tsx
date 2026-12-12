@@ -48,7 +48,7 @@ export function SettingsPage({
   }
 
   if (settingsCategory === 'agent') {
-    return <AgentModeSettingsPage project={activeProject} />
+    return <AgentModeSettingsPage key={activeProject.path} project={activeProject} />
   }
 
   if (settingsCategory === 'website-bindings') {

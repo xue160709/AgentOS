@@ -688,3 +688,20 @@ test('real scoped runtime services remain router-projected and map service failu
   const context = await harness.router.getAgentContext(event(7), 'project-1'); assert.equal(context.ok, false); assert.equal(context.error.code, 'internal-error'); assert.equal(JSON.stringify(context).includes('/private'), false)
   const search = await harness.router.searchProjectFiles(event(7), { projectId: 'project-1', query: 'x' }); assert.equal(search.ok, false); assert.equal(search.error.code, 'internal-error'); assert.equal(JSON.stringify(search).includes('/private'), false)
 })
+
+test('AC-SAVE-003: catalog uses the authorized project and only projects model pick fields', async () => {
+  const ids = []
+  const harness = makeHarness({ scopedRead: {
+    getModelCatalog: async projectId => {
+      ids.push(projectId)
+      return {
+        activeProviderId: 'p', activeAnthropicModel: 'global', providers: [],
+        projectDefaultModelPick: { providerId: 'codex', backendId: 'codex', anthropicModel: 'model', privateValue: 'secret' },
+      }
+    },
+  } })
+  harness.capabilities.registerProjectWindow(7, 'project-1', 3)
+  const result = await harness.router.getModelCatalog(event(7))
+  assert.deepEqual(ids, ['project-1'])
+  assert.deepEqual(result.value.projectDefaultModelPick, { providerId: 'codex', backendId: 'codex', anthropicModel: 'model' })
+})

@@ -9,22 +9,23 @@ const require = createRequire(import.meta.url)
 const ts = require('typescript')
 const testDir = dirname(fileURLToPath(import.meta.url))
 
-function loadAutoSaveModule() {
-  const modulePath = resolve(testDir, '../src/hooks/auto-save-controller.ts')
+function loadSource(relative, localRequire = require) {
+  const modulePath = resolve(testDir, relative)
   const source = readFileSync(modulePath, 'utf8')
   const { outputText } = ts.transpileModule(source, {
     compilerOptions: {
+      esModuleInterop: true,
       module: ts.ModuleKind.CommonJS,
       target: ts.ScriptTarget.ES2020,
     },
     fileName: modulePath,
   })
   const module = { exports: {} }
-  Function('exports', 'module', 'require', outputText)(module.exports, module, require)
+  Function('exports', 'module', 'require', outputText)(module.exports, module, localRequire)
   return module.exports
 }
 
-const { createAutoSaveController } = loadAutoSaveModule()
+const { createAutoSaveController } = loadSource('../src/hooks/auto-save-controller.ts')
 
 const delay = (ms) => new Promise((r) => setTimeout(r, ms))
 
@@ -49,7 +50,7 @@ test('AC-SAVE-001/014: saveNow persists immediately and transitions saving -> sa
   ctrl.dispose({ flushOnDispose: false })
 })
 
-test('AC-SAVE-004: scheduleSave debounces rapid typing into a single save of the latest value', async () => {
+test('AC-SAVE-005: scheduleSave debounces rapid typing into a single save of the latest value', async () => {
   const saved = []
   const ctrl = createAutoSaveController({
     debounceMs: 40,
@@ -131,7 +132,7 @@ test('AC-SAVE-007 & DI-SAVE-02: serialized coalescing queue merges in-flight edi
   ctrl.dispose({ flushOnDispose: false })
 })
 
-test('AC-SAVE-008 & DI-SAVE-03: snapshot binds target projectPath so project switch flush writes to original project', async () => {
+test('AC-SAVE-009 & DI-SAVE-03: snapshot binds target projectPath so project switch flush writes to original project', async () => {
   const writes = []
   const ctrl = createAutoSaveController({
     debounceMs: 600,
@@ -155,7 +156,7 @@ test('AC-SAVE-008 & DI-SAVE-03: snapshot binds target projectPath so project swi
   ctrl.dispose({ flushOnDispose: false })
 })
 
-test('AC-SAVE-009/010 & DI-SAVE-04: validate blocks invalid intermediate states and resumes when valid', async () => {
+test('AC-SAVE-010/011 & DI-SAVE-04: validate blocks invalid intermediate states and resumes when valid', async () => {
   const saved = []
   const ctrl = createAutoSaveController({
     debounceMs: 25,
@@ -334,4 +335,115 @@ test('Model-switching & cross-window sync regressions are fixed across renderer 
   // Scoped windows do not receive host CLI executablePath/extraArgs
   assert.match(projectChatIpc, /function projectCliBackends/)
   assert.match(runtimeChatIpc, /function projectCliBackends/)
+})
+
+test('AC-SAVE-008/009: unmount with an active write drains the final project snapshot', async () => {
+  const writes = []
+  let finish
+  const gate = new Promise(resolve => { finish = resolve })
+  const ctrl = createAutoSaveController({ save: async value => { writes.push(value); await gate } })
+  const writing = ctrl.saveNow('A1')
+  ctrl.scheduleSave('A2')
+  ctrl.dispose()
+  finish()
+  await writing
+  assert.deepEqual(writes, ['A1', 'A2'])
+})
+
+test('AC-SAVE-007/008/015: newer input supersedes queued work and stale success or failure', async () => {
+  for (const input of ['C', '']) {
+    for (const ok of [true, false]) {
+      const writes = []
+      let finish
+      const gate = new Promise(resolve => { finish = resolve })
+      const ctrl = createAutoSaveController({
+        validate: v => v ? null : 'required',
+        save: async v => { writes.push(v); return v === 'A' ? gate : { ok: true } },
+      })
+      let rolledBack = false
+      const writing = ctrl.saveNow('A', { onRollback: () => { rolledBack = true } })
+      void ctrl.saveNow('B')
+      ctrl.scheduleSave(input)
+      finish({ ok })
+      await writing
+      assert.equal(rolledBack, false)
+      assert.equal(ctrl.getState().status, input ? 'pending' : 'invalid')
+      await ctrl.flush()
+      assert.deepEqual(writes, input ? ['A', 'C'] : ['A'])
+      ctrl.dispose()
+    }
+  }
+})
+
+test('AC-SAVE-017: repeated failure rolls back to the last confirmed value', async () => {
+  for (const firstOK of [false, true]) {
+    const ctrl = createAutoSaveController({ save: async value => ({ ok: value && firstOK }) })
+    let visible
+    const writing = ctrl.saveNow(true, { previous: false, onRollback: value => { visible = value } })
+    void ctrl.saveNow(false, { previous: true, onRollback: value => { visible = value } })
+    await writing
+    assert.equal(visible, firstOK)
+    ctrl.dispose()
+  }
+})
+
+test('AC-SAVE-010: empty and duplicate manual MCP names never remove an existing deny policy', () => {
+  const { buildMcpPolicyDraft } = loadSource('../src/components/chat/mcp-policy-draft.ts')
+  const saved = { mcp__one__read: 'deny', mcp__one__write: 'allow' }
+  const rows = Object.entries(saved).map(([toolName, policy], id) => ({ id, toolName, policy }))
+  const build = name => buildMcpPolicyDraft([rows[0], { ...rows[1], toolName: name }], saved, new Set(), key => key)
+  for (const name of ['', ' ', 'mcp__', ' mcp__one__read ']) {
+    assert.ok(build(name).error)
+    assert.deepEqual(build(name).policies, saved)
+  }
+  assert.deepEqual(build('mcp__one__append').policies, { mcp__one__read: 'deny', mcp__one__append: 'allow' })
+  assert.ok(buildMcpPolicyDraft([rows[1], rows[1]], saved, new Set(['mcp__one__read']), key => key).error)
+})
+
+test('AC-SAVE-009: project document patches leave untouched files intact and validate before writing', async t => {
+  const { writeAgentDocumentChanges } = loadSource('./agent-project-documents.ts')
+  const fs = await import('node:fs/promises')
+  const folder = await fs.mkdtemp(resolve(require('node:os').tmpdir(), 'settings-docs-'))
+  t.after(() => fs.rm(folder, { recursive: true, force: true }))
+  const read = name => fs.readFile(resolve(folder, name), 'utf8')
+  await fs.writeFile(resolve(folder, 'AGENTS.md'), 'preserve')
+  await writeAgentDocumentChanges(folder, { 'GOAL.md': 'one' })
+  assert.equal(await read('AGENTS.md'), 'preserve')
+  assert.equal(await read('GOAL.md'), 'one')
+  assert.deepEqual((await fs.readdir(folder)).sort(), ['AGENTS.md', 'GOAL.md'])
+  await assert.rejects(writeAgentDocumentChanges(folder, { 'AGENTS.md': 'bad', 'GOAL.md': 42 }))
+  assert.equal(await read('AGENTS.md'), 'preserve')
+  await writeAgentDocumentChanges(folder, { 'GOAL.md': '' })
+  assert.equal(await read('GOAL.md'), '')
+})
+
+test('AC-SAVE-016: StrictMode effect replay still publishes failure and supports retry', async t => {
+  const React = require('react')
+  const { createRoot } = require('react-dom/client')
+  const { useAutoSave } = loadSource('../src/hooks/useAutoSave.ts', id => id === './auto-save-controller' ? { createAutoSaveController } : require(id))
+  const target = new EventTarget()
+  const doc = { nodeType: 9, addEventListener() {}, removeEventListener() {} }
+  const win = { document: doc, HTMLIFrameElement: class {} }
+  doc.defaultView = win
+  Object.assign(target, { nodeType: 1, ownerDocument: doc, nodeName: 'DIV', tagName: 'DIV', namespaceURI: 'http://www.w3.org/1999/xhtml', style: {} })
+  Object.assign(globalThis, { document: doc, window: win, IS_REACT_ACT_ENVIRONMENT: true })
+  const root = createRoot(target)
+  t.after(async () => {
+    await React.act(async () => root.unmount())
+    delete globalThis.document
+    delete globalThis.window
+    delete globalThis.IS_REACT_ACT_ENVIRONMENT
+  })
+  let controller
+  let attempts = 0
+  function Probe() {
+    controller = useAutoSave({ flushOnWindowLeave: false, save: async () => ({ ok: ++attempts > 1 }) })
+    return null
+  }
+  await React.act(async () => root.render(React.createElement(React.StrictMode, null, React.createElement(Probe))))
+  await React.act(async () => controller.saveNow('draft'))
+  assert.equal(controller.status, 'error')
+  assert.equal(controller.canRetry, true)
+  await React.act(async () => controller.retry())
+  assert.equal(controller.status, 'saved')
 })

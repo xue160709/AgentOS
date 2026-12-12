@@ -31,6 +31,7 @@ export type ProjectChatScopedReadOptions = {
   workspace: WorkspaceReader
   settings: { getSnapshot(): ClaudeAgentSettingsSnapshot }
   backendSettings?: { load(): CliAgentBackendSettings }
+  readProjectDefault?: (rootPath: string) => ChatModelPick | undefined
   getBackendCapabilities?: () => Partial<Record<AgentBackendId, AgentBackendCapabilities>>
   runner: Pick<ProjectChatRunnerLike, 'getStatus'>
   discoverAgentContext(rootPath: string): Promise<unknown>
@@ -47,11 +48,14 @@ export function createProjectChatScopedReadCollaborator(options: ProjectChatScop
     return state && project && !project.pathMissing && project.path.trim() ? { state, project, path: project.path } : null
   }
   return {
-    async getModelCatalog(): Promise<ProjectChatModelCatalog> {
+    async getModelCatalog(projectId?: string): Promise<ProjectChatModelCatalog> {
+      const root = projectId && options.readProjectDefault ? projectPath(projectId)?.path : undefined
+      const projectDefaultModelPick = root ? options.readProjectDefault?.(root) : undefined
       const { settings } = options.settings.getSnapshot()
       const cliBackends = options.backendSettings?.load()
       const backendCapabilities = options.getBackendCapabilities?.()
       return {
+        ...(projectDefaultModelPick ? { projectDefaultModelPick } : {}),
         activeProviderId: settings.activeProviderId,
         activeAnthropicModel: settings.activeAnthropicModel,
         providers: settings.providers.filter((provider) => provider.apiKey.trim() || provider.authToken.trim()).map((provider) => ({ id: provider.id, name: provider.name, model: provider.model, modelSupportsImages: provider.modelSupportsImages, defaultHaikuModel: provider.defaultHaikuModel, defaultHaikuSupportsImages: provider.defaultHaikuSupportsImages, defaultOpusModel: provider.defaultOpusModel, defaultOpusSupportsImages: provider.defaultOpusSupportsImages, defaultSonnetModel: provider.defaultSonnetModel, defaultSonnetSupportsImages: provider.defaultSonnetSupportsImages })),
@@ -120,11 +124,15 @@ export function createRuntimeChatScopedReadCollaborator(options: RuntimeChatScop
   }
   const contextRoot = (scope: ResolvedRuntimeChatScope) => scope.runtimeOwner.kind === 'project' ? scope.cwd : scope.runtimeRoot
   return {
-    async getModelCatalog(): Promise<ProjectChatModelCatalog> {
+    async getModelCatalog(runtimeScopeId?: RuntimeScopeId): Promise<ProjectChatModelCatalog> {
+      const scope = runtimeScopeId && options.readProjectDefault ? options.resolveScope(runtimeScopeId) : null
+      const projectDefaultModelPick = scope?.runtimeOwner.kind === 'project' && scope.runtimeScopeId === runtimeScopeId
+        ? options.readProjectDefault?.(scope.cwd) : undefined
       const { settings } = options.settings.getSnapshot()
       const cliBackends = options.backendSettings?.load()
       const backendCapabilities = options.getBackendCapabilities?.()
       return {
+        ...(projectDefaultModelPick ? { projectDefaultModelPick } : {}),
         activeProviderId: settings.activeProviderId,
         activeAnthropicModel: settings.activeAnthropicModel,
         providers: settings.providers.filter((provider) => provider.apiKey.trim() || provider.authToken.trim()).map((provider) => ({ id: provider.id, name: provider.name, model: provider.model, modelSupportsImages: provider.modelSupportsImages, defaultHaikuModel: provider.defaultHaikuModel, defaultHaikuSupportsImages: provider.defaultHaikuSupportsImages, defaultOpusModel: provider.defaultOpusModel, defaultOpusSupportsImages: provider.defaultOpusSupportsImages, defaultSonnetModel: provider.defaultSonnetModel, defaultSonnetSupportsImages: provider.defaultSonnetSupportsImages })),

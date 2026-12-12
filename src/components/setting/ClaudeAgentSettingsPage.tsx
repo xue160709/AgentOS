@@ -183,7 +183,8 @@ export function ClaudeAgentSettingsPage() {
   const [chatActiveAnthropicModel, setChatActiveAnthropicModel] = useState('')
   const [envStatusTags, setEnvStatusTags] = useState<string[]>(() => [translate(getInitialLocale(), 'settings.models.envNotLoaded')])
   const [status, setStatus] = useState('')
-  const [saveDisabled, setSaveDisabled] = useState(false)
+  const [saveDisabled, setSaveDisabled] = useState(true)
+  const loadSequence = useRef(0)
   const [providerPresets, setProviderPresets] = useState<ProviderPreset[]>(
     () => normalizePresetCatalog(LOCAL_PROVIDER_PRESET_CATALOG, locale).providers,
   )
@@ -310,6 +311,7 @@ export function ClaudeAgentSettingsPage() {
 
   const load = useCallback(
     async (opts?: { silent?: boolean }) => {
+      const seq = ++loadSequence.current
       const silent = opts?.silent === true
       if (!window.claudeChat) {
         setStatus(t('settings.models.bridgeUnavailable'))
@@ -321,6 +323,11 @@ export function ClaudeAgentSettingsPage() {
       }
       try {
         const snapshot = await window.claudeChat.getSettings()
+        if (seq !== loadSequence.current) return
+        if (dirtyRef.current || autoSave.hasPendingWork()) {
+          if (!silent) setStatus('')
+          return
+        }
         applySnapshot(snapshot)
         lastSyncedSnapshotRef.current = cloneSettingsSnapshot(snapshot)
         setLastSyncedSeq((n) => n + 1)
@@ -330,10 +337,10 @@ export function ClaudeAgentSettingsPage() {
           setStatus('')
         }
       } catch (error) {
-        setStatus(error instanceof Error ? error.message : String(error))
+        if (seq === loadSequence.current) setStatus(error instanceof Error ? error.message : String(error))
       }
     },
-    [applySnapshot, t],
+    [applySnapshot, autoSave.hasPendingWork, t],
   )
 
   const addProvider = (preset?: ProviderPreset) => {
@@ -450,9 +457,11 @@ export function ClaudeAgentSettingsPage() {
     const payload = buildSettingsPayload({ providers: nextProviders })
     if (mode === 'immediate') {
       void autoSave.saveNow(payload, {
-        onRollback: () => {
-          latestRef.current.providers = prevProviders
-          setProviders(prevProviders)
+        previous: buildSettingsPayload({ providers: prevProviders }),
+        onRollback: (confirmed) => {
+          latestRef.current.providers = confirmed.providers
+          setProviders(confirmed.providers)
+          setConfigSource(confirmed.configSource)
         },
       })
     } else {
@@ -566,6 +575,7 @@ export function ClaudeAgentSettingsPage() {
                 </div>
                 <div className="settings-select-wrap">
                   <select
+                    disabled={saveDisabled}
                     id="claude-config-source"
                     className="settings-input settings-select"
                     value={configSource}
@@ -578,9 +588,11 @@ export function ClaudeAgentSettingsPage() {
                       setConfigSource(nextSource)
                       if (hydratedRef.current && !saveDisabled) {
                         void autoSave.saveNow(buildSettingsPayload({ configSource: nextSource }), {
-                          onRollback: () => {
-                            latestRef.current.configSource = prevSource
-                            setConfigSource(prevSource)
+                          previous: buildSettingsPayload({ configSource: prevSource }),
+                          onRollback: (confirmed) => {
+                            latestRef.current.configSource = confirmed.configSource
+                            setConfigSource(confirmed.configSource)
+                            setProviders(confirmed.providers)
                           },
                         })
                       }
@@ -598,7 +610,7 @@ export function ClaudeAgentSettingsPage() {
           </section>
         ) : null}
 
-        {effectiveConfigSource === 'settings' ? (
+        {!saveDisabled && effectiveConfigSource === 'settings' ? (
           <section className="settings-section" aria-labelledby="settings-section-providers-heading">
             <div className="settings-section-header">
               <h2 id="settings-section-providers-heading" className="settings-section-heading">
@@ -992,7 +1004,8 @@ export function GlobalMcpSettingsPage({
   const [globalMcpStatus, setGlobalMcpStatus] = useState('')
   const [globalMcpOperation, setGlobalMcpOperation] = useState<GlobalMcpOperation>('idle')
   const autoTestedGlobalMcpSignatureRef = useRef('')
-  const initialProbeDoneRef = useRef(false)
+  const [mcpLoaded, setMcpLoaded] = useState(false)
+  const mcpLoadSeq = useRef(0)
   const draftServersRef = useRef<AgentMcpServerConfig[]>([])
   const editingRef = useRef<{ index: number | null; server: AgentMcpServerConfig } | null>(null)
   draftServersRef.current = draftGlobalMcpServers
@@ -1023,6 +1036,7 @@ export function GlobalMcpSettingsPage({
   const globalMcpBusy = globalMcpOperation !== 'idle'
 
   const loadGlobalMcpSettings = useCallback(async () => {
+    const seq = ++mcpLoadSeq.current
     const getGlobalMcpSettings = window.desktop?.getGlobalMcpSettings
     if (!getGlobalMcpSettings) {
       setGlobalMcpStatus(t('settings.mcp.bridgeUnavailable'))
@@ -1030,6 +1044,7 @@ export function GlobalMcpSettingsPage({
     }
     try {
       const result = await getGlobalMcpSettings()
+      if (seq !== mcpLoadSeq.current) return
       if (!result.ok) {
         setGlobalMcpStatus(result.message)
         return
@@ -1038,50 +1053,39 @@ export function GlobalMcpSettingsPage({
       setGlobalMcpServers(servers)
       setDraftGlobalMcpServers(servers)
       draftServersRef.current = servers
+      setMcpLoaded(true)
       setGlobalMcpProbeCache(result.settings.mcpServerProbeCache ?? {})
       setGlobalMcpStatus('')
     } catch (error) {
-      setGlobalMcpStatus(error instanceof Error ? error.message : String(error))
+      if (seq === mcpLoadSeq.current) setGlobalMcpStatus(error instanceof Error ? error.message : String(error))
     }
   }, [t])
 
+  // 显式新增也必须经过列表队列，防止旧快照或失败重试覆盖新建项。
   const persistGlobalMcpSettings = useCallback(async (servers: AgentMcpServerConfig[]) => {
-    const saveGlobalMcpSettings = window.desktop?.saveGlobalMcpSettings
-    if (!saveGlobalMcpSettings) {
-      setGlobalMcpStatus(t('settings.mcp.bridgeUnavailable'))
-      return undefined
-    }
     const validationError = validateGlobalMcpServers(servers, t)
     if (validationError) {
       setGlobalMcpStatus(validationError)
-      return undefined
+      return
     }
-    const nextServers = normalizeGlobalMcpServers(servers)
     setGlobalMcpOperation('saving')
     setGlobalMcpStatus(t('settings.mcp.saving'))
     try {
-      const result = await saveGlobalMcpSettings({ mcpServers: nextServers })
-      if (!result.ok) {
-        setGlobalMcpStatus(result.message)
-        return undefined
+      await mcpAutoSave.saveNow(servers, { allowRetry: false })
+      const state = mcpAutoSave.getState()
+      if (state.status !== 'saved') {
+        setGlobalMcpStatus(state.message ?? t('settings.autoSave.failed'))
+        return
       }
-      const savedServers = result.settings.mcpServers ?? []
-      setGlobalMcpServers(savedServers)
-      setDraftGlobalMcpServers(savedServers)
-      draftServersRef.current = savedServers
-      setGlobalMcpProbeCache(result.settings.mcpServerProbeCache ?? {})
-      setGlobalMcpStatus(t('settings.mcp.saved'))
-      if (typeof window !== 'undefined') {
-        window.dispatchEvent(new CustomEvent('agentos:global-mcp-settings-changed'))
-      }
-      return savedServers
-    } catch (error) {
-      setGlobalMcpStatus(error instanceof Error ? error.message : String(error))
-      return undefined
+      const saved = normalizeGlobalMcpServers(servers)
+      draftServersRef.current = saved
+      setDraftGlobalMcpServers(saved)
+      setGlobalMcpStatus('')
+      return saved
     } finally {
       setGlobalMcpOperation('idle')
     }
-  }, [t])
+  }, [mcpAutoSave.getState, mcpAutoSave.saveNow, t])
 
   const testGlobalMcpServer = useCallback(async (server: AgentMcpServerConfig): Promise<AgentMcpServerProbeResult | undefined> => {
     const testServer = window.desktop?.testGlobalMcpServer
@@ -1153,7 +1157,7 @@ export function GlobalMcpSettingsPage({
     if (currentIndex !== null) {
       // 编辑已有条目时：先 flush 自动保存队列，再按需测试连接
       await mcpAutoSave.flush()
-      if (shouldTest) {
+      if (shouldTest && !validateGlobalMcpServers(draftServersRef.current, t)) {
         await testGlobalMcpServer(server)
       }
       return
@@ -1178,7 +1182,7 @@ export function GlobalMcpSettingsPage({
       return
     }
     setEditingGlobalMcpServer({ index: savedIndex, server: savedServer })
-  }, [mcpAutoSave.flush, persistGlobalMcpSettings, testGlobalMcpServer])
+  }, [mcpAutoSave.flush, persistGlobalMcpSettings, testGlobalMcpServer, t])
 
   const updateGlobalMcpServer = useCallback((index: number, patch: Partial<AgentMcpServerConfig>) => {
     const prevServers = draftServersRef.current
@@ -1188,9 +1192,10 @@ export function GlobalMcpSettingsPage({
     draftServersRef.current = nextServers
     setDraftGlobalMcpServers(nextServers)
     void mcpAutoSave.saveNow(nextServers, {
-      onRollback: () => {
-        draftServersRef.current = prevServers
-        setDraftGlobalMcpServers(prevServers)
+      previous: prevServers,
+      onRollback: (confirmed) => {
+        draftServersRef.current = confirmed
+        setDraftGlobalMcpServers(confirmed)
       },
     })
   }, [mcpAutoSave.saveNow])
@@ -1212,7 +1217,7 @@ export function GlobalMcpSettingsPage({
       editingRef.current = nextEditing
       setEditingGlobalMcpServer(nextEditing)
 
-      // 新建条目不自动保存，等待显式「保存」或「保存并测试」（DI-SAVE-05）
+      // 新建条目不自动保存，等待显式「添加」或「添加并测试」（DI-SAVE-05）
       if (currentEditing.index === null) return
 
       const prevServers = draftServersRef.current
@@ -1222,10 +1227,12 @@ export function GlobalMcpSettingsPage({
 
       if (mode === 'immediate') {
         void mcpAutoSave.saveNow(nextServers, {
-          onRollback: () => {
-            draftServersRef.current = prevServers
-            setDraftGlobalMcpServers(prevServers)
-            const rolledServer = prevServers[currentEditing.index!]
+          previous: prevServers,
+          onRollback: (confirmed) => {
+            draftServersRef.current = confirmed
+            setDraftGlobalMcpServers(confirmed)
+            if (editingRef.current?.index !== currentEditing.index) return
+            const rolledServer = confirmed[currentEditing.index!]
             if (rolledServer) {
               const rolledEditing = { index: currentEditing.index, server: rolledServer }
               editingRef.current = rolledEditing
@@ -1254,9 +1261,10 @@ export function GlobalMcpSettingsPage({
     setDraftGlobalMcpServers(nextServers)
     setEditingGlobalMcpServer((current) => (current?.index === index ? null : current))
     void mcpAutoSave.saveNow(nextServers, {
-      onRollback: () => {
-        draftServersRef.current = prevServers
-        setDraftGlobalMcpServers(prevServers)
+      previous: prevServers,
+      onRollback: (confirmed) => {
+        draftServersRef.current = confirmed
+        setDraftGlobalMcpServers(confirmed)
       },
     })
   }, [mcpAutoSave.saveNow])
@@ -1283,19 +1291,18 @@ export function GlobalMcpSettingsPage({
   }, [loadGlobalMcpSettings])
 
   useEffect(() => {
-    // 仅在首次加载完成且未处于编辑态时自动探测一次缺失缓存的已启用服务，避免自动保存触发探测风暴
-    if (editingGlobalMcpServer || initialProbeDoneRef.current) return
+    // 仅对退出编辑后已确认的配置探测，每个签名一次。
+    if (editingGlobalMcpServer || globalMcpBusy || !mcpLoaded ||
+        (mcpAutoSave.status !== 'idle' && mcpAutoSave.status !== 'saved')) return
     const enabledServers = globalMcpServers.filter((server) => server.enabled)
     const signature = enabledServers.map((server) => `${server.name}:${buildGlobalMcpServerConfigSignature(server)}`).join('|')
-    if (!signature) return
-    initialProbeDoneRef.current = true
     if (autoTestedGlobalMcpSignatureRef.current === signature) return
     autoTestedGlobalMcpSignatureRef.current = signature
     const uncached = enabledServers.filter((server) => !getMatchingGlobalMcpProbeSnapshot(server, globalMcpProbeCache))
     if (uncached.length > 0) {
       void testEnabledGlobalMcpServers(uncached)
     }
-  }, [editingGlobalMcpServer, globalMcpProbeCache, globalMcpServers, testEnabledGlobalMcpServers])
+  }, [editingGlobalMcpServer, globalMcpBusy, mcpLoaded, mcpAutoSave.status, globalMcpProbeCache, globalMcpServers, testEnabledGlobalMcpServers])
 
   return (
     <section
@@ -1324,7 +1331,7 @@ export function GlobalMcpSettingsPage({
         servers={draftGlobalMcpServers}
         probeCache={globalMcpProbeCache}
         editingServer={editingGlobalMcpServer}
-        busy={globalMcpBusy}
+        busy={globalMcpBusy || !mcpLoaded}
         operation={globalMcpOperation}
         status={globalMcpStatus}
         onServerChange={updateGlobalMcpServer}
@@ -1352,6 +1359,8 @@ export function GlobalWebSearchSettingsPage() {
   const [status, setStatus] = useState('')
   const [testingProvider, setTestingProvider] = useState(false)
   const [providerTestResult, setProviderTestResult] = useState<AgentWebSearchProviderTestResult | null>(null)
+  const searchLoadSeq = useRef(0)
+  const [searchReady, setSearchReady] = useState(false)
   const draftRef = useRef<AgentWebSearchSettings>(DEFAULT_WEB_SEARCH_SETTINGS)
   const hydratedRef = useRef(false)
   draftRef.current = draftSettings
@@ -1394,9 +1403,10 @@ export function GlobalWebSearchSettingsPage() {
           next,
           options?.discreteRollback
             ? {
-                onRollback: () => {
-                  draftRef.current = prev
-                  setDraftSettings(prev)
+                previous: prev,
+                onRollback: (confirmed) => {
+                  draftRef.current = confirmed
+                  setDraftSettings(confirmed)
                 },
               }
             : undefined,
@@ -1423,6 +1433,7 @@ export function GlobalWebSearchSettingsPage() {
   )
 
   const loadWebSearchSettings = useCallback(async () => {
+    const seq = ++searchLoadSeq.current
     const getGlobalWebSearchSettings = window.desktop?.getGlobalWebSearchSettings
     if (!getGlobalWebSearchSettings) {
       setStatus(t('settings.search.bridgeUnavailable'))
@@ -1430,6 +1441,8 @@ export function GlobalWebSearchSettingsPage() {
     }
     try {
       const result = await getGlobalWebSearchSettings()
+      if (seq !== searchLoadSeq.current) return
+      setSearchReady(result.ok)
       if (!result.ok) {
         setStatus(result.message)
         return
@@ -1440,7 +1453,7 @@ export function GlobalWebSearchSettingsPage() {
       hydratedRef.current = true
       setStatus('')
     } catch (error) {
-      setStatus(error instanceof Error ? error.message : String(error))
+      if (seq === searchLoadSeq.current) setStatus(error instanceof Error ? error.message : String(error))
     }
   }, [t])
 
@@ -1512,7 +1525,7 @@ export function GlobalWebSearchSettingsPage() {
                 name="web-search-mode"
                 value={mode}
                 checked={draftSettings.mode === mode}
-                disabled={testingProvider}
+                disabled={!searchReady || testingProvider}
                 onChange={() => applyDraftUpdate((current) => ({ ...current, mode }), 'immediate', { discreteRollback: true })}
               />
               <span>
@@ -1533,7 +1546,7 @@ export function GlobalWebSearchSettingsPage() {
               type="button"
               className="btn btn-ghost btn-compact"
               data-testid="web-search-provider-test"
-              disabled={testingProvider || !usingAgentOs}
+              disabled={!searchReady || testingProvider || !usingAgentOs}
               onClick={() => void testWebSearchProvider()}
             >
               <IconInline name={providerTestResult?.ok ? 'check' : 'refresh'} />
@@ -1549,7 +1562,7 @@ export function GlobalWebSearchSettingsPage() {
                   name="web-search-provider"
                   value={provider}
                   checked={draftSettings.provider === provider}
-                  disabled={testingProvider || !usingAgentOs}
+                  disabled={!searchReady || testingProvider || !usingAgentOs}
                   onChange={() => applyDraftUpdate((current) => ({ ...current, provider }), 'immediate', { discreteRollback: true })}
                 />
                 <span>
@@ -1582,7 +1595,7 @@ export function GlobalWebSearchSettingsPage() {
                           className="settings-input web-search-key-pool__input"
                           data-testid={`web-search-key-pool-input-${index}`}
                           value={apiKey}
-                          disabled={testingProvider || !usingAgentOs}
+                          disabled={!searchReady || testingProvider || !usingAgentOs}
                           spellCheck={false}
                           placeholder={activeKeyProvider === 'brave' ? '${BRAVE_SEARCH_API_KEY}' : '${TAVILY_API_KEY}'}
                           onChange={(event) => {
@@ -1646,7 +1659,7 @@ export function GlobalWebSearchSettingsPage() {
                             type="button"
                             className="btn btn-ghost btn-compact web-search-key-pool__button web-search-key-pool__button--danger"
                             aria-label={t('settings.search.apiKeyRemove', { index: index + 1 })}
-                            disabled={testingProvider || !usingAgentOs}
+                            disabled={!searchReady || testingProvider || !usingAgentOs}
                             onClick={() =>
                               updateWebSearchApiKeyPool(
                                 activeKeyProvider,
@@ -1667,7 +1680,7 @@ export function GlobalWebSearchSettingsPage() {
                   <button
                     type="button"
                     className="btn btn-ghost btn-compact"
-                    disabled={testingProvider || !usingAgentOs}
+                    disabled={!searchReady || testingProvider || !usingAgentOs}
                     onClick={() => updateWebSearchApiKeyPool(activeKeyProvider, (keys) => [...keys, ''], 'local-only')}
                   >
                     <IconInline name="plus" />
@@ -1897,12 +1910,12 @@ function GlobalMcpServerEditor({
   return (
     <div className="global-mcp-editor" data-testid="global-mcp-server-editor">
       <div className="global-mcp-editor__topbar">
-        <button type="button" className="agent-card-secondary-button" disabled={operation === 'testing'} onClick={onCancel}>
+        <button type="button" className="agent-card-secondary-button" disabled={busy} onClick={onCancel}>
           <IconInline name="back" />
           <span>{t('settings.mcp.backToList')}</span>
         </button>
         {onDelete ? (
-          <button type="button" className="project-home-icon-button project-home-icon-button--danger" disabled={operation === 'testing'} title={t('workspace.agentSettingsMcpRemoveServer')} onClick={onDelete}>
+          <button type="button" className="project-home-icon-button project-home-icon-button--danger" disabled={operation === 'testing'} aria-label={t('workspace.agentSettingsMcpRemoveServer')} title={t('workspace.agentSettingsMcpRemoveServer')} onClick={onDelete}>
             <IconInline name="trash" />
           </button>
         ) : null}
@@ -2270,10 +2283,14 @@ function cloneGlobalMcpServer(source: AgentMcpServerConfig, existing: AgentMcpSe
   }
 }
 
+function normalizeGlobalMcpName(name: string) {
+  return name.trim().replace(/\s+/g, '-').replace(/[^a-zA-Z0-9._-]/g, '').slice(0, 64)
+}
+
 function normalizeGlobalMcpServers(servers: AgentMcpServerConfig[]): AgentMcpServerConfig[] {
   const usedNames = new Set<string>()
   return servers.map((server) => {
-    const rawName = server.name.trim().replace(/\s+/g, '-').replace(/[^a-zA-Z0-9._-]/g, '').slice(0, 64) || 'mcp-server'
+    const rawName = normalizeGlobalMcpName(server.name) || 'mcp-server'
     let name = rawName
     let suffix = 2
     while (usedNames.has(name)) {
@@ -2313,7 +2330,7 @@ function validateGlobalMcpServers(
 ): string {
   const seenNames = new Set<string>()
   for (const server of servers) {
-    const trimmedName = server.name.trim()
+    const trimmedName = normalizeGlobalMcpName(server.name)
     if (!trimmedName) {
       return t('settings.mcp.nameRequired')
     }
@@ -2321,7 +2338,6 @@ function validateGlobalMcpServers(
       return t('settings.mcp.nameDuplicate', { name: trimmedName })
     }
     seenNames.add(trimmedName)
-    if (!server.enabled) continue
     if (server.transport === 'stdio' && !server.command.trim()) {
       return t('workspace.agentSettingsMcpMissingCommand', { name: trimmedName })
     }

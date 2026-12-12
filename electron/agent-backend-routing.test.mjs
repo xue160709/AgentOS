@@ -183,6 +183,18 @@ test('AC-BACKEND-001 & AC-BACKEND-002: CLI settings persist independently and re
   }
 })
 
+test('AC-SAVE-001: failed CLI reads do not cache editable defaults and can be retried', t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'backend-read-error-'))
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }))
+  const store = new AgentBackendSettingsStore(dir)
+  fs.mkdirSync(store.getFilePath())
+  assert.equal(store.load().backends.codex.enabled, false)
+  assert.throws(() => store.load({ forEditing: true }), { code: 'EISDIR' })
+  fs.rmdirSync(store.getFilePath())
+  fs.writeFileSync(store.getFilePath(), JSON.stringify({ backends: { codex: { enabled: true } } }))
+  assert.equal(store.load({ forEditing: true }).backends.codex.enabled, true)
+})
+
 test('AC-BACKEND-003: availability test reports missing custom path cleanly', async () => {
   const result = await testCliBackendAvailability({
     backendId: 'codex',

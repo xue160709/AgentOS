@@ -3,7 +3,6 @@
  * Reusable CLI backend configuration panel with path detection, availability test, and auto-save.
  */
 
-import { useI18n } from '../../i18n/i18n'
 import { useEffect, useRef, useState } from 'react'
 import type {
   CliAgentBackendConfig,
@@ -11,13 +10,13 @@ import type {
   CliAgentBackendTestResult,
 } from '../../claude-chat-types'
 import type { AutoSaveStatus } from '../../hooks/useAutoSave'
+import { useI18n } from '../../i18n/i18n'
 import { backendDisplayName } from '../../model-pick'
 import { SaveStatusIndicator } from '../SaveStatusIndicator'
 
 type CliBackendSettingsPanelProps = {
   backendId: CliAgentBackendId
   config: CliAgentBackendConfig
-  hydrated: boolean
   saveStatus: AutoSaveStatus
   saveMessage: string | null
   canRetry: boolean
@@ -39,19 +38,18 @@ const BACKEND_HINTS: Record<CliAgentBackendId, { binary: string; protocol: strin
   antigravity: {
     binary: 'agy',
     protocol: 'agy acp (ACP JSON-RPC 2.0 over stdio)',
-    installHint: '安装 Antigravity CLI 并确保 agy 在 PATH 中',
+    installHint: 'settings.cli.installAntigravity',
   },
   'deepseek-harness': {
     binary: 'dsh',
     protocol: 'dsh --profile sdk (JSON-RPC 2.0 over stdio)',
-    installHint: '安装 DeepSeek Harness CLI (dsh) 并在设置中配置路径',
+    installHint: 'settings.cli.installDeepseek',
   },
 }
 
 export function CliBackendSettingsPanel({
   backendId,
   config,
-  hydrated,
   saveStatus,
   saveMessage,
   canRetry,
@@ -164,7 +162,7 @@ export function CliBackendSettingsPanel({
         <div>
           <h3 style={{ margin: 0, fontSize: 16, fontWeight: 600 }}>{displayName}</h3>
           <p style={{ margin: '4px 0 0', fontSize: 12, opacity: 0.72 }}>
-            协议：{hint.protocol}
+            {t('settings.cli.protocol')} {hint.protocol}
           </p>
         </div>
         <div style={{ display: 'inline-flex', alignItems: 'center', gap: 12 }}>
@@ -179,7 +177,6 @@ export function CliBackendSettingsPanel({
             <input
               type="checkbox"
               checked={config.enabled}
-              disabled={!hydrated}
               onChange={(e) =>
                 onChangeImmediate(
                   (prev) => ({ ...prev, enabled: e.target.checked }),
@@ -187,21 +184,22 @@ export function CliBackendSettingsPanel({
                 )
               }
             />
-            <span>启用 {displayName}</span>
+            <span>{t('settings.cli.enable', { name: displayName })}</span>
           </label>
         </div>
       </div>
 
       <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
         <label style={{ fontSize: 13, fontWeight: 500 }}>
-          CLI 可执行文件路径（留空自动探测 <code>{hint.binary}</code>）
+          {t('settings.cli.path', { binary: hint.binary })}
         </label>
         <div style={{ display: 'flex', gap: 8 }}>
           <input
             type="text"
             className="settings-input"
             style={{ flex: 1 }}
-            placeholder={`留空自动探测 ${hint.binary}（如 ~/.npm-global/bin/${hint.binary}）`}
+            aria-label={t('settings.cli.path', { binary: hint.binary })}
+            placeholder={`~/.npm-global/bin/${hint.binary}`}
             value={config.executablePath}
             onChange={(e) => {
               const value = e.target.value
@@ -215,11 +213,11 @@ export function CliBackendSettingsPanel({
             disabled={testing}
             onClick={() => void handleTest()}
           >
-            {testing ? '检测中...' : '检测'}
+            {testing ? t('settings.cli.testing') : t('settings.cli.test')}
           </button>
         </div>
         <div style={{ fontSize: 12, opacity: 0.68 }}>
-          安装参考：{hint.installHint}
+          {t('settings.cli.install')} {backendId === 'codex' ? hint.installHint : t(hint.installHint)}
         </div>
       </div>
 
@@ -232,10 +230,11 @@ export function CliBackendSettingsPanel({
               const provider = event.currentTarget.value
               onChangeDebounced(prev => ({ ...prev, provider }))
             }} />
-          <label style={{ fontSize: 13, fontWeight: 500 }}>运行 Profile</label>
+          <label style={{ fontSize: 13, fontWeight: 500 }}>{t('settings.cli.profile')}</label>
           <input
             type="text"
             className="settings-input"
+            aria-label={t('settings.cli.profile')}
             placeholder="sdk"
             value={config.profile ?? 'sdk'}
             onChange={(e) => {
@@ -255,8 +254,8 @@ export function CliBackendSettingsPanel({
             borderRadius: 8,
             fontSize: 12,
             border: '1px solid',
-            borderColor: testResult.available ? 'rgba(34,197,94,0.35)' : 'rgba(239,68,68,0.35)',
-            background: testResult.available ? 'rgba(34,197,94,0.08)' : 'rgba(239,68,68,0.08)',
+            borderColor: testResult.available ? 'var(--color-token-success-foreground)' : 'var(--color-token-error-foreground)',
+            background: testResult.available ? 'var(--color-token-success-background)' : 'var(--color-token-error-background)',
           }}
         >
           <div>{t('chat.probeVersion')} · {testResult.version || t('chat.probeUnknown')}</div>
@@ -269,16 +268,17 @@ export function CliBackendSettingsPanel({
       ) : null}
 
       <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-        <label style={{ fontSize: 13, fontWeight: 500 }}>默认模型</label>
+        <label style={{ fontSize: 13, fontWeight: 500 }}>{t('settings.cli.model')}</label>
         <select
           className="settings-input"
+          aria-label={t('settings.cli.model')}
           value={config.defaultModel}
           onChange={(e) => {
             const value = e.target.value
             onChangeImmediate((prev) => ({ ...prev, defaultModel: value }))
           }}
         >
-          {config.models.length === 0 ? <option value="">（请先添加至少 1 个模型）</option> : null}
+          {config.models.length === 0 ? <option value="">{t('settings.cli.empty')}</option> : null}
           {config.models.map((model) => (
             <option key={model} value={model}>
               {model}
@@ -288,7 +288,7 @@ export function CliBackendSettingsPanel({
       </div>
 
       <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-        <label style={{ fontSize: 13, fontWeight: 500 }}>候选模型列表（将聚合展示在对话框模型选择器中）</label>
+        <label style={{ fontSize: 13, fontWeight: 500 }}>{t('settings.cli.models')}</label>
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
           {config.models.map((model) => (
             <span
@@ -306,7 +306,7 @@ export function CliBackendSettingsPanel({
               <span>{model}</span>
               <button
                 type="button"
-                aria-label={`移除 ${model}`}
+                aria-label={t('settings.cli.remove', { model })}
                 style={{
                   border: 'none',
                   background: 'transparent',
@@ -327,7 +327,8 @@ export function CliBackendSettingsPanel({
             type="text"
             className="settings-input"
             style={{ flex: 1 }}
-            placeholder="输入模型 ID，如 gpt-5.4 / gemini-3-pro / deepseek-reasoner"
+            aria-label={t('settings.cli.input')}
+            placeholder={t('settings.cli.input')}
             value={newModelInput}
             onChange={(e) => setNewModelInput(e.target.value)}
             onKeyDown={(e) => {
@@ -338,7 +339,7 @@ export function CliBackendSettingsPanel({
             }}
           />
           <button type="button" className="btn btn-secondary" onClick={handleAddModel}>
-            添加模型
+            {t('settings.cli.add')}
           </button>
         </div>
       </div>

@@ -327,6 +327,8 @@ export type ProjectChatModelProvider = {
   defaultSonnetSupportsImages: boolean
 }
 export type ProjectChatModelCatalog = {
+  /** 仅由主进程根据独立窗口的已授权项目推导，供未手选模型的新对话使用。 */
+  projectDefaultModelPick?: ChatModelPick
   activeProviderId: string
   activeAnthropicModel: string
   providers: ProjectChatModelProvider[]

@@ -3,6 +3,7 @@
  * Electron main entry: window lifecycle, tray menu, IPC bridges, and Claude Agent runner.
  */
 
+import { AGENT_PROJECT_DOCUMENT_NAMES, AGENT_PROJECT_DOCUMENT_MAX_CHARS, writeAgentDocumentChanges } from './agent-project-documents'
 import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, nativeTheme, net, protocol, safeStorage, session, shell, Tray, WebContentsView } from 'electron'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import fs from 'node:fs/promises'
@@ -320,8 +321,6 @@ const CHAT_ATTACHMENT_MAX_TOTAL_BYTES = 24 * 1024 * 1024
 const CLIPBOARD_PNG_MAX_DATA_URL_LENGTH = 25_000_000
 const CLIPBOARD_SVG_MAX_CHARS = 4_000_000
 const CLIPBOARD_SVG_MAX_DIMENSION = 4096
-const AGENT_PROJECT_DOCUMENT_NAMES = ['AGENTS.md', 'SOUL.md', 'GOAL.md'] as const
-const AGENT_PROJECT_DOCUMENT_MAX_CHARS = 512_000
 const PROJECT_CONTEXT_DIR_NAME = 'Context'
 const PROJECT_CONTEXT_INSTRUCTIONS_FILE = 'CONTEXT.md'
 const PROJECT_CONTEXT_INSTRUCTIONS_MAX_CHARS = 512_000
@@ -767,7 +766,9 @@ function installProjectChatProductionComposition(): void {
     }
     return out
   }
+  const readProjectDefault = (rootPath: string) => getAgentModeSettingsStore().getProjectModelPick(rootPath)
   const scopedRead = createProjectChatScopedReadCollaborator({
+    readProjectDefault,
     workspace, settings: getClaudeAgentSettingsStore(), backendSettings: getAgentBackendSettingsStore(), getBackendCapabilities, runner, discoverAgentContext, searchProjectFiles: async (rootPath, query) => searchProjectFiles(rootPath, query),
     pickAttachments: async (allowImages) => { const result = await dialog.showOpenDialog(mainWindow, { properties: ['openFile', 'multiSelections'] }); return result.canceled ? { attachments: [], skipped: [] } : readChatAttachments(result.filePaths, allowImages) },
     readAttachments: readChatAttachments, realpath: (input) => fs.realpath(input),
@@ -894,6 +895,7 @@ function installProjectChatProductionComposition(): void {
     createHandlers: (collaborator) => createProjectChatIpcRouter({ broker, capabilities, rendererEntries: [rendererEntry], permissionService: new ProjectChatPermissionService(getDesktopPreferencesStore()), scopedRead, presence, collaborator }).handlers,
   })
   const runtimeScopedRead = createRuntimeChatScopedReadCollaborator({
+    readProjectDefault,
     runtimeWorkspace: runtimeStore, resolveScope: resolveRuntimeChatScope, settings: getClaudeAgentSettingsStore(), backendSettings: getAgentBackendSettingsStore(), getBackendCapabilities, runner,
     discoverAgentContext, searchProjectFiles: async (rootPath, query) => searchProjectFiles(rootPath, query),
     pickAttachments: async (allowImages) => { const result = await dialog.showOpenDialog(mainWindow, { properties: ['openFile', 'multiSelections'] }); return result.canceled ? { attachments: [], skipped: [] } : readChatAttachments(result.filePaths, allowImages) },
@@ -1733,7 +1735,7 @@ if (gotSingleInstanceLock) {
       return getClaudeAgentRunner().listBackends({ includeAvailability: false })
     })
     ipcMain.handle('agent-backend-settings:get', () => {
-      return getAgentBackendSettingsStore().load()
+      return getAgentBackendSettingsStore().load({ forEditing: true })
     })
     ipcMain.handle('agent-backend-settings:save', (_event, settings: CliAgentBackendSettings) => {
       return runClaudeSettingsOperation(async () => {
@@ -2811,8 +2813,15 @@ if (gotSingleInstanceLock) {
         return testWebSearchProviderSettings(settings, process.env)
       },
     )
-    ipcMain.handle(DESKTOP_INVOKE_CHANNELS.saveAgentModeSettings, (_event, rootPath: string, payload: Partial<AgentModeProjectSettings>) => {
-      return getAgentModeSettingsStore().saveSettings(rootPath, payload)
+    ipcMain.handle(DESKTOP_INVOKE_CHANNELS.saveAgentModeSettings, async (_event, rootPath: string, payload: Partial<AgentModeProjectSettings>) => {
+      const result = await getAgentModeSettingsStore().saveSettings(rootPath, payload)
+      // 仅通知刷新。项目路径和配置不随广播发送，各窗口按原有授权范围读取。
+      if (result.ok && Object.prototype.hasOwnProperty.call(payload, 'projectModelPick')) {
+        for (const win of BrowserWindow.getAllWindows()) {
+          if (!win.isDestroyed()) win.webContents.send('claude-agent-settings:catalog-changed')
+        }
+      }
+      return result
     })
     ipcMain.handle(DESKTOP_INVOKE_CHANNELS.readAgentProjectDocuments, (_event, rootPath: string) => {
       return readAgentProjectDocuments(rootPath)
@@ -2990,11 +2999,11 @@ async function readAgentProjectDocuments(rootPath: string): Promise<AgentProject
           try {
             const stat = await fs.stat(filePath)
             if (!stat.isFile()) return [name, ''] as const
-            if (stat.size > AGENT_PROJECT_DOCUMENT_MAX_CHARS * 4) {
-              return [name, ''] as const
-            }
+            // 不把被截断的内容当作可安全覆盖的完整文件。
+            if (stat.size > AGENT_PROJECT_DOCUMENT_MAX_CHARS * 4) throw new Error(`${name} 内容超过长度限制`)
             const content = await fs.readFile(filePath, 'utf8')
-            return [name, content.slice(0, AGENT_PROJECT_DOCUMENT_MAX_CHARS)] as const
+            if (content.length > AGENT_PROJECT_DOCUMENT_MAX_CHARS) throw new Error(`${name} 内容超过长度限制`)
+            return [name, content] as const
           } catch (error) {
             if (isNodeError(error) && error.code === 'ENOENT') return [name, ''] as const
             throw error
@@ -3016,13 +3025,7 @@ async function saveAgentProjectDocuments(rootPath: string, rawFiles: unknown): P
   try {
     const rootStat = await fs.stat(root)
     if (!rootStat.isDirectory()) return { ok: false, rootPath: root, message: '当前项目路径不是文件夹' }
-    for (const name of AGENT_PROJECT_DOCUMENT_NAMES) {
-      const content = typeof rawFiles[name] === 'string' ? rawFiles[name] : ''
-      if (content.length > AGENT_PROJECT_DOCUMENT_MAX_CHARS) {
-        return { ok: false, rootPath: root, message: `${name} 内容超过长度限制` }
-      }
-      await fs.writeFile(path.join(root, name), content, 'utf8')
-    }
+    await writeAgentDocumentChanges(root, rawFiles)
     return readAgentProjectDocuments(root)
   } catch (error) {
     return { ok: false, rootPath: root, message: formatProjectPathError(error) }

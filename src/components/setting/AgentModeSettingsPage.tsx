@@ -87,15 +87,9 @@ export function AgentModeSettingsPage({ project }: AgentModeSettingsPageProps) {
   }, [t])
 
   useEffect(() => {
-    const prevPath = activeProjectPathRef.current
-    if (prevPath !== project.path) {
-      // 切换项目前先将旧项目的待保存防抖任务落盘（目标路径已绑定在快照内，DI-SAVE-03）
-      void autoSave.flush()
-      autoSave.reset()
-      activeProjectPathRef.current = project.path
-    }
+    // SettingsPage 按路径挂载。卸载由 useAutoSave 排空原项目队列。
     void loadProject(project.path)
-  }, [autoSave.flush, autoSave.reset, loadProject, project.path])
+  }, [loadProject, project.path])
 
   const handleUserChange = (nextUser: string) => {
     draftRef.current.user = nextUser
@@ -161,7 +155,7 @@ export function AgentModeSettingsPage({ project }: AgentModeSettingsPageProps) {
                 className="settings-input settings-textarea"
                 rows={10}
                 value={user}
-                disabled={!hydrated && Boolean(loadNotice)}
+                disabled={!hydrated || !bridgeAvailable}
                 spellCheck={false}
                 placeholder={t('settings.agentMode.userPlaceholder')}
                 onChange={(event) => handleUserChange(event.target.value)}
@@ -182,7 +176,7 @@ export function AgentModeSettingsPage({ project }: AgentModeSettingsPageProps) {
                 className="settings-input settings-textarea"
                 rows={10}
                 value={identity}
-                disabled={!hydrated && Boolean(loadNotice)}
+                disabled={!hydrated || !bridgeAvailable}
                 spellCheck={false}
                 placeholder={t('settings.agentMode.identityPlaceholder')}
                 onChange={(event) => handleIdentityChange(event.target.value)}

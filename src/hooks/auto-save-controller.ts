@@ -8,9 +8,11 @@ export type AutoSaveState = {
 
 export type AutoSaveResult = void | { ok?: boolean; error?: string }
 
-export type SaveNowOptions = {
+export type SaveNowOptions<T> = {
+  /** 一轮连续操作开始前的界面值。后续回滚优先采用已确认写入的快照。 */
+  previous?: T
   /** 离散开关等即时操作失败时的 UI 回滚回调 */
-  onRollback?: () => void
+  onRollback?: (confirmed: T) => void
   /** 失败时是否展示「重试」按钮；默认当提供 onRollback 时为 false（对齐 Q-002），否则为 true */
   allowRetry?: boolean
 }
@@ -28,13 +30,13 @@ export type AutoSaveControllerOptions<T> = {
 type QueueEntry<T> = {
   value: T
   seq: number
-  onRollback?: () => void
+  onRollback?: (confirmed: T) => void
   allowRetry: boolean
 }
 
 export type AutoSaveController<T> = {
   scheduleSave: (value: T) => void
-  saveNow: (value: T, options?: SaveNowOptions) => Promise<void>
+  saveNow: (value: T, options?: SaveNowOptions<T>) => Promise<void>
   flush: () => Promise<void>
   retry: () => Promise<void>
   reset: () => void
@@ -74,6 +76,7 @@ export function createAutoSaveController<T>(
   let lastFailedEntry: QueueEntry<T> | null = null
   let inFlightPromise: Promise<void> | null = null
   let disposed = false
+  let baseline: { value: T } | null = null
 
   const clearDebounceTimer = () => {
     if (debounceTimer !== null) {
@@ -143,42 +146,26 @@ export function createAutoSaveController<T>(
           failedMessage = normalizeErrorText(error)
         }
 
-        if (failedMessage !== null) {
-          // 若队列中已有更新快照（例如用户继续输入或再次点击），按 Q-003 自动续写最新快照
-          if (queuedEntry) {
-            continue
-          }
-          if (current.onRollback) {
-            current.onRollback()
-          }
-          lastFailedEntry = current.allowRetry ? current : null
-          setState({
-            status: 'error',
-            message: failedMessage,
-            canRetry: current.allowRetry,
-          })
-          if (!disposed) {
-            options.onError?.(failedMessage, current.value)
-          }
-          break
+        // 旧请求仍可更新落盘基线，但不得改写新草稿、校验提示或重试入口。
+        const isLatest = current.seq === latestSeq
+        if (failedMessage === null) {
+          baseline = { value: current.value }
+          lastFailedEntry = null
+          if (!disposed) options.onSuccess?.(current.value, current.seq, isLatest)
         }
-
-        lastFailedEntry = null
-        const isLatest = queuedEntry === null && debouncedEntry === null && current.seq === latestSeq
-        if (!disposed) {
-          options.onSuccess?.(current.value, current.seq, isLatest)
-        }
-
-        if (queuedEntry) {
+        if (!isLatest) {
+          if (debouncedEntry) setState({ status: 'pending', message: null, canRetry: false })
           continue
         }
-
-        if (debouncedEntry) {
-          setState({ status: 'pending', message: null, canRetry: false })
-        } else {
-          setState({ status: 'saved', message: null, canRetry: false })
-          scheduleSavedReset()
+        if (failedMessage !== null) {
+          if (!disposed) current.onRollback?.(baseline ? baseline.value : current.value)
+          lastFailedEntry = current.allowRetry ? current : null
+          setState({ status: 'error', message: failedMessage, canRetry: current.allowRetry })
+          if (!disposed) options.onError?.(failedMessage, current.value)
+          continue
         }
+        setState({ status: 'saved', message: null, canRetry: false })
+        scheduleSavedReset()
       }
     })().finally(() => {
       inFlightPromise = null
@@ -205,6 +192,8 @@ export function createAutoSaveController<T>(
       return
     }
 
+    // 计时已到但还未写入的旧版本也被本次输入取代。
+    queuedEntry = null
     debouncedEntry = { value, seq, allowRetry: true }
     if (!inFlightPromise) {
       setState({ status: 'pending', message: null, canRetry: false })
@@ -218,7 +207,7 @@ export function createAutoSaveController<T>(
     }, debounceMs)
   }
 
-  const saveNow = (value: T, saveOptions?: SaveNowOptions): Promise<void> => {
+  const saveNow = (value: T, saveOptions?: SaveNowOptions<T>): Promise<void> => {
     clearDebounceTimer()
     clearSavedResetTimer()
     debouncedEntry = null
@@ -232,6 +221,9 @@ export function createAutoSaveController<T>(
       return Promise.resolve()
     }
 
+    if (saveOptions && 'previous' in saveOptions && (!baseline || (!inFlightPromise && state.status !== 'error'))) {
+      baseline = { value: saveOptions.previous as T }
+    }
     const allowRetry = saveOptions?.allowRetry ?? !saveOptions?.onRollback
     queuedEntry = {
       value,
@@ -265,6 +257,8 @@ export function createAutoSaveController<T>(
   }
 
   const reset = () => {
+    latestSeq += 1
+    baseline = null
     clearDebounceTimer()
     clearSavedResetTimer()
     debouncedEntry = null

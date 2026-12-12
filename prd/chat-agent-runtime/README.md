@@ -1,14 +1,14 @@
 # 聊天与 Agent 运行时
 
-## Revision 3 Planned：Runtime 专用开发 Chat
+## Runtime 专用开发对话
 
-Runtime 开发将使用独立于普通对话信息架构的专用窗口：用户从 Project Runtime 或 Workspace Runtime 点击“用 AI 修改”进入，窗口固定当前 Runtime，不提供项目切换，并在窗口存续期间支持连续多轮 AI 修改。关闭窗口或主窗口“结束修改”只提交结束意图，不隐式取消仍运行的 Run；安全终态后由 Runtime 统一保存最新预览或进入失败恢复。
+Runtime 开发使用独立于普通对话信息架构的专用窗口：用户从 Project Runtime 或 Workspace Runtime 点击“用 AI 修改”进入，窗口固定当前 Runtime，不提供项目切换，并在窗口存续期间支持连续多轮 AI 修改。关闭窗口或主窗口“结束修改”只提交结束意图，不隐式取消仍运行的 Run；安全终态后由 Runtime 统一保存最新预览或进入失败恢复。
 
-Runtime 开发对话仍复用现有 durable Thread、Transcript、Claude Agent SDK、模型、权限、提问和 Diff，不建立第二套 Chatbot。Thread 需要持久绑定 Runtime scope：Project Runtime 使用项目与 `<project>/.agentos` 约束；Workspace Runtime 使用显式 Runtime root，不创建 synthetic Project、不改变 active Project。
+Runtime 开发对话仍复用现有 durable Thread、Transcript、多后端运行时、模型、权限、提问和 Diff，不建立第二套 Chatbot。Thread 持久绑定 Runtime scope：Project Runtime 使用项目与 `<project>/.agentos` 约束；Workspace Runtime 使用显式 Runtime root，不创建 synthetic Project、不改变 active Project。
 
 开发窗口只列当前 Runtime 的开发记录，并支持关闭重开、恢复最近对话和草稿。开发记录不混入普通项目对话列表；全局搜索可以返回带 Runtime 名称与归属的结果，打开后仍进入对应专用窗口。
 
-状态：BUILDABLE / Planned，未实现。完整设计与技术合同见 [`chg-20260818-agent-command-channel@3`](../../changes/active/chg-20260818-agent-command-channel/design.md)，正式场景见 `ATDD-RUNTIME-DEV-301`–`306`。
+原始设计与技术合同见 [`chg-20260818-agent-command-channel@3`](../../changes/active/chg-20260818-agent-command-channel/design.md)，正式场景见 `ATDD-RUNTIME-DEV-301`–`306`。
 
 ## 项目 `.agentos` Runtime prompt（Change revision 3：Current / as-built）
 
@@ -25,7 +25,7 @@ Runtime system prompt 不是所有有效项目聊天的默认上下文。它只�
 
 本轮把应用内 Agent 指令通道扩展为 Main-owned 项目 Chat 事实源，并新增两个入口：每项目唯一的独立 Chat 窗口，以及经用户配对授权的网站任务。M0–M2 与 M3-01 均已实现，Project Chat broker 默认开启；正式验收尚未执行。
 
-- 主窗口、独立窗口、应用内指令和网站任务复用现有普通项目线程、Transcript 与 Claude Agent SDK，不建立第二套 Chatbot 或任务历史。
+- 主窗口、独立窗口、应用内指令和网站任务复用现有普通项目线程、Transcript 与多后端运行时，不建立第二套 Chatbot 或任务历史。
 - 一个 HTTPS Origin 最多绑定一个项目；授权网站可用 `agentos://v1` 唤醒 AgentOS，再由固定 HTTPS 一次性 Ticket 新建普通线程。
 - 网站只收到 `accepted/rejected`，不能读取线程 ID、进度、Transcript、Diff、权限、提问或最终结果。
 - 同一 thread 只允许一个 active run；不同 thread 可并行。Main 是 thread/run/session/diff/revision 唯一 writer，窗口只是 snapshot 投影。
@@ -36,13 +36,19 @@ Runtime system prompt 不是所有有效项目聊天的默认上下文。它只�
 
 ## 模块定位
 
-聊天与 Agent 运行时模块负责把用户输入、附件、模型选择、权限模式和项目上下文转成 Claude Agent SDK 请求，并把流式事件渲染为可追踪的对话时间线。
+聊天与 Agent 运行时模块负责把用户输入、附件、模型选择、权限模式和项目上下文转成所选后端的请求，并把流式事件渲染为可追踪的对话时间线。
+
+## 对话框中的三个控件
+
+主窗口、独立项目窗口和 Runtime 开发窗口沿用模型、权限控件，并单独显示后端。模型候选来自所选后端。改选后端后，用户选定模型才更新线程绑定。取消改选时保留原选择、草稿和附件。运行和审批期间锁定三个控件。Runtime 显示实际生效的权限和管理位置。
+
+用户可拒绝单次操作，也可停止整轮。对话中断或取消时保留已生成的内容，时间线显示对应状态。上一轮失败且输入框为空时，可以恢复原文，检查后再发送。含附件时需要重新选择文件。CLI 对话说明压缩和文件回滚的能力限制。
 
 ## 当前已实现
 
 - Composer 支持文本、附件、slash command、`@` 文件搜索、子 Agent 联想和 macOS 语音输入。
 - 提交聊天时会绑定线程、项目 cwd、权限模式、模型选择、sessionId 和必要上下文。
-- 主进程通过 Claude Agent SDK 驱动运行，转发 assistant、thinking、tool、activity、result、error、cancelled 等事件。
+- 主进程按线程选择 Claude Code、Codex、Antigravity 或 DeepSeek Harness，转发 assistant、thinking、tool、activity、result、error、cancelled 等事件。
 - UI 可以展示权限请求、Agent 提问弹窗、工具过程、thinking、文件 diff、上下文压缩边界和运行耗时。
 - 切换线程模型时支持清空旧 session，并用简短 handoff context 交接历史。
 - 运行时接入项目级 MCP server 配置、tool policy、状态探测和 `mcp__server__tool` 友好展示。
@@ -56,7 +62,7 @@ Runtime system prompt 不是所有有效项目聊天的默认上下文。它只�
    ↓
 2. UI 创建或复用项目线程并提交运行载荷
    ↓
-3. 主进程启动 Claude Agent SDK 查询
+3. 主进程校验绑定和能力，再启动所选后端
    ↓
 4. UI 按事件流更新 transcript、权限弹窗和运行状态
    ↓

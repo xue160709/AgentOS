@@ -5,6 +5,10 @@
 验证类别：正式验收（project-verify）
 验证范围：`prd/*/acceptance.md` 全部 10 个模块、98 个场景；本轮复验剩余 3 个 manual-only 场景并同步当前静态/集成测试结果
 
+## 2026-12-12 · 多后端对话与审批修复
+
+`chg-20261212-harness-interaction-fixes` · revision 1 · `b0c3592fe55f2db1cfd70f3b8da0323fd4b6210b`。本次增量验收为 AC-HARNESS-001 至 019，19 项通过，0 项待补验。129 项定向测试和类型检查通过。离线 Electron 多窗、安装版 CLI 握手与真实 dsh 两轮分开记录。见[执行记录](changes/archive/2026/chg-20261212-harness-interaction-fixes/test-results/verification-summary.md)及[任务清单](changes/archive/2026/chg-20261212-harness-interaction-fixes/TODO.md)。以下历史范围的统计保持原样。
+
 ## 增量验收矩阵：项目专属 `.agentos` Runtime（change revision 3）
 
 > 状态：Revision 3 已实现并通过自动化 Development Check；真实 Electron GUI 路径仍待正式验收。本矩阵不改写上方历史正式验收总数。

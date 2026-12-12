@@ -420,7 +420,7 @@ test('Project MCP settings separate testing from saving and ignore stale async r
 
   assert.match(mcpPanel, /operation: ProjectMcpOperation/)
   assert.match(mcpPanel, /const testing = operation === 'testing'/)
-  assert.match(mcpPanel, /disabled=\{testing\} onClick=\{onRefreshStatus\}/)
+  assert.match(mcpPanel, /disabled=\{testing \|\| saveState.status === 'invalid'\} onClick=\{onRefreshStatus\}/)
   assert.match(mcpPanel, /testId="project-mcp-save-status"/)
   assert.doesNotMatch(mcpPanel, /saving: boolean/)
   assert.doesNotMatch(agentSettingsModal, /mcpSettingsSaving/)

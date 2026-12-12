@@ -1,12 +1,12 @@
 # 聊天与 Agent 运行时技术文档
 
-## Revision 3 Planned：Runtime-scoped Chat Broker
+## Runtime-scoped Chat Broker
 
-状态：BUILDABLE / Planned，未实现。完整技术合同见 [`chg-20260818-agent-command-channel@3`](../../changes/active/chg-20260818-agent-command-channel/technical.md) 的 `T3.2`–`T3.12`。
+原始技术合同见 [`chg-20260818-agent-command-channel@3`](../../changes/active/chg-20260818-agent-command-channel/technical.md) 的 `T3.2`–`T3.12`。
 
 ### 单一聊天核心
 
-- 从现有 `ProjectChatBroker` 抽取单实例 `ChatBrokerCore`；Project facade 与 Runtime facade 共用 Main 串行 writer、Runner/event sink、Transcript reducer、SDK session、权限、prompt 和 Diff，不创建第二套 Chatbot。
+- 项目和 Runtime 复用 `ChatBrokerCore`；Project facade 与 Runtime facade 共用 Main 串行 writer、Runner/event sink、Transcript reducer、后端会话、权限、prompt 和 Diff，不创建第二套 Chatbot。
 - 新 `RuntimeDevelopmentThread` 使用现有 ChatThread base，固定 `purpose='runtime-development'` 并绑定 `runtimeScopeId`、Runtime owner 与可选 `runtimeDefinitionId`。
 - Runtime Thread 使用独立 metadata collection/table 和 JSON sidecar，不写入强制 `project_id` 的普通 `threads` 表。普通项目列表从数据查询层排除 Runtime Thread；全局搜索明确返回 Runtime 名称、归属和专用窗口 route。
 - 旧 Project Thread 不猜测迁移；既有 Workspace backing Project/Thread 不自动删除或改写，避免覆盖用户数据。
@@ -70,7 +70,8 @@ Revision 2 已将 renderer-local Chat 写入路径迁移为 Main-owned `ProjectC
 | `src/components/chat/AgentInputPromptModal.tsx` | Agent 选择题/用户输入弹窗。 |
 | `src/components/chat/GenerativeWidget.tsx`、`src/components/chat/generative-ui.ts` | `show-widget` 沙箱渲染。 |
 | `src/components/AppAgentStatusPopover.tsx` | Agent 状态面板；展示 MCP server 状态、失败摘要、工具数量和进入项目 MCP 设置的跳转。 |
-| `electron/claude-agent-runner.ts` | Claude Agent SDK query 封装、权限闸门、session 与事件转发。 |
+| `electron/agent-runner.ts`、`electron/agent-backends/` | 按完整模型绑定路由到对应适配器，统一输入、权限请求与事件。 |
+| `src/chat-handoff.ts`、`src/chat-preflight.ts`、`electron/chat-preflight.ts` | 历史交接、操作和附件校验。 |
 | `electron/claude-agent-runner/mcp.ts` | 项目级 MCP server、tool policy、环境变量模板和 runtime options 合成。 |
 | `electron/claude-agent-runner/web-search.ts` | 按全局搜索设置生成 native 或 AgentOS Provider WebSearch runtime options，并提供 Provider 连接测试入口。 |
 | `electron/claude-agent-runner/web-search-provider.ts` | DuckDuckGo HTML Search、Brave Search、Tavily Provider registry、请求归一化、结果格式化和 Provider 错误分类。 |
@@ -108,24 +109,21 @@ const { threadId } = await sendAgentCommand(fullPrompt, {
 ## 调用链路
 
 ```text
-Composer submit
-  -> ChatPage 创建用户消息和 pending request
-  -> window.claudeChat.submit(payload)
-  -> ClaudeAgentRunner.submit
-  -> buildMcpRuntimeOptions + buildWebSearchRuntimeOptions
-  -> @anthropic-ai/claude-agent-sdk query(options.mcpServers / toolAliases / allowedTools / disallowedTools)
-  -> ClaudeSdkMessageRouter / EventCoalescer
-  -> claude-chat:event
-  -> ChatRun.handleEvent 更新线程 chatState
+Composer → ChatPage → ProjectChatBroker / RuntimeChatBroker
+  → 复核模型、权限和附件，确定会话归属
+  → AgentRunner → Claude Code SDK 或 Codex、Antigravity、DeepSeek Harness 的 stdio 适配器
+  → Broker 快照 → 对话时间线、审批弹窗与运行列表
 ```
 
 ```text
 sendAgentCommand(fullPrompt)
   -> Workspace Session 创建非激活普通线程
   -> ChatPage.submitPromptInThread
-  -> 既有 Claude Agent SDK Chat Run
+  -> 项目对话运行时
   -> 通道按 threadId 转发运行态与终态
 ```
+
+有效会话只发送本轮内容。新会话最多交接最近 18 条消息和 12,000 字。确认会话失效且尚未产生输出时，只允许一次重新建立会话。dsh 的入队回执只表示已受理，适配器等待轮次结束再发布结果。停止审批会限时等待回包并关闭传输。迟到事件不能覆盖终态。
 
 ## 日志与调试
 
@@ -149,7 +147,7 @@ sendAgentCommand(fullPrompt)
 - 同一线程新请求会取消前一个活跃请求。
 - stale session 报错时 UI 会清理旧 session。
 - 图片附件受模型能力限制。
-- MCP 或全局搜索设置变化会进入 runtime config signature，下一轮请求会重建 SDK session。
+- MCP 或全局搜索设置变化会进入 runtime config signature，下一轮请求会重建 后端会话。
 - MCP server 失败、需要认证、命令不存在、环境变量缺失或 HTTP 401 时，Chat 侧应提供可恢复入口而不是只显示通用运行错误。
 - MCP tool 权限默认应走询问或显式 policy，不应因开启 Agent 权限绕过而全量自动允许。
 - DuckDuckGo Search 直接读取 DuckDuckGo HTML 搜索结果；HTML 集成是实验性能力，可能遇到 bot challenge 或网络不可达，此时返回空结果而不是工具错误。

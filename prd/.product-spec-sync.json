@@ -1,0 +1,10 @@
+{
+  "lastPrdSyncCommit": "b0c3592fe55f2db1cfd70f3b8da0323fd4b6210b",
+  "lastPrdSyncAt": "2026-12-12",
+  "workflow": "incremental",
+  "modulesUpdated": [
+    "chat-agent-runtime",
+    "model-settings"
+  ],
+  "notes": "chg-20261212-harness-interaction-fixes 多后端对话与审批。"
+}

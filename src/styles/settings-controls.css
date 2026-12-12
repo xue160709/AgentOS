@@ -645,6 +645,9 @@
   line-height: 1.35;
   white-space: nowrap;
   flex-shrink: 0;
+  justify-content: center;
+  box-sizing: border-box;
+  min-inline-size: 8em;
   border: 1px solid transparent;
   transition:
     opacity var(--transition-duration-basic) var(--transition-ease-basic),
@@ -666,17 +669,17 @@
 }
 
 .auto-save-status.is-saved {
-  color: var(--color-token-charts-green, #15803d);
-  background: color-mix(in oklab, var(--color-token-charts-green, #15803d) 10%, transparent);
-  border-color: color-mix(in oklab, var(--color-token-charts-green, #15803d) 24%, transparent);
+  color: var(--color-token-success-foreground);
+  background: color-mix(in oklab, var(--color-token-success-foreground) 10%, transparent);
+  border-color: color-mix(in oklab, var(--color-token-success-foreground) 24%, transparent);
 }
 
 .auto-save-status.is-invalid {
-  color: var(--color-token-charts-orange, #b45309);
-  background: color-mix(in oklab, var(--color-token-charts-orange, #b45309) 10%, transparent);
-  border-color: color-mix(in oklab, var(--color-token-charts-orange, #b45309) 28%, transparent);
+  color: var(--color-token-warning-foreground);
+  background: color-mix(in oklab, var(--color-token-warning-foreground) 10%, transparent);
+  border-color: color-mix(in oklab, var(--color-token-warning-foreground) 28%, transparent);
   white-space: normal;
-  max-width: 320px;
+  max-width: min(320px, 60%);
 }
 
 .auto-save-status.is-error {
@@ -684,7 +687,7 @@
   background: color-mix(in oklab, var(--color-token-error-foreground, #b91c1c) 10%, transparent);
   border-color: color-mix(in oklab, var(--color-token-error-foreground, #b91c1c) 28%, transparent);
   white-space: normal;
-  max-width: 360px;
+  max-width: min(360px, 60%);
 }
 
 .auto-save-status__spinner {
@@ -702,6 +705,7 @@
 }
 
 .auto-save-status__text {
+  overflow-wrap: anywhere;
   min-width: 0;
 }
 
@@ -725,5 +729,13 @@
 @keyframes auto-save-spin {
   to {
     transform: rotate(360deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .auto-save-status,
+  .auto-save-status__spinner {
+    animation: none;
+    transition: none;
   }
 }

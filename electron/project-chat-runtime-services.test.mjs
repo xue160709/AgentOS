@@ -78,3 +78,27 @@ test('Runtime scoped services fresh-resolve Project cwd versus Workspace root an
   await assert.rejects(service.getThreadStatus('project:p', { threadId: 'rt' }), /thread-unavailable/)
   await assert.rejects(service.getAgentContext('workspace:missing'), /runtime-scope-unavailable/)
 })
+
+test('AC-SAVE-003: scoped catalogs refresh project defaults without changing global or workspace defaults', async () => {
+  const { createProjectChatScopedReadCollaborator, createRuntimeChatScopedReadCollaborator } = load(resolve(testDir, './project-chat-runtime-services.ts'))
+  let current = { providerId: 'p1', anthropicModel: 'm' }
+  const options = {
+    workspace: { read: () => workspace('/project') },
+    settings: { getSnapshot: settings },
+    readProjectDefault: root => { assert.equal(root, '/project'); return current },
+    resolveScope: id => ({ runtimeScopeId: id, cwd: '/project', runtimeOwner: { kind: id } }),
+  }
+  const project = createProjectChatScopedReadCollaborator(options)
+  const runtime = createRuntimeChatScopedReadCollaborator(options)
+  for (const pick of [current, { backendId: 'codex', providerId: 'codex', anthropicModel: 'test-model' }, undefined]) {
+    current = pick
+    for (const result of [await project.getModelCatalog('p'), await runtime.getModelCatalog('project')]) {
+      assert.deepEqual(result.projectDefaultModelPick, pick)
+      assert.equal(result.activeAnthropicModel, 'active')
+      assert.ok(!JSON.stringify(result).includes('/project'))
+    }
+    assert.equal((await project.getModelCatalog()).projectDefaultModelPick, undefined)
+    assert.equal((await project.getModelCatalog('missing')).projectDefaultModelPick, undefined)
+    assert.equal((await runtime.getModelCatalog('workspace')).projectDefaultModelPick, undefined)
+  }
+})

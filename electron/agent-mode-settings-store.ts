@@ -71,6 +71,11 @@ export class AgentModeSettingsStore {
     }
   }
 
+  // 刷新窗口的模型目录不需要读取 USER/IDENTITY 或暴露完整项目配置。
+  getProjectModelPick(rootPath: string): ChatModelPick | undefined {
+    return this.readFile().projects[resolveWorkspacePath(rootPath)]?.projectModelPick
+  }
+
   async resolve(rootPath: string): Promise<AgentModeProjectSettings> {
     const root = resolveWorkspacePath(rootPath)
     const file = this.readFile()

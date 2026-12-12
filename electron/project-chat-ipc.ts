@@ -141,7 +141,7 @@ export type ProjectChatWindowCollaborator = {
 
 /** Deliberately injected only: M0-05A does not implement filesystem/settings/dialog access. */
 export type ProjectChatScopedReadCollaborator = {
-  getModelCatalog?(): Promise<unknown>
+  getModelCatalog?(projectId?: string): Promise<unknown>
   getAgentContext?(projectId: string): Promise<unknown>
   searchProjectFiles?(input: SearchProjectChatFilesInput): Promise<unknown>
   pickAttachments?(options?: { allowImages?: boolean }): Promise<unknown>
@@ -465,7 +465,7 @@ export function createProjectChatIpcRouter(options: ProjectChatIpcRouterOptions)
       const capability = authorize(event)
       if (!capability.ok) return capability
       return call(async () => options.scopedRead?.getModelCatalog
-        ? projectModelCatalog(await options.scopedRead.getModelCatalog()) ?? unimplemented<ProjectChatModelCatalog>()
+        ? projectModelCatalog(await options.scopedRead.getModelCatalog(capability.value.kind === 'project-chat-window' ? capability.value.projectId : undefined)) ?? unimplemented<ProjectChatModelCatalog>()
         : unimplemented<ProjectChatModelCatalog>())
     },
     async getAgentContext(event: ProjectChatIpcEvent, rawProjectId: unknown) {
@@ -744,11 +744,13 @@ function projectModelCatalog(raw: unknown): ProjectChatResult<ProjectChatModelCa
   if (!isRecord(raw) || !isString(raw.activeProviderId) || !isString(raw.activeAnthropicModel) || !Array.isArray(raw.providers)) return null
   const providers = raw.providers.map(projectModelProvider)
   if (!providers.every((provider) => provider !== null)) return null
+  const projectDefaultModelPick = chatModelPick(raw.projectDefaultModelPick)
   const cliBackends = projectCliBackends(raw.cliBackends)
   const backendCapabilities = isRecord(raw.backendCapabilities) ? (raw.backendCapabilities as ProjectChatModelCatalog['backendCapabilities']) : undefined
   return {
     ok: true,
     value: {
+      ...(projectDefaultModelPick ? { projectDefaultModelPick } : {}),
       activeProviderId: raw.activeProviderId,
       activeAnthropicModel: raw.activeAnthropicModel,
       providers: providers as ProjectChatModelCatalog['providers'],

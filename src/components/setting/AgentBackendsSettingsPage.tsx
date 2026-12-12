@@ -3,7 +3,7 @@
  * 顶部提供 4 个 Agent 后端切换标签，Claude Code 复用既有设置页，其余 3 个 CLI 后端使用独立配置面板并接入自动保存。
  */
 
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useEffect, useState, useSyncExternalStore } from 'react'
 import {
   CLI_AGENT_BACKEND_IDS,
   DEFAULT_AGENT_BACKEND_ID,
@@ -12,23 +12,79 @@ import {
   type CliAgentBackendId,
   type CliAgentBackendSettings,
 } from '../../claude-chat-types'
-import { useAutoSave } from '../../hooks/useAutoSave'
+import { useI18n } from '../../i18n/i18n'
+import { createAutoSaveController } from '../../hooks/useAutoSave'
 import { backendDisplayName, isCliBackendId } from '../../model-pick'
 import { ClaudeAgentSettingsPage } from './ClaudeAgentSettingsPage'
 import { CliBackendSettingsPanel } from './CliBackendSettingsPanel'
 
 const ALL_BACKEND_TABS: readonly AgentBackendId[] = [DEFAULT_AGENT_BACKEND_ID, ...CLI_AGENT_BACKEND_IDS]
 
-const FALLBACK_CLI_SETTINGS: CliAgentBackendSettings = {
-  version: 1,
-  backends: {
-    codex: { enabled: false, executablePath: '', defaultModel: 'gpt-5.4', models: ['gpt-5.4', 'gpt-5.3-codex', 'o3'], extraArgs: [] },
-    antigravity: { enabled: false, executablePath: '', defaultModel: 'gemini-3-pro', models: ['gemini-3-pro', 'gemini-3-flash'], extraArgs: [] },
-    'deepseek-harness': { enabled: false, executablePath: '', defaultModel: 'deepseek-reasoner', models: ['deepseek-reasoner', 'deepseek-chat'], extraArgs: [], profile: 'sdk' },
+// 当前配置的模型合并和手工编辑共享同一窗口级草稿与队列。
+const listeners = new Set<() => void>()
+const notify = () => listeners.forEach(listener => listener())
+const subscribe = (listener: () => void) => {
+  listeners.add(listener)
+  return () => { listeners.delete(listener) }
+}
+let draft: CliAgentBackendSettings | null = null
+let loading: Promise<void> | null = null
+let loadFailed = false
+const autoSave = createAutoSaveController<CliAgentBackendSettings>({
+  save: async snapshot => {
+    if (!window.claudeChat?.saveBackendSettings) throw new Error('Backend settings bridge unavailable')
+    await window.claudeChat.saveBackendSettings(snapshot)
   },
+  onStateChange: notify,
+})
+
+function loadSettings() {
+  if (loading || autoSave.hasPendingWork() || autoSave.getState().status === 'error') return
+  const before = draft
+  loadFailed = false
+  notify()
+  loading = Promise.resolve().then(async () => {
+    const loaded = await window.claudeChat?.getBackendSettings?.()
+    if (draft !== before) return
+    if (!loaded || !CLI_AGENT_BACKEND_IDS.every(id => loaded.backends?.[id])) throw new Error('Missing CLI settings')
+    draft = loaded
+  }).catch(() => {
+    if (draft !== before) return
+    draft = null
+    loadFailed = true
+  }).finally(() => {
+    loading = null
+    notify()
+  })
+}
+
+function applyCliUpdate(
+  backendId: CliAgentBackendId,
+  updater: (prev: CliAgentBackendConfig) => CliAgentBackendConfig,
+  mode: 'immediate' | 'debounced',
+  options?: { discreteRollback?: boolean },
+) {
+  if (!draft) return
+  const previous = draft
+  const config = updater(previous.backends[backendId])
+  if (config === previous.backends[backendId]) return
+  draft = { ...previous, backends: { ...previous.backends, [backendId]: config } }
+  notify()
+  if (mode === 'debounced') {
+    autoSave.scheduleSave(draft)
+    return
+  }
+  void autoSave.saveNow(draft, options?.discreteRollback ? {
+    previous,
+    onRollback: confirmed => {
+      draft = confirmed
+      notify()
+    },
+  } : undefined)
 }
 
 export function AgentBackendsSettingsPage() {
+  const { t } = useI18n()
   const requestedBackend = () => ALL_BACKEND_TABS.find(id => window.location.hash === '#settings/general/' + id)
   const [activeBackend, setActiveBackend] = useState<AgentBackendId>(() => requestedBackend() ?? DEFAULT_AGENT_BACKEND_ID)
   useEffect(() => {
@@ -39,93 +95,23 @@ export function AgentBackendsSettingsPage() {
     window.addEventListener('hashchange', navigate)
     return () => window.removeEventListener('hashchange', navigate)
   }, [])
-  const [cliSettings, setCliSettings] = useState<CliAgentBackendSettings>(FALLBACK_CLI_SETTINGS)
-  const [hydrated, setHydrated] = useState(false)
-
-  const cliSettingsRef = useRef<CliAgentBackendSettings>(FALLBACK_CLI_SETTINGS)
-  const hydratedRef = useRef(false)
-
-  const autoSave = useAutoSave<CliAgentBackendSettings>({
-    save: async (snapshot) => {
-      if (!window.claudeChat?.saveBackendSettings) {
-        return { ok: false, error: 'Backend settings bridge unavailable' }
-      }
-      await window.claudeChat.saveBackendSettings(snapshot)
-      return { ok: true }
-    },
-  })
-
+  const cliSettings = useSyncExternalStore(subscribe, () => draft)
+  const failed = useSyncExternalStore(subscribe, () => loadFailed)
+  const saveState = useSyncExternalStore(subscribe, autoSave.getState)
   useEffect(() => {
-    let cancelled = false
-    window.claudeChat?.getBackendSettings?.()
-      .then((loaded) => {
-        if (!cancelled && loaded?.backends) {
-          cliSettingsRef.current = loaded
-          setCliSettings(loaded)
-        }
-        if (!cancelled) {
-          hydratedRef.current = true
-          setHydrated(true)
-        }
-      })
-      .catch(() => {
-        if (!cancelled) {
-          hydratedRef.current = true
-          setHydrated(true)
-        }
-      })
+    loadSettings()
+    const flush = () => { void autoSave.flush() }
+    const visibility = () => { if (document.hidden) flush() }
+    window.addEventListener('blur', flush)
+    window.addEventListener('beforeunload', flush)
+    document.addEventListener('visibilitychange', visibility)
     return () => {
-      cancelled = true
+      flush()
+      window.removeEventListener('blur', flush)
+      window.removeEventListener('beforeunload', flush)
+      document.removeEventListener('visibilitychange', visibility)
     }
   }, [])
-
-  const applyCliUpdate = useCallback(
-    (
-      backendId: CliAgentBackendId,
-      updater: (prev: CliAgentBackendConfig) => CliAgentBackendConfig,
-      mode: 'immediate' | 'debounced',
-      options?: { discreteRollback?: boolean },
-    ) => {
-      const prevSettings = cliSettingsRef.current
-      const prevConfig = prevSettings.backends[backendId]
-      const nextConfig = updater(prevConfig)
-      const nextSettings: CliAgentBackendSettings = {
-        ...prevSettings,
-        backends: {
-          ...prevSettings.backends,
-          [backendId]: nextConfig,
-        },
-      }
-      cliSettingsRef.current = nextSettings
-      setCliSettings(nextSettings)
-
-      if (!hydratedRef.current) return
-
-      if (mode === 'immediate') {
-        void autoSave.saveNow(
-          nextSettings,
-          options?.discreteRollback
-            ? {
-                onRollback: () => {
-                  const rolledBack: CliAgentBackendSettings = {
-                    ...cliSettingsRef.current,
-                    backends: {
-                      ...cliSettingsRef.current.backends,
-                      [backendId]: prevConfig,
-                    },
-                  }
-                  cliSettingsRef.current = rolledBack
-                  setCliSettings(rolledBack)
-                },
-              }
-            : undefined,
-        )
-      } else {
-        autoSave.scheduleSave(nextSettings)
-      }
-    },
-    [autoSave.saveNow, autoSave.scheduleSave],
-  )
 
   const handleSelectTab = (backendId: AgentBackendId) => {
     if (backendId === activeBackend) return
@@ -139,7 +125,7 @@ export function AgentBackendsSettingsPage() {
     <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
       <div
         role="tablist"
-        aria-label="Agent 后端选择"
+        aria-label={t('settings.cli.tabs')}
         style={{
           display: 'flex',
           flexWrap: 'wrap',
@@ -153,7 +139,7 @@ export function AgentBackendsSettingsPage() {
             backendId === DEFAULT_AGENT_BACKEND_ID
               ? true
               : isCliBackendId(backendId)
-                ? cliSettings.backends[backendId]?.enabled === true
+                ? cliSettings?.backends[backendId]?.enabled === true
                 : false
           return (
             <button
@@ -173,16 +159,16 @@ export function AgentBackendsSettingsPage() {
               }}
             >
               <span>{backendDisplayName(backendId)}</span>
-              {backendId !== DEFAULT_AGENT_BACKEND_ID ? (
+              {cliSettings && backendId !== DEFAULT_AGENT_BACKEND_ID ? (
                 <span
                   style={{
                     fontSize: 11,
                     padding: '1px 6px',
                     borderRadius: 999,
-                    background: enabled ? 'rgba(34,197,94,0.18)' : 'rgba(128,128,128,0.18)',
+                    background: enabled ? 'var(--color-token-success-background)' : 'var(--color-token-list-hover-background)',
                   }}
                 >
-                  {enabled ? '已启用' : '未启用'}
+                  {enabled ? t('settings.cli.enabled') : t('settings.cli.disabled')}
                 </span>
               ) : null}
             </button>
@@ -192,16 +178,20 @@ export function AgentBackendsSettingsPage() {
 
       {activeBackend === DEFAULT_AGENT_BACKEND_ID ? (
         <ClaudeAgentSettingsPage />
+      ) : !cliSettings ? (
+        <div role={failed ? 'alert' : 'status'}>
+          {failed ? t('settings.cli.loadFailed') : t('settings.agentMode.loading')}
+          {failed && <button type="button" className="btn btn-ghost" onClick={loadSettings}>{t('settings.autoSave.retry')}</button>}
+        </div>
       ) : isCliBackendId(activeBackend) ? (
         <div style={{ padding: '0 24px 24px' }}>
           <CliBackendSettingsPanel
             key={activeBackend}
             backendId={activeBackend}
             config={cliSettings.backends[activeBackend]}
-            hydrated={hydrated}
-            saveStatus={autoSave.status}
-            saveMessage={autoSave.message}
-            canRetry={autoSave.canRetry}
+            saveStatus={saveState.status}
+            saveMessage={saveState.message}
+            canRetry={saveState.canRetry}
             onRetry={() => void autoSave.retry()}
             onChangeImmediate={(updater, options) => applyCliUpdate(activeBackend, updater, 'immediate', options)}
             onChangeDebounced={(updater) => applyCliUpdate(activeBackend, updater, 'debounced')}

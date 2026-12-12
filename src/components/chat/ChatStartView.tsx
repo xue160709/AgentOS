@@ -120,6 +120,7 @@ export function ChatStartView({
           <div className="project-home-overview-panel" data-testid="project-home-overview-panel">
             {agentModeEnabled ? (
               <ProjectHomeSurface
+                key={project.path}
                 project={project}
                 projects={projects}
                 projectOrderIds={projectOrderIds}

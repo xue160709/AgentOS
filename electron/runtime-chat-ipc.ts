@@ -69,7 +69,7 @@ export type RuntimeChatBrokerPort = {
 }
 
 export type RuntimeChatScopedReadCollaborator = {
-  getModelCatalog?(): Promise<unknown>
+  getModelCatalog?(runtimeScopeId: RuntimeScopeId): Promise<unknown>
   getAgentContext?(runtimeScopeId: RuntimeScopeId): Promise<unknown>
   searchFiles?(runtimeScopeId: RuntimeScopeId, input: SearchRuntimeChatFilesInput): Promise<unknown>
   pickAttachments?(options?: { allowImages?: boolean }): Promise<unknown>
@@ -154,7 +154,7 @@ export function createRuntimeChatIpcRouter(options: RuntimeChatIpcRouterOptions)
     async getModelCatalog(event: ProjectChatIpcEvent, raw?: unknown): Promise<ProjectChatResult<ProjectChatModelCatalog>> {
       const authorized = authorize(event); if (!authorized.ok) return authorized
       if (raw !== undefined || !scoped?.getModelCatalog) return fail('invalid-argument', 'Runtime Chat command input is invalid.')
-      return call('getModelCatalog', authorized.value, async () => projectModelCatalog(await scoped.getModelCatalog!()))
+      return call('getModelCatalog', authorized.value, async () => projectModelCatalog(await scoped.getModelCatalog!(authorized.value.runtimeScopeId)))
     },
     async getAgentContext(event: ProjectChatIpcEvent, raw?: unknown): Promise<ProjectChatResult<ProjectChatAgentContext>> {
       const authorized = authorize(event); if (!authorized.ok) return authorized
@@ -264,12 +264,14 @@ function projectModelCatalog(raw: unknown): ProjectChatResult<ProjectChatModelCa
   // 空的活动覆盖项和模型档位均是有效配置；只有标识字段要求非空。
   if (!record(raw) || typeof raw.activeProviderId !== 'string' || typeof raw.activeAnthropicModel !== 'string' || !Array.isArray(raw.providers)) return fail('internal-error', 'Runtime Chat operation is unavailable.')
   const providers = raw.providers.flatMap((item) => record(item) && string(item.id) && typeof item.name === 'string' && typeof item.model === 'string' && typeof item.modelSupportsImages === 'boolean' && typeof item.defaultHaikuModel === 'string' && typeof item.defaultHaikuSupportsImages === 'boolean' && typeof item.defaultOpusModel === 'string' && typeof item.defaultOpusSupportsImages === 'boolean' && typeof item.defaultSonnetModel === 'string' && typeof item.defaultSonnetSupportsImages === 'boolean' ? [{ id: item.id, name: item.name, model: item.model, modelSupportsImages: item.modelSupportsImages, defaultHaikuModel: item.defaultHaikuModel, defaultHaikuSupportsImages: item.defaultHaikuSupportsImages, defaultOpusModel: item.defaultOpusModel, defaultOpusSupportsImages: item.defaultOpusSupportsImages, defaultSonnetModel: item.defaultSonnetModel, defaultSonnetSupportsImages: item.defaultSonnetSupportsImages }] : [])
+  const projectDefaultModelPick = chatModelPick(raw.projectDefaultModelPick)
   const cliBackends = projectCliBackends(raw.cliBackends)
   const backendCapabilities = record(raw.backendCapabilities) ? (raw.backendCapabilities as ProjectChatModelCatalog['backendCapabilities']) : undefined
   return providers.length === raw.providers.length
     ? {
         ok: true,
         value: {
+          ...(projectDefaultModelPick ? { projectDefaultModelPick } : {}),
           activeProviderId: raw.activeProviderId,
           activeAnthropicModel: raw.activeAnthropicModel,
           providers,

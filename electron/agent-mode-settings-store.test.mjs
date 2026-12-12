@@ -200,3 +200,14 @@ test('agent mode settings cache MCP probe snapshots only for matching global con
     assert.deepEqual(changed.settings.mcpServerProbeCache, {})
   })
 })
+
+test('AC-SAVE-003: a scoped catalog reads only the current project default and observes reset', async () => {
+  await withStore(async (store, root) => {
+    const pick = { backendId: 'codex', providerId: 'codex', anthropicModel: 'model' }
+    await store.saveSettings(root, { projectModelPick: pick, identity: 'private' })
+    assert.deepEqual(store.getProjectModelPick(root), pick)
+    assert.equal(store.getProjectModelPick(root + '-other'), undefined)
+    await store.saveSettings(root, { projectModelPick: undefined })
+    assert.equal(store.getProjectModelPick(root), undefined)
+  })
+})

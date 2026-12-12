@@ -27,11 +27,12 @@ export type UseAutoSaveOptions<T> = {
 export type UseAutoSaveReturn<T> = AutoSaveState & {
   isSaving: boolean
   scheduleSave: (value: T) => void
-  saveNow: (value: T, options?: SaveNowOptions) => Promise<void>
+  saveNow: (value: T, options?: SaveNowOptions<T>) => Promise<void>
   flush: () => Promise<void>
   retry: () => Promise<void>
   reset: () => void
   hasPendingWork: () => boolean
+  getState: () => AutoSaveState
 }
 
 export function useAutoSave<T>(options: UseAutoSaveOptions<T>): UseAutoSaveReturn<T> {
@@ -45,8 +46,9 @@ export function useAutoSave<T>(options: UseAutoSaveOptions<T>): UseAutoSaveRetur
   })
 
   const controllerRef = useRef<AutoSaveController<T> | null>(null)
-  if (!controllerRef.current) {
-    controllerRef.current = createAutoSaveController<T>({
+  useEffect(() => {
+    // StrictMode 会重放 setup/cleanup，每次订阅拥有独立的控制器。
+    const controller = createAutoSaveController<T>({
       save: (value) => optionsRef.current.save(value),
       validate: (value) => optionsRef.current.validate?.(value) ?? null,
       debounceMs: options.debounceMs,
@@ -55,11 +57,7 @@ export function useAutoSave<T>(options: UseAutoSaveOptions<T>): UseAutoSaveRetur
       onError: (error, failedValue) => optionsRef.current.onError?.(error, failedValue),
       onSuccess: (savedValue, seq, isLatest) => optionsRef.current.onSuccess?.(savedValue, seq, isLatest),
     })
-  }
-
-  useEffect(() => {
-    const controller = controllerRef.current
-    if (!controller) return
+    controllerRef.current = controller
 
     const flushOnLeave = optionsRef.current.flushOnWindowLeave !== false
     const handleVisibilityChange = () => {
@@ -86,6 +84,7 @@ export function useAutoSave<T>(options: UseAutoSaveOptions<T>): UseAutoSaveRetur
         window.removeEventListener('beforeunload', handleBeforeUnload)
         window.removeEventListener('blur', handleWindowBlur)
       }
+      controllerRef.current = null
       controller.dispose({ flushOnDispose: optionsRef.current.flushOnUnmount !== false })
     }
   }, [])
@@ -94,7 +93,7 @@ export function useAutoSave<T>(options: UseAutoSaveOptions<T>): UseAutoSaveRetur
     controllerRef.current?.scheduleSave(value)
   }, [])
 
-  const saveNow = useCallback((value: T, saveOptions?: SaveNowOptions) => {
+  const saveNow = useCallback((value: T, saveOptions?: SaveNowOptions<T>) => {
     return controllerRef.current?.saveNow(value, saveOptions) ?? Promise.resolve()
   }, [])
 
@@ -108,6 +107,10 @@ export function useAutoSave<T>(options: UseAutoSaveOptions<T>): UseAutoSaveRetur
 
   const reset = useCallback(() => {
     controllerRef.current?.reset()
+  }, [])
+
+  const getState = useCallback((): AutoSaveState => {
+    return controllerRef.current?.getState() ?? { status: 'idle', message: null, canRetry: false }
   }, [])
 
   const hasPendingWork = useCallback(() => {
@@ -125,5 +128,6 @@ export function useAutoSave<T>(options: UseAutoSaveOptions<T>): UseAutoSaveRetur
     retry,
     reset,
     hasPendingWork,
+    getState,
   }
 }

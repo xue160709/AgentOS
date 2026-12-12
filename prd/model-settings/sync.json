@@ -1,15 +1,19 @@
 {
-  "lastPrdSyncCommit": "27851a1fcbd8e8a85b0892d8a5d30db5a17acc5f",
-  "lastPrdSyncAt": "2026-06-24",
+  "lastPrdSyncCommit": "b0c3592fe55f2db1cfd70f3b8da0323fd4b6210b",
+  "lastPrdSyncAt": "2026-12-12",
   "module": "model-settings",
   "lastChangedFiles": [
-    "electron/claude-agent-settings.ts",
-    "electron/agent-mode-settings-store.ts",
+    "electron/agent-backend-settings.ts",
+    "electron/agent-backends/cli-handshake.ts",
+    "electron/agent-backends/types.ts",
+    "electron/model-pick.test.mjs",
     "src/claude-chat-types.ts",
-    "src/model-pick.ts",
-    "src/components/setting/ClaudeAgentSettingsPage.tsx",
+    "src/components/chat/ChatPage.tsx",
+    "src/components/chat/Composer.tsx",
     "src/components/chat/ProjectHomeSurface.tsx",
-    "prd/model-settings/acceptance.md"
+    "src/components/setting/AgentBackendsSettingsPage.tsx",
+    "src/components/setting/CliBackendSettingsPanel.tsx",
+    "src/model-pick.ts"
   ],
-  "notes": "全量同步：model-settings acceptance 已通过；模型 Provider 与 MCP 边界、凭据脱敏、连接测试和 packaged 配置源完成验收状态同步，后续可补真实 Provider live smoke。"
+  "notes": "三项独立控件、CLI 检测和同名候选。"
 }

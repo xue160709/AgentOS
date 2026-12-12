@@ -41,6 +41,7 @@ import { SaveStatusIndicator } from '../SaveStatusIndicator'
 import type { AgentSettingsPanelId, FileTreeNode, ProjectSkillRunRequest, ThreadMetadata, ThreadRunState, WorkspaceProject } from '../types'
 import type { WorkspaceAgentModeState } from '../useWorkspaceAgentMode'
 import { sortProjectsForSidebar } from '../project-order'
+import { buildMcpPolicyDraft, type ManualMcpPolicyRow } from './mcp-policy-draft'
 import { formatBytes } from './format'
 import { threadChatStore } from './thread-chat-state-store'
 
@@ -265,6 +266,9 @@ export function ProjectHomeSurface({
   const [projectModelPick, setProjectModelPick] = useState<ChatModelPick | undefined>(undefined)
   const [draftProjectModelPick, setDraftProjectModelPick] = useState<ChatModelPick | undefined>(undefined)
   const [projectDocumentDrafts, setProjectDocumentDrafts] = useState<Record<AgentProjectDocumentName, string>>(() => emptyAgentProjectDocuments())
+  const [documentsReady, setDocumentsReady] = useState(false)
+  const [documentNotice, setDocumentNotice] = useState('')
+  const dirtyDocuments = useRef<Partial<Record<AgentProjectDocumentName, string>>>({})
   const [projectSettingsStatus, setProjectSettingsStatus] = useState('')
   const [projectContextEntries, setProjectContextEntries] = useState<ProjectContextEntry[]>([])
   const [projectContextInstructions, setProjectContextInstructions] = useState('')
@@ -272,6 +276,8 @@ export function ProjectHomeSurface({
   const [projectContextTargetPath, setProjectContextTargetPath] = useState('')
   const [projectContextStatus, setProjectContextStatus] = useState('')
   const [projectContextBusy, setProjectContextBusy] = useState(false)
+  const [contextReady, setContextReady] = useState(false)
+  const pendingInstructions = useRef<string | null>(null)
   const [skillModelOverrides, setSkillModelOverrides] = useState<Record<string, ChatModelPick>>({})
   const [draftSkillModelOverrides, setDraftSkillModelOverrides] = useState<Record<string, ChatModelPick>>({})
   const [skillSettingsStatus, setSkillSettingsStatus] = useState('')
@@ -286,6 +292,8 @@ export function ProjectHomeSurface({
   const [mcpSettingsOperation, setMcpSettingsOperation] = useState<ProjectMcpOperation>('idle')
   const autoTestedProjectMcpSignatureRef = useRef('')
   const agentSettingsLoadSeqRef = useRef(0)
+  const [agentSettingsReady, setAgentSettingsReady] = useState(false)
+  const [invalidPolicyRows, setInvalidPolicyRows] = useState<ManualMcpPolicyRow[] | null>(null)
   const projectDocsLoadSeqRef = useRef(0)
   const projectContextLoadSeqRef = useRef(0)
   const projectMcpProbeSeqRef = useRef(0)
@@ -300,7 +308,6 @@ export function ProjectHomeSurface({
   const modelSettingsSnapshotRef = useRef<ClaudeAgentSettingsSnapshot | null>(null)
   const [deletingSlug, setDeletingSlug] = useState('')
   const addMenuRef = useRef<HTMLDivElement>(null)
-  const prevProjectPathForFlushRef = useRef(project.path)
   const cardOrderSeededKeyRef = useRef('')
   projectPathRef.current = project.path
   agentSettingsOpenRef.current = agentSettingsOpen
@@ -469,6 +476,7 @@ export function ProjectHomeSurface({
         setMcpSettingsStatus(result.message)
         return
       }
+      setAgentSettingsReady(true)
       const projectPick = result.settings.projectModelPick
       setProjectModelPick(projectPick)
       setDraftProjectModelPick(projectPick)
@@ -496,24 +504,11 @@ export function ProjectHomeSurface({
     }
   }, [project.path, t])
 
-  useEffect(() => {
-    if (!agentSettingsOpen) return
-    void loadAgentSkillModelSettings()
-  }, [agentSettingsOpen, loadAgentSkillModelSettings])
-
-  useEffect(() => {
-    void loadAgentSkillModelSettings()
-  }, [loadAgentSkillModelSettings])
-
-  useEffect(() => {
-    const onGlobalMcpChanged = () => {
-      void loadAgentSkillModelSettings()
-    }
-    window.addEventListener('agentos:global-mcp-settings-changed', onGlobalMcpChanged)
-    return () => window.removeEventListener('agentos:global-mcp-settings-changed', onGlobalMcpChanged)
-  }, [loadAgentSkillModelSettings])
-
   const loadAgentProjectDocuments = useCallback(async () => {
+    // 弹窗快速重开时保留待写入或失败的草稿。
+    if (Object.keys(dirtyDocuments.current).length) return
+    setDocumentsReady(false)
+    setDocumentNotice(t('settings.agentMode.loading'))
     const requestProjectPath = project.path
     const requestSeq = ++projectDocsLoadSeqRef.current
     const isCurrent = () => projectDocsLoadSeqRef.current === requestSeq && projectPathRef.current === requestProjectPath
@@ -521,21 +516,22 @@ export function ProjectHomeSurface({
     if (!readAgentProjectDocuments) {
       if (!isCurrent()) return
       setProjectDocumentDrafts(emptyAgentProjectDocuments())
-      setProjectSettingsStatus(t('settings.agentMode.bridgeUnavailable'))
+      setDocumentNotice(t('settings.agentMode.bridgeUnavailable'))
       return
     }
     try {
       const result = await readAgentProjectDocuments(requestProjectPath)
       if (!isCurrent()) return
       if (!result.ok) {
-        setProjectSettingsStatus(result.message)
+        setDocumentNotice(result.message)
         return
       }
       setProjectDocumentDrafts(result.files)
-      setProjectSettingsStatus('')
+      setDocumentsReady(true)
+      setDocumentNotice('')
     } catch (error) {
       if (!isCurrent()) return
-      setProjectSettingsStatus(error instanceof Error ? error.message : String(error))
+      setDocumentNotice(error instanceof Error ? error.message : String(error))
     }
   }, [project.path, t])
 
@@ -552,6 +548,8 @@ export function ProjectHomeSurface({
   }, [])
 
   const loadProjectContext = useCallback(async () => {
+    if (pendingInstructions.current !== null) return
+    setContextReady(false)
     const requestProjectPath = project.path
     const requestSeq = ++projectContextLoadSeqRef.current
     const isCurrent = () => projectContextLoadSeqRef.current === requestSeq && projectPathRef.current === requestProjectPath
@@ -574,6 +572,7 @@ export function ProjectHomeSurface({
         return
       }
       applyProjectContext(result)
+      setContextReady(true)
       setProjectContextStatus(result.readOnly ? t('workspace.agentSettingsContextLoadedReadOnly') : '')
     } catch (error) {
       if (!isCurrent()) return
@@ -594,6 +593,7 @@ export function ProjectHomeSurface({
       if (!saveFn) return { ok: false, error: t('settings.agentMode.bridgeUnavailable') }
       const result = await saveFn(targetPath, instructions)
       if (!result.ok) return { ok: false, error: result.message }
+      if (pendingInstructions.current === instructions) pendingInstructions.current = null
       window.dispatchEvent(new CustomEvent('agentos:project-agent-settings-changed', { detail: { projectPath: targetPath } }))
       return { ok: true }
     },
@@ -606,6 +606,7 @@ export function ProjectHomeSurface({
       return
     }
     await contextInstructionsAutoSave.flush()
+    if (pendingInstructions.current !== null) return
     setProjectContextBusy(true)
     setProjectContextStatus(mode === 'copy' ? t('workspace.agentSettingsContextCopying') : t('workspace.agentSettingsContextReferencing'))
     try {
@@ -645,6 +646,7 @@ export function ProjectHomeSurface({
     if (!confirmed) return
 
     await contextInstructionsAutoSave.flush()
+    if (pendingInstructions.current !== null) return
     setProjectContextBusy(true)
     setProjectContextStatus(t('workspace.agentSettingsContextRemoving'))
     try {
@@ -771,19 +773,21 @@ export function ProjectHomeSurface({
         const savedPick = result.settings.projectModelPick
         const projectModelPickChanged = !sameModelPick(projectModelPick, savedPick)
         setProjectModelPick(savedPick)
-        setDraftProjectModelPick(savedPick)
         window.dispatchEvent(new CustomEvent('agentos:project-agent-settings-changed', { detail: { projectPath: targetPath, projectModelPickChanged } }))
       }
       return { ok: true }
     },
   })
 
-  const projectDocsAutoSave = useAutoSave<{ projectPath: string; docs: Record<AgentProjectDocumentName, string> }>({
+  const projectDocsAutoSave = useAutoSave<{ projectPath: string; docs: Partial<Record<AgentProjectDocumentName, string>> }>({
     save: async ({ projectPath: targetPath, docs }) => {
       const saveAgentProjectDocuments = window.desktop?.saveAgentProjectDocuments
       if (!saveAgentProjectDocuments) return { ok: false, error: t('settings.agentMode.bridgeUnavailable') }
       const result = await saveAgentProjectDocuments(targetPath, docs)
       if (!result.ok) return { ok: false, error: result.message }
+      for (const name of AGENT_PROJECT_DOCUMENT_NAMES) {
+        if (dirtyDocuments.current[name] === docs[name]) delete dirtyDocuments.current[name]
+      }
       window.dispatchEvent(new CustomEvent('agentos:project-agent-settings-changed', { detail: { projectPath: targetPath, projectModelPickChanged: false } }))
       return { ok: true }
     },
@@ -814,8 +818,9 @@ export function ProjectHomeSurface({
     projectPath: string
     servers: AgentMcpServerConfig[]
     policies: AgentMcpToolPolicies
+    policyError?: string
   }>({
-    validate: ({ servers, policies }) => validateMcpSettings(servers, normalizeMcpPoliciesForSave(policies), t) || null,
+    validate: ({ servers, policies, policyError }) => policyError || validateMcpSettings(servers, normalizeMcpPoliciesForSave(policies), t) || null,
     save: async ({ projectPath: targetPath, servers, policies }) => {
       const saveAgentModeSettings = window.desktop?.saveAgentModeSettings
       if (!saveAgentModeSettings) return { ok: false, error: t('settings.agentMode.bridgeUnavailable') }
@@ -827,8 +832,8 @@ export function ProjectHomeSurface({
         mcpServerOverrides: nextOverrides,
         mcpToolPolicies: nextPolicies,
       })
-      if (projectPathRef.current !== targetPath) return { ok: true }
       if (!result.ok) return { ok: false, error: result.message }
+      if (projectPathRef.current !== targetPath) return { ok: true }
       setMcpServers(result.settings.mcpServers ?? [])
       setMcpServerOverrides(result.settings.mcpServerOverrides ?? {})
       setMcpToolPolicies(result.settings.mcpToolPolicies ?? {})
@@ -837,6 +842,26 @@ export function ProjectHomeSurface({
       return { ok: true }
     },
   })
+
+  const refreshAgentSettings = useCallback(() => {
+    // 弹窗重开、全局 MCP 刷新时，不用磁盘上的旧值覆盖在途修改或待纠正的草稿。
+    if (projectModelAutoSave.hasPendingWork() || skillModelsAutoSave.hasPendingWork() ||
+        projectMcpAutoSave.hasPendingWork() || ['invalid', 'error'].includes(projectMcpAutoSave.getState().status)) return
+    void loadAgentSkillModelSettings()
+  }, [loadAgentSkillModelSettings, projectModelAutoSave.hasPendingWork, skillModelsAutoSave.hasPendingWork,
+    projectMcpAutoSave.hasPendingWork, projectMcpAutoSave.getState])
+
+  useEffect(() => {
+    refreshAgentSettings()
+    window.addEventListener('agentos:global-mcp-settings-changed', refreshAgentSettings)
+    return () => window.removeEventListener('agentos:global-mcp-settings-changed', refreshAgentSettings)
+  }, [refreshAgentSettings])
+
+  const wasOpen = useRef(agentSettingsOpen)
+  useEffect(() => {
+    if (agentSettingsOpen && !wasOpen.current) refreshAgentSettings()
+    wasOpen.current = agentSettingsOpen
+  }, [agentSettingsOpen, refreshAgentSettings])
 
   const cardOrderAutoSave = useAutoSave<{
     projectPath: string
@@ -861,7 +886,8 @@ export function ProjectHomeSurface({
           : window.desktop?.saveHomePluginOrder
             ? await window.desktop.saveHomePluginOrder(targetPath, pluginOrder)
             : null
-        if (result && !result.ok) {
+        if (!result) return { ok: false, error: t('settings.agentMode.bridgeUnavailable') }
+        if (!result.ok) {
           setError(result.message)
           return { ok: false, error: result.message }
         }
@@ -881,28 +907,7 @@ export function ProjectHomeSurface({
     void projectMcpAutoSave.flush()
   }, [contextInstructionsAutoSave.flush, projectDocsAutoSave.flush, projectMcpAutoSave.flush])
 
-  useEffect(() => {
-    if (prevProjectPathForFlushRef.current !== project.path) {
-      flushAllAgentSettings()
-      projectModelAutoSave.reset()
-      projectDocsAutoSave.reset()
-      contextInstructionsAutoSave.reset()
-      skillModelsAutoSave.reset()
-      projectMcpAutoSave.reset()
-      cardOrderAutoSave.reset()
-      prevProjectPathForFlushRef.current = project.path
-    }
-  }, [
-    cardOrderAutoSave.reset,
-    contextInstructionsAutoSave.reset,
-    flushAllAgentSettings,
-    project.path,
-    projectDocsAutoSave.reset,
-    projectMcpAutoSave.reset,
-    projectModelAutoSave.reset,
-    skillModelsAutoSave.reset,
-  ])
-
+  // ChatStartView 按项目路径挂载。卸载时保留仍在排队的末稿和原项目闭包。
   const handleCloseAgentSettingsWithFlush = useCallback(() => {
     flushAllAgentSettings()
     onCloseAgentSettings()
@@ -918,13 +923,15 @@ export function ProjectHomeSurface({
 
   const handleProjectModelPickChange = useCallback(
     (nextPick: ChatModelPick | undefined) => {
+      agentSettingsLoadSeqRef.current += 1
       const prevPick = draftProjectModelPick
       setDraftProjectModelPick(nextPick)
       void projectModelAutoSave.saveNow(
         { projectPath: project.path, pick: nextPick },
         {
-          onRollback: () => {
-            if (projectPathRef.current === project.path) setDraftProjectModelPick(prevPick)
+          previous: { projectPath: project.path, pick: prevPick },
+          onRollback: ({ pick }) => {
+            if (projectPathRef.current === project.path) setDraftProjectModelPick(pick)
           },
         },
       )
@@ -934,30 +941,38 @@ export function ProjectHomeSurface({
 
   const handleProjectDocumentsChange = useCallback(
     (nextDrafts: Record<AgentProjectDocumentName, string>) => {
+      if (!documentsReady) return
+      projectDocsLoadSeqRef.current += 1
+      for (const name of AGENT_PROJECT_DOCUMENT_NAMES) {
+        if (nextDrafts[name] !== projectDocumentDrafts[name]) dirtyDocuments.current[name] = nextDrafts[name]
+      }
       setProjectDocumentDrafts(nextDrafts)
-      projectDocsAutoSave.scheduleSave({ projectPath: project.path, docs: nextDrafts })
+      projectDocsAutoSave.scheduleSave({ projectPath: project.path, docs: { ...dirtyDocuments.current } })
     },
-    [project.path, projectDocsAutoSave.scheduleSave],
+    [documentsReady, projectDocumentDrafts, project.path, projectDocsAutoSave.scheduleSave],
   )
 
   const handleProjectContextInstructionsChange = useCallback(
     (nextInstructions: string) => {
-      if (projectContextReadOnly) return
+      if (projectContextReadOnly || !contextReady) return
+      pendingInstructions.current = nextInstructions
       setProjectContextInstructions(nextInstructions)
       contextInstructionsAutoSave.scheduleSave({ projectPath: project.path, instructions: nextInstructions })
     },
-    [contextInstructionsAutoSave.scheduleSave, project.path, projectContextReadOnly],
+    [contextInstructionsAutoSave.scheduleSave, project.path, projectContextReadOnly, contextReady],
   )
 
   const handleSkillModelOverridesChange = useCallback(
     (nextOverrides: Record<string, ChatModelPick>) => {
+      agentSettingsLoadSeqRef.current += 1
       const prevOverrides = draftSkillModelOverrides
       setDraftSkillModelOverrides(nextOverrides)
       void skillModelsAutoSave.saveNow(
         { projectPath: project.path, overrides: nextOverrides },
         {
-          onRollback: () => {
-            if (projectPathRef.current === project.path) setDraftSkillModelOverrides(prevOverrides)
+          previous: { projectPath: project.path, overrides: prevOverrides },
+          onRollback: ({ overrides }) => {
+            if (projectPathRef.current === project.path) setDraftSkillModelOverrides(overrides)
           },
         },
       )
@@ -967,27 +982,34 @@ export function ProjectHomeSurface({
 
   const handleMcpServerToggle = useCallback(
     (nextServers: AgentMcpServerConfig[], nextOverrides: AgentMcpServerOverrides) => {
+      agentSettingsLoadSeqRef.current += 1
       const prevServers = draftMcpServers
-      const prevOverrides = draftMcpServerOverrides
       setDraftMcpServers(nextServers)
       setDraftMcpServerOverrides(nextOverrides)
       void projectMcpAutoSave.saveNow(
         { projectPath: project.path, servers: nextServers, policies: draftMcpToolPolicies },
         {
-          onRollback: () => {
+          previous: { projectPath: project.path, servers: prevServers, policies: draftMcpToolPolicies },
+          onRollback: ({ servers }) => {
             if (projectPathRef.current === project.path) {
-              setDraftMcpServers(prevServers)
-              setDraftMcpServerOverrides(prevOverrides)
+              setDraftMcpServers(servers)
+              setDraftMcpServerOverrides(overridesFromMcpServers(servers))
             }
           },
         },
       )
     },
-    [draftMcpServerOverrides, draftMcpServers, draftMcpToolPolicies, project.path, projectMcpAutoSave.saveNow],
+    [draftMcpServers, draftMcpToolPolicies, project.path, projectMcpAutoSave.saveNow],
   )
 
   const handleMcpPoliciesChange = useCallback(
-    (nextPolicies: AgentMcpToolPolicies, mode: 'immediate' | 'debounced' = 'immediate') => {
+    (nextPolicies: AgentMcpToolPolicies, mode: 'immediate' | 'debounced' = 'immediate', policyError?: string, rows?: ManualMcpPolicyRow[]) => {
+      agentSettingsLoadSeqRef.current += 1
+      setInvalidPolicyRows(policyError && rows ? rows : null)
+      if (policyError) {
+        projectMcpAutoSave.scheduleSave({ projectPath: project.path, servers: draftMcpServers, policies: nextPolicies, policyError })
+        return
+      }
       setDraftMcpToolPolicies(nextPolicies)
       if (mode === 'immediate') {
         void projectMcpAutoSave.saveNow({ projectPath: project.path, servers: draftMcpServers, policies: nextPolicies })
@@ -1000,13 +1022,14 @@ export function ProjectHomeSurface({
 
   const handleCardOrderChange = useCallback(
     (nextOrder: string[]) => {
-      const prevOrder = draftOrder
       setDraftOrder(nextOrder)
       void cardOrderAutoSave.saveNow(
         { projectPath: project.path, order: nextOrder, sizes: draftSizes },
         {
-          onRollback: () => {
-            if (projectPathRef.current === project.path) setDraftOrder(prevOrder)
+          previous: { projectPath: project.path, order: draftOrder, sizes: draftSizes },
+          onRollback: ({ order, sizes }) => {
+            setDraftOrder(order)
+            setDraftSizes(sizes)
           },
         },
       )
@@ -1016,14 +1039,15 @@ export function ProjectHomeSurface({
 
   const handleCardSizeChange = useCallback(
     (cardId: string, preferredSize: HomePluginCardSize) => {
-      const prevSizes = draftSizes
       const nextSizes = { ...draftSizes, [cardId]: preferredSize }
       setDraftSizes(nextSizes)
       void cardOrderAutoSave.saveNow(
         { projectPath: project.path, order: draftOrder, sizes: nextSizes },
         {
-          onRollback: () => {
-            if (projectPathRef.current === project.path) setDraftSizes(prevSizes)
+          previous: { projectPath: project.path, order: draftOrder, sizes: draftSizes },
+          onRollback: ({ order, sizes }) => {
+            setDraftOrder(order)
+            setDraftSizes(sizes)
           },
         },
       )
@@ -1085,7 +1109,7 @@ export function ProjectHomeSurface({
   }, [mcpServers, onRefreshAgentStatus, refreshProjectMcpProbeStatus])
 
   useEffect(() => {
-    if (!agentSettingsOpen || agentSettingsPanel !== 'mcp') return
+    if (!agentSettingsOpen || agentSettingsPanel !== 'mcp' || projectMcpAutoSave.status === 'invalid') return
     const enabledServers = mcpServers.filter((server) => server.enabled)
     const signature = enabledServers.map((server) => `${server.name}:${buildMcpServerConfigSignature(server)}`).join('|')
     const signatureKey = `${project.path}:${signature}`
@@ -1095,7 +1119,7 @@ export function ProjectHomeSurface({
     if (uncached.length > 0) {
       void refreshProjectMcpProbeStatus(uncached)
     }
-  }, [agentSettingsOpen, agentSettingsPanel, mcpServerProbeCache, mcpServers, project.path, refreshProjectMcpProbeStatus])
+  }, [agentSettingsOpen, agentSettingsPanel, mcpServerProbeCache, mcpServers, project.path, projectMcpAutoSave.status, refreshProjectMcpProbeStatus])
 
   const deleteCard = async (item: HomePluginRunItem) => {
     const deleteHomePlugin = window.desktop?.deleteHomePlugin
@@ -1280,7 +1304,8 @@ export function ProjectHomeSurface({
           onDraftSizeChange={handleCardSizeChange}
           draftProjectModelPick={draftProjectModelPick}
           projectDocumentDrafts={projectDocumentDrafts}
-          projectSettingsStatus={projectSettingsStatus}
+          documentsReady={documentsReady}
+          projectSettingsStatus={documentNotice || projectSettingsStatus}
           projectSettingsSaveState={projectSettingsSaveState}
           onRetryProjectSettings={() => {
             void projectModelAutoSave.retry()
@@ -1292,7 +1317,7 @@ export function ProjectHomeSurface({
           projectContextReadOnly={projectContextReadOnly}
           projectContextTargetPath={projectContextTargetPath}
           projectContextStatus={projectContextStatus}
-          projectContextBusy={projectContextBusy}
+          projectContextBusy={projectContextBusy || !contextReady}
           contextSaveState={contextInstructionsAutoSave}
           onRetryContext={() => void contextInstructionsAutoSave.retry()}
           onFlushContext={() => void contextInstructionsAutoSave.flush()}
@@ -1315,6 +1340,8 @@ export function ProjectHomeSurface({
           draftMcpServers={draftMcpServers}
           draftMcpServerOverrides={draftMcpServerOverrides}
           draftMcpToolPolicies={draftMcpToolPolicies}
+          agentSettingsReady={agentSettingsReady}
+          invalidPolicyRows={invalidPolicyRows}
           mcpServerProbeCache={mcpServerProbeCache}
           mcpSettingsStatus={mcpSettingsStatus}
           mcpSettingsOperation={mcpSettingsOperation}
@@ -2195,6 +2222,7 @@ function AgentSettingsModal({
   onDraftSizeChange,
   draftProjectModelPick,
   projectDocumentDrafts,
+  documentsReady,
   projectSettingsStatus,
   projectSettingsSaveState,
   onRetryProjectSettings,
@@ -2227,6 +2255,8 @@ function AgentSettingsModal({
   draftMcpServers,
   draftMcpServerOverrides,
   draftMcpToolPolicies,
+  agentSettingsReady,
+  invalidPolicyRows,
   mcpServerProbeCache,
   mcpSettingsStatus,
   mcpSettingsOperation,
@@ -2253,6 +2283,7 @@ function AgentSettingsModal({
   onDraftOrderChange: (order: string[]) => void
   onDraftSizeChange: (cardId: string, preferredSize: HomePluginCardSize) => void
   draftProjectModelPick?: ChatModelPick
+  documentsReady: boolean
   projectDocumentDrafts: Record<AgentProjectDocumentName, string>
   projectSettingsStatus: string
   projectSettingsSaveState: AutoSaveState
@@ -2286,6 +2317,8 @@ function AgentSettingsModal({
   draftMcpServers: AgentMcpServerConfig[]
   draftMcpServerOverrides: AgentMcpServerOverrides
   draftMcpToolPolicies: AgentMcpToolPolicies
+  agentSettingsReady: boolean
+  invalidPolicyRows: ManualMcpPolicyRow[] | null
   mcpServerProbeCache: AgentMcpServerProbeCache
   mcpSettingsStatus: string
   mcpSettingsOperation: ProjectMcpOperation
@@ -2294,7 +2327,7 @@ function AgentSettingsModal({
   onRetryMcpSettings: () => void
   onFlushMcpSettings: () => void
   onToggleMcpServer: (servers: AgentMcpServerConfig[], overrides: AgentMcpServerOverrides) => void
-  onDraftMcpPoliciesChange: (policies: AgentMcpToolPolicies, mode?: 'immediate' | 'debounced') => void
+  onDraftMcpPoliciesChange: (policies: AgentMcpToolPolicies, mode?: 'immediate' | 'debounced', error?: string, rows?: ManualMcpPolicyRow[]) => void
   onRefreshMcpStatus: () => void
   deletingSlug: string
   cardOrderStatus: string
@@ -2389,10 +2422,11 @@ function AgentSettingsModal({
               />
             ) : activePanel === 'project' ? (
               <ProjectSettingsPanel
-                modelRows={modelRows}
+                modelRows={agentSettingsReady ? modelRows : []}
                 modelSettingsSnapshot={modelSettingsSnapshot}
                 cliBackendSettings={cliBackendSettings}
                 draftProjectModelPick={draftProjectModelPick}
+                documentsReady={documentsReady}
                 documents={projectDocumentDrafts}
                 status={projectSettingsStatus}
                 saveState={projectSettingsSaveState}
@@ -2417,6 +2451,8 @@ function AgentSettingsModal({
                 onRemove={onRemoveProjectContextEntry}
                 onRefresh={onRefreshProjectContext}
               />
+            ) : !agentSettingsReady && (activePanel === 'skills' || activePanel === 'mcp') ? (
+              <p role="status">{(activePanel === 'skills' ? skillSettingsStatus : mcpSettingsStatus) || t('settings.agentMode.loading')}</p>
             ) : activePanel === 'skills' ? (
               <SkillsModelSettingsPanel
                 skills={skills}
@@ -2435,6 +2471,7 @@ function AgentSettingsModal({
                 draftServers={draftMcpServers}
                 draftOverrides={draftMcpServerOverrides}
                 draftPolicies={draftMcpToolPolicies}
+                invalidPolicyRows={invalidPolicyRows}
                 probeCache={mcpServerProbeCache}
                 status={mcpSettingsStatus}
                 operation={mcpSettingsOperation}
@@ -2531,6 +2568,7 @@ function ProjectSettingsPanel({
   cliBackendSettings,
   draftProjectModelPick,
   documents,
+  documentsReady,
   status,
   saveState,
   onRetry,
@@ -2542,6 +2580,7 @@ function ProjectSettingsPanel({
   modelSettingsSnapshot: ClaudeAgentSettingsSnapshot | null
   cliBackendSettings: CliAgentBackendSettings | null
   draftProjectModelPick?: ChatModelPick
+  documentsReady: boolean
   documents: Record<AgentProjectDocumentName, string>
   status: string
   saveState: AutoSaveState
@@ -2620,6 +2659,7 @@ function ProjectSettingsPanel({
               <textarea
                 className="settings-input agent-project-doc-textarea"
                 value={documents[name]}
+                disabled={!documentsReady}
                 spellCheck={false}
                 placeholder={agentProjectDocumentPlaceholder(name, t)}
                 onChange={(event) => setDocument(name, event.target.value)}
@@ -2700,6 +2740,7 @@ function ProjectContextSettingsPanel({
               className="settings-input agent-project-doc-textarea"
               value={instructions}
               readOnly={readOnly}
+              disabled={busy}
               spellCheck={false}
               placeholder={t('workspace.agentSettingsContextInstructionsPlaceholder')}
               onChange={(event) => onInstructionsChange(event.target.value)}
@@ -2885,17 +2926,12 @@ function SkillsModelSettingsPanel({
   )
 }
 
-type ManualMcpPolicyRow = {
-  id: string
-  toolName: string
-  policy: AgentMcpToolPolicy
-}
-
 function McpSettingsPanel({
   savedServers,
   draftServers,
   draftOverrides,
   draftPolicies,
+  invalidPolicyRows,
   probeCache,
   status,
   operation,
@@ -2911,6 +2947,7 @@ function McpSettingsPanel({
   draftServers: AgentMcpServerConfig[]
   draftOverrides: AgentMcpServerOverrides
   draftPolicies: AgentMcpToolPolicies
+  invalidPolicyRows: ManualMcpPolicyRow[] | null
   probeCache: AgentMcpServerProbeCache
   status: string
   operation: ProjectMcpOperation
@@ -2919,7 +2956,7 @@ function McpSettingsPanel({
   onRetry: () => void
   onFlush: () => void
   onToggleServer: (servers: AgentMcpServerConfig[], overrides: AgentMcpServerOverrides) => void
-  onDraftPoliciesChange: (policies: AgentMcpToolPolicies, mode?: 'immediate' | 'debounced') => void
+  onDraftPoliciesChange: (policies: AgentMcpToolPolicies, mode?: 'immediate' | 'debounced', error?: string, rows?: ManualMcpPolicyRow[]) => void
   onRefreshStatus: () => void
 }) {
   const { t } = useI18n()
@@ -2943,6 +2980,7 @@ function McpSettingsPanel({
   // 为手工 Tool Policy 行维护稳定本地 ID，避免输入工具名时 key 变化导致失焦
   const nextRowIdRef = useRef(1)
   const [manualRows, setManualRows] = useState<ManualMcpPolicyRow[]>(() =>
+    invalidPolicyRows?.map(row => ({ ...row, id: `manual-${nextRowIdRef.current++}` })) ??
     Object.entries(draftPolicies)
       .filter(([toolName]) => !discoveredToolNames.has(toolName))
       .map(([toolName, policy]) => ({ id: `manual-${nextRowIdRef.current++}`, toolName, policy })),
@@ -2952,6 +2990,7 @@ function McpSettingsPanel({
 
   useEffect(() => {
     // 仅当外部加载带来未出现在本地行中的策略时同步，避免覆写正在编辑的文本
+    if (saveState.status === 'invalid') return
     const externalManual = Object.entries(draftPolicies).filter(([toolName]) => !discoveredToolNames.has(toolName))
     const currentNames = new Set(manualRowsRef.current.map((r) => r.toolName.trim()).filter(Boolean))
     const externalNames = new Set(externalManual.map(([name]) => name))
@@ -2968,18 +3007,11 @@ function McpSettingsPanel({
     }
   }, [discoveredToolNames, draftPolicies])
 
-  const buildPoliciesFromManualRows = (rows: ManualMcpPolicyRow[]): AgentMcpToolPolicies => {
-    const next: AgentMcpToolPolicies = {}
-    for (const [toolName, policy] of Object.entries(draftPolicies)) {
-      if (discoveredToolNames.has(toolName)) {
-        next[toolName] = policy
-      }
-    }
-    for (const row of rows) {
-      const key = row.toolName.trim()
-      if (key) next[key] = row.policy
-    }
-    return next
+  const applyManualRows = (rows: ManualMcpPolicyRow[], mode: 'debounced' | 'immediate') => {
+    manualRowsRef.current = rows
+    setManualRows(rows)
+    const draft = buildMcpPolicyDraft(rows, draftPolicies, discoveredToolNames, t)
+    onDraftPoliciesChange(draft.policies, mode, draft.error, rows)
   }
 
   const envRefs = collectMcpEnvReferences(draftServers)
@@ -3001,26 +3033,22 @@ function McpSettingsPanel({
     const nextName = uniquePolicyName(draftPolicies, draftServers)
     const nextRow: ManualMcpPolicyRow = { id: `manual-${nextRowIdRef.current++}`, toolName: nextName, policy: 'ask' }
     const nextRows = [...manualRowsRef.current, nextRow]
-    setManualRows(nextRows)
-    onDraftPoliciesChange(buildPoliciesFromManualRows(nextRows), 'immediate')
+    applyManualRows(nextRows, 'immediate')
   }
 
   const updateManualRowName = (rowId: string, nextName: string) => {
     const nextRows = manualRowsRef.current.map((row) => (row.id === rowId ? { ...row, toolName: nextName } : row))
-    setManualRows(nextRows)
-    onDraftPoliciesChange(buildPoliciesFromManualRows(nextRows), 'debounced')
+    applyManualRows(nextRows, 'debounced')
   }
 
   const updateManualRowPolicy = (rowId: string, policy: AgentMcpToolPolicy) => {
     const nextRows = manualRowsRef.current.map((row) => (row.id === rowId ? { ...row, policy } : row))
-    setManualRows(nextRows)
-    onDraftPoliciesChange(buildPoliciesFromManualRows(nextRows), 'immediate')
+    applyManualRows(nextRows, 'immediate')
   }
 
   const removeManualRow = (rowId: string) => {
     const nextRows = manualRowsRef.current.filter((row) => row.id !== rowId)
-    setManualRows(nextRows)
-    onDraftPoliciesChange(buildPoliciesFromManualRows(nextRows), 'immediate')
+    applyManualRows(nextRows, 'immediate')
   }
 
   const updateDiscoveredPolicy = (toolName: string, policy: AgentMcpToolPolicy) => {
@@ -3050,7 +3078,7 @@ function McpSettingsPanel({
               <h4 id="agent-settings-mcp-installed-heading">{t('workspace.agentSettingsMcpInstalledHeading')}</h4>
               <p>{t('workspace.agentSettingsMcpInstallHint')}</p>
             </div>
-            <button type="button" className="agent-card-secondary-button" disabled={testing} onClick={onRefreshStatus}>
+            <button type="button" className="agent-card-secondary-button" disabled={testing || saveState.status === 'invalid'} onClick={onRefreshStatus}>
               <IconInline name="refresh" />
               <span>{t('workspace.agentSettingsMcpRefreshStatus')}</span>
             </button>
@@ -3088,6 +3116,7 @@ function McpSettingsPanel({
                         type="checkbox"
                         className="settings-switch-input"
                         checked={server.enabled}
+                        disabled={saveState.status === 'invalid'}
                         onChange={(event) => updateServer(index, { enabled: event.target.checked })}
                       />
                       <span className="settings-switch-track" aria-hidden="true">
@@ -3154,6 +3183,7 @@ function McpSettingsPanel({
                           <span>{t('workspace.agentSettingsMcpPolicy')}</span>
                           <select
                             className="settings-input settings-select"
+                            disabled={saveState.status === 'invalid'}
                             value={draftPolicies[tool.fullName] ?? 'ask'}
                             onChange={(event) => updateDiscoveredPolicy(tool.fullName, event.target.value as AgentMcpToolPolicy)}
                           >
@@ -3853,15 +3883,12 @@ function readHomeCardLayout(projectPath: string): HomeCardLayout {
 
 function writeHomeCardLayout(projectPath: string, layout: HomeCardLayout): void {
   if (typeof window === 'undefined') return
-  try {
-    const raw = window.localStorage.getItem(HOME_CARD_LAYOUT_STORAGE_KEY)
-    const parsed = raw ? JSON.parse(raw) : {}
-    const next = isRecord(parsed) ? { ...parsed } : {}
-    next[projectPath] = normalizeHomeCardLayout(layout)
-    window.localStorage.setItem(HOME_CARD_LAYOUT_STORAGE_KEY, JSON.stringify(next))
-  } catch {
-    /* ignore */
-  }
+  // Skill 卡片仅保存在本机，配额和存储异常必须由自动保存队列处理。
+  const raw = window.localStorage.getItem(HOME_CARD_LAYOUT_STORAGE_KEY)
+  const parsed = raw ? JSON.parse(raw) : {}
+  const next = isRecord(parsed) ? { ...parsed } : {}
+  next[projectPath] = normalizeHomeCardLayout(layout)
+  window.localStorage.setItem(HOME_CARD_LAYOUT_STORAGE_KEY, JSON.stringify(next))
 }
 
 function normalizeHomeCardLayout(value: unknown): HomeCardLayout {
