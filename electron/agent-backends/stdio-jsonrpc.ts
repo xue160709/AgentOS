@@ -94,6 +94,8 @@ export class StdioJsonRpcClient {
   private stdoutBuffer = ''
   private stderrBuffer = ''
   private nextId = 1
+  private closing?: Promise<void>
+  private readonly replies = new Set<Promise<void>>()
   private closed = false
   private exited = false
   private exitPromiseResolve?: () => void
@@ -121,6 +123,8 @@ export class StdioJsonRpcClient {
 
     activeClients.add(this)
 
+    // 对端退出时 stdin 可能在 write 回调之外触发 EPIPE。
+    this.child.stdin.on('error', (error) => this.failAllPending(error))
     this.child.stdout.setEncoding('utf8')
     this.child.stdout.on('data', (chunk: string) => this.handleStdoutChunk(chunk))
 
@@ -132,7 +136,7 @@ export class StdioJsonRpcClient {
       this.markExited(null, null)
     })
 
-    this.child.on('exit', (code, signal) => {
+    this.child.on('close', (code, signal) => {
       const reason = this.closed
         ? new Error('CLI process closed')
         : new Error(
@@ -248,7 +252,15 @@ export class StdioJsonRpcClient {
   /**
    * 关闭连接并确保子进程退出：先关 stdin + SIGTERM，超时后强制 SIGKILL（DI-BE-07）。
    */
-  async close(): Promise<void> {
+  close(): Promise<void> {
+    return this.closing ??= this.closeTransport()
+  }
+
+  private async closeTransport(): Promise<void> {
+    // 取消触发的审批答复仍需经过 Promise 队列。给已收到的请求一次有界写回机会。
+    if (this.replies.size && !this.exited) {
+      await Promise.race([Promise.allSettled([...this.replies]), new Promise(resolve => setTimeout(resolve, 350))])
+    }
     if (this.closed && this.exited) return
     this.closed = true
     this.failAllPending(new Error('CLI JSON-RPC client closed'))
@@ -264,6 +276,9 @@ export class StdioJsonRpcClient {
       // ignore
     }
 
+    // 先让对端消费最后一行和 EOF，再终止没有响应的进程。
+    await Promise.race([this.exitPromise, new Promise(resolve => setTimeout(resolve, 100))])
+    if (this.exited) return
     try {
       this.child.kill('SIGTERM')
     } catch {
@@ -360,7 +375,10 @@ export class StdioJsonRpcClient {
       const id = msg.id as JsonRpcId
       const method = msg.method as string
       const params = msg.params
-      void this.dispatchServerRequest(id, method, params)
+      if (this.closing || this.closed) return
+      const reply = this.dispatchServerRequest(id, method, params)
+      this.replies.add(reply)
+      void reply.finally(() => this.replies.delete(reply))
       return
     }
 
@@ -428,6 +446,6 @@ export class StdioJsonRpcClient {
     this.exited = true
     activeClients.delete(this)
     this.exitPromiseResolve?.()
-    this.onExit?.({ code, signal, stderr: this.getStderrSummary() })
+    if (!this.closing && !this.closed) this.onExit?.({ code, signal, stderr: this.getStderrSummary() })
   }
 }

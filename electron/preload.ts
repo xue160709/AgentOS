@@ -658,6 +658,18 @@ ipcRenderer.on(CLAUDE_AGENT_MODEL_CATALOG_CHANGED_EVENT, () => {
   window.dispatchEvent(new Event(CLAUDE_AGENT_MODEL_CATALOG_CHANGED_EVENT))
 })
 
+// 子窗只能请求主窗显示后端设置，不能读取设置或凭据。
+if (isRuntimeDevelopmentWindowProfile() || isProjectChatWindowProfile()) {
+  globalThis.window?.addEventListener('agentos:open-backend-settings', event => {
+    const id = (event as CustomEvent).detail
+    if (typeof id === 'string') ipcRenderer.send('agentos:open-backend-settings', id)
+  })
+} else {
+  ipcRenderer.on('agentos:open-backend-settings', (_event, id: string) => {
+    window.location.hash = 'settings/general/' + encodeURIComponent(id)
+  })
+}
+
 if (isRuntimeDevelopmentWindowProfile()) {
   // Runtime 开发窗口只能访问 capability-scoped Runtime Chat；不暴露 desktop、Project 或 Node/path API。
   contextBridge.exposeInMainWorld('runtimeChat', runtimeChatAdapter)

@@ -649,3 +649,44 @@
   }
 }
 
+
+.composer-footer,
+.composer-footer > .composer-actions:not(.composer-actions--end) {
+  flex-wrap: wrap;
+  row-gap: var(--spacing);
+}
+
+.composer-footer .composer-backend {
+  position: relative;
+  max-width: none;
+}
+.composer-backend select {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  cursor: pointer;
+}
+.composer-backend:focus-within { outline: 2px solid currentColor; }
+.composer-backend:has(select:disabled) { opacity: .55; }
+.composer-backend select:disabled { cursor: default; }
+.composer-footer .composer-backend > span:first-child,
+.composer-footer .composer-mode-button span { max-width: none; }
+.composer-notices {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--spacing) calc(2 * var(--spacing));
+  padding: var(--spacing) calc(3 * var(--spacing));
+  color: var(--color-token-text-secondary);
+  font-size: var(--text-xs);
+  overflow-wrap: anywhere;
+}
+.composer-notices button {
+  background: none;
+  border: none;
+  color: inherit;
+  font: inherit;
+  text-decoration: underline;
+  cursor: pointer;
+}

@@ -81,6 +81,8 @@ export type ProjectChatBrokerOptions = {
   now?: () => number
   createId?: (prefix: string) => string
   broadcast?: (event: ProjectChatInternalEvent) => void
+  preflight?: import('./chat-preflight').ChatPreflight
+  prepare?: import('./chat-preflight').PrepareChat
   permissionMode?: () => ClaudePermissionMode
   /** Production injects Main's workspace coordinator; tests may use the local queue. */
   runExclusive?: <T>(operation: () => Promise<T> | T) => Promise<T>
@@ -238,7 +240,14 @@ export class ProjectChatBroker implements ClaudeChatEventSink {
     })
   }
 
-  submitRun(input: SubmitProjectRunInput, context: ProjectChatRunContext = {}): Promise<ProjectChatResult<SubmitProjectRunResult>> {
+  async submitRun(input: SubmitProjectRunInput, context: ProjectChatRunContext = {}): Promise<ProjectChatResult<SubmitProjectRunResult>> {
+    if (this.options.prepare) {
+      const pick = input.modelPick ?? this.options.store.read()?.threads.find(t => t.id === input.threadId && t.projectId === input.projectId)?.chatState.modelPick
+      if (pick?.backendId === 'deepseek-harness') {
+        const issue = this.options.preflight?.({ ...input, modelPick: pick }) ?? await this.options.prepare(pick)
+        if (issue) return this.fail('invalid-argument', issue)
+      }
+    }
     return this.core.enqueue(async () => {
       const state = this.options.store.read()
       const project = state?.projects.find((candidate) => candidate.id === input.projectId)
@@ -249,6 +258,13 @@ export class ProjectChatBroker implements ClaudeChatEventSink {
       if (!input.text.trim() && !(input.attachments?.length)) return this.fail('invalid-argument', 'Run text is required.')
       if (this.hasActiveRun(input.projectId, input.threadId)) return this.fail('thread-busy', 'Thread already has an active run.')
 
+      const stored = thread.chatState.modelPick
+      const issue = (stored && this.options.preflight?.({ modelPick: stored })) ??
+        this.options.preflight?.({ ...input, modelPick: input.modelPick ?? stored })
+      if (issue) return this.fail('invalid-argument', issue)
+      if (this.options.preflight && stored && input.modelPick && !sameModelPick(stored, input.modelPick)) {
+        return this.fail('invalid-argument', '线程模型已变更，请核对后重新发送。')
+      }
       const modelChanged = input.modelPick !== undefined && !sameModelPick(thread.chatState.modelPick, input.modelPick)
       const effectiveModelPick = modelChanged ? input.modelPick : thread.chatState.modelPick
       const backendChanged =
@@ -281,14 +297,9 @@ export class ProjectChatBroker implements ClaudeChatEventSink {
           items: [...thread.chatState.items, userMessage],
         },
       }
-      // 主进程兜底：切模型/切后端（含经由 setThreadModel 预先清空 sessionId）或 fork 后开启新 session 时，
-      // 若调用方未显式传入 handoffContext，直接从持久化历史构造原文交接，确保新后端能看到历史聊天。
-      const effectiveHandoffContext =
-        input.handoffContext?.trim()
-          ? input.handoffContext
-          : !persistedThread.chatState.sessionId && thread.chatState.items.length > 0
-            ? buildHandoffContext(thread.chatState.items)
-            : undefined
+      // 窗口快照隐藏 sessionId。仅主进程能判断恢复，历史候选不能混入正常续聊。
+      const history = buildHandoffContext(thread.chatState.items) ?? input.handoffContext?.trim().slice(-12000)
+      const effectiveHandoffContext = persistedThread.chatState.sessionId ? undefined : history
       const saved = await this.saveMutation({ ...state, threads: state.threads.map((candidate) => candidate.id === thread.id ? persistedThread : candidate) })
       const run: ProjectChatRunSnapshot = { projectId: input.projectId, threadId: input.threadId, requestId: pendingRequestId, phase: 'submitting', routeGeneration, startedAt: now }
       const permissionMode = this.permissionMode()
@@ -298,6 +309,7 @@ export class ProjectChatBroker implements ClaudeChatEventSink {
         const submitted = await this.core.submit(projectRoute(input.projectId, input.threadId, routeGeneration, now), {
           text: input.text, attachments: runnerAttachments, threadId: input.threadId,
           modelPick: persistedThread.chatState.modelPick, handoffContext: effectiveHandoffContext,
+          ...(persistedThread.chatState.sessionId && history ? { retryHandoffContext: history } : {}),
           sessionId: persistedThread.chatState.sessionId,
           ...(persistedThread.chatState.sessionBackendId ? { sessionBackendId: persistedThread.chatState.sessionBackendId } : {}),
           cwd: project.path, projectId: project.id,
@@ -338,6 +350,9 @@ export class ProjectChatBroker implements ClaudeChatEventSink {
     if (!thread || thread.archivedAt) return this.fail('thread-not-found', 'Thread not found.')
     if (project.pathMissing || !project.path.trim()) return this.fail('project-path-missing', 'Project path is missing.')
     if (this.hasActiveRun(input.projectId, input.threadId) || this.hasCurrentPrompt(input.projectId, input.threadId)) return this.fail('thread-busy', 'Thread already has an active run.')
+    const issue = this.options.preflight?.({ modelPick: input.modelPick ?? thread.chatState.modelPick, text: input.text })
+    if (issue) return this.fail('invalid-argument', issue)
+    if (this.options.preflight && input.modelPick && thread.chatState.modelPick && !sameModelPick(input.modelPick, thread.chatState.modelPick)) return this.fail('invalid-argument', '请先确认线程模型。')
     const index = thread.chatState.items.findIndex((item) => item.type === 'message' && item.role === 'user' && item.id === input.messageId); const text = input.text.trim()
     if (index < 0 || !text) return this.fail('invalid-argument', 'User message is invalid.')
     try { await this.core.resetThread(thread.id) } catch { return this.fail('internal-error', 'Unable to reset the thread.') }
@@ -375,6 +390,8 @@ export class ProjectChatBroker implements ClaudeChatEventSink {
     if (!state || !project) return this.fail('project-not-found', 'Project not found.')
     if (!thread || thread.archivedAt) return this.fail('thread-not-found', 'Thread not found.')
     if (this.hasActiveRun(input.projectId, input.threadId) || this.hasCurrentPrompt(input.projectId, input.threadId)) return this.fail('thread-busy', 'Thread already has an active run.')
+    const issue = this.options.preflight?.({ modelPick: input.modelPick })
+    if (issue) return this.fail('invalid-argument', issue)
     if (sameModelPick(thread.chatState.modelPick, input.modelPick)) return { ok: true, value: undefined }
     try { await this.core.resetThread(thread.id) } catch { return this.fail('internal-error', 'Unable to reset the thread.') }
     const now = this.now(); const saved = await this.saveMutation({ ...state, threads: state.threads.map((item) => item.id === thread.id ? { ...item, updatedAt: now, chatState: { ...item.chatState, model: input.modelPick.anthropicModel, modelPick: input.modelPick, sessionId: undefined, sessionBackendId: undefined } } : item) }); this.broadcastSnapshot(saved, input.projectId); return { ok: true, value: undefined }

@@ -48,6 +48,8 @@ export type RuntimeChatBrokerOptions = {
   resolveScope(runtimeScopeId: RuntimeScopeId): ResolvedRuntimeChatScope | null
   now?: () => number
   createId?: (prefix: string) => string
+  preflight?: import('./chat-preflight').ChatPreflight
+  prepare?: import('./chat-preflight').PrepareChat
   permissionMode?: () => ClaudePermissionMode
   broadcast?: (event: RuntimeChatInternalEvent) => void
   promptOwnerCandidates?: (input: { runtimeScopeId: RuntimeScopeId; threadId: string; routeGeneration: number; developmentGeneration: number }) => number[]
@@ -71,7 +73,10 @@ export class RuntimeChatBroker {
   constructor(private readonly options: RuntimeChatBrokerOptions) {
     this.now = options.now ?? Date.now
     this.createId = options.createId ?? ((prefix) => `${prefix}-${randomUUID()}`)
-    this.permissionMode = options.permissionMode ?? (() => 'auto')
+    this.permissionMode = () => {
+      const mode = options.permissionMode?.() ?? 'auto'
+      return mode === 'bypassPermissions' ? 'default' : mode
+    }
     this.broadcast = options.broadcast ?? (() => undefined)
     this.unregisterCoreFacade = options.core.registerFacade('runtime', {
       readThread: (scopeId, threadId) => {
@@ -150,7 +155,14 @@ export class RuntimeChatBroker {
     })
   }
 
-  submitRun(authority: RuntimeChatAuthority, input: SubmitRuntimeChatRunInput): Promise<ProjectChatResult<{ requestId: string }>> {
+  async submitRun(authority: RuntimeChatAuthority, input: SubmitRuntimeChatRunInput): Promise<ProjectChatResult<{ requestId: string }>> {
+    if (this.options.prepare) {
+      const pick = input.modelPick ?? this.thread(this.options.store.read(), authority.runtimeScopeId, input.threadId)?.chatState.modelPick
+      if (pick?.backendId === 'deepseek-harness') {
+        const issue = this.options.preflight?.({ ...input, modelPick: pick }) ?? await this.options.prepare(pick)
+        if (issue) return this.fail('invalid-argument', issue)
+      }
+    }
     return this.options.core.enqueue(() => this.submit(authority, input))
   }
 
@@ -174,6 +186,9 @@ export class RuntimeChatBroker {
       const state = this.options.store.read(); const thread = this.thread(state, authority.runtimeScopeId, input.threadId)
       if (!thread || thread.archivedAt) return this.fail('thread-not-found', 'Thread not found.')
       if (this.busy(authority.runtimeScopeId, thread.id)) return this.fail('thread-busy', 'Thread already has an active run.')
+      const issue = this.options.preflight?.({ modelPick: input.modelPick ?? thread.chatState.modelPick, text: input.text })
+      if (issue) return this.fail('invalid-argument', issue)
+      if (this.options.preflight && input.modelPick && thread.chatState.modelPick && !sameModel(input.modelPick, thread.chatState.modelPick)) return this.fail('invalid-argument', '请先确认线程模型。')
       const index = thread.chatState.items.findIndex((item) => item.type === 'message' && item.role === 'user' && item.id === input.messageId)
       const text = input.text.trim(); if (index < 0 || !text) return this.fail('invalid-argument', 'User message is invalid.')
       try { await this.options.core.resetThread(thread.id) } catch { return this.fail('internal-error', 'Unable to reset the thread.') }
@@ -197,6 +212,8 @@ export class RuntimeChatBroker {
       const state = this.options.store.read(); const thread = this.thread(state, authority.runtimeScopeId, input.threadId)
       if (!thread || thread.archivedAt) return this.fail('thread-not-found', 'Thread not found.')
       if (this.busy(authority.runtimeScopeId, thread.id)) return this.fail('thread-busy', 'Thread already has an active run.')
+      const issue = this.options.preflight?.({ modelPick: input.modelPick })
+      if (issue) return this.fail('invalid-argument', issue)
       if (sameModel(thread.chatState.modelPick, input.modelPick)) return { ok: true, value: undefined }
       try { await this.options.core.resetThread(thread.id) } catch { return this.fail('internal-error', 'Unable to reset the thread.') }
       const now = this.now(); await this.options.store.save({ ...state, runtimeDevelopmentThreads: state.runtimeDevelopmentThreads.map((candidate) => candidate.id === thread.id ? { ...candidate, updatedAt: now, chatState: { ...candidate.chatState, model: input.modelPick.anthropicModel, modelPick: input.modelPick, sessionId: undefined, sessionBackendId: undefined } } : candidate) }, state.runtimeThreadRevision)
@@ -263,6 +280,13 @@ export class RuntimeChatBroker {
     if (!thread || thread.archivedAt) return this.fail('thread-not-found', 'Thread not found.')
     if (!input.text.trim() && !input.attachments?.length) return this.fail('invalid-argument', 'Run text is required.')
     if (this.busy(authority.runtimeScopeId, thread.id)) return this.fail('thread-busy', 'Thread already has an active run.')
+    const stored = thread.chatState.modelPick
+    const issue = (stored && this.options.preflight?.({ modelPick: stored })) ??
+      this.options.preflight?.({ ...input, modelPick: input.modelPick ?? stored })
+    if (issue) return this.fail('invalid-argument', issue)
+    if (this.options.preflight && stored && input.modelPick && !sameModel(stored, input.modelPick)) {
+      return this.fail('invalid-argument', '线程模型已变更，请核对后重新发送。')
+    }
     const modelChanged = input.modelPick !== undefined && !sameModel(thread.chatState.modelPick, input.modelPick)
     const effectiveModelPick = modelChanged ? input.modelPick : thread.chatState.modelPick
     const backendChanged =
@@ -286,20 +310,17 @@ export class RuntimeChatBroker {
         items: [...thread.chatState.items, message],
       },
     }
-    const effectiveHandoffContext =
-      input.handoffContext?.trim()
-        ? input.handoffContext
-        : !persisted.chatState.sessionId && thread.chatState.items.length > 0
-          ? buildHandoffContext(thread.chatState.items)
-          : undefined
+    // 窗口快照隐藏 sessionId。仅主进程能判断恢复，历史候选不能混入正常续聊。
+    const history = buildHandoffContext(thread.chatState.items) ?? input.handoffContext?.trim().slice(-12000)
+    const effectiveHandoffContext = persisted.chatState.sessionId ? undefined : history
     await this.options.store.save({ ...state, runtimeDevelopmentThreads: state.runtimeDevelopmentThreads.map((candidate) => candidate.id === thread.id ? persisted : candidate) }, state.runtimeThreadRevision)
-    return this.submitAccepted(authority, authorized.scope, persisted, input.text, attachments, effectiveHandoffContext, now)
+    return this.submitAccepted(authority, authorized.scope, persisted, input.text, attachments, effectiveHandoffContext, now, persisted.chatState.sessionId ? history : undefined)
   }
 
-  private async submitAccepted(authority: RuntimeChatAuthority, scope: ResolvedRuntimeChatScope, thread: RuntimeDevelopmentThread, text: string, attachments: SubmitRuntimeChatRunInput['attachments'], handoffContext: string | undefined, now: number): Promise<ProjectChatResult<{ requestId: string }>> {
+  private async submitAccepted(authority: RuntimeChatAuthority, scope: ResolvedRuntimeChatScope, thread: RuntimeDevelopmentThread, text: string, attachments: SubmitRuntimeChatRunInput['attachments'], handoffContext: string | undefined, now: number, retryHandoffContext?: string): Promise<ProjectChatResult<{ requestId: string }>> {
     const pending = this.createId('pending-run'); const permissionMode = this.permissionMode()
     try {
-      const submitted = await this.options.core.submit({ scopeKind: 'runtime', scopeId: authority.runtimeScopeId, threadId: thread.id, routeGeneration: scope.routeGeneration, developmentGeneration: scope.developmentGeneration, startedAt: now }, { text, attachments: attachments?.map((item) => ({ ...item, path: '' })), threadId: thread.id, modelPick: thread.chatState.modelPick, handoffContext, sessionId: thread.chatState.sessionId, ...(thread.chatState.sessionBackendId ? { sessionBackendId: thread.chatState.sessionBackendId } : {}), cwd: scope.cwd, projectId: scope.runtimeOwner.kind === 'project' ? scope.runtimeOwner.projectId : undefined, projectRuntimePrompt: scope.runtimeOwner.kind === 'project', permissionMode, runtimeRoot: scope.runtimeRoot }, pending)
+      const submitted = await this.options.core.submit({ scopeKind: 'runtime', scopeId: authority.runtimeScopeId, threadId: thread.id, routeGeneration: scope.routeGeneration, developmentGeneration: scope.developmentGeneration, startedAt: now }, { text, attachments: attachments?.map((item) => ({ ...item, path: '' })), threadId: thread.id, modelPick: thread.chatState.modelPick, handoffContext, retryHandoffContext, sessionId: thread.chatState.sessionId, ...(thread.chatState.sessionBackendId ? { sessionBackendId: thread.chatState.sessionBackendId } : {}), cwd: scope.cwd, projectId: scope.runtimeOwner.kind === 'project' ? scope.runtimeOwner.projectId : undefined, projectRuntimePrompt: scope.runtimeOwner.kind === 'project', permissionMode, runtimeRoot: scope.runtimeRoot }, pending)
       this.broadcastSnapshot(authority.runtimeScopeId); return { ok: true, value: { requestId: submitted.requestId } }
     } catch {
       const state = this.options.store.read(); const failedAt = this.now()

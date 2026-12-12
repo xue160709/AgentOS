@@ -913,6 +913,7 @@ const FileDiffRow = memo(function FileDiffRow({
           >
             {isOpen ? t('chat.fileDiffHide') : t('chat.fileDiffView')}
           </button>
+          {!diffSupportsRewind && <span className="file-diff-row__detail">{t('chat.backendNoRewind')}</span>}
           {item.detail ? <span className="file-diff-row__detail">{item.detail}</span> : null}
         </div>
         <div className="file-diff-row__stats" aria-label={t('chat.fileDiffStats')}>

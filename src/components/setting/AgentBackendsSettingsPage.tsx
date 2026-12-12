@@ -29,7 +29,16 @@ const FALLBACK_CLI_SETTINGS: CliAgentBackendSettings = {
 }
 
 export function AgentBackendsSettingsPage() {
-  const [activeBackend, setActiveBackend] = useState<AgentBackendId>(DEFAULT_AGENT_BACKEND_ID)
+  const requestedBackend = () => ALL_BACKEND_TABS.find(id => window.location.hash === '#settings/general/' + id)
+  const [activeBackend, setActiveBackend] = useState<AgentBackendId>(() => requestedBackend() ?? DEFAULT_AGENT_BACKEND_ID)
+  useEffect(() => {
+    const navigate = () => {
+      const requested = requestedBackend()
+      if (requested) setActiveBackend(requested)
+    }
+    window.addEventListener('hashchange', navigate)
+    return () => window.removeEventListener('hashchange', navigate)
+  }, [])
   const [cliSettings, setCliSettings] = useState<CliAgentBackendSettings>(FALLBACK_CLI_SETTINGS)
   const [hydrated, setHydrated] = useState(false)
 

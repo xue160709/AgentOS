@@ -4,6 +4,8 @@
  * for CLI agent backends (codex, antigravity, deepseek-harness).
  */
 
+import { initializeCli } from './agent-backends/cli-handshake'
+import { StdioJsonRpcClient } from './agent-backends/stdio-jsonrpc'
 import { execFile } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
@@ -50,8 +52,8 @@ export function createDefaultCliAgentBackendSettings(): CliAgentBackendSettings 
       'deepseek-harness': {
         enabled: false,
         executablePath: '',
-        defaultModel: 'deepseek-reasoner',
-        models: ['deepseek-reasoner', 'deepseek-chat'],
+        defaultModel: 'deepseek-flash',
+        models: ['deepseek-flash', 'deepseek-v4-pro'],
         extraArgs: [],
         profile: 'sdk',
       },
@@ -99,7 +101,7 @@ export function normalizeCliAgentBackendSettings(raw: unknown): CliAgentBackendS
       defaultModel,
       models: normalizedModels,
       extraArgs,
-      ...(profile ? { profile } : {}),
+      ...(profile ? { profile, provider: typeof item.provider === 'string' && item.provider.trim() ? item.provider.trim() : 'deepseek-official' } : {}),
     }
   }
 
@@ -240,6 +242,20 @@ export async function testCliBackendAvailability(
     }
   }
 
+  const args = backendId === 'codex' ? ['app-server'] : backendId === 'antigravity' ? ['acp'] : ['--profile', payload.profile?.trim() || 'sdk']
+  const client = new StdioJsonRpcClient({ command: resolved.path, args, env })
+  try {
+    await initializeCli(client, backendId, process.cwd(), {
+      timeoutMs: options.timeoutMs ?? 30000, provider: payload.provider,
+      model: payload.model || createDefaultCliAgentBackendSettings().backends[backendId].defaultModel,
+    })
+  } catch (error) {
+    return { backendId, version, executablePath: resolved.path, available: false, handshake: 'failed',
+      reason: '协议握手失败，请检查路径和配置后重试。' + (error instanceof Error ? error.message : String(error)).split('\n')[0].slice(0, 240) }
+  } finally {
+    await client.close()
+  }
+
   // 对 Antigravity 额外尝试探测 `agy models`（Q-003 = A）
   let discoveredModels: string[] | undefined
   if (backendId === 'antigravity') {
@@ -249,6 +265,7 @@ export async function testCliBackendAvailability(
   return {
     backendId,
     available: true,
+    handshake: 'passed',
     executablePath: resolved.path,
     ...(version ? { version } : {}),
     ...(discoveredModels && discoveredModels.length > 0 ? { discoveredModels } : {}),

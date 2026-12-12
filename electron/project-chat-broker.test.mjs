@@ -56,7 +56,7 @@ function makeHarness(initial = workspace(), options = {}) {
   }
   const store = options.store ?? { read: () => state, save: async (next) => { state = next; return state } }
   const broker = new ProjectChatBroker({
-    store, runner, now: options.now ?? (() => ++now), createId: options.createId ?? ((prefix) => `${prefix}-${++id}`),
+    store, runner, preflight: options.preflight, now: options.now ?? (() => ++now), createId: options.createId ?? ((prefix) => `${prefix}-${++id}`),
     broadcast: (event) => broadcasts.push(event), permissionMode: options.permissionMode, runExclusive: options.runExclusive, promptOwnerCandidates: options.promptOwnerCandidates, runtimeEditCoordinator: options.runtimeEditCoordinator,
   })
   return { broker, runner, broadcasts, state: () => state }
@@ -790,9 +790,32 @@ test('switching backend via setThreadModel injects prior transcript handoffConte
   })
   await harness.broker.idle()
 
-  const third = await harness.broker.submitRun({ projectId: 'project-1', threadId, text: '继续', modelPick: agyPick })
+  const third = await harness.broker.submitRun({ projectId: 'project-1', threadId, text: '继续', modelPick: agyPick, handoffContext: 'stale renderer history' })
   assert.equal(third.ok, true)
   assert.equal(harness.runner.submitted[2].sessionId, 'agy-session-1')
   assert.equal(harness.runner.submitted[2].sessionBackendId, 'antigravity')
   assert.equal(harness.runner.submitted[2].handoffContext, undefined)
+})
+
+test('AC-HARNESS-005/006 stale catalog cannot move a disabled binding or overwrite its history', async () => {
+  const pick = {backendId:'codex', providerId:'codex', anthropicModel:'same'}
+  const thread = { id:'t', projectId:'project-1', title:'T', creationSource:{kind:'user'}, chatState:{model:'same',modelPick:pick,sessionId:'keep',sessionBackendId:'codex',items:[]} }
+  let enabled = false
+  const h = makeHarness(workspace([thread]), {preflight: ({modelPick}) => !enabled && modelPick?.backendId === 'codex' ? 'disabled' : undefined})
+  const input = {projectId:'project-1',threadId:'t',text:'private'}
+  for (const modelPick of [undefined,pick,{providerId:'other',anthropicModel:'same'}]) {
+    assert.equal((await h.broker.submitRun({...input, modelPick})).ok,false)
+    assert.deepEqual(h.state().threads,[thread])
+    assert.equal(h.runner.resets.length + h.runner.submitted.length,0)
+  }
+  enabled = true
+  assert.equal((await h.broker.submitRun(input)).ok,true)
+  assert.equal(h.runner.submitted[0].sessionId,'keep')
+})
+
+test('AC-HARNESS-013 handoff budget includes the truncation notice', () => {
+  const {buildHandoffContext} = loadTsModule(resolve(testDir, '../src/chat-handoff.ts'))
+  const value = buildHandoffContext([{type:'message',role:'user',content:'x'.repeat(15000)+'tail'}])
+  assert.ok(value.length <= 12000)
+  assert.match(value,/tail/)
 })

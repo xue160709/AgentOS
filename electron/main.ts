@@ -30,6 +30,7 @@ import { ensureAgentModeFiles, getAgentModeStatus, setAgentModeState } from './a
 import { AgentModeSettingsStore, getDefaultWebSearchSettings, normalizeAgentMcpServers, normalizeWebSearchSettings } from './agent-mode-settings-store'
 import { discoverAgentContext, searchAgentKnowledge } from './agent-context'
 import { ClaudeAgentRunner } from './claude-agent-runner'
+import { createDshCheck, validateChatSelection, type ChatPreflight } from './chat-preflight'
 import { AgentBackendSettingsStore, testCliBackendAvailability } from './agent-backend-settings'
 import { CodexBackendAdapter } from './agent-backends/codex/adapter'
 import { AntigravityBackendAdapter } from './agent-backends/antigravity/adapter'
@@ -525,6 +526,11 @@ function getClaudeAgentRunner() {
   return claudeAgentRunner
 }
 
+const prepareChat = createDshCheck(() => getAgentBackendSettingsStore().load(), testCliBackendAvailability)
+const preflightChat: ChatPreflight = (input) => validateChatSelection(
+  input, getClaudeAgentSettingsStore().getSnapshot().settings, getAgentBackendSettingsStore().load(),
+)
+
 function getClaudeAgentSettingsStore() {
   if (!claudeAgentSettingsStore) {
     throw new Error('Claude Agent settings store is not ready.')
@@ -694,6 +700,7 @@ function installProjectChatProductionComposition(): void {
     if (target && !target.isDestroyed()) target.send('project-chat:event', event)
   })
   const broker = new ProjectChatBroker({
+    preflight: preflightChat, prepare: prepareChat,
     store: workspace,
     runner: createProjectChatBrokerRunnerAdapter(runner),
     runExclusive: (operation) => runChatWorkspaceOperation(async () => operation()),
@@ -726,6 +733,7 @@ function installProjectChatProductionComposition(): void {
   runtimeDevelopmentCoordinator = runtimeCoordinator
   const runtimeBroadcaster = createRuntimeChatCapabilityBroadcaster(capabilities, runtimeDeliver)
   const runtimeBroker = new RuntimeChatBroker({
+    preflight: preflightChat, prepare: prepareChat,
     core: broker.core, store: runtimeStore, resolveScope: resolveRuntimeChatScope,
     permissionMode: () => getDesktopPreferencesStore().read().chatPermissionMode ?? 'auto',
     broadcast: runtimeBroadcaster, promptOwnerCandidates: (input) => presence.runtimeOwnerCandidates(input),
@@ -916,8 +924,17 @@ function installProjectChatProductionComposition(): void {
     runtimeWindowManager.dispose(); runtimeBridge.dispose(); runtimeDevelopmentRuntimeBridge = null; runtimeBroker.dispose(); runtimeCoordinator.dispose(); composition.dispose()
     throw error
   }
+  const openBackendSettings = (event: Electron.IpcMainEvent, id: unknown) => {
+    const sender = capabilities.get(event.sender.id)
+    if (!sender || (sender.kind !== 'project-chat-window' && sender.kind !== 'runtime-development')) return
+    if (event.senderFrame !== event.sender.mainFrame || typeof id !== 'string' || !runner.getRegistry().resolve(id)) return
+    showMainWindow()
+    mainWindow.webContents.send('agentos:open-backend-settings', id)
+  }
+  ipcMain.on('agentos:open-backend-settings', openBackendSettings)
   projectChatBroker = composition.broker
   projectChatCompositionDispose = () => {
+    ipcMain.removeListener('agentos:open-backend-settings', openBackendSettings)
     for (const channel of runtimeChannels.splice(0).reverse()) ipcMain.removeHandler(channel)
     runtimeWindowManager.dispose(); runtimeBridge?.dispose(); runtimeDevelopmentRuntimeBridge = null; runtimeBroker.dispose(); runtimeCoordinator.dispose(); composition.dispose()
     runtimeDevelopmentWindowManager = null; runtimeDevelopmentCoordinator = null; runtimeDevelopmentThreadStore = null; runtimeDevelopmentBroker = null
@@ -1667,8 +1684,10 @@ if (gotSingleInstanceLock) {
     ipcMain.handle(DESKTOP_INVOKE_CHANNELS.cancelSpeechRecognition, () => {
       return getSpeechRecognitionService().cancel()
     })
-    ipcMain.handle('claude-chat:submit', (_event, payload: ClaudeChatSubmitPayload) => {
+    ipcMain.handle('claude-chat:submit', async (_event, payload: ClaudeChatSubmitPayload) => {
       const { projectId: _rendererProjectId, projectRuntimePrompt: _rendererRuntimePrompt, ...safePayload } = payload
+      const issue = preflightChat(safePayload) ?? await prepareChat(safePayload.modelPick)
+      if (issue) throw new Error(issue)
       return getClaudeAgentRunner().submit(safePayload)
     })
     ipcMain.handle('claude-chat:cancel', (_event, requestId?: string) => {

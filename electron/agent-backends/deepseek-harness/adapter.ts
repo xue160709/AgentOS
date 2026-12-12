@@ -3,6 +3,7 @@
  * DeepSeek Harness Backend Adapter driving `dsh --profile sdk` over bidirectional stdio JSON-RPC 2.0.
  */
 
+import { randomUUID } from 'node:crypto'
 import type {
   AgentBackendAvailability,
   AgentBackendCapabilities,
@@ -12,11 +13,12 @@ import { testCliBackendAvailability } from '../../agent-backend-settings'
 import {
   buildCliStatusPatch,
   buildCliTurnPrompt,
+  cliMessage,
   evaluateCliApprovalRequest,
   isCliSessionMissingError,
-  parseUnifiedDiffToFileDiffs,
   resolveConfiguredCliBinary,
 } from '../cli-shared'
+import { initializeCli } from '../cli-handshake'
 import { StdioJsonRpcClient } from '../stdio-jsonrpc'
 import {
   type AgentBackendAdapter,
@@ -47,6 +49,7 @@ export class DeepSeekHarnessBackendAdapter implements AgentBackendAdapter {
   readonly capabilities: AgentBackendCapabilities = { ...DEEPSEEK_HARNESS_CAPABILITIES }
 
   private cachedAvailability?: AgentBackendAvailability
+  private probeGeneration = 0
 
   constructor(private readonly getConfig: () => CliAgentBackendConfig) {}
 
@@ -55,24 +58,27 @@ export class DeepSeekHarnessBackendAdapter implements AgentBackendAdapter {
   }
 
   invalidateAvailabilityCache(): void {
+    this.probeGeneration++
     this.cachedAvailability = undefined
   }
 
   async checkAvailability(): Promise<AgentBackendAvailability> {
     const config = this.getConfig()
+    const generation = ++this.probeGeneration
     const result = await testCliBackendAvailability({
       backendId: this.id,
-      executablePath: config.executablePath,
+      executablePath: config.executablePath, provider: config.provider, model: config.defaultModel,
       profile: config.profile,
     })
-    this.cachedAvailability = result
+    if (generation === this.probeGeneration) this.cachedAvailability = result
     return result
   }
 
   async getStatus(context: AgentBackendStatusContext): Promise<AgentBackendStatusPatch> {
     const config = this.getConfig()
+    const generation = ++this.probeGeneration
     const { patch, availability } = await buildCliStatusPatch(this.id, config, context, this.cachedAvailability)
-    this.cachedAvailability = availability
+    if (generation === this.probeGeneration) this.cachedAvailability = availability
     return patch
   }
 
@@ -113,278 +119,112 @@ export class DeepSeekHarnessBackendAdapter implements AgentBackendAdapter {
   ): Promise<{ retryWithoutSession: boolean }> {
     const profile = config.profile?.trim() || 'sdk'
     const args = ['--profile', profile, ...(config.extraArgs ?? [])]
-    let didEmitOutput = false
-    let accumulatedText = ''
-    let activeSessionId = resumeSessionId || ''
-    let thinkingOpen = false
-    const thinkingId = `thinking-${context.requestId}`
-
+    const sessionId = resumeSessionId || randomUUID()
+    const signal = context.abortSignal
+    const requestId = context.requestId
+    let output = ''
+    let admitted = false
+    let accepting = false
+    let ended = false
+    let failure = ''
+    let initialized = false
+    const calls = new Map<string, { name: string; input: Record<string, unknown> }>()
     const client = new StdioJsonRpcClient({
-      command: executablePath,
-      args,
-      cwd: context.cwd,
+      command: executablePath, args, cwd: context.cwd,
       onNotification: (method, params) => {
         const rec = asRecord(params)
-        if (method === 'session/delta' || method === 'assistant/delta' || method === 'message/delta') {
-          const text = readString(rec, 'delta', 'text')
-          if (text) {
-            didEmitOutput = true
-            accumulatedText += text
-            context.emit({
-              type: 'assistant_delta',
-              requestId: context.requestId,
-              messageId: context.assistantMessageId,
-              text,
-            })
-          }
-          return
-        }
-
-        if (method === 'thinking/delta' || method === 'reasoning/delta') {
-          const text = readString(rec, 'delta', 'text')
-          if (text) {
-            didEmitOutput = true
-            if (!thinkingOpen) {
-              thinkingOpen = true
-              context.emit({
-                type: 'thinking_start',
-                requestId: context.requestId,
-                thinkingId,
-                title: '思考中',
-              })
+        if (!accepting || signal.aborted || method !== 'session.event' || rec.sessionId !== sessionId) return
+        const event = asRecord(rec.event)
+        const data = asRecord(event.data)
+        const message = asRecord(data.message)
+        if (event.type === 'assistant/message') {
+          // SDK 已将增量合并为持久消息。不能再遍历 stream 重发一遍。
+          for (const block of Array.isArray(message.content) ? message.content.map(asRecord) : []) {
+            const text = readString(block, 'text')
+            if (!text) continue
+            if (block.type === 'text') {
+              output += text
+              context.emit({ type: 'assistant_delta', requestId, messageId: context.assistantMessageId, text })
+            } else if (block.type === 'reasoning') {
+              const thinkingId = `thinking-${requestId}-${event.seq}`
+              context.emit({ type: 'thinking_start', requestId, thinkingId, title: '思考中' })
+              context.emit({ type: 'thinking_delta', requestId, thinkingId, text })
+              context.emit({ type: 'thinking_done', requestId, thinkingId })
             }
-            context.emit({
-              type: 'thinking_delta',
-              requestId: context.requestId,
-              thinkingId,
-              text,
-            })
           }
-          return
-        }
-
-        if (method === 'tool/start' || method === 'tool_call/start') {
-          const toolUseId = readString(rec, 'toolUseId', 'id') || `dsh-tool-${Date.now()}`
-          const name = readString(rec, 'name', 'toolName') || 'Tool'
-          const input = asRecord(rec.input)
+        } else if (event.type === 'tool/call') {
+          const toolUseId = readString(data, 'callId')
+          const name = readString(data, 'name')
+          const args = readString(data, 'arguments')
+          let input = {}
+          try { input = asRecord(JSON.parse(args)) } catch { /* 不使用残缺参数进行授权 */ }
+          calls.set(toolUseId, { name, input })
           context.notifyBeforeTool(toolUseId, name, input)
-          context.emit({
-            type: 'tool_start',
-            requestId: context.requestId,
-            toolUseId,
-            name,
-            inputPreview: readString(rec, 'inputPreview') || JSON.stringify(input).slice(0, 160),
-          })
-          return
-        }
-
-        if (method === 'tool/done' || method === 'tool_call/done') {
-          const toolUseId = readString(rec, 'toolUseId', 'id')
-          if (!toolUseId) return
-          const name = readString(rec, 'name', 'toolName') || 'Tool'
-          const statusRaw = readString(rec, 'status')
-          const status: 'done' | 'error' | 'denied' =
-            statusRaw === 'denied' || statusRaw === 'rejected'
-              ? 'denied'
-              : statusRaw === 'error' || statusRaw === 'failed'
-                ? 'error'
-                : 'done'
-          context.notifyAfterTool(toolUseId, name, asRecord(rec.input), status === 'done', false)
-          context.emit({
-            type: 'tool_done',
-            requestId: context.requestId,
-            toolUseId,
-            status,
-            detail: readString(rec, 'detail', 'output', 'error') || undefined,
-          })
-          return
-        }
-
-        if (method === 'file/diff') {
-          const diffText = readString(rec, 'diff', 'unifiedDiff')
-          const files = diffText ? parseUnifiedDiffToFileDiffs(diffText, context.cwd) : []
-          if (files.length > 0) {
-            context.emit({
-              type: 'file_diff',
-              requestId: context.requestId,
-              changeSetId: `file-diff-${context.requestId}`,
-              backendId: this.id,
-              rewindable: false,
-              files,
-            })
-          }
+          context.emit({ type: 'tool_start', requestId, toolUseId, name, inputPreview: args.slice(0, 160) })
+        } else if (event.type === 'tool/result') {
+          const toolUseId = readString(message, 'toolCallId')
+          const call = calls.get(toolUseId)
+          if (call) context.notifyAfterTool(toolUseId, call.name, call.input, !message.isError)
+          context.emit({ type: 'tool_done', requestId, toolUseId, status: message.isError ? 'error' : 'done' })
+        } else if (event.type === 'turn/end') {
+          ended = true
+          const reason = asRecord(data.reason)
+          if (reason.kind !== 'completed') failure = readString(asRecord(reason.error), 'message') || `dsh 本轮未完成（${reason.kind}），请检查后重试。`
         }
       },
-      onServerRequest: async (method, params) => {
-        if (!method.includes('approval') && !method.includes('permission')) return {}
+      onServerRequest: async (method, params, id) => {
+        if (method !== 'approval/request') throw new Error('Unsupported dsh request')
+        if (!accepting || signal.aborted) return { outcome: 'cancelled' }
         const rec = asRecord(params)
-        const toolUseId = readString(rec, 'toolUseId', 'callId', 'id') || `dsh-perm-${Date.now()}`
-        const toolName = readString(rec, 'toolName', 'name', 'tool') || 'tool'
-        const displayName = readString(rec, 'displayName', 'title') || `DeepSeek Harness · ${toolName}`
-        const input = asRecord(rec.input ?? rec.args ?? rec)
-
+        const toolUseId = readString(rec, 'callId') || String(id)
+        const toolName = readString(rec, 'toolName')
+        if (!toolName) return { outcome: 'rejected' }
+        const title = `DeepSeek Harness · ${toolName}`
         const decision = await evaluateCliApprovalRequest(context, {
-          toolUseId,
-          toolName,
-          title: displayName,
-          displayName,
-          description: readString(rec, 'description', 'reason') || displayName,
-          input,
+          toolUseId, toolName, title, displayName: title, description: readString(rec, 'reason') || title,
+          input: calls.get(toolUseId)?.input ?? rec,
         })
-
-        if (decision.behavior === 'allow') {
-          return { decision: 'allowed-once' }
-        }
-        return {
-          decision: context.abortSignal.aborted ? 'cancelled' : 'rejected',
-          reason: decision.message,
-        }
+        return { outcome: signal.aborted ? 'cancelled' : decision.behavior === 'allow' ? 'allowed-once' : 'rejected' }
       },
     })
-
-    const onAbort = () => {
-      if (activeSessionId) {
-        void client.notify('session/cancel', { sessionId: activeSessionId }).catch(() => undefined)
-      }
-      void client.close()
-    }
-
-    if (context.abortSignal.aborted) {
-      await client.close()
-      return { retryWithoutSession: false }
-    }
-    context.abortSignal.addEventListener('abort', onAbort, { once: true })
-
     try {
-      await client.request(
-        'initialize',
-        {
-          clientInfo: { name: 'agentos', version: '0.1.0' },
-          capabilities: { approvalRequests: true },
-        },
-        { signal: context.abortSignal },
-      )
-
-      if (resumeSessionId) {
-        const resumed = asRecord(
-          await client.request(
-            'session/open',
-            {
-              sessionId: resumeSessionId,
-              cwd: context.cwd,
-              ...(model ? { model } : {}),
-            },
-            { signal: context.abortSignal },
-          ),
-        )
-        activeSessionId = readString(resumed, 'sessionId') || resumeSessionId
-      } else {
-        const created = asRecord(
-          await client.request(
-            'session/open',
-            {
-              cwd: context.cwd,
-              ...(model ? { model } : {}),
-              systemPrompt: context.appendSystemPrompt,
-            },
-            { signal: context.abortSignal },
-          ),
-        )
-        activeSessionId = readString(created, 'sessionId') || `dsh-${context.requestId}`
-      }
-
+      await initializeCli(client, this.id, context.cwd, { signal, model, provider: config.provider })
+      initialized = true
+      if (resumeSessionId) await client.request('session/resume', { sessionId }, { signal })
+      const text = buildCliTurnPrompt(cliMessage(context, resumeSessionId), context.appendSystemPrompt, !resumeSessionId, context.runtimeRoot)
+      const contentBlocks = [
+        ...(text ? [{ type: 'text', text }] : []),
+        ...(context.attachments ?? []).filter(file => file.kind === 'image').map(file => ({
+          type: 'image', data: file.base64, mimeType: file.mimeType, name: file.name,
+        })),
+      ]
+      accepting = true
+      const receipt = await client.request<{messageId: string}>('session/prompt', { sessionId, contentBlocks }, { signal })
+      if (!receipt?.messageId) throw new Error('dsh 没有返回入队凭据，请检查 SDK 版本。')
+      admitted = true
       context.emit({
-        type: 'session_start',
-        requestId: context.requestId,
-        sessionId: activeSessionId,
-        backendId: this.id,
-        model: model || 'deepseek-harness',
-        cwd: context.cwd,
-        tools: [],
-        skills: [],
-        slashCommands: [],
-        agents: [],
-        mcpServers: [],
+        type: 'session_start', requestId, sessionId, backendId: this.id, model, cwd: context.cwd,
+        tools: [], skills: [], slashCommands: [], agents: [], mcpServers: [], plugins: [],
         permissionMode: context.effectivePermissionMode,
-        plugins: [],
       })
-
-      const finalPrompt = buildCliTurnPrompt(
-        context.prompt,
-        context.appendSystemPrompt,
-        !resumeSessionId,
-        context.runtimeRoot,
-      )
-
-      const contentBlocks: Array<Record<string, unknown>> = [{ type: 'text', text: finalPrompt }]
-      for (const attachment of context.attachments ?? []) {
-        if (attachment.kind === 'image' && attachment.base64) {
-          contentBlocks.push({
-            type: 'image',
-            mimeType: attachment.mimeType || 'image/png',
-            data: attachment.base64,
-          })
-        }
-      }
-
-      const resp = asRecord(
-        await client.request(
-          'session/prompt',
-          {
-            sessionId: activeSessionId,
-            content: contentBlocks,
-            ...(model ? { model } : {}),
-          },
-          { signal: context.abortSignal, timeoutMs: 0 },
-        ),
-      )
-
-      if (thinkingOpen) {
-        thinkingOpen = false
-        context.emit({ type: 'thinking_done', requestId: context.requestId, thinkingId })
-      }
-
-      if (!context.abortSignal.aborted) {
-        const fallbackText = readString(resp, 'text', 'result', 'output')
-        if (fallbackText && !accumulatedText) {
-          accumulatedText = fallbackText
-          context.emit({
-            type: 'assistant_delta',
-            requestId: context.requestId,
-            messageId: context.assistantMessageId,
-            text: fallbackText,
-          })
-        }
-        context.emit({
-          type: 'result',
-          requestId: context.requestId,
-          sessionId: activeSessionId,
-          result: accumulatedText,
-        })
-      }
-
-      return { retryWithoutSession: false }
+      await client.request('session/wait', { sessionId }, { signal, timeoutMs: 0 })
+      if (!ended || failure) throw new Error(failure || 'dsh 缺少本轮完成事件，请检查 SDK 版本。')
+      if (!signal.aborted) context.emit({ type: 'result', requestId, sessionId, result: output })
     } catch (error) {
-      if (context.abortSignal.aborted) {
-        return { retryWithoutSession: false }
-      }
-      if (resumeSessionId && !didEmitOutput && isCliSessionMissingError(error)) {
+      if (signal.aborted) return { retryWithoutSession: false }
+      if (resumeSessionId && initialized && !accepting && !admitted && !output && isCliSessionMissingError(error)) {
         return { retryWithoutSession: true }
       }
-      if (thinkingOpen) {
-        context.emit({ type: 'thinking_done', requestId: context.requestId, thinkingId })
-      }
-      context.emit({
-        type: 'error',
-        requestId: context.requestId,
-        code: isCliSessionMissingError(error) ? 'session_missing' : 'cli_error',
-        message: error instanceof Error ? error.message : String(error),
-      })
-      return { retryWithoutSession: false }
+      const detail = error instanceof Error ? error.message : String(error)
+      context.emit({ type: 'error', requestId, code: initialized ? 'cli_error' : 'cli_start_failed',
+        message: initialized ? detail : `dsh 启动失败，请在后端设置检查路径、Profile、Provider 和模型。中止原因为 ${detail}` })
     } finally {
-      context.abortSignal.removeEventListener('abort', onAbort)
+      accepting = false
+      // 正常结束等待持久化，停止时先清理双向审批，再关闭传输。
+      if (initialized && !signal.aborted) await client.request('shutdown', undefined, { timeoutMs: 3000 }).catch(() => undefined)
       await client.close()
     }
+    return { retryWithoutSession: false }
   }
 }
 

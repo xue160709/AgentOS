@@ -24,6 +24,7 @@ import {
   type ClaudePermissionResponsePayload,
 } from '../src/claude-chat-types'
 import type { AgentModeProjectSettings, AppUiLocale } from '../src/desktop-types'
+import { attachmentIssue, isCompactCommand } from '../src/chat-preflight'
 import { normalizeModelPick, resolveBackendId } from '../src/model-pick'
 import type { ClaudeChatEventSink } from '../src/project-chat-contract'
 import { buildRuntimeContext, discoverAgentContext, resolvePromptWithContext } from './agent-context'
@@ -59,6 +60,7 @@ type ActiveHostRequest = {
   projectRuntimePrompt: boolean
   abortController: AbortController
   cancelled: boolean
+  terminal?: boolean
   didEmitText: boolean
   didEmitThinking: boolean
   promptMode?: ClaudeChatSubmitPayload['promptMode']
@@ -85,6 +87,7 @@ type HostThreadRuntimeState = {
   sessionId?: string
   sessionBackendId?: AgentBackendId
   lastBackendId?: AgentBackendId
+  permissionMode?: ClaudePermissionMode
   model: string
   cwd?: string
   hostSkills?: string[]
@@ -178,15 +181,13 @@ export class AgentRunner {
       return { requestId }
     }
 
-    // AC-BACKEND-016: 宿主层图片能力双端拦截
-    const hasImages = attachments.some((item) => item.kind === 'image')
-    if (hasImages && !adapter.capabilities.images) {
+    const issue = attachmentIssue(attachments, adapter.capabilities.images)
+    if (issue || (targetBackendId !== DEFAULT_AGENT_BACKEND_ID && isCompactCommand(text))) {
       this.emit({
-        type: 'error',
-        requestId,
-        threadId,
-        code: 'image_input_disabled',
-        message: `后端 ${adapter.displayName} 暂不支持图片输入。请移除图片附件或切换到支持图片的后端。`,
+        type: 'error', requestId, threadId,
+        code: issue?.reason === 'unsupportedImage' ? 'image_input_disabled' : 'invalid_prompt',
+        message: issue ? issue.name + ' · ' + (issue.reason === 'unsupportedImage' ? '此后端不支持图片输入。' : '附件为空或超过大小限制。')
+          : '此后端不支持 /compact。',
       })
       return { requestId }
     }
@@ -208,7 +209,7 @@ export class AgentRunner {
       threadState.lastBackendId ??
       (persistedSession ? persistedSessionBackend : undefined)
 
-    if (previousBackendId && previousBackendId !== targetBackendId) {
+    if ((!persistedSession && payload.handoffContext) || (previousBackendId && previousBackendId !== targetBackendId)) {
       threadState.sessionId = undefined
       threadState.sessionBackendId = undefined
     } else if (persistedSession && !threadState.sessionId) {
@@ -257,6 +258,7 @@ export class AgentRunner {
       payload,
     }
 
+    threadState.permissionMode = effectivePermissionMode
     this.activeRequests.set(requestId, activeRequest)
     this.activeRequestIdsByThread.set(threadId, requestId)
 
@@ -346,15 +348,15 @@ export class AgentRunner {
       sessionId,
       cwd: threadState.cwd || payload?.cwd?.trim() || undefined,
       configSource: patch.configSource ?? 'settings',
-      authentication: patch.authentication ?? (adapter?.kind === 'cli' ? 'api-key' : 'missing'),
-      route: patch.route ?? 'anthropic-default',
+      authentication: patch.authentication ?? (adapter?.kind === 'cli' ? 'unverified' : 'missing'),
+      route: patch.route ?? (adapter?.kind === 'cli' ? 'cli' : 'anthropic-default'),
       baseUrl: patch.baseUrl ?? '',
       endpointHost: patch.endpointHost ?? '',
       configuredModel: patch.configuredModel ?? payload?.modelPick?.anthropicModel ?? '',
       reportedModel: patch.reportedModel ?? threadState.model ?? '',
-      claudeCodeVersion: patch.claudeCodeVersion ?? patch.backendVersion ?? '',
+      claudeCodeVersion: patch.claudeCodeVersion ?? '',
       apiKeySource: patch.apiKeySource ?? '',
-      permissionMode: patch.permissionMode ?? '',
+      permissionMode: (activeRequestId && this.activeRequests.get(activeRequestId)?.effectivePermissionMode) || patch.permissionMode || threadState.permissionMode || '',
       tools: patch.tools,
       skills: threadState.hostSkills,
       slashCommands: mergeKnownLists(threadState.hostCommands, patch.slashCommands),
@@ -486,7 +488,7 @@ export class AgentRunner {
   }
 
   private cancelRequest(activeRequest: ActiveHostRequest): void {
-    if (activeRequest.cancelled) return
+    if (activeRequest.cancelled || activeRequest.terminal) return
     activeRequest.cancelled = true
     activeRequest.abortController.abort()
     this.denyPendingRequests(activeRequest.requestId, 'Request cancelled.')
@@ -542,7 +544,7 @@ export class AgentRunner {
             ? HOME_PLUGIN_CUSTOMIZATION_SKILL
             : undefined,
       })
-      const finalPrompt = withHandoffContext(resolvedPrompt, activeRequest.handoffContext)
+      const freshPrompt = withHandoffContext(resolvedPrompt, activeRequest.payload.retryHandoffContext ?? activeRequest.handoffContext)
 
       if (attachments.length > 0) {
         const imageCount = attachments.filter((a) => a.kind === 'image').length
@@ -570,7 +572,8 @@ export class AgentRunner {
         modelPick: activeRequest.modelPick,
         sessionId: resumeSessionId,
         payload: activeRequest.payload,
-        prompt: finalPrompt,
+        prompt: resumeSessionId ? resolvedPrompt : freshPrompt,
+        freshPrompt,
         appendSystemPrompt,
         attachments,
         agents: runtimeContext.agents,
@@ -618,7 +621,7 @@ export class AgentRunner {
         },
       })
     } catch (error) {
-      if (!activeRequest.cancelled) {
+      if (!activeRequest.cancelled && !activeRequest.terminal) {
         this.emit({
           type: 'error',
           requestId: activeRequest.requestId,
@@ -634,6 +637,8 @@ export class AgentRunner {
 
   private handleAdapterEvent(activeRequest: ActiveHostRequest, adapter: AgentBackendAdapter, event: ClaudeChatEvent): void {
     const threadState = this.getThreadRuntimeState(activeRequest.threadId)
+    if (activeRequest.cancelled || activeRequest.terminal) return
+    if (event.type === 'result' || event.type === 'error' || event.type === 'cancelled') activeRequest.terminal = true
     if (event.type === 'assistant_delta' && event.text) {
       activeRequest.didEmitText = true
     } else if (event.type === 'thinking_delta' && event.text) {

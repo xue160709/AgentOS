@@ -258,7 +258,8 @@ test('Project Chat enables broker-owned rewind without exposing durable checkpoi
 
   assert.match(chatPage, /rewindUsesBrokerLookup=\{projectChatEnabled\}/)
   assert.match(threadView, /rewindUsesBrokerLookup=\{rewindUsesBrokerLookup\}/)
-  assert.match(transcript, /item\.status !== 'reverted' && \(rewindUsesBrokerLookup \|\| item\.checkpointId\)/)
+  assert.match(transcript, /item\.rewindable !== false && \(!item\.backendId \|\| item\.backendId === 'claude-code'\)/)
+  assert.match(transcript, /item\.status !== 'reverted' && diffSupportsRewind && \(rewindUsesBrokerLookup \|\| item\.checkpointId\)/)
   assert.match(projectWindow, /if \(item\.type === 'file_diff'\) return \{ \.\.\.item, requestId: '', files:/)
   assert.match(contract, /RewindProjectFileDiffInput = \{ projectId: string; threadId: string; changeSetId: string; routeGeneration: number \}/)
   assert.doesNotMatch(contract, /RewindProjectFileDiffInput = \{[^}]*checkpointId/)

@@ -71,6 +71,8 @@ export type AgentBackendTurnContext = {
   payload: ClaudeChatSubmitPayload
   /** 宿主解析后的最终提示词（已含 handoffContext / slash skill 展开） */
   prompt: string
+  /** 恢复失败后才使用，绝不追加到已恢复的会话。 */
+  freshPrompt?: string
   /** 宿主拼装的追加系统提示词（项目指令、Agent Mode、Home Plugin、Runtime 围栏说明等） */
   appendSystemPrompt?: string
   attachments?: ClaudeChatAttachment[]
@@ -109,8 +111,8 @@ export type AgentBackendStatusPatch = {
   health?: ClaudeAgentStatusHealth
   backendVersion?: string
   configSource?: 'settings' | 'env'
-  authentication?: 'api-key' | 'auth-token' | 'missing'
-  route?: 'anthropic-default' | 'custom-gateway'
+  authentication?: 'api-key' | 'auth-token' | 'missing' | 'unverified'
+  route?: 'anthropic-default' | 'custom-gateway' | 'cli'
   baseUrl?: string
   endpointHost?: string
   configuredModel?: string

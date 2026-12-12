@@ -30,6 +30,13 @@ export function isCliSessionMissingError(error: unknown): boolean {
 /**
  * 在首轮对话将宿主拼装的系统提示词（项目指令、Agent Mode、Runtime 围栏说明）前置注入到 CLI 提示词（AC-BACKEND-017）。
  */
+export function cliMessage(context: AgentBackendTurnContext, resumeSessionId?: string): string {
+  const prompt = resumeSessionId ? context.prompt : context.freshPrompt ?? context.prompt
+  const files = (context.attachments ?? []).filter(file => file.kind === 'text')
+    .map(file => `附件：${path.basename(file.name)}\n${file.text ?? ''}`)
+  return [prompt, ...files].filter(Boolean).join('\n\n')
+}
+
 export function buildCliTurnPrompt(
   prompt: string,
   appendSystemPrompt: string | undefined,
@@ -195,7 +202,7 @@ export async function buildCliStatusPatch(
       : await testCliBackendAvailability({
           backendId,
           executablePath: config.executablePath,
-          profile: config.profile,
+          profile: config.profile, provider: config.provider, model: config.defaultModel,
         })
 
   const configuredModel = context.modelPick?.anthropicModel || config.defaultModel || config.models[0] || ''
@@ -212,14 +219,13 @@ export async function buildCliStatusPatch(
     patch: {
       health,
       backendVersion: availability.version ?? '',
-      claudeCodeVersion: availability.version ?? '',
       configSource: 'settings',
-      authentication: availability.available ? 'api-key' : 'missing',
-      route: 'anthropic-default',
+      authentication: 'unverified',
+      route: 'cli',
       baseUrl: availability.executablePath ?? config.executablePath ?? '',
       endpointHost: availability.executablePath ? path.basename(availability.executablePath) : CLI_BACKEND_BINARY_NAMES[backendId],
       configuredModel,
-      reportedModel: configuredModel,
+      reportedModel: '',
       lastError: availability.available ? undefined : availability.reason,
     },
   }

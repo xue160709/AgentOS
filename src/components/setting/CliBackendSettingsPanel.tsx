@@ -3,6 +3,7 @@
  * Reusable CLI backend configuration panel with path detection, availability test, and auto-save.
  */
 
+import { useI18n } from '../../i18n/i18n'
 import { useEffect, useRef, useState } from 'react'
 import type {
   CliAgentBackendConfig,
@@ -59,9 +60,11 @@ export function CliBackendSettingsPanel({
   onChangeDebounced,
   onFlush,
 }: CliBackendSettingsPanelProps) {
+  const { t } = useI18n()
   const [testing, setTesting] = useState(false)
   const [testResult, setTestResult] = useState<CliAgentBackendTestResult | null>(null)
   const [newModelInput, setNewModelInput] = useState('')
+  const generation = useRef(0)
   const mountedRef = useRef(true)
   const configRef = useRef(config)
   configRef.current = config
@@ -70,8 +73,15 @@ export function CliBackendSettingsPanel({
     mountedRef.current = true
     return () => {
       mountedRef.current = false
+      generation.current++
     }
   }, [])
+
+  useEffect(() => {
+    generation.current++
+    setTestResult(null)
+    setTesting(false)
+  }, [backendId, config.executablePath, config.profile, config.provider, config.defaultModel])
 
   const hint = BACKEND_HINTS[backendId]
   const displayName = backendDisplayName(backendId)
@@ -80,19 +90,24 @@ export function CliBackendSettingsPanel({
     if (!window.claudeChat?.testBackend) return
     const targetBackendId = backendId
     const current = configRef.current
+    const request = ++generation.current
+    const isCurrent = () => mountedRef.current && request === generation.current &&
+      current.executablePath === configRef.current.executablePath && current.profile === configRef.current.profile &&
+      current.provider === configRef.current.provider && current.defaultModel === configRef.current.defaultModel
     setTesting(true)
     setTestResult(null)
     try {
       const result = await window.claudeChat.testBackend({
         backendId: targetBackendId,
         executablePath: current.executablePath,
-        profile: current.profile,
+        profile: current.profile, provider: current.provider, model: current.defaultModel,
       })
-      if (!mountedRef.current || result.backendId !== targetBackendId) return
+      if (!isCurrent() || result.backendId !== targetBackendId) return
       setTestResult(result)
       if (result.available && result.discoveredModels && result.discoveredModels.length > 0) {
         const discovered = result.discoveredModels
         onChangeImmediate((prev) => {
+          if (!isCurrent() || current !== prev) return prev
           const merged = Array.from(new Set([...prev.models, ...discovered]))
           return {
             ...prev,
@@ -102,14 +117,14 @@ export function CliBackendSettingsPanel({
         })
       }
     } catch (error) {
-      if (!mountedRef.current) return
+      if (!isCurrent()) return
       setTestResult({
         backendId: targetBackendId,
         available: false,
         reason: error instanceof Error ? error.message : String(error),
       })
     } finally {
-      if (mountedRef.current) setTesting(false)
+      if (isCurrent()) setTesting(false)
     }
   }
 
@@ -210,6 +225,13 @@ export function CliBackendSettingsPanel({
 
       {backendId === 'deepseek-harness' ? (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+          <label htmlFor="dsh-provider">Provider</label>
+          <input id="dsh-provider" className="settings-input" placeholder="deepseek-official"
+            value={config.provider ?? 'deepseek-official'} onBlur={onFlush}
+            onChange={event => {
+              const provider = event.currentTarget.value
+              onChangeDebounced(prev => ({ ...prev, provider }))
+            }} />
           <label style={{ fontSize: 13, fontWeight: 500 }}>运行 Profile</label>
           <input
             type="text"
@@ -237,20 +259,12 @@ export function CliBackendSettingsPanel({
             background: testResult.available ? 'rgba(34,197,94,0.08)' : 'rgba(239,68,68,0.08)',
           }}
         >
-          {testResult.available ? (
-            <div>
-              <strong>检测通过</strong>
-              {testResult.version ? ` · ${testResult.version}` : ''}
-              {testResult.executablePath ? ` (${testResult.executablePath})` : ''}
-              {testResult.discoveredModels && testResult.discoveredModels.length > 0
-                ? ` · 已发现 ${testResult.discoveredModels.length} 个模型`
-                : ''}
-            </div>
-          ) : (
-            <div>
-              <strong>不可用</strong>：{testResult.reason || '未检测到可执行文件'}
-            </div>
-          )}
+          <div>{t('chat.probeVersion')} · {testResult.version || t('chat.probeUnknown')}</div>
+          <div>{t('chat.probeProtocol')} · {t(testResult.handshake === 'passed' ? 'chat.probePassed' : testResult.handshake === 'failed' ? 'chat.probeFailed' : 'chat.probeUnknown')}</div>
+          <div>{t('chat.probeAccount')} · {t('chat.probeUnknown')}</div>
+          <div>{t('chat.probeModels')} · {testResult.discoveredModels?.length ? t('chat.detectedModels', { count: testResult.discoveredModels.length }) : t('chat.probeUnknown')}</div>
+          {testResult.executablePath && <div>{testResult.executablePath}</div>}
+          {!testResult.available && <strong>{testResult.reason || t('chat.probeFailed')}</strong>}
         </div>
       ) : null}
 

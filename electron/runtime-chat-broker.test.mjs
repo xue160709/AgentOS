@@ -56,7 +56,7 @@ function harness(options = {}) {
   const core = new ChatBrokerCore({ runner, now: (() => { let now = 100; return () => ++now })() })
   const project = new ProjectChatBroker({ core, runner, store: { read: () => projects, save: async (next) => (projects = next) }, createId: (prefix) => `${prefix}-${++id}` })
   const events = []
-  const runtime = new RuntimeChatBroker({ core, runner, store: { read: () => runtimes, save: async (next, expected) => { assert.equal(expected, runtimes.runtimeThreadRevision); runtimes = { schemaVersion: 1, runtimeThreadRevision: runtimes.runtimeThreadRevision + 1, runtimeDevelopmentThreads: next.runtimeDevelopmentThreads }; return runtimes } }, resolveScope: (id) => resolved.get(id) ?? null, createId: (prefix) => `${prefix}-${++id}`, broadcast: (event) => events.push(event), promptOwnerCandidates: () => [50], developmentCoordinator: options.developmentCoordinator })
+  const runtime = new RuntimeChatBroker({ core, runner, permissionMode: options.permissionMode, preflight: options.preflight, store: { read: () => runtimes, save: async (next, expected) => { assert.equal(expected, runtimes.runtimeThreadRevision); runtimes = { schemaVersion: 1, runtimeThreadRevision: runtimes.runtimeThreadRevision + 1, runtimeDevelopmentThreads: next.runtimeDevelopmentThreads }; return runtimes } }, resolveScope: (id) => resolved.get(id) ?? null, createId: (prefix) => `${prefix}-${++id}`, broadcast: (event) => events.push(event), promptOwnerCandidates: () => [50], developmentCoordinator: options.developmentCoordinator })
   return { core, project, runtime, runner, events, resolved, projects: () => projects, runtimes: () => runtimes }
 }
 
@@ -255,4 +255,29 @@ test('Runner mutation fence rejects traversal and symlink escapes without treati
     assert.equal(await runtimeMutationTargetAllowed(root, 'Write', { file_path: join(root, 'linked-outside', 'escape.ts') }), false)
     assert.equal(await runtimeMutationTargetAllowed(root, 'Bash', { command: 'anything' }), true, 'Bash remains governed by app-global permission, not a claimed OS sandbox')
   } finally { await rm(root, { recursive: true, force: true }); await rm(outside, { recursive: true, force: true }) }
+})
+
+test('AC-HARNESS-005/009/012 Runtime reports effective permission, preserves binding and ignores stale history',async()=>{
+  let enabled=true
+  const h=harness({permissionMode:()=> 'bypassPermissions',preflight:()=>enabled?undefined:'disabled'})
+  const auth=authority('workspace:w1')
+  const {value:{threadId}}=await h.runtime.createThread(auth,{title:'test'})
+  const modelPick={backendId:'codex',providerId:'codex',anthropicModel:'same'}
+  const first=await h.runtime.submitRun(auth,{threadId,modelPick,text:'marker'})
+  assert.equal(h.runner.submitted[0].permissionMode,'default')
+  h.core.publish({type:'session_start',requestId:first.value.requestId,backendId:'codex',sessionId:'resume',model:'same'})
+  h.core.publish({type:'result',requestId:first.value.requestId,sessionId:'resume',result:'ok'})
+  await h.core.idle()
+  const snap=(await h.runtime.getSnapshot(auth)).value
+  assert.equal(snap.permissionMode,'default')
+  assert.equal(snap.threads[0].chatState.sessionId,undefined)
+  enabled=false
+  assert.equal((await h.runtime.submitRun(auth,{threadId,modelPick,text:'second'})).ok,false)
+  assert.equal(h.runner.submitted.length,1)
+  enabled=true
+  const next=await h.runtime.submitRun(auth,{threadId,modelPick,text:'second',handoffContext:'stale'})
+  assert.equal(next.ok,true)
+  assert.equal(h.runner.submitted[1].sessionId,'resume')
+  assert.equal(h.runner.submitted[1].handoffContext,undefined)
+  assert.match(h.runner.submitted[1].retryHandoffContext,/marker/)
 })

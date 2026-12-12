@@ -35,6 +35,7 @@ import type {
   ProjectFileSearchItem,
 } from '../../claude-chat-types'
 import { CLAUDE_AGENT_MODEL_CATALOG_CHANGED_EVENT, CLAUDE_AGENT_SETTINGS_CHANGED_EVENT, OPEN_AGENT_STATUS_EVENT } from '../../app-events'
+import { attachmentIssue, isCompactCommand } from '../../chat-preflight'
 import { buildHandoffContext } from '../../chat-handoff'
 import type { HomePluginRunItem, SpeechRecognitionStatus } from '../../desktop-types'
 import { useI18n } from '../../i18n/i18n'
@@ -46,7 +47,7 @@ import {
   buildCliBackendModelPickRows,
   modelRowForPick,
   resolveBackendId,
-  resolveEffectiveModelPick,
+  defaultModelPickForSettings,
   sameModelPick,
   supportsImagesForPick,
 } from '../../model-pick'
@@ -217,13 +218,15 @@ function mergeComposerAttachments(
   current: ClaudeChatAttachment[],
   incoming: ClaudeChatAttachment[],
 ): { attachments: ClaudeChatAttachment[]; skipped: Array<{ name: string; reason: string }> } {
-  const byPath = new Map(current.map((attachment) => [attachment.path, attachment]))
+  // 受限窗口不暴露绝对路径，多个附件不能共用空字符串作为标识。
+  const key = (item: ClaudeChatAttachment) => item.path || item.id
+  const byPath = new Map(current.map((attachment) => [key(attachment), attachment]))
   const skipped: Array<{ name: string; reason: string }> = []
 
   for (const attachment of incoming) {
-    const existing = byPath.get(attachment.path)
+    const existing = byPath.get(key(attachment))
     const nextAttachments = existing
-      ? [...byPath.values()].map((item) => (item.path === attachment.path ? attachment : item))
+      ? [...byPath.values()].map((item) => (key(item) === key(attachment) ? attachment : item))
       : [...byPath.values(), attachment]
 
     if (!existing && byPath.size >= MAX_COMPOSER_ATTACHMENTS) {
@@ -236,7 +239,7 @@ function mergeComposerAttachments(
       continue
     }
 
-    byPath.set(attachment.path, attachment)
+    byPath.set(key(attachment), attachment)
   }
 
   return { attachments: [...byPath.values()].slice(0, MAX_COMPOSER_ATTACHMENTS), skipped }
@@ -446,6 +449,10 @@ export const ChatPage = forwardRef<ChatPageHandle, ChatPageProps>(function ChatP
   const [inputValue, setInputValue] = useState('')
   const [isComposingText, setIsComposingText] = useState(false)
   const [showScrollButton, setShowScrollButton] = useState(false)
+  const [catalogError, setCatalogError] = useState(false)
+  const [submitError, setSubmitError] = useState('')
+  const [submitting, setSubmitting] = useState(false)
+  const submittingRef = useRef(false)
   const [modelPickerOpen, setModelPickerOpen] = useState(false)
   const [modelMenuRows, setModelMenuRows] = useState<ChatModelMenuRow[]>([])
   const [modelMenuSelectionKey, setModelMenuSelectionKey] = useState('')
@@ -1011,9 +1018,9 @@ export const ChatPage = forwardRef<ChatPageHandle, ChatPageProps>(function ChatP
     if (projectChatEnabled) return
     const settings = claudeSettingsSnapshot.settings
     const requestedPick = activeThread?.id ? activeThreadModelPick : newThreadModelPick
-    const effectivePick = resolveEffectiveModelPick(settings, requestedPick, cliBackendSettings)
+    const effectivePick = requestedPick ?? defaultModelPickForSettings(settings, cliBackendSettings)
     const row = modelRowForPick(modelMenuRows, effectivePick)
-    const displayModel = row?.anthropicModelId ?? displayModelForPick(settings, effectivePick, t('chat.modelFallback'), cliBackendSettings)
+    const displayModel = row?.anthropicModelId ?? requestedPick?.anthropicModel ?? displayModelForPick(settings, effectivePick, t('chat.modelFallback'), cliBackendSettings)
     const supportsImages = row?.supportsImages ?? supportsImagesForPick(settings, effectivePick, false, cliBackendSettings)
     currentModelPickRef.current = effectivePick
     setModelMenuSelectionKey(effectivePick ? modelPickKey(effectivePick) : '')
@@ -1035,8 +1042,10 @@ export const ChatPage = forwardRef<ChatPageHandle, ChatPageProps>(function ChatP
       const refresh = () => {
         const request = ++sequence
         void chatBridge?.getModelCatalog().then((result) => {
-          if (!disposed && request === sequence && result?.ok) applyProjectModelCatalog(result.value)
-        }).catch(() => undefined)
+          if (disposed || request !== sequence) return
+          setCatalogError(!result?.ok)
+          if (result?.ok) applyProjectModelCatalog(result.value)
+        }).catch(() => { if (!disposed && request === sequence) setCatalogError(true) })
       }
       refresh()
       window.addEventListener(CLAUDE_AGENT_MODEL_CATALOG_CHANGED_EVENT, refresh)
@@ -1052,6 +1061,7 @@ export const ChatPage = forwardRef<ChatPageHandle, ChatPageProps>(function ChatP
       ])
         .then(([settingsSnap, cliSnap]) => {
           if (legacyDisposed || request !== legacySeq) return
+          setCatalogError(!settingsSnap)
           if (cliSnap) {
             cliBackendSettingsRef.current = cliSnap
             setCliBackendSettings(cliSnap)
@@ -1079,8 +1089,8 @@ export const ChatPage = forwardRef<ChatPageHandle, ChatPageProps>(function ChatP
     if (!projectChatEnabled || !projectModelCatalog) return
     const requestedPick = activeThread?.id ? activeThreadModelPick : newThreadModelPick
     const defaultPick = { providerId: projectModelCatalog.activeProviderId, anthropicModel: projectModelCatalog.activeAnthropicModel }
-    const effectiveRow = modelRowForPick(modelMenuRows, requestedPick) ?? modelRowForPick(modelMenuRows, defaultPick) ?? modelMenuRows[0]
-    const effectivePick = effectiveRow ? modelPickFromRow(effectiveRow) : undefined
+    const effectiveRow = requestedPick ? modelRowForPick(modelMenuRows, requestedPick) : modelRowForPick(modelMenuRows, defaultPick) ?? modelMenuRows[0]
+    const effectivePick = requestedPick ?? (effectiveRow ? modelPickFromRow(effectiveRow) : undefined)
     const row = modelRowForPick(modelMenuRows, effectivePick)
     const displayModel = row?.anthropicModelId ?? effectivePick?.anthropicModel ?? t('chat.modelFallback')
     currentModelPickRef.current = effectivePick
@@ -1088,6 +1098,63 @@ export const ChatPage = forwardRef<ChatPageHandle, ChatPageProps>(function ChatP
     setGlobalDisplayModel(displayModel)
     setActiveModelSupportsImages(row?.supportsImages ?? false)
   }, [activeThread?.id, activeThreadModelPick, modelMenuRows, newThreadModelPick, projectChatEnabled, projectModelCatalog, t])
+
+  // 后端改选只属于当前输入框。选齐以后再一次提交完整的线程绑定。
+  const [pendingBackend, setPendingBackend] = useState<string>()
+  const [applyingPick, setApplyingPick] = useState(false)
+  const [pickerError, setPickerError] = useState('')
+  const [handoffPending, setHandoffPending] = useState(false)
+  const pickerGeneration = useRef(0)
+  const boundPick = activeThread?.id ? activeThreadModelPick : newThreadModelPick
+  const currentRow = boundPick ? modelRowForPick(modelMenuRows, boundPick) : modelMenuRows.find(row => row.pickKey === modelMenuSelectionKey)
+  const boundBackend = resolveBackendId((boundPick ?? currentRow)?.backendId)
+  const backend = pendingBackend ?? boundBackend
+  const backendRows = modelMenuRows.filter(row => resolveBackendId(row.backendId) === backend)
+  const supportsCompact = backend === 'claude-code'
+  const pickerLocked = isRunning || submitting || applyingPick || Boolean(activeUserInputPrompt || activeReadOnlyPrompt)
+  const permissionManaged = projectChatEnabled && !chatBridge?.setPermissionMode
+  const loadingModels = !(projectChatEnabled ? projectModelCatalog : claudeSettingsSnapshot)
+  const missingModel = !loadingModels && (!backendRows.length || (!pendingBackend && !currentRow))
+  const selectionIssue = catalogError ? t('chat.errorGeneric') : loadingModels ? t('chat.loadingModels')
+    : pickerError || (missingModel ? t(boundPick && !pendingBackend ? 'chat.modelUnavailable' : 'chat.noBackendModels')
+      : pendingBackend || applyingPick ? t('chat.chooseModel') : '')
+  const inputIssue = (text: string, files: ClaudeChatAttachment[], row?: ChatModelMenuRow) => {
+    if (isCompactCommand(text) && resolveBackendId(row?.backendId) !== 'claude-code') return t('chat.backendNoCompact')
+    const issue = attachmentIssue(files, Boolean(row?.supportsImages))
+    return issue ? issue.name + ' · ' + t('chat.' + issue.reason) : ''
+  }
+  const focusDraft = useCallback(() => {
+    const input = chatInputRef.current
+    if (!input) return
+    input.focus({ preventScroll: true })
+    input.setSelectionRange(composerSelectionRef.current.start, composerSelectionRef.current.end)
+  }, [])
+  useLayoutEffect(() => {
+    pickerGeneration.current++
+    setPendingBackend(undefined)
+    setPickerError('')
+    setApplyingPick(false)
+    setHandoffPending(false)
+    setSubmitError('')
+    setPermissionModeOpen(false)
+  }, [activeProject.id, activeThread?.id])
+  useEffect(() => {
+    if (pickerLocked) {
+      setModelPickerOpen(false)
+      setPermissionModeOpen(false)
+    }
+  }, [pickerLocked])
+  useLayoutEffect(() => { if (pendingBackend) modelPopoverAnchorRef.current?.focus() }, [pendingBackend])
+  const changeBackend = (value?: string) => {
+    if (pickerLocked) return
+    const next = value === boundBackend ? undefined : value
+    setPendingBackend(next)
+    setSubmitError('')
+    setPickerError('')
+    setPermissionModeOpen(false)
+    setModelPickerOpen(false)
+    if (!next) focusDraft()
+  }
 
   // --- Composer autocomplete: slash commands, @mentions, debounced file search / 输入框联想：斜杠、@ 与防抖文件搜索 ---
 
@@ -1099,8 +1166,9 @@ export const ChatPage = forwardRef<ChatPageHandle, ChatPageProps>(function ChatP
     ? `${activeComposerTrigger.kind}:${activeComposerTrigger.start}:${activeComposerTrigger.query}`
     : ''
   const composerSuggestions = useMemo(
-    () => buildComposerSuggestions(activeComposerTrigger, agentContext, fileMentionResults, t),
-    [activeComposerTrigger, agentContext, fileMentionResults, t],
+    () => buildComposerSuggestions(activeComposerTrigger, agentContext, fileMentionResults, t)
+      .filter(item => supportsCompact || !isCompactCommand(item.insertText)),
+    [activeComposerTrigger, agentContext, fileMentionResults, t, supportsCompact],
   )
   const composerAutocompleteOpen =
     Boolean(activeComposerTrigger) &&
@@ -1205,14 +1273,31 @@ export const ChatPage = forwardRef<ChatPageHandle, ChatPageProps>(function ChatP
 
   // --- Model & permission pickers: floating position + click-outside / 模型与权限选择器：浮层定位与点击外部关闭 ---
 
-  const pickChatMenuRow = useCallback(async (row: ChatModelMenuRow) => {
-    if (isRunningRef.current) return
+  const pickChatMenuRow = async (row: ChatModelMenuRow) => {
+    if (pickerLocked || !backendRows.includes(row)) return
+    const generation = ++pickerGeneration.current
+    const applied = () => {
+      setModelPickerOpen(false)
+      setPendingBackend(undefined)
+      setSubmitError('')
+      setPickerError('')
+      if (hasMessages && !sameModelPick(boundPick, pick)) setHandoffPending(true)
+      focusDraft()
+    }
     const pick = modelPickFromRow(row)
     if (activeThread?.id) {
       if (projectChatEnabled) {
-        const result = await chatBridge?.setThreadModel({ threadId: activeThread.id, modelPick: pick })
-        if (!result?.ok) onStatusChange(result?.error.message ?? t('chat.errorGeneric'))
-        else setModelPickerOpen(false)
+        setApplyingPick(true)
+        try {
+          const result = await chatBridge?.setThreadModel({ threadId: activeThread.id, modelPick: pick })
+          if (generation !== pickerGeneration.current) return
+          if (!result?.ok) setPickerError(result?.error.message ?? t('chat.errorGeneric'))
+          else applied()
+        } catch {
+          if (generation === pickerGeneration.current) setPickerError(t('chat.errorGeneric'))
+        } finally {
+          if (generation === pickerGeneration.current) setApplyingPick(false)
+        }
         return
       }
       currentModelPickRef.current = pick
@@ -1229,7 +1314,7 @@ export const ChatPage = forwardRef<ChatPageHandle, ChatPageProps>(function ChatP
       setModelMenuSelectionKey(row.pickKey)
       setGlobalDisplayModel(pick.anthropicModel)
       setActiveModelSupportsImages(row.supportsImages)
-      setModelPickerOpen(false)
+      applied()
       return
     }
 
@@ -1238,8 +1323,8 @@ export const ChatPage = forwardRef<ChatPageHandle, ChatPageProps>(function ChatP
     setModelMenuSelectionKey(row.pickKey)
     setGlobalDisplayModel(pick.anthropicModel)
     setActiveModelSupportsImages(row.supportsImages)
-    setModelPickerOpen(false)
-  }, [activeProject.id, activeThread?.id, chatBridge, onProjectHomeModelPickChange, onStatusChange, projectChatEnabled, setThreadChatState, t])
+    applied()
+  }
 
   useLayoutEffect(() => {
     if (!modelPickerOpen || !modelPopoverAnchorRef.current) {
@@ -1320,7 +1405,7 @@ export const ChatPage = forwardRef<ChatPageHandle, ChatPageProps>(function ChatP
       setModelPickerOpen(false)
     }
     const onKeyDown = (event: WindowEventMap['keydown']) => {
-      if (event.key === 'Escape') setModelPickerOpen(false)
+      if (event.key === 'Escape') { setModelPickerOpen(false); focusDraft() }
     }
     document.addEventListener('mousedown', onPointerDown)
     window.addEventListener('keydown', onKeyDown)
@@ -1328,7 +1413,7 @@ export const ChatPage = forwardRef<ChatPageHandle, ChatPageProps>(function ChatP
       document.removeEventListener('mousedown', onPointerDown)
       window.removeEventListener('keydown', onKeyDown)
     }
-  }, [modelPickerOpen])
+  }, [modelPickerOpen, focusDraft])
 
   useEffect(() => {
     if (!permissionModeOpen) return
@@ -1340,7 +1425,7 @@ export const ChatPage = forwardRef<ChatPageHandle, ChatPageProps>(function ChatP
       setPermissionModeOpen(false)
     }
     const onKeyDown = (event: WindowEventMap['keydown']) => {
-      if (event.key === 'Escape') setPermissionModeOpen(false)
+      if (event.key === 'Escape') { setPermissionModeOpen(false); focusDraft() }
     }
     document.addEventListener('mousedown', onPointerDown)
     window.addEventListener('keydown', onKeyDown)
@@ -1348,7 +1433,7 @@ export const ChatPage = forwardRef<ChatPageHandle, ChatPageProps>(function ChatP
       document.removeEventListener('mousedown', onPointerDown)
       window.removeEventListener('keydown', onKeyDown)
     }
-  }, [permissionModeOpen])
+  }, [permissionModeOpen, focusDraft])
 
   // --- Transcript region: stick to bottom, resize observer, “scroll to latest” chip / 会话区：吸底、ResizeObserver、回到底部按钮 ---
 
@@ -1406,13 +1491,10 @@ export const ChatPage = forwardRef<ChatPageHandle, ChatPageProps>(function ChatP
       })
     }
 
-    if (!projectChatEnabled) window.claudeChat?.getSettings().then(applyGlobalModelFromSettings).catch(() => {
-      /* 浏览器独立预览可能没有 Electron 桥接 / Browser preview may run without the Electron bridge */
-    })
     return () => {
       if (frame) window.cancelAnimationFrame(frame)
     }
-  }, [activeThread?.id, activeProject.id, applyGlobalModelFromSettings, projectChatEnabled, restoreThreadScrollTop])
+  }, [activeThread?.id, activeProject.id, restoreThreadScrollTop])
 
   const suppressTranscriptResizeStick = useCallback((durationMs = 320) => {
     suppressTranscriptResizeStickRef.current = true
@@ -1674,6 +1756,11 @@ export const ChatPage = forwardRef<ChatPageHandle, ChatPageProps>(function ChatP
       onStatusChange(t('chat.statusPanelOpened'))
       return false
     }
+    const differentThread = Boolean(target?.threadId && target.threadId !== activeThread?.id)
+    const intent = target?.modelPick ?? (differentThread ? threadChatStore.read(target?.threadId).modelPick : boundPick)
+    const row = intent ? modelRowForPick(modelMenuRows, intent) : currentRow
+    const blocked = (!differentThread && selectionIssue) || (intent && !row ? t('chat.modelUnavailable') : inputIssue(text, attachmentsForSubmit, row))
+    if (blocked) { onStatusChange(blocked); return false }
     const isLocalCompactCommand = text.toLowerCase() === '/compact' && attachmentsForSubmit.length === 0
     const projectForSubmit =
       target?.project ?? (activeThread ? projects.find((project) => project.id === activeThread.projectId) : undefined) ?? activeProject
@@ -1684,63 +1771,38 @@ export const ChatPage = forwardRef<ChatPageHandle, ChatPageProps>(function ChatP
         onStatusChange(t('shell.projectPathMissingSubmitBlocked'))
         return false
       }
-      // AC-BACKEND-016: 独立项目窗与 Runtime 窗同样执行图片附件拦截并保留草稿
-      if (attachmentsForSubmit.some((attachment) => attachment.kind === 'image') && !activeModelSupportsImages) {
-        onStatusChange(t('chat.imageInputDisabledStatus'))
-        return false
-      }
       let threadId = target?.threadId ?? activeThread?.id
-      const creatingThread = !threadId
-      const requestedPick = target?.modelPick ?? (creatingThread ? newThreadModelPick : threadId === activeThread?.id ? activeThreadModelPick : undefined)
-      const modelPickForSubmit = target?.threadId && target.threadId !== activeThread?.id && !target.modelPick
-        ? undefined
-        : modelRowForPick(modelMenuRows, requestedPick) ? requestedPick : currentModelPickRef.current
+      const createdHere = !threadId
+      const modelPickForSubmit = intent ?? (differentThread || !row ? undefined : modelPickFromRow(row))
       if (!threadId) {
         const created = await chatBridge.createThread({ title: '新对话' })
         if (!created?.ok) { onStatusChange(created?.error.message ?? t('chat.errorGeneric')); return false }
         threadId = created.value.threadId
-        onSelectThread(threadId)
       }
-      // Q-001 = A / AC-BACKEND-013: 切模型/切后端时（含已通过 setThreadModel 预先清空 sessionId 的情况）
-      // 只要本次提交不会续接旧 session 且线程已有历史消息，就必须注入最近聊天记录原文 handoffContext。
-      const brokerThreadState = threadId ? threadChatStore.read(threadId) : undefined
-      const brokerModelChanged =
-        Boolean(modelPickForSubmit) &&
-        Boolean(brokerThreadState?.modelPick) &&
-        !sameModelPick(brokerThreadState?.modelPick, modelPickForSubmit)
-      const brokerBackendChanged =
-        Boolean(brokerThreadState?.sessionId) &&
-        Boolean(modelPickForSubmit) &&
-        resolveBackendId(brokerThreadState?.sessionBackendId) !== resolveBackendId(modelPickForSubmit?.backendId)
-      const brokerResumeSessionId =
-        target?.resetSession || brokerModelChanged || brokerBackendChanged
-          ? undefined
-          : brokerThreadState?.sessionId
-      const brokerHandoffContext =
-        !brokerResumeSessionId && brokerThreadState && brokerThreadState.items.length > 0
-          ? buildHandoffContext(brokerThreadState.items)
-          : undefined
+      // 快照不含 sessionId，恢复与历史交接由 Broker 判定。
       const result = await chatBridge.submitRun({
         threadId,
         text,
         attachments: attachmentsForSubmit.map(projectChatAttachmentFromComposer),
         modelPick: modelPickForSubmit,
-        handoffContext: brokerHandoffContext,
       })
       if (!result?.ok) {
+        if (!differentThread && result?.error.code === 'invalid-argument') setSubmitError(result.error.message)
         onStatusChange(result?.error.code === 'thread-busy' ? '当前对话正在处理中，请等待完成后再发送。' : result?.error.message ?? t('chat.errorGeneric'))
         return false
       }
-      if (!target?.preserveComposerDraft) clearComposerDraft()
+      if (createdHere && !activeThreadIdRef.current) onSelectThread(threadId)
+      if (!differentThread && !target?.preserveComposerDraft && (activeThreadIdRef.current === threadId || (createdHere && !activeThreadIdRef.current))) {
+        clearComposerDraft()
+        pendingAttachmentsRef.current = []
+        setPendingAttachments([])
+        setHandoffPending(false)
+      }
       return true
     }
 
     if (projectForSubmit.pathMissing) {
       onStatusChange(t('shell.projectPathMissingSubmitBlocked'))
-      return false
-    }
-    if (attachmentsForSubmit.some((attachment) => attachment.kind === 'image') && !activeModelSupportsImages) {
-      onStatusChange(t('chat.imageInputDisabledStatus'))
       return false
     }
     let submittingThreadId = target?.threadId ?? activeThreadIdRef.current
@@ -1756,12 +1818,11 @@ export const ChatPage = forwardRef<ChatPageHandle, ChatPageProps>(function ChatP
     }
     const submittingThread = threads.find((thread) => thread.id === submittingThreadId)
     const submittingChatState = threadChatStore.read(submittingThreadId)
-    const settings = claudeSettingsSnapshot?.settings
-    const modelPickForSubmit =
-      target?.modelPick ??
-      (settings
-        ? resolveEffectiveModelPick(settings, submittingChatState.modelPick ?? createdThreadModelPick ?? currentModelPickRef.current, cliBackendSettings)
-        : currentModelPickRef.current)
+    const modelPickForSubmit = target?.modelPick ?? submittingChatState.modelPick ?? createdThreadModelPick ?? currentModelPickRef.current
+    if (modelPickForSubmit && !modelRowForPick(modelMenuRows, modelPickForSubmit)) {
+      onStatusChange(t('chat.modelUnavailable'))
+      return false
+    }
     const modelPickChanged = !sameModelPick(submittingChatState.modelPick, modelPickForSubmit)
     const backendChanged =
       Boolean(submittingChatState.sessionId) &&
@@ -1793,6 +1854,7 @@ export const ChatPage = forwardRef<ChatPageHandle, ChatPageProps>(function ChatP
               threadId: submittingThreadId,
               modelPick: modelPickForSubmit,
               handoffContext,
+              retryHandoffContext: resumeSessionId ? buildHandoffContext(submittingChatState.items) : undefined,
               promptMode,
               sessionId: resumeSessionId,
               sessionBackendId: submittingChatState.sessionBackendId,
@@ -1806,11 +1868,8 @@ export const ChatPage = forwardRef<ChatPageHandle, ChatPageProps>(function ChatP
     if (activeThreadIdRef.current === submittingThreadId) scrollIntentRef.current = 'force-bottom'
     if (!target?.suppressUserMessage && !isLocalCompactCommand) onThreadPromptSubmit(submittingThreadId, text)
     applyChatRunTransition(submitAttempt.startTransition)
-    if (!target?.preserveComposerDraft) clearComposerDraft()
-    if (attachmentsForSubmit.length > 0 || !target?.threadId) {
-      pendingAttachmentsRef.current = []
-      setPendingAttachments([])
-    }
+    setHandoffPending(false)
+
     onStatusChange(t('chat.statusProcessing'))
 
     const submitResult = await submitAttempt.result
@@ -1821,7 +1880,13 @@ export const ChatPage = forwardRef<ChatPageHandle, ChatPageProps>(function ChatP
     }
     if (submitResult.status === 'failed') {
       onStatusChange(t('chat.sendFailedStatus'))
+      setSubmitError(t('chat.sendFailedStatus'))
       return false
+    }
+    if (!target?.preserveComposerDraft && activeThreadIdRef.current === submittingThreadId) {
+      clearComposerDraft()
+      pendingAttachmentsRef.current = []
+      setPendingAttachments([])
     }
     return true
   }
@@ -2384,6 +2449,22 @@ export const ChatPage = forwardRef<ChatPageHandle, ChatPageProps>(function ChatP
   }
 
   const submitComposer = async () => {
+    if (selectionIssue || pickerLocked) { if (selectionIssue) onStatusChange(selectionIssue); return }
+    if (submittingRef.current) return
+    submittingRef.current = true
+    setSubmitting(true)
+    setSubmitError('')
+    try {
+      await sendDraft()
+    } catch (error) {
+      onStatusChange(error instanceof Error ? error.message : t('chat.errorGeneric'))
+    } finally {
+      submittingRef.current = false
+      setSubmitting(false)
+    }
+  }
+
+  const sendDraft = async () => {
     const speechReady = await finalizeSpeechRecognitionBeforeSubmit()
     if (!speechReady) return
 
@@ -2405,6 +2486,10 @@ export const ChatPage = forwardRef<ChatPageHandle, ChatPageProps>(function ChatP
   const handleSendClick = (event: React.MouseEvent) => {
     if (!isRunning) return
     event.preventDefault()
+    stopTurn()
+  }
+
+  const stopTurn = () => {
     if (projectChatEnabled) {
       const run = activeThread ? readBrokerSnapshot()?.runs.find((candidate) => candidate.threadId === activeThread.id && candidate.phase !== 'succeeded' && candidate.phase !== 'failed' && candidate.phase !== 'cancelled') : undefined
       if (!run) {
@@ -2616,10 +2701,10 @@ export const ChatPage = forwardRef<ChatPageHandle, ChatPageProps>(function ChatP
     return agentStatusSnapshot.contextUsage
   }, [activeThreadSessionId, activeThread?.id, agentStatusSnapshot])
 
-  const compactContext = useCallback(() => {
+  const compactContext = () => {
     const threadId = activeThread?.id
     const sessionId = threadChatStore.read(threadId).sessionId?.trim()
-    if (!threadId || !sessionId) {
+    if (!threadId || (!projectChatEnabled && !sessionId)) {
       onStatusChange(t('chat.contextCompactNoSessionStatus'))
       return
     }
@@ -2631,7 +2716,7 @@ export const ChatPage = forwardRef<ChatPageHandle, ChatPageProps>(function ChatP
       suppressUserMessage: true,
       preserveComposerDraft: true,
     })
-  }, [activeProject, activeThread, onStatusChange, projects, t])
+  }
 
   const handleUnsupportedContextCompact = useCallback(() => {
     onStatusChange(t('chat.contextCompactUnavailableStatus'))
@@ -2670,10 +2755,26 @@ export const ChatPage = forwardRef<ChatPageHandle, ChatPageProps>(function ChatP
       permissionModeOpen={permissionModeOpen}
       permissionModePopoverBox={permissionModePopoverBox}
       modelPickerOpen={modelPickerOpen}
-      modelMenuRows={modelMenuRows}
+      backend={backend}
+      switching={Boolean(pendingBackend)}
+      pickerLocked={pickerLocked}
+      permissionManaged={permissionManaged}
+      submitIssue={selectionIssue || inputIssue(inputValue, pendingAttachments, currentRow)}
+      submitting={submitting}
+      submitError={submitting && backend === 'deepseek-harness' ? t('chat.checkingBackend') : submitError}
+      onReload={catalogError ? () => window.dispatchEvent(new Event(CLAUDE_AGENT_MODEL_CATALOG_CHANGED_EVENT)) : undefined}
+      showSettings={missingModel || Boolean(pickerError || submitError)}
+      showHandoff={hasMessages && (Boolean(pendingBackend) || handoffPending)}
+      onBackendChange={changeBackend}
+      onConfigure={() => {
+        if (projectWindow) window.dispatchEvent(new CustomEvent('agentos:open-backend-settings', { detail: backend }))
+        else window.location.hash = 'settings/general/' + encodeURIComponent(backend)
+      }}
+      modelMenuRows={backendRows}
       modelMenuSelectionKey={modelMenuSelectionKey}
       modelPopoverBox={modelPopoverBox}
-      displayModelName={compactModelName(globalDisplayModel, t)}
+      displayModelName={pendingBackend ? t('chat.chooseModel') : loadingModels ? t('chat.loadingModels') :
+        currentRow?.headline ?? boundPick?.anthropicModel ?? t('chat.chooseModel')}
       contextUsage={composerContextUsage}
       composerAutocompleteOpen={composerAutocompleteOpen}
       composerAutocompleteBox={composerAutocompleteBox}
@@ -2715,7 +2816,7 @@ export const ChatPage = forwardRef<ChatPageHandle, ChatPageProps>(function ChatP
       onSendClick={handleSendClick}
       onToggleSpeechRecognition={() => void toggleSpeechRecognition()}
       onAddComposerAttachments={() => void addComposerAttachments()}
-      onCompactContext={resolveBackendId(currentModelPickRef.current?.backendId) === 'claude-code' ? compactContext : undefined}
+      onCompactContext={supportsCompact ? compactContext : undefined}
       onCompactContextUnavailable={handleUnsupportedContextCompact}
       onRefreshContextUsage={() => onRefreshAgentStatus(false)}
       onRemoveComposerAttachment={removeComposerAttachment}
@@ -2802,7 +2903,8 @@ export const ChatPage = forwardRef<ChatPageHandle, ChatPageProps>(function ChatP
         />
       ) : null}
       {activeUserInputPrompt ? (
-        <AgentInputPromptModal prompt={activeUserInputPrompt} onResolve={(decision) => void resolveActiveUserInputPrompt(decision)} />
+        <AgentInputPromptModal key={activeUserInputPrompt.permissionRequestId} prompt={activeUserInputPrompt}
+          onStop={stopTurn} onResolve={resolveActiveUserInputPrompt} />
       ) : null}
       {activeReadOnlyPrompt ? <p className="chat-prompt-readonly" role="status">此请求正在其他窗口等待处理。</p> : null}
     </section>

@@ -190,7 +190,6 @@ export class ClaudeCodeBackendAdapter implements AgentBackendAdapter {
     }
     cache.configSignature = nextConfigSignature
 
-    const promptInput = buildSdkPromptInput(context.prompt, attachments)
     const pathToClaudeCodeExecutable = resolveClaudeCodeExecutablePath({ appRoot: this.options.appRoot })
 
     const activeTurn: ActiveSdkTurn = {
@@ -261,7 +260,7 @@ export class ClaudeCodeBackendAdapter implements AgentBackendAdapter {
           })
 
           response = query({
-            prompt: promptInput,
+            prompt: buildSdkPromptInput(resumeSessionId ? context.prompt : context.freshPrompt ?? context.prompt, attachments),
             options: {
               abortController: sdkAbortController,
               agents: context.agents as Record<string, AgentDefinition>,

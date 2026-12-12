@@ -12,11 +12,13 @@ import { testCliBackendAvailability } from '../../agent-backend-settings'
 import {
   buildCliStatusPatch,
   buildCliTurnPrompt,
+  cliMessage,
   evaluateCliApprovalRequest,
   isCliSessionMissingError,
   parseUnifiedDiffToFileDiffs,
   resolveConfiguredCliBinary,
 } from '../cli-shared'
+import { initializeCli } from '../cli-handshake'
 import { StdioJsonRpcClient } from '../stdio-jsonrpc'
 import {
   resolveCliPermissionPolicy,
@@ -48,6 +50,7 @@ export class AntigravityBackendAdapter implements AgentBackendAdapter {
   readonly capabilities: AgentBackendCapabilities = { ...ANTIGRAVITY_CAPABILITIES }
 
   private cachedAvailability?: AgentBackendAvailability
+  private probeGeneration = 0
 
   constructor(private readonly getConfig: () => CliAgentBackendConfig) {}
 
@@ -56,23 +59,26 @@ export class AntigravityBackendAdapter implements AgentBackendAdapter {
   }
 
   invalidateAvailabilityCache(): void {
+    this.probeGeneration++
     this.cachedAvailability = undefined
   }
 
   async checkAvailability(): Promise<AgentBackendAvailability> {
     const config = this.getConfig()
+    const generation = ++this.probeGeneration
     const result = await testCliBackendAvailability({
       backendId: this.id,
-      executablePath: config.executablePath,
+      executablePath: config.executablePath, provider: config.provider, model: config.defaultModel,
     })
-    this.cachedAvailability = result
+    if (generation === this.probeGeneration) this.cachedAvailability = result
     return result
   }
 
   async getStatus(context: AgentBackendStatusContext): Promise<AgentBackendStatusPatch> {
     const config = this.getConfig()
+    const generation = ++this.probeGeneration
     const { patch, availability } = await buildCliStatusPatch(this.id, config, context, this.cachedAvailability)
-    this.cachedAvailability = availability
+    if (generation === this.probeGeneration) this.cachedAvailability = availability
     return patch
   }
 
@@ -229,7 +235,8 @@ export class AntigravityBackendAdapter implements AgentBackendAdapter {
         }
       },
       onServerRequest: async (method, params) => {
-        if (method !== 'session/request_permission') return {}
+        if (method !== 'session/request_permission') throw new Error('Unsupported ACP method')
+        didEmitOutput = true
         const rec = asRecord(params)
         const toolCall = asRecord(rec.toolCall)
         const toolUseId = readString(toolCall, 'toolCallId', 'id') || `acp-perm-${Date.now()}`
@@ -237,39 +244,24 @@ export class AntigravityBackendAdapter implements AgentBackendAdapter {
         const displayName = readString(toolCall, 'title', 'name') || 'Antigravity 工具执行'
         const rawInput = asRecord(toolCall.rawInput ?? toolCall.input ?? rec)
 
+        const options = Array.isArray(rec.options) ? rec.options.map(asRecord) : []
+        const once = (kind: string) => options.find(option => option.kind === kind && typeof option.optionId === 'string' && option.optionId)
+        const allow = once('allow_once')
+        const reject = once('reject_once')
+        const note = !allow || !reject ? '缺少对应的一次性选项时将取消此次请求。' : ''
+        if (!allow && !reject) {
+          context.emit({ type: 'agent_activity', requestId: context.requestId, activityId: toolUseId,
+            title: '此工具没有一次性授权选项，已取消请求。', status: 'error' })
+          return { outcome: { outcome: 'cancelled' } }
+        }
         const decision = await evaluateCliApprovalRequest(context, {
-          toolUseId,
-          toolName,
-          title: displayName,
-          displayName,
-          description: readString(rec, 'description', 'reason') || displayName,
+          toolUseId, toolName, title: displayName, displayName,
+          description: [readString(rec, 'description', 'reason') || displayName, note].filter(Boolean).join(' '),
           input: rawInput,
         })
-
-        const options = Array.isArray(rec.options) ? (rec.options as Array<Record<string, unknown>>) : []
-        if (decision.behavior === 'allow') {
-          const allowOpt =
-            options.find((o) => String(o.kind || '').includes('allow')) ??
-            options[0]
-          return {
-            outcome: {
-              outcome: 'selected',
-              optionId: typeof allowOpt?.optionId === 'string' ? allowOpt.optionId : 'allow_once',
-            },
-          }
-        }
-        const rejectOpt = options.find((o) => String(o.kind || '').includes('reject'))
-        if (rejectOpt && typeof rejectOpt.optionId === 'string') {
-          return {
-            outcome: {
-              outcome: 'selected',
-              optionId: rejectOpt.optionId,
-            },
-          }
-        }
-        return {
-          outcome: { outcome: 'cancelled' },
-        }
+        const selected = decision.behavior === 'allow' ? allow : reject
+        if (context.abortSignal.aborted || !selected) return { outcome: { outcome: 'cancelled' } }
+        return { outcome: { outcome: 'selected', optionId: selected.optionId } }
       },
     })
 
@@ -287,15 +279,7 @@ export class AntigravityBackendAdapter implements AgentBackendAdapter {
     context.abortSignal.addEventListener('abort', onAbort, { once: true })
 
     try {
-      await client.request(
-        'initialize',
-        {
-          protocolVersion: 1,
-          clientCapabilities: {},
-          clientInfo: { name: 'agentos', version: '0.1.0' },
-        },
-        { signal: context.abortSignal },
-      )
+      await initializeCli(client, this.id, context.cwd, { signal: context.abortSignal })
 
       if (resumeSessionId) {
         const loaded = asRecord(
@@ -343,7 +327,7 @@ export class AntigravityBackendAdapter implements AgentBackendAdapter {
       })
 
       const finalPrompt = buildCliTurnPrompt(
-        context.prompt,
+        cliMessage(context, resumeSessionId),
         context.appendSystemPrompt,
         !resumeSessionId,
         context.runtimeRoot,
@@ -366,6 +350,7 @@ export class AntigravityBackendAdapter implements AgentBackendAdapter {
         context.emit({ type: 'thinking_done', requestId: context.requestId, thinkingId })
       }
 
+      if (promptResp.stopReason === 'cancelled') throw new Error('Antigravity 已中断本轮，请检查后重试。')
       if (!context.abortSignal.aborted) {
         const fallbackText = readString(promptResp, 'text', 'output')
         if (fallbackText && !accumulatedText) {

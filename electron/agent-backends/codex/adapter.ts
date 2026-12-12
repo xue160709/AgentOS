@@ -13,11 +13,13 @@ import { testCliBackendAvailability } from '../../agent-backend-settings'
 import {
   buildCliStatusPatch,
   buildCliTurnPrompt,
+  cliMessage,
   evaluateCliApprovalRequest,
   isCliSessionMissingError,
   parseUnifiedDiffToFileDiffs,
   resolveConfiguredCliBinary,
 } from '../cli-shared'
+import { initializeCli } from '../cli-handshake'
 import { StdioJsonRpcClient } from '../stdio-jsonrpc'
 import {
   resolveCliPermissionPolicy,
@@ -32,7 +34,7 @@ export const CODEX_CAPABILITIES: AgentBackendCapabilities = {
   thinking: true,
   toolCalls: true,
   permissionGating: true,
-  askUserQuestion: false,
+  askUserQuestion: true,
   fileDiff: true,
   fileRewind: false,
   sessionResume: true,
@@ -49,6 +51,7 @@ export class CodexBackendAdapter implements AgentBackendAdapter {
   readonly capabilities: AgentBackendCapabilities = { ...CODEX_CAPABILITIES }
 
   private cachedAvailability?: AgentBackendAvailability
+  private probeGeneration = 0
 
   constructor(private readonly getConfig: () => CliAgentBackendConfig) {}
 
@@ -57,23 +60,26 @@ export class CodexBackendAdapter implements AgentBackendAdapter {
   }
 
   invalidateAvailabilityCache(): void {
+    this.probeGeneration++
     this.cachedAvailability = undefined
   }
 
   async checkAvailability(): Promise<AgentBackendAvailability> {
     const config = this.getConfig()
+    const generation = ++this.probeGeneration
     const result = await testCliBackendAvailability({
       backendId: this.id,
-      executablePath: config.executablePath,
+      executablePath: config.executablePath, provider: config.provider, model: config.defaultModel,
     })
-    this.cachedAvailability = result
+    if (generation === this.probeGeneration) this.cachedAvailability = result
     return result
   }
 
   async getStatus(context: AgentBackendStatusContext): Promise<AgentBackendStatusPatch> {
     const config = this.getConfig()
+    const generation = ++this.probeGeneration
     const { patch, availability } = await buildCliStatusPatch(this.id, config, context, this.cachedAvailability)
-    this.cachedAvailability = availability
+    if (generation === this.probeGeneration) this.cachedAvailability = availability
     return patch
   }
 
@@ -133,11 +139,14 @@ export class CodexBackendAdapter implements AgentBackendAdapter {
       rejectTurnDone = reject
     })
 
+    // initialize 和 resume 期间进程就可能退出，立即接住 rejection，随后仍由 await 处理。
+    void turnDone.catch(() => undefined)
     const client = new StdioJsonRpcClient({
       command: executablePath,
       args,
       cwd: context.cwd,
       onNotification: (method, params) => {
+        if (didEmitTerminal || context.abortSignal.aborted) return
         const rec = asRecord(params)
         if (method === 'item/agentMessage/delta' || method === 'agentMessage/delta') {
           const delta = readString(rec, 'delta', 'text')
@@ -193,6 +202,7 @@ export class CodexBackendAdapter implements AgentBackendAdapter {
                   ? 'Edit'
                   : readString(item, 'tool', 'name') || 'Tool'
             const preview = readString(item, 'command', 'path', 'summary') || JSON.stringify(item).slice(0, 160)
+            didEmitOutput = true
             context.notifyBeforeTool(itemId, name, item)
             context.emit({
               type: 'tool_start',
@@ -261,8 +271,8 @@ export class CodexBackendAdapter implements AgentBackendAdapter {
           }
           const turn = asRecord(rec.turn)
           const status = readString(turn, 'status') || readString(rec, 'status')
-          if (status === 'failed' || status === 'error') {
-            const errMsg = readString(asRecord(turn.error), 'message') || readString(rec, 'message') || 'Codex turn failed'
+          if (status !== 'completed') {
+            const errMsg = readString(asRecord(turn.error), 'message') || readString(rec, 'message') || (status === 'interrupted' ? 'Codex 已中断本轮，请检查已有输出后重试。' : 'Codex turn failed')
             didEmitTerminal = true
             rejectTurnDone(new Error(errMsg))
             return
@@ -278,7 +288,7 @@ export class CodexBackendAdapter implements AgentBackendAdapter {
           return
         }
 
-        if (method === 'error') {
+        if (method === 'error' && !rec.willRetry) {
           const errMsg = readString(rec, 'message') || readString(asRecord(rec.error), 'message') || 'Codex error'
           didEmitTerminal = true
           rejectTurnDone(new Error(errMsg))
@@ -287,7 +297,49 @@ export class CodexBackendAdapter implements AgentBackendAdapter {
       onServerRequest: async (method, params) => {
         const rec = asRecord(params)
         const itemId = readString(rec, 'itemId', 'callId', 'id') || `approval-${Date.now()}`
-        const isFileChange = method.toLowerCase().includes('filechange') || method.toLowerCase().includes('patch')
+        didEmitOutput = true
+        if (method === 'item/tool/requestUserInput') {
+          const source = Array.isArray(rec.questions) ? rec.questions.map(asRecord) : []
+          if (!source.length || source.some(q => !readString(q, 'id') || !readString(q, 'question') || q.isSecret)) {
+            throw new Error('Codex 问题格式不支持，请勿输入密钥。')
+          }
+          const questions = source.map((q, index) => ({
+            header: readString(q, 'header'),
+            question: source.length > 1 ? `${index + 1}. ${readString(q, 'question')}` : readString(q, 'question'),
+            multiSelect: false,
+            options: Array.isArray(q.options) ? q.options.map(asRecord).map(o => ({
+              label: readString(o, 'label'), description: readString(o, 'description'),
+            })) : [],
+          }))
+          const decision = await context.requestUserQuestion({ toolUseId: itemId, questions, input: { questions } })
+          if (decision.behavior !== 'allow' || context.abortSignal.aborted) return { answers: {} }
+          const answers = asRecord(decision.updatedInput?.answers)
+          return { answers: Object.fromEntries(questions.map((q, i) => {
+            const value = answers[q.question]
+            return [source[i].id, { answers: typeof value === 'string' ? [value] : [] }]
+          })) }
+        }
+        if (method === 'item/permissions/requestApproval') {
+          const permissions = asRecord(rec.permissions)
+          // 请求额外能力不能走普通命令自动许可，也不能扩大 Runtime 文件边界。
+          if (context.effectivePermissionMode === 'plan' || (context.runtimeRoot && permissions.fileSystem)
+            || !Object.keys(permissions).length || Object.keys(permissions).some(key => !['fileSystem', 'network'].includes(key))) {
+            return { permissions: {}, scope: 'turn' }
+          }
+          const decision = await context.requestPermission({
+            toolUseId: itemId, toolName: 'permissions', title: 'Codex 请求本轮权限',
+            displayName: 'Codex', description: readString(rec, 'reason'), input: rec,
+            inputPreview: JSON.stringify(permissions, null, 2),
+          })
+          return { permissions: decision.behavior === 'allow' && !context.abortSignal.aborted ? permissions : {}, scope: 'turn' }
+        }
+        const isFileChange = method === 'item/fileChange/requestApproval'
+        if (!isFileChange && method !== 'item/commandExecution/requestApproval') {
+          const error = new Error(`不支持的 Codex 请求：${method}，未授权。`)
+          didEmitTerminal = true
+          rejectTurnDone(error)
+          throw error
+        }
         const toolName = isFileChange ? 'file_change' : 'command_execution'
         const displayName = isFileChange ? 'Codex 文件修改' : 'Codex 命令执行'
         const description = readString(rec, 'reason', 'command', 'cwd') || method
@@ -302,7 +354,7 @@ export class CodexBackendAdapter implements AgentBackendAdapter {
         })
 
         return {
-          decision: decision.behavior === 'allow' ? 'accept' : 'decline',
+          decision: decision.behavior === 'allow' && !context.abortSignal.aborted ? 'accept' : 'decline',
         }
       },
       onExit: ({ code, signal, stderr }) => {
@@ -331,15 +383,7 @@ export class CodexBackendAdapter implements AgentBackendAdapter {
     context.abortSignal.addEventListener('abort', onAbort, { once: true })
 
     try {
-      await client.request(
-        'initialize',
-        {
-          clientInfo: { name: 'agentos', version: '0.1.0' },
-          capabilities: { experimentalApi: true },
-        },
-        { signal: context.abortSignal },
-      )
-      await client.notify('initialized', {})
+      await initializeCli(client, this.id, context.cwd, { signal: context.abortSignal })
 
       if (resumeSessionId) {
         const resumed = asRecord(
@@ -389,7 +433,7 @@ export class CodexBackendAdapter implements AgentBackendAdapter {
       })
 
       const finalPrompt = buildCliTurnPrompt(
-        context.prompt,
+        cliMessage(context, resumeSessionId),
         context.appendSystemPrompt,
         !resumeSessionId,
         context.runtimeRoot,

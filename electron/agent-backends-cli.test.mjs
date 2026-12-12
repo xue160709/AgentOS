@@ -184,7 +184,7 @@ test('AC-BACKEND-008 & AC-BACKEND-010: AntigravityBackendAdapter handles ACP ses
         } else if (msg.method === 'session/prompt') {
           promptReqId = msg.id;
           send({ jsonrpc: '2.0', method: 'session/update', params: { update: { sessionUpdate: 'agent_thought_chunk', content: { type: 'text', text: 'agy-thought' } } } });
-          send({ jsonrpc: '2.0', id: 777, method: 'session/request_permission', params: { toolCall: { toolCallId: 'tc-1', kind: 'bash', title: 'Run test' }, options: [{ optionId: 'allow_once', kind: 'allow_once' }, { optionId: 'reject_once', kind: 'reject_once' }] } });
+          send({ jsonrpc: '2.0', id: 777, method: 'session/request_permission', params: { toolCall: { toolCallId: 'tc-1', kind: 'bash', title: 'Run test' }, options: [{ optionId: 'reject_forever', kind: 'reject_always' }, { optionId: 'allow_once', kind: 'allow_once' }, { optionId: 'reject_once', kind: 'reject_once' }] } });
         }
       });
       `,
@@ -210,63 +210,6 @@ test('AC-BACKEND-008 & AC-BACKEND-010: AntigravityBackendAdapter handles ACP ses
   }
 })
 
-test('AC-BACKEND-008 & AC-BACKEND-010: DeepSeekHarnessBackendAdapter handles approvalRequests and image blocks', async () => {
-  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mock-dsh-'))
-  try {
-    const script = writeExecutableScript(
-      tmpDir,
-      'mock-dsh',
-      `
-      const readline = require('node:readline');
-      const rl = readline.createInterface({ input: process.stdin });
-      const send = (obj) => process.stdout.write(JSON.stringify(obj) + '\\n');
-      let promptReqId = null;
-      let sawImage = false;
-      rl.on('line', (line) => {
-        if (!line.trim()) return;
-        const msg = JSON.parse(line);
-        if (msg.id && !msg.method && promptReqId !== null) {
-          const decision = msg.result && msg.result.decision;
-          send({ jsonrpc: '2.0', method: 'session/delta', params: { delta: 'DSH ok decision=' + decision + ' img=' + sawImage } });
-          send({ jsonrpc: '2.0', id: promptReqId, result: { ok: true } });
-          promptReqId = null;
-          return;
-        }
-        if (msg.method === 'initialize') {
-          send({ jsonrpc: '2.0', id: msg.id, result: { ok: true } });
-        } else if (msg.method === 'session/open') {
-          send({ jsonrpc: '2.0', id: msg.id, result: { sessionId: 'dsh-sess-1' } });
-        } else if (msg.method === 'session/prompt') {
-          promptReqId = msg.id;
-          sawImage = Array.isArray(msg.params.content) && msg.params.content.some((b) => b.type === 'image');
-          send({ jsonrpc: '2.0', id: 555, method: 'approval/request', params: { toolUseId: 'dsh-t1', toolName: 'bash', description: 'run ls' } });
-        }
-      });
-      `,
-    )
-
-    const adapter = new DeepSeekHarnessBackendAdapter(() => ({
-      enabled: true,
-      executablePath: script,
-      defaultModel: 'deepseek-reasoner',
-      models: ['deepseek-reasoner'],
-      profile: 'sdk',
-    }))
-
-    const { context, events, approvals } = makeTurnContext({
-      attachments: [{ id: 'i1', kind: 'image', name: 'pic.png', path: '/tmp/pic.png', mimeType: 'image/png', size: 12, base64: 'AAAA' }],
-    })
-    await adapter.runTurn(context)
-
-    assert.equal(approvals.length, 1)
-    assert.ok(events.some((e) => e.type === 'session_start' && e.sessionId === 'dsh-sess-1' && e.backendId === 'deepseek-harness'))
-    assert.ok(events.some((e) => e.type === 'result' && e.result.includes('decision=allowed-once') && e.result.includes('img=true')))
-    assert.equal(getActiveStdioJsonRpcClientCount(), 0)
-  } finally {
-    fs.rmSync(tmpDir, { recursive: true, force: true })
-  }
-})
-
 test('AC-BACKEND-018: StdioJsonRpcClient cleans up child processes on crash and app quit', async () => {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mock-crash-'))
   try {
@@ -283,4 +226,203 @@ test('AC-BACKEND-018: StdioJsonRpcClient cleans up child processes on crash and 
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true })
   }
+})
+
+// 真正经 stdio 传送请求，检查适配器最终写出的字段、先后顺序和终态。
+async function exercise(Adapter, server, overrides = {}, verify = () => {}) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'harness-rpc-'))
+  try {
+    const script = writeExecutableScript(dir, 'cli', `
+      const send = value => console.log(JSON.stringify(value))
+      const answer = (id, result) => send({id,result})
+      const notify = (method, params) => send({method,params})
+      const receive = (${server.toString()})()
+      require('node:readline').createInterface({input:process.stdin}).on('line', line => {
+        require('node:fs').appendFileSync(__dirname + '/wire', line + '\\n')
+        const m = JSON.parse(line)
+        if (m.method === 'initialize') answer(m.id, {userAgent:'fixture', protocolVersion:1, serverInfo:{name:'deepseek-harness-sdk-runtime'}})
+        else if (m.method === 'thread/start') answer(m.id,{thread:{id:'fresh'}})
+        else if (m.method === 'session/new') answer(m.id,{sessionId:'new'})
+        else if (m.method === 'shutdown') answer(m.id,{})
+        else receive(m)
+      })
+    `)
+    const adapter = new Adapter(() => ({ enabled:true, executablePath:script, defaultModel:'model', models:['model'], profile:'sdk' }))
+    const run = makeTurnContext(overrides)
+    const timeout = setTimeout(() => run.abortController.abort(), 5000)
+    try { await adapter.runTurn(run.context) } finally { clearTimeout(timeout) }
+    const wire = fs.readFileSync(path.join(dir,'wire'),'utf8').trim().split('\n').map(line => JSON.parse(line))
+    assert.equal(getActiveStdioJsonRpcClientCount(),0)
+    verify(wire,run)
+    return run.events
+  } finally { fs.rmSync(dir,{recursive:true, force:true}) }
+}
+
+const textFile = {kind:'text',name:'file.txt',text:'  TEXT-771\n',path:'/private/original',size:11}
+test('AC-HARNESS-003/010/016 dsh admission, wait, resume, attachments and one-shot approval', async () => {
+  for (const sessionId of [undefined,'existing']) {
+    const events = await exercise(DeepSeekHarnessBackendAdapter, () => {
+      let wait, sid
+      return m => {
+        if (m.method === 'session/resume') answer(m.id,{})
+        if (m.method === 'session/prompt') {
+          sid = m.params.sessionId
+          answer(m.id,{messageId:'queued'})
+        }
+        if (m.method === 'session/wait') {
+          wait = m.id
+          send({id:55,method:'approval/request',params:{callId:'a',toolName:'bash',sessionId:sid}})
+        }
+        if (m.id === 55 && m.result) {
+          const emit = (type,data) => notify('session.event',{sessionId:sid,event:{type,data}})
+          emit('assistant/message',{message:{content:[{type:'text',text:m.result.outcome}]}})
+          emit('turn/end',{reason:{kind:'completed'}})
+          answer(wait,{})
+        }
+      }
+    }, { sessionId, permissionDecision:sessionId ? {behavior:'deny'} : {behavior:'allow'},
+      attachments:[textFile,{kind:'image',name:'pic.png',mimeType:'image/png',base64:'AAAA'}] }, (wire,run) => {
+      const init = wire[0].params
+      assert.deepEqual(init,{cwd:process.cwd(),provider:'deepseek-official',model:'model',approvalRequests:true})
+      assert.equal(wire.some(m => m.method === 'session/resume'),Boolean(sessionId))
+      const prompt = wire.find(m => m.method === 'session/prompt').params
+      assert.equal(prompt.sessionId,sessionId ?? run.events[0].sessionId)
+      assert.ok(prompt.contentBlocks[0].text.endsWith('file.txt\n  TEXT-771\n'))
+      assert.deepEqual(prompt.contentBlocks[1],{type:'image',data:'AAAA',mimeType:'image/png',name:'pic.png'})
+      assert.equal(run.approvals.length,1)
+    })
+    assert.deepEqual(events.map(e=>e.type),['session_start','assistant_delta','result'])
+    assert.equal(events.at(-1).result,sessionId ? 'rejected' : 'allowed-once')
+  }
+})
+
+test('AC-HARNESS-010/014 agy selects exact once or cancels even with permanent options first', async () => {
+  for (const [behavior, expected] of [['allow','once'],['deny','no']]) {
+    await exercise(AntigravityBackendAdapter, () => {
+      let id
+      return m => {
+        if (m.method === 'session/prompt') {
+          id=m.id
+          const permanent = [{kind:'allow_always',optionId:'all'},{kind:'reject_always',optionId:'none'}]
+          send({id:700,method:'session/request_permission',params:{options:permanent}})
+          send({id:701,method:'session/request_permission',params:{options:[...permanent,{kind:'allow_once',optionId:'once'},{kind:'reject_once',optionId:'no'}]}})
+        }
+        if (m.id === 701) answer(id,{stopReason:'end_turn'})
+      }
+    }, {prompt:'',attachments:[textFile],permissionDecision:{behavior}}, (wire,{events}) => {
+      assert.equal(wire.find(m=>m.id===700).result.outcome.outcome,'cancelled')
+      assert.equal(wire.find(m=>m.id===701).result.outcome.optionId,expected)
+      assert.match(wire.find(m=>m.method==='session/prompt').params.prompt[0].text,/file.txt\n  TEXT-771\n$/)
+      assert.equal(events.at(-1).type,'result')
+    })
+  }
+})
+
+test('AC-HARNESS-015/016 Codex maps question IDs and only grants explicitly requested turn permissions', async () => {
+  for (const behavior of ['allow','deny']) {
+    const events = await exercise(CodexBackendAdapter, () => m => {
+      if (m.method==='turn/start') {
+        answer(m.id,{turn:{id:'turn'}})
+        send({id:50, method:'item/tool/requestUserInput',params:{questions:[{id:'q',header:'A',question:'Pick',options:[{label:'Blue',description:'color'}]}]}})
+      }
+      if (m.id===50) send({id:51,method:'item/permissions/requestApproval',params:{permissions:{network:{enabled:true}}}})
+      if (m.id===51) notify('turn/completed',{turn:{status:'completed'}})
+    },{permissionDecision:{behavior},requestUserQuestion: async ({questions})=>{
+      assert.equal(questions[0].options[0].label,'Blue')
+      return {behavior:'allow',updatedInput:{answers:{Pick:'Blue'}}}
+    }},wire=>{
+      assert.deepEqual(wire.find(m=>m.id===50).result,{answers:{q:{answers:['Blue']}}})
+      assert.deepEqual(wire.find(m=>m.id===51).result,{permissions:behavior==='allow'?{network:{enabled:true}}:{},scope:'turn'})
+    })
+    assert.equal(events.at(-1).type,'result')
+  }
+})
+
+test('AC-HARNESS-010/013/018/019 Codex retries expired resume once, retains partial output and ignores late completion', async () => {
+  const events = await exercise(CodexBackendAdapter, () => m => {
+    if(m.method==='thread/resume') send({id:m.id,error:{code:1,message:'thread not found'}})
+    if(m.method==='turn/start'){
+      answer(m.id,{turn:{id:'new'}})
+      notify('item/agentMessage/delta',{delta:'partial'})
+      notify('turn/completed',{turn:{status:'interrupted'}})
+      notify('turn/completed',{turn:{status:'completed'}})
+    }
+  },{sessionId:'old',freshPrompt:'history\nnow',attachments:[textFile]},wire=>{
+    assert.equal(wire.filter(m=>m.method==='thread/resume').length,1)
+    const turns=wire.filter(m=>m.method==='turn/start')
+    assert.equal(turns.length,1)
+    const text=turns[0].params.input[0].text
+    for(const token of ['history','file.txt','TEXT-771']) assert.equal(text.split(token).length,2)
+    assert.ok(!text.includes('/private/'))
+  })
+  assert.deepEqual(events.map(e=>e.type),['session_start','assistant_delta','error'])
+  assert.match(events.at(-1).message,/中断/)
+})
+
+test('AC-HARNESS-001/018 CLI version alone is insufficient, handshake exit does not crash host', async () => {
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'handshake-'))
+  try {
+    const executablePath=writeExecutableScript(dir,'exit-early',"if(process.argv[2]==='--version') console.log('cli 0.1');else process.exit(3)")
+    const { testCliBackendAvailability }=loadTs(path.resolve(root,'electron/agent-backend-settings.ts'))
+    const result=await testCliBackendAvailability({backendId:'codex',executablePath})
+    assert.equal(result.version,'cli 0.1')
+    assert.equal(result.handshake,'failed')
+    assert.equal(result.available,false)
+    const {context,events}=makeTurnContext()
+    await new CodexBackendAdapter(()=>({enabled:true,executablePath,models:['m']})).runTurn(context)
+    assert.deepEqual(events.map(e=>e.type),['error'])
+  } finally {fs.rmSync(dir,{recursive:true,force:true})}
+})
+
+test('AC-HARNESS-017 stop writes the pending refusal before EOF on all three transports', async () => {
+  for (const Adapter of [CodexBackendAdapter,AntigravityBackendAdapter,DeepSeekHarnessBackendAdapter]) {
+    const abort = new AbortController()
+    await exercise(Adapter, () => m => {
+      if(m.method==='turn/start'){
+        answer(m.id,{turn:{id:'t'}})
+        send({id:333,method:'item/commandExecution/requestApproval',params:{itemId:'tool'}})
+      } else if(m.method==='session/prompt' && m.params.contentBlocks){
+        answer(m.id,{messageId:'m'})
+        send({id:333,method:'approval/request',params:{toolName:'bash',callId:'tool'}})
+      } else if(m.method==='session/prompt'){
+        send({id:333,method:'session/request_permission',params:{options:[{kind:'allow_once',optionId:'a'}]}})
+      }
+    },{abortSignal:abort.signal, requestPermission:async()=>{
+      abort.abort()
+      await new Promise(resolve=>setTimeout(resolve,20))
+      return {behavior:'deny'}
+    }}, (wire,{events})=>{
+      const reply=wire.find(m=>m.id===333)?.result
+      assert.deepEqual(reply, Adapter===CodexBackendAdapter?{decision:'decline'}:
+        Adapter===AntigravityBackendAdapter?{outcome:{outcome:'cancelled'}}:{outcome:'cancelled'})
+      assert.equal(events.some(e=>e.type==='result'),false)
+    })
+  }
+})
+
+test('AC-HARNESS-015 unknown Codex requests fail closed',async()=>{
+  const events=await exercise(CodexBackendAdapter,()=>m=>{
+    if(m.method==='turn/start'){
+      answer(m.id,{turn:{id:'t'}})
+      send({id:'unknown',method:'unknown/requestApproval',params:{}})
+    }
+  },{},(wire,{approvals})=>{
+    assert.ok(wire.find(m=>m.id==='unknown')?.error)
+    assert.equal(approvals.length,0)
+  })
+  assert.equal(events.at(-1).type,'error')
+})
+
+test('AC-HARNESS-004/011 startup checks reject invalid profiles and oversized attachments without admission', async()=>{
+  const {createDshCheck,validateChatSelection}=loadTs(path.resolve(root,'electron/chat-preflight.ts'))
+  const pick={providerId:'deepseek-harness',backendId:'deepseek-harness',anthropicModel:'deepseek-flash'}
+  const config={profile:'bad',enabled:true,models:[pick.anthropicModel],defaultModel:pick.anthropicModel,executablePath:''}
+  const read=()=>({backends:{'deepseek-harness':config}})
+  const check=createDshCheck(read,async ({profile})=>({available:profile==='sdk',reason:'bad profile'}))
+  assert.equal(await check(pick),'bad profile')
+  config.profile='sdk'
+  assert.equal(await check(pick),undefined)
+  const huge={...textFile,text:'文'.repeat(180000)}
+  assert.match(validateChatSelection({modelPick:pick,attachments:[huge]}, {},read()),/file.txt/)
+  assert.equal(validateChatSelection({modelPick:pick,attachments:[textFile]}, {},read()),undefined)
 })

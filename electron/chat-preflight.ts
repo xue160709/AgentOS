@@ -1,0 +1,49 @@
+import { attachmentIssue, isCompactCommand } from '../src/chat-preflight'
+import type { ChatModelPick, ClaudeAgentSettings, CliAgentBackendSettings } from '../src/claude-chat-types'
+import type { ProjectChatAttachment } from '../src/project-chat-contract'
+import { backendDisplayName, isCliBackendId, resolveBackendId, supportsImagesForPick, validateModelPick } from '../src/model-pick'
+import { resolveConfiguredCliBinary } from './agent-backends/cli-shared'
+
+type Selection = { modelPick?: ChatModelPick; text?: string; attachments?: ProjectChatAttachment[] }
+export type ChatPreflight = (input: Selection) => string | undefined
+
+// 每次写入前读取当前配置。已有绑定失效不能以窗口中的默认值替换。
+export function validateChatSelection(input: Selection, settings: ClaudeAgentSettings, backends: CliAgentBackendSettings): string | undefined {
+  const { modelPick: pick, attachments, text } = input
+  const id = resolveBackendId(pick?.backendId)
+  if (pick && (!validateModelPick(settings, pick, backends) || (isCliBackendId(id) && pick.providerId !== id))) {
+    return `${backendDisplayName(id)} · ${pick.anthropicModel} 已停用或移除，请恢复设置或重新选择模型。`
+  }
+  if (isCliBackendId(id) && text !== undefined) {
+    if (isCompactCommand(text)) return `${backendDisplayName(id)} 不支持 /compact。`
+    const binary = resolveConfiguredCliBinary(id, backends.backends[id])
+    if (!binary.ok) return binary.reason
+  }
+  if (attachments?.length) {
+    const issue = attachmentIssue(attachments, supportsImagesForPick(settings, pick, !pick, backends))
+    if (issue) return issue.name + ' · ' + (issue.reason === 'unsupportedImage' ? '所选模型不支持图片' : '附件为空或超过大小限制')
+  }
+}
+
+// dsh 的旧版本可能能返回版本号却无法启动 SDK。握手在写入队列外运行，
+// 不阻塞其他线程取消或审批。配置变化时不复用检测结果。
+export type PrepareChat = (pick?: ChatModelPick) => Promise<string | undefined>
+export function createDshCheck(
+  read: () => CliAgentBackendSettings,
+  probe: typeof import('./agent-backend-settings').testCliBackendAvailability,
+): PrepareChat {
+  let last: { key: string; expires: number } | undefined
+  return async pick => {
+    if (pick?.backendId !== 'deepseek-harness') return
+    const id = 'deepseek-harness'
+    const config = read().backends['deepseek-harness']
+    if (!config.enabled) return 'DeepSeek Harness 已停用，请检查后端设置。'
+    const key = JSON.stringify([config, pick.anthropicModel])
+    if (last?.key === key && last.expires > Date.now()) return
+    const result = await probe({backendId: id, executablePath: config.executablePath, profile: config.profile,
+      provider: config.provider, model: pick.anthropicModel})
+    if (JSON.stringify(read().backends['deepseek-harness']) !== JSON.stringify(config)) return 'dsh 配置已更改，请核对后再发送。'
+    if (!result.available) return result.reason || 'dsh 握手失败，请检查后端设置。'
+    last = { key, expires: Date.now() + 60000 }
+  }
+}

@@ -30,6 +30,7 @@ import { useI18n } from '../../i18n/i18n'
 import {
   buildCliBackendModelPickRows,
   buildModelPickRows,
+  backendDisplayName,
   modelPickFromRow,
   modelRowForPick,
   sameModelPick,
@@ -1724,7 +1725,7 @@ function skillModelLabelForCard(
   if (!pick || !modelSettingsSnapshot) return ''
   const validPick = validateModelPick(modelSettingsSnapshot.settings, pick, cliBackendSettings ?? undefined)
   if (!validPick) return ''
-  return modelRowForPick(modelRows, validPick)?.headline ?? validPick.anthropicModel
+  return [backendDisplayName(validPick.backendId), modelRowForPick(modelRows, validPick)?.headline ?? validPick.anthropicModel].join(' · ')
 }
 
 /**
@@ -2604,7 +2605,7 @@ function ProjectSettingsPanel({
                 <option value="">{defaultLabel}</option>
                 {modelRows.map((item) => (
                   <option key={item.pickKey} value={item.pickKey}>
-                    {item.headline}{item.metaLine ? ` · ${item.metaLine}` : ''}
+                    {[backendDisplayName(item.backendId), item.headline, item.metaLine !== item.backendLabel && item.metaLine].filter(Boolean).join(' · ')}
                   </option>
                 ))}
               </select>
@@ -2867,7 +2868,7 @@ function SkillsModelSettingsPanel({
                     <option value="">{defaultLabel}</option>
                     {modelRows.map((item) => (
                       <option key={item.pickKey} value={item.pickKey}>
-                        {item.headline}{item.metaLine ? ` · ${item.metaLine}` : ''}
+                        {[backendDisplayName(item.backendId), item.headline, item.metaLine !== item.backendLabel && item.metaLine].filter(Boolean).join(' · ')}
                       </option>
                     ))}
                   </select>

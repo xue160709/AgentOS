@@ -24,7 +24,6 @@ export function buildHandoffContext(items: TranscriptItem[]): string | undefined
     ? ['较早的对话内容已省略。', '']
     : []
   const text = ['以下是当前 thread 的精简历史上下文，用于在新模型 session 中延续对话。', '', ...omitted, ...lines].join('\n')
-  return text.length > HANDOFF_MAX_CHARS
-    ? `${text.slice(-HANDOFF_MAX_CHARS)}\n\n（历史上下文已按长度截断。）`
-    : text
+  const note = '（历史上下文已按长度截断。）\n'
+  return text.length > HANDOFF_MAX_CHARS ? note + text.slice(note.length - HANDOFF_MAX_CHARS) : text
 }

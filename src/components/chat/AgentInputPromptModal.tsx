@@ -3,7 +3,7 @@
  * Modal/backdrop stack for AskUserQuestion prompts and tool permission flows.
  */
 
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { ClaudeAskUserQuestion, ClaudeChatEvent } from '../../claude-chat-types'
 import { useI18n } from '../../i18n/i18n'
 import { renderMarkdown } from './markdown'
@@ -27,16 +27,45 @@ export type UserInputDecision =
 /** Agent 权限或问卷对话框主体 / Modal shell rendering markdown-backed prompts */
 export function AgentInputPromptModal({
   prompt,
-  onResolve,
+  onResolve: resolve,
+  onStop,
 }: {
   prompt: PendingUserInputPrompt
-  onResolve: (decision: UserInputDecision) => void
+  onResolve: (decision: UserInputDecision) => Promise<void>
+  onStop: () => void
 }) {
   const { t } = useI18n()
+  const root = useRef<HTMLDivElement>(null)
+  const pending = useRef(false)
+  const [busy, setBusy] = useState(false)
+  const onResolve = async (decision: UserInputDecision) => {
+    if (pending.current) return
+    pending.current = true
+    setBusy(true)
+    try { await resolve(decision) } finally { pending.current = false; setBusy(false) }
+  }
+  useEffect(() => {
+    const dialog = root.current
+    const input = document.querySelector<HTMLTextAreaElement>('#chat-form textarea')
+    const controls = () => Array.from(dialog?.querySelectorAll<HTMLElement>('button:not(:disabled), input:not(:disabled)') ?? [])
+    controls()[0]?.focus()
+    const trap = (event: KeyboardEvent) => {
+      if (event.key !== 'Tab') return
+      const elements = controls()
+      const index = elements.indexOf(document.activeElement as HTMLElement)
+      if (index < 0 || (event.shiftKey ? index === 0 : index === elements.length - 1)) {
+        event.preventDefault()
+        elements[event.shiftKey ? elements.length - 1 : 0]?.focus()
+      }
+    }
+    document.addEventListener('keydown', trap)
+    return () => { document.removeEventListener('keydown', trap); input?.focus({ preventScroll: true }) }
+  }, [])
+  const stop = <button type="button" className="btn btn-ghost" onClick={onStop}>{t('chat.stopTurn')}</button>
 
   if (prompt.type === 'permission_request') {
     return (
-      <div className="agent-input-backdrop" role="presentation">
+      <div ref={root} className="agent-input-backdrop" role="presentation">
         <section className="agent-input-dialog" role="dialog" aria-modal="true" aria-labelledby="agent-permission-title">
           <div className="agent-input-dialog__header">
             <span>{prompt.displayName || prompt.toolName}</span>
@@ -45,14 +74,15 @@ export function AgentInputPromptModal({
           </div>
           {prompt.inputPreview ? <pre className="agent-input-preview">{prompt.inputPreview}</pre> : null}
           <div className="agent-input-actions">
+            {stop}
             <button
               type="button"
-              className="btn btn-ghost"
+              disabled={busy} className="btn btn-ghost"
               onClick={() => onResolve({ behavior: 'deny', message: t('chat.permissionDeniedByUser') })}
             >
               {t('chat.permissionDeny')}
             </button>
-            <button type="button" className="btn btn-primary" onClick={() => onResolve({ behavior: 'allow' })}>
+            <button type="button" className="btn btn-primary" disabled={busy} onClick={() => onResolve({ behavior: 'allow' })}>
               {t('chat.permissionAllow')}
             </button>
           </div>
@@ -61,13 +91,15 @@ export function AgentInputPromptModal({
     )
   }
 
-  return <AskUserQuestionModal prompt={prompt} onResolve={onResolve} />
+  return <div ref={root}><AskUserQuestionModal prompt={prompt} onResolve={onResolve} stop={stop} busy={busy} /></div>
 }
 
 function AskUserQuestionModal({
-  prompt,
+  stop, busy, prompt,
   onResolve,
 }: {
+  stop: React.ReactNode
+  busy: boolean
   prompt: Extract<PendingUserInputPrompt, { type: 'ask_user_question' }>
   onResolve: (decision: UserInputDecision) => void
 }) {
@@ -82,7 +114,7 @@ function AskUserQuestionModal({
     setCustomAnswers({})
   }, [prompt.permissionRequestId])
 
-  const canSubmit = prompt.questions.every((question) => {
+  const canSubmit = !busy && prompt.questions.every((question) => {
     const custom = customAnswers[question.question]?.trim()
     if (custom) return true
     if (question.multiSelect) return (multiAnswers[question.question] ?? []).length > 0
@@ -150,7 +182,8 @@ function AskUserQuestionModal({
           ))}
         </div>
         <div className="agent-input-actions">
-          <button
+          {stop}
+          <button disabled={busy}
             type="button"
             className="btn btn-ghost"
             onClick={() => onResolve({ behavior: 'deny', message: t('chat.askQuestionCancelled') })}

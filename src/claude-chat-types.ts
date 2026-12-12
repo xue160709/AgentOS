@@ -38,6 +38,7 @@ export type AgentBackendAvailability = {
   available: boolean
   executablePath?: string
   version?: string
+  handshake?: 'passed' | 'failed'
   discoveredModels?: string[]
   reason?: string
 }
@@ -62,6 +63,7 @@ export type CliAgentBackendConfig = {
   extraArgs?: string[]
   /** DeepSeek Harness 等支持 profile 的 CLI 参数 / Optional profile flag (e.g. dsh --profile sdk) */
   profile?: string
+  provider?: string
 }
 
 /** 独立持久化于 userData/agent-backend-settings.json 的 CLI 后端设置 / Persisted CLI backend settings */
@@ -72,9 +74,11 @@ export type CliAgentBackendSettings = {
 
 /** 测试 CLI 后端连接/可用性的入参 / Input payload for testing a CLI backend */
 export type CliAgentBackendTestPayload = {
+  model?: string
   backendId: CliAgentBackendId
   executablePath?: string
   profile?: string
+  provider?: string
 }
 
 /** 测试 CLI 后端可用性的结果 / Availability test result for a CLI backend */
@@ -97,6 +101,8 @@ export type ClaudeChatSubmitPayload = {
   modelPick?: ChatModelPick
   /** 切换模型或重建 session 时注入的精简历史上下文 / Condensed history when handing context to a fresh session */
   handoffContext?: string
+  /** 仅当恢复失败且没有输出时，由适配器在重建会话时使用。 */
+  retryHandoffContext?: string
   /** 特殊提示词通道；普通聊天省略 / Special prompt channel; omitted for normal chat */
   promptMode?: 'home-plugin-customization' | 'home-plugin-card-customization' | 'home-plugin-task-run'
   /**
@@ -560,8 +566,8 @@ export type ClaudeAgentStatusSnapshot = {
   sessionId?: string
   cwd?: string
   configSource: ClaudeAgentConfigSource
-  authentication: 'api-key' | 'auth-token' | 'missing'
-  route: 'anthropic-default' | 'custom-gateway'
+  authentication: 'api-key' | 'auth-token' | 'missing' | 'unverified'
+  route: 'anthropic-default' | 'custom-gateway' | 'cli'
   baseUrl: string
   endpointHost: string
   configuredModel: string
