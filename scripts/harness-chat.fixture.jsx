@@ -1,6 +1,8 @@
 import '../src/style.css'
 import { createRoot } from 'react-dom/client'
 import { I18nProvider, LOCALE_STORAGE_KEY } from '../src/i18n/i18n'
+import { Transcript } from '../src/components/chat/Transcript'
+import { foldChatRunEvent } from '../src/project-chat-reducer'
 import { ChatPage } from '../src/components/chat/ChatPage'
 import { threadChatStore } from '../src/components/chat/thread-chat-state-store'
 import { BrokerSnapshotStore } from '../src/components/chat/broker-snapshot-source'
@@ -31,7 +33,7 @@ async function chat(kind) {
   store.set('p',initial)
   const submitted=[], picks=[], cancelled=[], permissions=[]
   const responses=[]
-  let enabled = true, dshEnabled = false, handshakeOk = false
+  let enabled = true, dshEnabled = false, handshakeOk = false, includeImage = false, failPick = false
   const cli = (enabled,models)=>({enabled,models,defaultModel:models[0],executablePath:''})
   const bridge = {
     getModelCatalog:async()=>ok({providers:[],activeProviderId:'',activeAnthropicModel:'',cliBackends:{backends:{
@@ -40,6 +42,7 @@ async function chat(kind) {
     }}}),
     getAgentContext:async()=>ok({skills:[],agents:[]}),
     setThreadModel:async({modelPick})=>{
+      if(failPick) return {ok:false,error:{code:'invalid-argument',message:'selection rejected'}}
       picks.push(modelPick)
       threadChatStore.set('t',prev=>({...prev,modelPick}))
       return ok()
@@ -53,7 +56,10 @@ async function chat(kind) {
       return ok({requestId:'r'})
     },
     cancelRun:async input=>{cancelled.push(input);store.set('p',initial);return ok()},
-    pickAttachments:async()=>ok({attachments:['a','b'].map(id=>({id,name:id+'.txt',mimeType:'text/plain',size:4,text:'xyz'+id,kind:'text'})),skipped:[]}),
+    pickAttachments:async()=>ok({attachments:[
+      ...['a','b'].map(id=>({id,name:id+'.txt',mimeType:'text/plain',size:4,text:'xyz'+id,kind:'text'})),
+      ...(includeImage?[{id:'image',name:'check.png',kind:'image',mimeType:'image/png',size:3,base64:'AAAA'}]:[]),
+    ],skipped:[]}),
     ...kind==='runtime'?{}:{setPermissionMode:async mode=>{permissions.push(mode);return ok(mode)}},
   }
   const props={activeProject:project,activeThread,threads:[activeThread],projects:[project],projectOrderIds:['p'],
@@ -132,8 +138,24 @@ async function chat(kind) {
   handshakeOk=true; await click(send)
   check(submitted.length===2 && submitted[1].modelPick.backendId==='deepseek-harness' &&
     submitted[1].attachments.length===2 && text.value==='','unexpected retry')
+  includeImage=true
+  await change(text,'attachment draft'); await click(find('.composer-actions .composer-icon-button'))
+  await change(backend,'codex');await click(model)
+  failPick=true
+  await click(find('.composer-model-option'))
+  check(send.disabled && text.value==='attachment draft' && all('.composer-attachment').length===3 &&
+    find('.composer-notices')?.innerText.includes('selection rejected'),'failed selection discarded input')
+  failPick=false
+  await click(find('.composer-notices button'))
+  check(backend.value==='deepseek-harness','failed selection changed binding')
+  await change(backend,'codex');await click(model);await click(find('.composer-model-option'))
+  check(send.disabled && find('.composer-notices')?.innerText.includes('check.png'),'unsupported image not identified')
+  await click(find('.composer-attachment--image .composer-attachment__remove'))
+  check(!send.disabled && text.value==='attachment draft','removal lost text')
+  await click(send)
+  check(submitted.length===3 && submitted[2].attachments.length===2 && submitted[2].text==='attachment draft','correction failed')
   check(find('.composer-footer').scrollWidth<=find('.composer-footer').clientWidth+1,'composer overflow')
-  passed.push('PASS '+kind+' · '+innerWidth+'px · controls, focus, expiry, cancellation, handoff, attachments, direct command, question, denial, stop, late stop, dsh retry')
+  passed.push('PASS '+kind+' · '+innerWidth+'px · controls, focus, expiry, cancellation, handoff, attachments, direct command, question, denial, stop, late stop, dsh retry, failed selection, image correction')
 }
 async function probe(){
   let resolve, writes=0
@@ -153,5 +175,20 @@ async function probe(){
 window.testPromise=(async()=>{
   for(const kind of ['main','project','runtime']) await chat(kind)
   await probe()
+  let state={items:[]}
+  const feed = (event,requestId) => {state=foldChatRunEvent(state,{...event,requestId},{now:200,requestStartedAt:100})}
+  feed({type:'cancelled'},'early')
+  for (const type of ['error','cancelled','result']) {
+    if(type==='error') feed({type:'thinking_start',thinkingId:'thinking',title:'thinking'},type)
+    feed({type:'assistant_delta',messageId:'assistant-'+type,text:'keep-'+type},type)
+    feed({type,message:'error',result:'ok'},type)
+  }
+  root.render(<I18nProvider><Transcript items={state.items}/></I18nProvider>)
+  await wait()
+  const labels=all('article .chat-message__duration').map(el=>el.textContent)
+  check(labels.length===4 && labels[0].includes('已取消') && labels[1].includes('中断') &&
+    labels[2].includes('已取消') && labels[3].includes('已处理'),'misleading terminal label')
+  for(const type of ['error','cancelled','result']) check(document.body.innerText.includes('keep-'+type),'partial output lost')
+  passed.push('PASS terminal labels with and without trace, early stop and partial output')
   return {ok:true,passed}
 })().catch(e=>({ok:false,error:e.stack}))

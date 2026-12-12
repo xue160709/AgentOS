@@ -87,7 +87,7 @@ function foldRewind(prev: ChatState, event: Extract<ClaudeChatEvent, { type: 'fi
 function completeAssistantMessage(items: TranscriptItem[], requestId: string, assistantMessageId: string | undefined, fallbackContent: string, status: ChatMessageItem['status'], startedAt: number, completedAt: number): TranscriptItem[] {
   const expectedId = `assistant-${requestId}`; let found = false
   const mapped = items.map((item): TranscriptItem => { if (item.type !== 'message' || item.role !== 'assistant' || (item.id !== expectedId && item.id !== assistantMessageId)) return item; found = true; const itemStartedAt = item.startedAt ?? startedAt; return { ...item, content: !item.content.trim() ? fallbackContent : item.content, status, startedAt: itemStartedAt, completedAt, durationMs: Math.max(0, completedAt - itemStartedAt) } })
-  return found || !fallbackContent.trim() ? mapped : [...mapped, { type: 'message', id: expectedId, role: 'assistant', content: fallbackContent, status, createdAt: startedAt, startedAt, completedAt, durationMs: Math.max(0, completedAt - startedAt) }]
+  return found || (status !== 'cancelled' && !fallbackContent.trim()) ? mapped : [...mapped, { type: 'message', id: expectedId, role: 'assistant', content: fallbackContent, status, createdAt: startedAt, startedAt, completedAt, durationMs: Math.max(0, completedAt - startedAt) }]
 }
 
 function applyTaskCreateEvent(prev: ChatState, event: Extract<ClaudeChatEvent, { type: 'task_create' }>, now: number): ChatState {

@@ -123,6 +123,7 @@ export const Transcript = memo(function Transcript({
           <Fragment key={`assistant-turn-${entry.message.id}`}>
             {hasProcessTrace ? (
               <ProcessTraceBlock
+                status={entry.message.status}
                 durationMs={processDurationMs}
                 liveStartedAt={liveStartedAt}
                 processItems={entry.processItems}
@@ -323,13 +324,21 @@ const LiveProcessDuration = memo(function LiveProcessDuration({ startedAt }: { s
   return <span>{formatDuration(Math.max(1, now - startedAt))}</span>
 })
 
+function responseLabelKey(status: ChatMessageItem['status']) {
+  if (status === 'cancelled') return 'chat.responseCancelled'
+  if (status === 'error') return 'chat.responseInterrupted'
+  return 'chat.responseProcessed'
+}
+
 function ProcessTraceBlock({
+  status = 'streaming',
   durationMs,
   liveStartedAt,
   processItems,
   renderItem,
   isRunning = false,
 }: {
+  status?: ChatMessageItem['status']
   durationMs?: number
   liveStartedAt?: number
   processItems: ProcessTranscriptItem[]
@@ -338,6 +347,7 @@ function ProcessTraceBlock({
 }) {
   const { t } = useI18n()
   const [isOpen, setIsOpen] = useState(false)
+  const traceLabel = t(status === 'error' || status === 'cancelled' ? 'chat.responseTrace' : 'chat.responseProcessed')
   const settledLabel = durationMs ? formatDuration(durationMs) : ''
   const hasDuration = Boolean(settledLabel) || liveStartedAt !== undefined
 
@@ -349,11 +359,11 @@ function ProcessTraceBlock({
         type="button"
         className="chat-message__duration chat-message__duration--toggle chat-process-group__summary"
         title={t('chat.responseDurationTitle')}
-        aria-label={t('chat.responseDurationTitle')}
+        aria-label={traceLabel + ' · ' + t('chat.responseDurationTitle')}
         aria-expanded={isOpen}
         onClick={(event) => handleTranscriptLayoutToggle(event, () => setIsOpen((value) => !value))}
       >
-        <span>{t('chat.responseProcessed')}</span>
+        <span>{traceLabel}</span>
         {settledLabel ? <span>{settledLabel}</span> : liveStartedAt !== undefined ? <LiveProcessDuration startedAt={liveStartedAt} /> : null}
         <IconInline name="chevron" />
       </button>
@@ -404,6 +414,7 @@ const ChatMessage = memo(function ChatMessage({
   const hasBody =
     item.role === 'assistant' ? item.content.trim().length > 0 || attachments.length > 0 : item.content.trim().length > 0
   const durationLabel = showDurationLabel && item.role === 'assistant' && item.durationMs ? formatDuration(item.durationMs) : ''
+  const showOutcome = item.role === 'assistant' && (item.status === 'cancelled' || item.status === 'error')
   const canCopy = item.content.trim().length > 0
   const canFork = hasBody && item.status !== 'streaming'
   const canSaveEdit = draft.trim().length > 0 && draft.trim() !== item.content.trim()
@@ -470,10 +481,10 @@ const ChatMessage = memo(function ChatMessage({
   return (
     <article className={`chat-message chat-message--${item.role} chat-message--${item.status}`} data-transcript-item-id={item.id}>
       <div className="chat-message__stack">
-        {durationLabel ? (
-          <span className="chat-message__duration" title={t('chat.responseDurationTitle')} aria-label={t('chat.responseDurationTitle')}>
-            <span>{t('chat.responseProcessed')}</span>
-            <span>{durationLabel}</span>
+        {durationLabel || showOutcome ? (
+          <span className="chat-message__duration" title={durationLabel ? t('chat.responseDurationTitle') : undefined}>
+            <span>{t(responseLabelKey(item.status))}</span>
+            {durationLabel && <span>{durationLabel}</span>}
           </span>
         ) : null}
         {shouldRenderBubble ? <div className="chat-message__bubble markdown-body">{contentNode}</div> : null}

@@ -6,21 +6,16 @@ import test from 'node:test'
 import { fileURLToPath } from 'node:url'
 
 const require = createRequire(import.meta.url)
-const ts = require('typescript')
+const { buildSync } = require('esbuild')
 const testDir = dirname(fileURLToPath(import.meta.url))
 
 function loadModelPickModule() {
   const modulePath = resolve(testDir, '../src/model-pick.ts')
-  const source = readFileSync(modulePath, 'utf8')
-  const { outputText } = ts.transpileModule(source, {
-    compilerOptions: {
-      module: ts.ModuleKind.CommonJS,
-      target: ts.ScriptTarget.ES2020,
-    },
-    fileName: modulePath,
+  const { outputFiles } = buildSync({
+    entryPoints: [modulePath], bundle: true, platform: 'node', format: 'cjs', write: false,
   })
   const module = { exports: {} }
-  Function('exports', 'module', 'require', outputText)(module.exports, module, require)
+  Function('exports', 'module', 'require', outputFiles[0].text)(module.exports, module, require)
   return module.exports
 }
 
@@ -70,4 +65,19 @@ test('settings editor exposes the primary model used by runtime and connection t
   assert.match(source, /field:\s*'model'\s+as const/)
   assert.match(source, /label:\s*t\('settings\.models\.fieldPrimary'\)/)
   assert.match(source, /value:\s*provider\.model/)
+})
+
+test('AC-HARNESS-006/007 legacy Claude and same-name CLI picks keep separate bindings', () => {
+  const { buildAllModelPickRows, modelRowForPick, modelPickFromRow, sameModelPick } = loadModelPickModule()
+  const legacy = { providerId: 'provider-1', anthropicModel: 'model-primary' }
+  const config = { enabled: true, models: ['model-primary'], defaultModel: 'model-primary' }
+  const rows = buildAllModelPickRows([provider({ apiKey: 'fixture' })], slots, 'Fallback',
+    { backends: { codex: config, antigravity: config } })
+  assert.deepEqual(modelPickFromRow(modelRowForPick(rows, legacy)), legacy)
+  assert.ok(sameModelPick(legacy, { ...legacy, backendId: 'claude-code' }))
+  for (const backendId of ['codex', 'antigravity']) {
+    const pick = { ...legacy, backendId, providerId: backendId }
+    assert.deepEqual(modelPickFromRow(modelRowForPick(rows, pick)), pick)
+    assert.equal(sameModelPick(legacy, pick), false)
+  }
 })
