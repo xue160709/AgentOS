@@ -1,5 +1,5 @@
 import path from 'node:path'
-import type { ChatModelPick, ClaudeAgentSettingsSnapshot, ClaudeAgentStatusRequest, ClaudeAgentStatusSnapshot, ClaudeChatSubmitPayload, ClaudePermissionResponsePayload, ClaudeFileRewindPayload, ClaudeFileRewindResult } from '../src/claude-chat-types'
+import type { AgentBackendCapabilities, AgentBackendId, ChatModelPick, ClaudeAgentSettingsSnapshot, ClaudeAgentStatusRequest, ClaudeAgentStatusSnapshot, ClaudeChatSubmitPayload, ClaudePermissionResponsePayload, ClaudeFileRewindPayload, ClaudeFileRewindResult, CliAgentBackendSettings } from '../src/claude-chat-types'
 import { normalizeProjectChatRelativePath, projectChatBasename, type GetProjectChatThreadStatusInput, type ProjectChatAgentContext, type ProjectChatAttachmentSelection, type ProjectChatFileSearchItem, type ProjectChatModelCatalog, type ProjectChatThreadStatus, type ReadProjectChatAttachmentsInput, type SearchProjectChatFilesInput } from '../src/project-chat-contract'
 import type { ChatWorkspaceState } from '../src/components/types'
 import type { ReadRuntimeChatAttachmentsInput, ResolvedRuntimeChatScope, RuntimeDevelopmentWorkspace, RuntimeScopeId, SearchRuntimeChatFilesInput } from '../src/runtime-development-contract'
@@ -30,6 +30,8 @@ type RawAttachmentSelection = { attachments: unknown[]; skipped: unknown[] }
 export type ProjectChatScopedReadOptions = {
   workspace: WorkspaceReader
   settings: { getSnapshot(): ClaudeAgentSettingsSnapshot }
+  backendSettings?: { load(): CliAgentBackendSettings }
+  getBackendCapabilities?: () => Partial<Record<AgentBackendId, AgentBackendCapabilities>>
   runner: Pick<ProjectChatRunnerLike, 'getStatus'>
   discoverAgentContext(rootPath: string): Promise<unknown>
   searchProjectFiles(rootPath: string, query: string): Promise<unknown>
@@ -47,10 +49,14 @@ export function createProjectChatScopedReadCollaborator(options: ProjectChatScop
   return {
     async getModelCatalog(): Promise<ProjectChatModelCatalog> {
       const { settings } = options.settings.getSnapshot()
+      const cliBackends = options.backendSettings?.load()
+      const backendCapabilities = options.getBackendCapabilities?.()
       return {
         activeProviderId: settings.activeProviderId,
         activeAnthropicModel: settings.activeAnthropicModel,
         providers: settings.providers.filter((provider) => provider.apiKey.trim() || provider.authToken.trim()).map((provider) => ({ id: provider.id, name: provider.name, model: provider.model, modelSupportsImages: provider.modelSupportsImages, defaultHaikuModel: provider.defaultHaikuModel, defaultHaikuSupportsImages: provider.defaultHaikuSupportsImages, defaultOpusModel: provider.defaultOpusModel, defaultOpusSupportsImages: provider.defaultOpusSupportsImages, defaultSonnetModel: provider.defaultSonnetModel, defaultSonnetSupportsImages: provider.defaultSonnetSupportsImages })),
+        ...(cliBackends ? { cliBackends } : {}),
+        ...(backendCapabilities ? { backendCapabilities } : {}),
       }
     },
     async getAgentContext(projectId: string): Promise<ProjectChatAgentContext> {
@@ -116,7 +122,15 @@ export function createRuntimeChatScopedReadCollaborator(options: RuntimeChatScop
   return {
     async getModelCatalog(): Promise<ProjectChatModelCatalog> {
       const { settings } = options.settings.getSnapshot()
-      return { activeProviderId: settings.activeProviderId, activeAnthropicModel: settings.activeAnthropicModel, providers: settings.providers.filter((provider) => provider.apiKey.trim() || provider.authToken.trim()).map((provider) => ({ id: provider.id, name: provider.name, model: provider.model, modelSupportsImages: provider.modelSupportsImages, defaultHaikuModel: provider.defaultHaikuModel, defaultHaikuSupportsImages: provider.defaultHaikuSupportsImages, defaultOpusModel: provider.defaultOpusModel, defaultOpusSupportsImages: provider.defaultOpusSupportsImages, defaultSonnetModel: provider.defaultSonnetModel, defaultSonnetSupportsImages: provider.defaultSonnetSupportsImages })) }
+      const cliBackends = options.backendSettings?.load()
+      const backendCapabilities = options.getBackendCapabilities?.()
+      return {
+        activeProviderId: settings.activeProviderId,
+        activeAnthropicModel: settings.activeAnthropicModel,
+        providers: settings.providers.filter((provider) => provider.apiKey.trim() || provider.authToken.trim()).map((provider) => ({ id: provider.id, name: provider.name, model: provider.model, modelSupportsImages: provider.modelSupportsImages, defaultHaikuModel: provider.defaultHaikuModel, defaultHaikuSupportsImages: provider.defaultHaikuSupportsImages, defaultOpusModel: provider.defaultOpusModel, defaultOpusSupportsImages: provider.defaultOpusSupportsImages, defaultSonnetModel: provider.defaultSonnetModel, defaultSonnetSupportsImages: provider.defaultSonnetSupportsImages })),
+        ...(cliBackends ? { cliBackends } : {}),
+        ...(backendCapabilities ? { backendCapabilities } : {}),
+      }
     },
     async getAgentContext(runtimeScopeId: RuntimeScopeId): Promise<ProjectChatAgentContext> {
       return projectContext(await options.discoverAgentContext(contextRoot(resolved(runtimeScopeId))))
@@ -176,6 +190,6 @@ function projectFiles(raw: unknown): ProjectChatFileSearchItem[] {
 }
 function record(value: unknown): value is Record<string, unknown> { return value !== null && typeof value === 'object' && !Array.isArray(value) }
 function strings(value: Record<string, unknown>, keys: string[]): value is Record<string, string> { return keys.every((key) => typeof value[key] === 'string') }
-function source(value: unknown): value is 'claude' | 'agent' | 'agents' | 'cursor' { return value === 'claude' || value === 'agent' || value === 'agents' || value === 'cursor' }
+function source(value: unknown): value is 'claude' | 'agents' { return value === 'claude' || value === 'agents' }
 function isSelection(value: unknown): value is RawAttachmentSelection { return record(value) && Array.isArray(value.attachments) && Array.isArray(value.skipped) }
 function safeName(value: unknown): string { return record(value) && typeof value.name === 'string' ? projectChatBasename(value.name) ?? 'Attachment' : 'Attachment' }

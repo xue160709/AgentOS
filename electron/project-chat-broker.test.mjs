@@ -735,3 +735,64 @@ test('skill execution creates a durable managed thread, submits and can be cance
   assert.equal(cancelled.ok, true)
   assert.deepEqual(harness.runner.cancelled, [submitted.value.requestId])
 })
+
+test('switching backend via setThreadModel injects prior transcript handoffContext on next submit and stops once new session starts', async () => {
+  const harness = makeHarness()
+  const threadId = await createThread(harness, 'Cross backend handoff')
+  const codexPick = { backendId: 'codex', providerId: 'codex', anthropicModel: 'gpt-5.3-codex' }
+  const agyPick = { backendId: 'antigravity', providerId: 'antigravity', anthropicModel: 'gemini-4-neon-high' }
+
+  // 1. First turn on Codex
+  const first = await harness.broker.submitRun({ projectId: 'project-1', threadId, text: 'hi', modelPick: codexPick })
+  assert.equal(first.ok, true)
+  harness.broker.publish({
+    type: 'session_start',
+    requestId: first.value.requestId,
+    sessionId: 'codex-session-1',
+    backendId: 'codex',
+    model: 'gpt-5.3-codex',
+    cwd: '/project',
+  })
+  harness.broker.publish({
+    type: 'result',
+    requestId: first.value.requestId,
+    sessionId: 'codex-session-1',
+    result: '嗨！有什么我可以帮你做的？',
+  })
+  await harness.broker.idle()
+
+  // 2. Switch model/backend via setThreadModel (clears sessionId & updates modelPick BEFORE next submit)
+  const switched = await harness.broker.setThreadModel({ projectId: 'project-1', threadId, modelPick: agyPick, routeGeneration: 1 })
+  assert.equal(switched.ok, true)
+
+  // 3. Follow-up submit on Antigravity (modelPick now equals persisted modelPick, sessionId is undefined)
+  const second = await harness.broker.submitRun({ projectId: 'project-1', threadId, text: '上一句话说了什么', modelPick: agyPick })
+  assert.equal(second.ok, true)
+  assert.equal(harness.runner.submitted[1].sessionId, undefined)
+  assert.equal(harness.runner.submitted[1].modelPick?.backendId, 'antigravity')
+  assert.match(harness.runner.submitted[1].handoffContext ?? '', /用户：hi/)
+  assert.match(harness.runner.submitted[1].handoffContext ?? '', /助手：嗨！有什么我可以帮你做的？/)
+
+  // 4. Antigravity establishes its own session -> subsequent turn resumes session without redundant handoffContext
+  harness.broker.publish({
+    type: 'session_start',
+    requestId: second.value.requestId,
+    sessionId: 'agy-session-1',
+    backendId: 'antigravity',
+    model: 'gemini-4-neon-high',
+    cwd: '/project',
+  })
+  harness.broker.publish({
+    type: 'result',
+    requestId: second.value.requestId,
+    sessionId: 'agy-session-1',
+    result: '你上一句话说了 hi。',
+  })
+  await harness.broker.idle()
+
+  const third = await harness.broker.submitRun({ projectId: 'project-1', threadId, text: '继续', modelPick: agyPick })
+  assert.equal(third.ok, true)
+  assert.equal(harness.runner.submitted[2].sessionId, 'agy-session-1')
+  assert.equal(harness.runner.submitted[2].sessionBackendId, 'antigravity')
+  assert.equal(harness.runner.submitted[2].handoffContext, undefined)
+})

@@ -73,6 +73,8 @@ type AppShellSidebarProps = {
   hiddenSkillPathsByProject: Record<string, string[]>
   canBack: boolean
   canForward: boolean
+  onGoBack: () => void
+  onGoForward: () => void
   onCreateProject: (mode: 'scratch' | 'existing') => void | Promise<void>
   workspaceTabs: WorkspaceTab[]
   activeWorkspaceTabId: string
@@ -127,6 +129,8 @@ export function AppShellSidebar({
   hiddenSkillPathsByProject,
   canBack,
   canForward,
+  onGoBack,
+  onGoForward,
   onCreateProject,
   workspaceTabs,
   activeWorkspaceTabId,
@@ -608,44 +612,10 @@ export function AppShellSidebar({
     })
   }
 
-  // --- Render: window toolbar, settings vs app rail, portal menus / 渲染：窗口工具条、设置/应用侧栏入口、传送门菜单 ---
+  // --- Render: settings vs app rail, window toolbar (after sidebar so no-drag wins), portal menus / 渲染：侧栏、左上角窗口工具条（置于侧栏之后防止拖拽区吞点击）、传送门菜单 ---
 
   return (
     <>
-      <div className="app-chrome-toolbar draggable" aria-label={t('sidebar.windowNav')}>
-        <button
-          type="button"
-          className="btn btn-toolbar"
-          id="btn-toggle-sidebar"
-          title={t('sidebar.toggleSidebar')}
-          aria-label={t('sidebar.toggleSidebar')}
-          onClick={onToggleCollapsed}
-        >
-          <IconInline name="sidebar" />
-        </button>
-        <button
-          type="button"
-          className="btn btn-toolbar"
-          id="btn-back"
-          title={t('sidebar.back')}
-          aria-label={t('sidebar.back')}
-          disabled={!canBack}
-          onClick={() => window.history.back()}
-        >
-          <IconInline name="back" />
-        </button>
-        <button
-          type="button"
-          className="btn btn-toolbar"
-          id="btn-forward"
-          title={t('sidebar.forward')}
-          aria-label={t('sidebar.forward')}
-          disabled={!canForward}
-          onClick={() => window.history.forward()}
-        >
-          <IconInline name="forward" />
-        </button>
-      </div>
       <aside
         className={`app-sidebar draggable${isSettingsSidebar ? ' is-settings-mode' : ''}`}
         aria-label={isSettingsSidebar ? t('sidebar.settingsNav') : t('sidebar.appNav')}
@@ -1151,6 +1121,41 @@ export function AppShellSidebar({
         aria-label={t('sidebar.resizeSidebar')}
         onPointerDown={onSplitterPointerDown}
       />
+      {/* 置于 `.app-sidebar.draggable` 之后并显式声明 no-drag，避免 Electron macOS 拖拽区覆盖左上角三键 */}
+      <div className="app-chrome-toolbar no-drag" aria-label={t('sidebar.windowNav')}>
+        <button
+          type="button"
+          className="btn btn-toolbar no-drag"
+          id="btn-toggle-sidebar"
+          title={t('sidebar.toggleSidebar')}
+          aria-label={t('sidebar.toggleSidebar')}
+          onClick={onToggleCollapsed}
+        >
+          <IconInline name="sidebar" />
+        </button>
+        <button
+          type="button"
+          className="btn btn-toolbar no-drag"
+          id="btn-back"
+          title={t('sidebar.back')}
+          aria-label={t('sidebar.back')}
+          disabled={!canBack}
+          onClick={onGoBack}
+        >
+          <IconInline name="back" />
+        </button>
+        <button
+          type="button"
+          className="btn btn-toolbar no-drag"
+          id="btn-forward"
+          title={t('sidebar.forward')}
+          aria-label={t('sidebar.forward')}
+          disabled={!canForward}
+          onClick={onGoForward}
+        >
+          <IconInline name="forward" />
+        </button>
+      </div>
       {contextMenu ? (
         <div
           ref={menuPanelRef}

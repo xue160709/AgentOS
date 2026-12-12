@@ -19,7 +19,7 @@ import { electronAgentCatalog } from './ui-locale'
 
 const REQUIRED_CONTEXT_FILES = ['SOUL.md', 'MEMORY.md'] as const
 const CLAUDE_INSTRUCTION_FILE = 'CLAUDE.md'
-const INSTRUCTION_FILE = 'AGENT.md'
+const INSTRUCTION_FILE = 'AGENTS.md'
 const CLAUDE_CONTEXT_MARKER_START = '<!-- AgentOS Claude Context: start -->'
 const CLAUDE_CONTEXT_MARKER_END = '<!-- AgentOS Claude Context: end -->'
 const AGENT_MODE_MARKER_START = '<!-- AgentOS Agent Mode: start -->'

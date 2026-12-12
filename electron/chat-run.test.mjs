@@ -41,25 +41,35 @@ function loadProjectChatReducerModule() {
 }
 
 function loadRunnerModule() {
-  const modulePath = resolve(testDir, './claude-agent-runner.ts')
-  const source = readFileSync(modulePath, 'utf8')
-  const { outputText } = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 }, fileName: modulePath })
   class Coalescer { constructor(publish) { this.publish = publish } emit(event) { this.publish(event) } flushRequest() {} }
   class Router { constructor() {} }
-  const module = { exports: {} }
-  const localRequire = (specifier) => {
-    if (specifier === '@anthropic-ai/claude-agent-sdk') return { query: () => undefined }
-    if (specifier === './claude-agent-runner/event-coalescer') return { ClaudeChatEventCoalescer: Coalescer }
-    if (specifier === './claude-agent-runner/sdk-message-router') return { ClaudeSdkMessageRouter: Router }
-    if (specifier === './claude-agent-runner/input') return { normalizeSubmitAttachments: () => [], resolveWorkspaceCwd: (cwd, fallback) => cwd ?? fallback }
-    if (specifier === './chat-broker-core') return { runtimeMutationTargetAllowed: async () => true }
-    if (specifier === './safe-console') return { safeConsoleError() {}, safeConsoleInfo() {}, safeConsoleWarn() {} }
-    if (specifier.startsWith('./claude-agent-runner/') || specifier === './agent-context' || specifier === './home-plugin-customization-prompt') return {}
-    if (specifier === './project-runtime-prompt') return { resolveProjectAgentRuntimeContext: async () => null, buildProjectRuntimeSystemPrompt: () => '' }
-    return require(specifier)
+  const cache = new Map()
+  const loadTs = (absPath) => {
+    if (cache.has(absPath)) return cache.get(absPath).exports
+    const source = readFileSync(absPath, 'utf8')
+    const { outputText } = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 }, fileName: absPath })
+    const mod = { exports: {} }
+    cache.set(absPath, mod)
+    const dir = resolve(absPath, '..')
+    const localRequire = (specifier) => {
+      if (specifier === '@anthropic-ai/claude-agent-sdk') return { query: () => undefined }
+      if (specifier.endsWith('/event-coalescer') || specifier === './claude-agent-runner/event-coalescer') return { ClaudeChatEventCoalescer: Coalescer }
+      if (specifier.endsWith('/sdk-message-router') || specifier === './claude-agent-runner/sdk-message-router') return { ClaudeSdkMessageRouter: Router }
+      if (specifier.endsWith('/input') || specifier === './claude-agent-runner/input') return { normalizeSubmitAttachments: () => [], resolveWorkspaceCwd: (cwd, fallback) => cwd ?? fallback, buildSdkPromptInput: (p) => p }
+      if (specifier.endsWith('/chat-broker-core') || specifier === './chat-broker-core') return { runtimeMutationTargetAllowed: async () => true }
+      if (specifier.endsWith('/safe-console') || specifier === './safe-console') return { safeConsoleError() {}, safeConsoleInfo() {}, safeConsoleWarn() {} }
+      if (specifier.includes('/claude-agent-runner/') || specifier.endsWith('/agent-context') || specifier.endsWith('/home-plugin-customization-prompt')) return {}
+      if (specifier.endsWith('/project-runtime-prompt')) return { resolveProjectAgentRuntimeContext: async () => null, buildProjectRuntimeSystemPrompt: () => '' }
+      if (specifier.startsWith('.')) {
+        const candidate = resolve(dir, `${specifier}.ts`)
+        try { return loadTs(candidate) } catch {}
+      }
+      return require(specifier)
+    }
+    Function('exports', 'module', 'require', outputText)(mod.exports, mod, localRequire)
+    return mod.exports
   }
-  Function('exports', 'module', 'require', outputText)(module.exports, module, localRequire)
-  return module.exports
+  return loadTs(resolve(testDir, './claude-agent-runner.ts'))
 }
 
 function createHarness(initialNow = 100) {

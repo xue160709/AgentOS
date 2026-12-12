@@ -4,6 +4,7 @@
  */
 
 import type {
+  AgentBackendId,
   AgentContextSlashItem,
   ChatModelPick,
   ClaudeChatAttachmentKind,
@@ -302,6 +303,9 @@ export type ChatFileDiffItem = {
   threadId?: string
   changeSetId: string
   checkpointId?: string
+  backendId?: AgentBackendId
+  /** 主进程或 Broker 权威计算出的当前是否可回滚标志 / Authoritative rewindability flag */
+  rewindable?: boolean
   files: ClaudeFileDiffFile[]
   status: ClaudeFileChangeSetStatus
   detail?: string
@@ -345,6 +349,8 @@ export type TranscriptItem =
 /** 单线程内的聊天 UI 状态快照 / Per-thread chat UI state snapshot */
 export type ChatState = {
   sessionId?: string
+  /** 产生当前 sessionId 的后端标识（省略视为 'claude-code'） / Backend id owning sessionId */
+  sessionBackendId?: AgentBackendId
   model: string
   modelPick?: ChatModelPick
   cwd?: string

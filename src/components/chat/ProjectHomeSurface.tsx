@@ -5,7 +5,7 @@
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent, type KeyboardEvent as ReactKeyboardEvent, type RefObject } from 'react'
 import type { A2uiMessage } from '@a2ui/web_core/v0_9'
 import type { A2uiCardSurfaceProps } from './A2uiCardSurface'
-import type { AgentContextSlashItem, ChatModelPick, ClaudeAgentSettingsSnapshot, ClaudeAgentStatusSnapshot } from '../../claude-chat-types'
+import type { AgentContextSlashItem, ChatModelPick, CliAgentBackendSettings, ClaudeAgentSettingsSnapshot, ClaudeAgentStatusSnapshot } from '../../claude-chat-types'
 import type {
   AgentMcpServerConfig,
   AgentMcpServerOverrides,
@@ -25,8 +25,10 @@ import type {
 } from '../../desktop-types'
 import { IconInline } from '../../icon-inline'
 import { CLAUDE_AGENT_MODEL_CATALOG_CHANGED_EVENT, CLAUDE_AGENT_SETTINGS_CHANGED_EVENT } from '../../app-events'
+import { useAutoSave, type AutoSaveState } from '../../hooks/useAutoSave'
 import { useI18n } from '../../i18n/i18n'
 import {
+  buildCliBackendModelPickRows,
   buildModelPickRows,
   modelPickFromRow,
   modelRowForPick,
@@ -34,6 +36,7 @@ import {
   validateModelPick,
   type ModelPickMenuRow,
 } from '../../model-pick'
+import { SaveStatusIndicator } from '../SaveStatusIndicator'
 import type { AgentSettingsPanelId, FileTreeNode, ProjectSkillRunRequest, ThreadMetadata, ThreadRunState, WorkspaceProject } from '../types'
 import type { WorkspaceAgentModeState } from '../useWorkspaceAgentMode'
 import { sortProjectsForSidebar } from '../project-order'
@@ -261,12 +264,9 @@ export function ProjectHomeSurface({
   const [projectModelPick, setProjectModelPick] = useState<ChatModelPick | undefined>(undefined)
   const [draftProjectModelPick, setDraftProjectModelPick] = useState<ChatModelPick | undefined>(undefined)
   const [projectDocumentDrafts, setProjectDocumentDrafts] = useState<Record<AgentProjectDocumentName, string>>(() => emptyAgentProjectDocuments())
-  const [savedProjectDocumentDrafts, setSavedProjectDocumentDrafts] = useState<Record<AgentProjectDocumentName, string>>(() => emptyAgentProjectDocuments())
   const [projectSettingsStatus, setProjectSettingsStatus] = useState('')
-  const [projectSettingsSaving, setProjectSettingsSaving] = useState(false)
   const [projectContextEntries, setProjectContextEntries] = useState<ProjectContextEntry[]>([])
   const [projectContextInstructions, setProjectContextInstructions] = useState('')
-  const [savedProjectContextInstructions, setSavedProjectContextInstructions] = useState('')
   const [projectContextReadOnly, setProjectContextReadOnly] = useState(false)
   const [projectContextTargetPath, setProjectContextTargetPath] = useState('')
   const [projectContextStatus, setProjectContextStatus] = useState('')
@@ -274,31 +274,38 @@ export function ProjectHomeSurface({
   const [skillModelOverrides, setSkillModelOverrides] = useState<Record<string, ChatModelPick>>({})
   const [draftSkillModelOverrides, setDraftSkillModelOverrides] = useState<Record<string, ChatModelPick>>({})
   const [skillSettingsStatus, setSkillSettingsStatus] = useState('')
-  const [skillSettingsSaving, setSkillSettingsSaving] = useState(false)
   const [mcpServers, setMcpServers] = useState<AgentMcpServerConfig[]>([])
   const [draftMcpServers, setDraftMcpServers] = useState<AgentMcpServerConfig[]>([])
-  const [mcpServerOverrides, setMcpServerOverrides] = useState<AgentMcpServerOverrides>({})
+  const [, setMcpServerOverrides] = useState<AgentMcpServerOverrides>({})
   const [draftMcpServerOverrides, setDraftMcpServerOverrides] = useState<AgentMcpServerOverrides>({})
-  const [mcpToolPolicies, setMcpToolPolicies] = useState<AgentMcpToolPolicies>({})
+  const [, setMcpToolPolicies] = useState<AgentMcpToolPolicies>({})
   const [draftMcpToolPolicies, setDraftMcpToolPolicies] = useState<AgentMcpToolPolicies>({})
   const [mcpServerProbeCache, setMcpServerProbeCache] = useState<AgentMcpServerProbeCache>({})
   const [mcpSettingsStatus, setMcpSettingsStatus] = useState('')
   const [mcpSettingsOperation, setMcpSettingsOperation] = useState<ProjectMcpOperation>('idle')
   const autoTestedProjectMcpSignatureRef = useRef('')
   const agentSettingsLoadSeqRef = useRef(0)
+  const projectDocsLoadSeqRef = useRef(0)
+  const projectContextLoadSeqRef = useRef(0)
   const projectMcpProbeSeqRef = useRef(0)
   const projectPathRef = useRef(project.path)
   const agentSettingsOpenRef = useRef(agentSettingsOpen)
   const agentSettingsPanelRef = useRef(agentSettingsPanel)
-  const [cardOrderSaving, setCardOrderSaving] = useState(false)
-  const [cardOrderStatus, setCardOrderStatus] = useState('')
+  const [cardOrderStatus] = useState('')
   const [modelRows, setModelRows] = useState<ModelPickMenuRow[]>([])
   const [modelSettingsSnapshot, setModelSettingsSnapshot] = useState<ClaudeAgentSettingsSnapshot | null>(null)
+  const [cliBackendSettings, setCliBackendSettings] = useState<CliAgentBackendSettings | null>(null)
+  const cliBackendSettingsRef = useRef<CliAgentBackendSettings | null>(null)
+  const modelSettingsSnapshotRef = useRef<ClaudeAgentSettingsSnapshot | null>(null)
   const [deletingSlug, setDeletingSlug] = useState('')
   const addMenuRef = useRef<HTMLDivElement>(null)
+  const prevProjectPathForFlushRef = useRef(project.path)
+  const cardOrderSeededKeyRef = useRef('')
   projectPathRef.current = project.path
   agentSettingsOpenRef.current = agentSettingsOpen
   agentSettingsPanelRef.current = agentSettingsPanel
+  cliBackendSettingsRef.current = cliBackendSettings
+  modelSettingsSnapshotRef.current = modelSettingsSnapshot
   const mcpStatusServers = useMemo(() => {
     if (!agentStatusSnapshot) return undefined
     if (agentStatusSnapshot.cwd && !sameProjectPath(agentStatusSnapshot.cwd, project.path)) return undefined
@@ -377,7 +384,7 @@ export function ProjectHomeSurface({
   }, [cacheKey, loadHomePlugins, loadProjectSkills])
 
   const applyModelSettings = useCallback(
-    (snapshot: ClaudeAgentSettingsSnapshot) => {
+    (snapshot: ClaudeAgentSettingsSnapshot, cliSettings: CliAgentBackendSettings | null) => {
       const slots = {
         primary: t('chat.modelSlotPrimary'),
         haiku: t('chat.modelSlotHaiku'),
@@ -385,7 +392,11 @@ export function ProjectHomeSurface({
         opus: t('chat.modelSlotOpus'),
       }
       setModelSettingsSnapshot(snapshot)
-      setModelRows(buildModelPickRows(snapshot.settings.providers, slots, t('chat.modelFallback')))
+      setCliBackendSettings(cliSettings)
+      setModelRows([
+        ...buildModelPickRows(snapshot.settings.providers, slots, t('chat.modelFallback')),
+        ...(cliSettings ? buildCliBackendModelPickRows(cliSettings, t('chat.modelFallback')) : []),
+      ])
     },
     [t],
   )
@@ -395,16 +406,25 @@ export function ProjectHomeSurface({
     let disposed = false
     const refresh = () => {
       const request = ++sequence
-      window.claudeChat?.getSettings().then((snapshot) => {
-        if (!disposed && request === sequence) applyModelSettings(snapshot)
-      }).catch(() => {
-        if (!disposed && request === sequence) { setModelSettingsSnapshot(null); setModelRows([]) }
-      })
+      const claudePromise = window.claudeChat?.getSettings()
+      if (!claudePromise) return
+      const cliPromise = window.claudeChat?.getBackendSettings?.().catch(() => null) ?? Promise.resolve(null)
+      Promise.all([claudePromise, cliPromise])
+        .then(([snapshot, cliSettings]) => {
+          if (!disposed && request === sequence) applyModelSettings(snapshot, cliSettings)
+        })
+        .catch(() => {
+          if (!disposed && request === sequence) {
+            setModelSettingsSnapshot(null)
+            setCliBackendSettings(null)
+            setModelRows([])
+          }
+        })
     }
     refresh()
     const onSettingsChanged = (event: Event) => {
       sequence += 1
-      applyModelSettings((event as CustomEvent<ClaudeAgentSettingsSnapshot>).detail)
+      applyModelSettings((event as CustomEvent<ClaudeAgentSettingsSnapshot>).detail, cliBackendSettingsRef.current)
     }
     window.addEventListener(CLAUDE_AGENT_SETTINGS_CHANGED_EVENT, onSettingsChanged)
     window.addEventListener(CLAUDE_AGENT_MODEL_CATALOG_CHANGED_EVENT, refresh)
@@ -484,24 +504,36 @@ export function ProjectHomeSurface({
     void loadAgentSkillModelSettings()
   }, [loadAgentSkillModelSettings])
 
+  useEffect(() => {
+    const onGlobalMcpChanged = () => {
+      void loadAgentSkillModelSettings()
+    }
+    window.addEventListener('agentos:global-mcp-settings-changed', onGlobalMcpChanged)
+    return () => window.removeEventListener('agentos:global-mcp-settings-changed', onGlobalMcpChanged)
+  }, [loadAgentSkillModelSettings])
+
   const loadAgentProjectDocuments = useCallback(async () => {
+    const requestProjectPath = project.path
+    const requestSeq = ++projectDocsLoadSeqRef.current
+    const isCurrent = () => projectDocsLoadSeqRef.current === requestSeq && projectPathRef.current === requestProjectPath
     const readAgentProjectDocuments = window.desktop?.readAgentProjectDocuments
-      if (!readAgentProjectDocuments) {
-        setProjectDocumentDrafts(emptyAgentProjectDocuments())
-        setSavedProjectDocumentDrafts(emptyAgentProjectDocuments())
-        setProjectSettingsStatus(t('settings.agentMode.bridgeUnavailable'))
-        return
-      }
+    if (!readAgentProjectDocuments) {
+      if (!isCurrent()) return
+      setProjectDocumentDrafts(emptyAgentProjectDocuments())
+      setProjectSettingsStatus(t('settings.agentMode.bridgeUnavailable'))
+      return
+    }
     try {
-      const result = await readAgentProjectDocuments(project.path)
+      const result = await readAgentProjectDocuments(requestProjectPath)
+      if (!isCurrent()) return
       if (!result.ok) {
         setProjectSettingsStatus(result.message)
         return
       }
       setProjectDocumentDrafts(result.files)
-      setSavedProjectDocumentDrafts(result.files)
-      setProjectSettingsStatus(t('settings.agentMode.loaded'))
+      setProjectSettingsStatus('')
     } catch (error) {
+      if (!isCurrent()) return
       setProjectSettingsStatus(error instanceof Error ? error.message : String(error))
     }
   }, [project.path, t])
@@ -514,17 +546,19 @@ export function ProjectHomeSurface({
   const applyProjectContext = useCallback((context: { entries: ProjectContextEntry[]; instructions: string; readOnly: boolean; contextTargetPath?: string }) => {
     setProjectContextEntries(context.entries)
     setProjectContextInstructions(context.instructions)
-    setSavedProjectContextInstructions(context.instructions)
     setProjectContextReadOnly(context.readOnly)
     setProjectContextTargetPath(context.contextTargetPath ?? '')
   }, [])
 
   const loadProjectContext = useCallback(async () => {
+    const requestProjectPath = project.path
+    const requestSeq = ++projectContextLoadSeqRef.current
+    const isCurrent = () => projectContextLoadSeqRef.current === requestSeq && projectPathRef.current === requestProjectPath
     const listProjectContext = window.desktop?.listProjectContext
     if (!listProjectContext) {
+      if (!isCurrent()) return
       setProjectContextEntries([])
       setProjectContextInstructions('')
-      setSavedProjectContextInstructions('')
       setProjectContextReadOnly(false)
       setProjectContextTargetPath('')
       setProjectContextStatus(t('settings.agentMode.bridgeUnavailable'))
@@ -532,17 +566,19 @@ export function ProjectHomeSurface({
     }
     setProjectContextBusy(true)
     try {
-      const result = await listProjectContext(project.path)
+      const result = await listProjectContext(requestProjectPath)
+      if (!isCurrent()) return
       if (!result.ok) {
         setProjectContextStatus(result.message)
         return
       }
       applyProjectContext(result)
-      setProjectContextStatus(result.readOnly ? t('workspace.agentSettingsContextLoadedReadOnly') : t('workspace.agentSettingsContextLoaded'))
+      setProjectContextStatus(result.readOnly ? t('workspace.agentSettingsContextLoadedReadOnly') : '')
     } catch (error) {
+      if (!isCurrent()) return
       setProjectContextStatus(error instanceof Error ? error.message : String(error))
     } finally {
-      setProjectContextBusy(false)
+      if (isCurrent()) setProjectContextBusy(false)
     }
   }, [applyProjectContext, project.path, t])
 
@@ -551,12 +587,24 @@ export function ProjectHomeSurface({
     void loadProjectContext()
   }, [agentSettingsOpen, agentSettingsPanel, loadProjectContext])
 
+  const contextInstructionsAutoSave = useAutoSave<{ projectPath: string; instructions: string }>({
+    save: async ({ projectPath: targetPath, instructions }) => {
+      const saveFn = window.desktop?.saveProjectContextInstructions
+      if (!saveFn) return { ok: false, error: t('settings.agentMode.bridgeUnavailable') }
+      const result = await saveFn(targetPath, instructions)
+      if (!result.ok) return { ok: false, error: result.message }
+      window.dispatchEvent(new CustomEvent('agentos:project-agent-settings-changed', { detail: { projectPath: targetPath } }))
+      return { ok: true }
+    },
+  })
+
   const addProjectContext = async (mode: ProjectContextAddMode) => {
     const addProjectContextEntries = window.desktop?.addProjectContextEntries
     if (!addProjectContextEntries) {
       setProjectContextStatus(t('settings.agentMode.bridgeUnavailable'))
       return
     }
+    await contextInstructionsAutoSave.flush()
     setProjectContextBusy(true)
     setProjectContextStatus(mode === 'copy' ? t('workspace.agentSettingsContextCopying') : t('workspace.agentSettingsContextReferencing'))
     try {
@@ -582,30 +630,6 @@ export function ProjectHomeSurface({
     }
   }
 
-  const saveProjectContextInstructions = async () => {
-    const saveProjectContextInstructions = window.desktop?.saveProjectContextInstructions
-    if (!saveProjectContextInstructions) {
-      setProjectContextStatus(t('settings.agentMode.bridgeUnavailable'))
-      return
-    }
-    setProjectContextBusy(true)
-    setProjectContextStatus(t('settings.agentMode.saving'))
-    try {
-      const result = await saveProjectContextInstructions(project.path, projectContextInstructions)
-      if (!result.ok) {
-        setProjectContextStatus(result.message)
-        return
-      }
-      applyProjectContext(result)
-      setProjectContextStatus(t('settings.agentMode.saved'))
-      window.dispatchEvent(new CustomEvent('agentos:project-agent-settings-changed', { detail: { projectPath: project.path } }))
-    } catch (error) {
-      setProjectContextStatus(error instanceof Error ? error.message : String(error))
-    } finally {
-      setProjectContextBusy(false)
-    }
-  }
-
   const removeProjectContextEntry = async (entry: ProjectContextEntry) => {
     const removeProjectContextEntry = window.desktop?.removeProjectContextEntry
     if (!removeProjectContextEntry) {
@@ -619,6 +643,7 @@ export function ProjectHomeSurface({
     )
     if (!confirmed) return
 
+    await contextInstructionsAutoSave.flush()
     setProjectContextBusy(true)
     setProjectContextStatus(t('workspace.agentSettingsContextRemoving'))
     try {
@@ -720,128 +745,292 @@ export function ProjectHomeSurface({
   const gridItems = useMemo(() => buildHomeGridItems(homeCards), [homeCards])
 
   useEffect(() => {
-    if (!agentSettingsOpen || agentSettingsPanel !== 'card-order') return
+    if (!agentSettingsOpen || agentSettingsPanel !== 'card-order') {
+      cardOrderSeededKeyRef.current = ''
+      return
+    }
+    const seedKey = `${project.path}:${homeCards.map((c) => c.cardId).sort().join(',')}`
+    if (cardOrderSeededKeyRef.current === seedKey) return
+    cardOrderSeededKeyRef.current = seedKey
     setDraftOrder(homeCards.map((card) => card.cardId))
     setDraftSizes(Object.fromEntries(homeCards.map((card) => [card.cardId, card.size])))
-  }, [agentSettingsOpen, agentSettingsPanel, homeCards])
+  }, [agentSettingsOpen, agentSettingsPanel, homeCards, project.path])
 
-  const saveProjectSettings = async () => {
-    const saveAgentModeSettings = window.desktop?.saveAgentModeSettings
-    const saveAgentProjectDocuments = window.desktop?.saveAgentProjectDocuments
-    if (!saveAgentModeSettings || !saveAgentProjectDocuments) {
-      setProjectSettingsStatus(t('settings.agentMode.bridgeUnavailable'))
-      return
-    }
-    const nextProjectPick = modelSettingsSnapshot
-      ? validateModelPick(modelSettingsSnapshot.settings, draftProjectModelPick)
-      : draftProjectModelPick
-    setProjectSettingsSaving(true)
-    setProjectSettingsStatus(t('settings.agentMode.saving'))
-    try {
-      const settingsResult = await saveAgentModeSettings(project.path, { projectModelPick: nextProjectPick })
-      if (!settingsResult.ok) {
-        setProjectSettingsStatus(settingsResult.message)
-        return
+  const projectModelAutoSave = useAutoSave<{ projectPath: string; pick: ChatModelPick | undefined }>({
+    save: async ({ projectPath: targetPath, pick }) => {
+      const saveAgentModeSettings = window.desktop?.saveAgentModeSettings
+      if (!saveAgentModeSettings) return { ok: false, error: t('settings.agentMode.bridgeUnavailable') }
+      const snap = modelSettingsSnapshotRef.current
+      const nextProjectPick = snap
+        ? validateModelPick(snap.settings, pick, cliBackendSettingsRef.current ?? undefined)
+        : pick
+      const result = await saveAgentModeSettings(targetPath, { projectModelPick: nextProjectPick })
+      if (!result.ok) return { ok: false, error: result.message }
+      if (projectPathRef.current === targetPath) {
+        const savedPick = result.settings.projectModelPick
+        const projectModelPickChanged = !sameModelPick(projectModelPick, savedPick)
+        setProjectModelPick(savedPick)
+        setDraftProjectModelPick(savedPick)
+        window.dispatchEvent(new CustomEvent('agentos:project-agent-settings-changed', { detail: { projectPath: targetPath, projectModelPickChanged } }))
       }
-      const docsResult = await saveAgentProjectDocuments(project.path, projectDocumentDrafts)
-      if (!docsResult.ok) {
-        setProjectSettingsStatus(docsResult.message)
-        return
-      }
-      const savedPick = settingsResult.settings.projectModelPick
-      const projectModelPickChanged = !sameModelPick(projectModelPick, savedPick)
-      setProjectModelPick(savedPick)
-      setDraftProjectModelPick(savedPick)
-      setProjectDocumentDrafts(docsResult.files)
-      setSavedProjectDocumentDrafts(docsResult.files)
-      setProjectSettingsStatus(t('settings.agentMode.saved'))
-      window.dispatchEvent(new CustomEvent('agentos:project-agent-settings-changed', { detail: { projectPath: project.path, projectModelPickChanged } }))
-    } catch (error) {
-      setProjectSettingsStatus(error instanceof Error ? error.message : String(error))
-    } finally {
-      setProjectSettingsSaving(false)
-    }
-  }
+      return { ok: true }
+    },
+  })
 
-  const saveSkillModelSettings = async () => {
-    const saveAgentModeSettings = window.desktop?.saveAgentModeSettings
-    if (!saveAgentModeSettings) {
-      setSkillSettingsStatus(t('settings.agentMode.bridgeUnavailable'))
-      return
-    }
-    const skillPaths = new Set(skills.map((skill) => skill.path))
-    const next = Object.fromEntries(
-      Object.entries(draftSkillModelOverrides).filter(([skillPath, pick]) => {
-        if (!skillPaths.has(skillPath)) return false
-        return modelSettingsSnapshot ? Boolean(validateModelPick(modelSettingsSnapshot.settings, pick)) : true
-      }),
-    )
-    setSkillSettingsSaving(true)
-    setSkillSettingsStatus(t('settings.agentMode.saving'))
-    try {
-      const result = await saveAgentModeSettings(project.path, { skillModelOverrides: next })
-      if (!result.ok) {
-        setSkillSettingsStatus(result.message)
-        return
-      }
-      const overrides = result.settings.skillModelOverrides ?? {}
-      setSkillModelOverrides(overrides)
-      setDraftSkillModelOverrides(overrides)
-      setSkillSettingsStatus(t('settings.agentMode.saved'))
-    } catch (error) {
-      setSkillSettingsStatus(error instanceof Error ? error.message : String(error))
-    } finally {
-      setSkillSettingsSaving(false)
-    }
-  }
+  const projectDocsAutoSave = useAutoSave<{ projectPath: string; docs: Record<AgentProjectDocumentName, string> }>({
+    save: async ({ projectPath: targetPath, docs }) => {
+      const saveAgentProjectDocuments = window.desktop?.saveAgentProjectDocuments
+      if (!saveAgentProjectDocuments) return { ok: false, error: t('settings.agentMode.bridgeUnavailable') }
+      const result = await saveAgentProjectDocuments(targetPath, docs)
+      if (!result.ok) return { ok: false, error: result.message }
+      window.dispatchEvent(new CustomEvent('agentos:project-agent-settings-changed', { detail: { projectPath: targetPath, projectModelPickChanged: false } }))
+      return { ok: true }
+    },
+  })
 
-  const saveMcpSettings = async () => {
-    const saveAgentModeSettings = window.desktop?.saveAgentModeSettings
-    if (!saveAgentModeSettings) {
-      setMcpSettingsStatus(t('settings.agentMode.bridgeUnavailable'))
-      return
-    }
-    const requestProjectPath = project.path
-    projectMcpProbeSeqRef.current += 1
-    setMcpSettingsOperation((operation) => (operation === 'testing' ? 'idle' : operation))
-    const nextOverrides = overridesFromMcpServers(draftMcpServers)
-    const nextPolicies = normalizeMcpPoliciesForSave(draftMcpToolPolicies)
-    const validationError = validateMcpSettings(draftMcpServers, nextPolicies, t)
-    if (validationError) {
-      setMcpSettingsStatus(validationError)
-      return
-    }
-    setMcpSettingsOperation('saving')
-    setMcpSettingsStatus(t('settings.agentMode.saving'))
-    try {
-      const result = await saveAgentModeSettings(requestProjectPath, {
+  const skillModelsAutoSave = useAutoSave<{ projectPath: string; overrides: Record<string, ChatModelPick> }>({
+    save: async ({ projectPath: targetPath, overrides }) => {
+      const saveAgentModeSettings = window.desktop?.saveAgentModeSettings
+      if (!saveAgentModeSettings) return { ok: false, error: t('settings.agentMode.bridgeUnavailable') }
+      const skillPaths = new Set(skills.map((skill) => skill.path))
+      const snap = modelSettingsSnapshotRef.current
+      const next = Object.fromEntries(
+        Object.entries(overrides).filter(([skillPath, pick]) => {
+          if (!skillPaths.has(skillPath)) return false
+          return snap ? Boolean(validateModelPick(snap.settings, pick, cliBackendSettingsRef.current ?? undefined)) : true
+        }),
+      )
+      const result = await saveAgentModeSettings(targetPath, { skillModelOverrides: next })
+      if (!result.ok) return { ok: false, error: result.message }
+      if (projectPathRef.current === targetPath) {
+        setSkillModelOverrides(result.settings.skillModelOverrides ?? {})
+      }
+      return { ok: true }
+    },
+  })
+
+  const projectMcpAutoSave = useAutoSave<{
+    projectPath: string
+    servers: AgentMcpServerConfig[]
+    policies: AgentMcpToolPolicies
+  }>({
+    validate: ({ servers, policies }) => validateMcpSettings(servers, normalizeMcpPoliciesForSave(policies), t) || null,
+    save: async ({ projectPath: targetPath, servers, policies }) => {
+      const saveAgentModeSettings = window.desktop?.saveAgentModeSettings
+      if (!saveAgentModeSettings) return { ok: false, error: t('settings.agentMode.bridgeUnavailable') }
+      projectMcpProbeSeqRef.current += 1
+      setMcpSettingsOperation((operation) => (operation === 'testing' ? 'idle' : operation))
+      const nextOverrides = overridesFromMcpServers(servers)
+      const nextPolicies = normalizeMcpPoliciesForSave(policies)
+      const result = await saveAgentModeSettings(targetPath, {
         mcpServerOverrides: nextOverrides,
         mcpToolPolicies: nextPolicies,
       })
-      if (projectPathRef.current !== requestProjectPath) return
-      if (!result.ok) {
-        setMcpSettingsStatus(result.message)
-        return
-      }
-      const servers = result.settings.mcpServers ?? []
-      const serverOverrides = result.settings.mcpServerOverrides ?? {}
-      const policies = result.settings.mcpToolPolicies ?? {}
-      setMcpServers(servers)
-      setDraftMcpServers(servers)
-      setMcpServerOverrides(serverOverrides)
-      setDraftMcpServerOverrides(serverOverrides)
-      setMcpToolPolicies(policies)
-      setDraftMcpToolPolicies(policies)
+      if (projectPathRef.current !== targetPath) return { ok: true }
+      if (!result.ok) return { ok: false, error: result.message }
+      setMcpServers(result.settings.mcpServers ?? [])
+      setMcpServerOverrides(result.settings.mcpServerOverrides ?? {})
+      setMcpToolPolicies(result.settings.mcpToolPolicies ?? {})
       setMcpServerProbeCache(result.settings.mcpServerProbeCache ?? {})
-      setMcpSettingsStatus(t('settings.agentMode.saved'))
-      window.dispatchEvent(new CustomEvent('agentos:project-agent-settings-changed', { detail: { projectPath: requestProjectPath } }))
-    } catch (error) {
-      if (projectPathRef.current !== requestProjectPath) return
-      setMcpSettingsStatus(error instanceof Error ? error.message : String(error))
-    } finally {
-      if (projectPathRef.current === requestProjectPath) setMcpSettingsOperation('idle')
+      window.dispatchEvent(new CustomEvent('agentos:project-agent-settings-changed', { detail: { projectPath: targetPath } }))
+      return { ok: true }
+    },
+  })
+
+  const cardOrderAutoSave = useAutoSave<{
+    projectPath: string
+    order: string[]
+    sizes: Record<string, HomePluginCardSize>
+  }>({
+    save: async ({ projectPath: targetPath, order, sizes }) => {
+      const cardsById = new Map(homeCards.map((card) => [card.cardId, card]))
+      const pluginOrder = order
+        .map((cardId) => cardsById.get(cardId))
+        .filter((card): card is Extract<HomeCardItem, { kind: 'plugin' }> => card?.kind === 'plugin')
+        .map((card) => card.item.slug)
+      const layoutCards = homeCards
+        .filter((card): card is Extract<HomeCardItem, { kind: 'plugin' }> => card.kind === 'plugin')
+        .map((card) => ({
+          slug: card.item.slug,
+          preferredSize: sizes[card.cardId] ?? card.size,
+        }))
+      if (layoutCards.length > 0) {
+        const result = window.desktop?.saveHomePluginLayout
+          ? await window.desktop.saveHomePluginLayout(targetPath, pluginOrder, layoutCards)
+          : window.desktop?.saveHomePluginOrder
+            ? await window.desktop.saveHomePluginOrder(targetPath, pluginOrder)
+            : null
+        if (result && !result.ok) {
+          setError(result.message)
+          return { ok: false, error: result.message }
+        }
+      }
+      const nextLayout = normalizeHomeCardLayout({ order, sizes })
+      writeHomeCardLayout(targetPath, nextLayout)
+      if (projectPathRef.current === targetPath) {
+        setCardLayout(nextLayout)
+      }
+      return { ok: true }
+    },
+  })
+
+  const flushAllAgentSettings = useCallback(() => {
+    void projectDocsAutoSave.flush()
+    void contextInstructionsAutoSave.flush()
+    void projectMcpAutoSave.flush()
+  }, [contextInstructionsAutoSave.flush, projectDocsAutoSave.flush, projectMcpAutoSave.flush])
+
+  useEffect(() => {
+    if (prevProjectPathForFlushRef.current !== project.path) {
+      flushAllAgentSettings()
+      projectModelAutoSave.reset()
+      projectDocsAutoSave.reset()
+      contextInstructionsAutoSave.reset()
+      skillModelsAutoSave.reset()
+      projectMcpAutoSave.reset()
+      cardOrderAutoSave.reset()
+      prevProjectPathForFlushRef.current = project.path
     }
-  }
+  }, [
+    cardOrderAutoSave.reset,
+    contextInstructionsAutoSave.reset,
+    flushAllAgentSettings,
+    project.path,
+    projectDocsAutoSave.reset,
+    projectMcpAutoSave.reset,
+    projectModelAutoSave.reset,
+    skillModelsAutoSave.reset,
+  ])
+
+  const handleCloseAgentSettingsWithFlush = useCallback(() => {
+    flushAllAgentSettings()
+    onCloseAgentSettings()
+  }, [flushAllAgentSettings, onCloseAgentSettings])
+
+  const handleAgentSettingsPanelChangeWithFlush = useCallback(
+    (panel: AgentSettingsPanelId) => {
+      flushAllAgentSettings()
+      onAgentSettingsPanelChange(panel)
+    },
+    [flushAllAgentSettings, onAgentSettingsPanelChange],
+  )
+
+  const handleProjectModelPickChange = useCallback(
+    (nextPick: ChatModelPick | undefined) => {
+      const prevPick = draftProjectModelPick
+      setDraftProjectModelPick(nextPick)
+      void projectModelAutoSave.saveNow(
+        { projectPath: project.path, pick: nextPick },
+        {
+          onRollback: () => {
+            if (projectPathRef.current === project.path) setDraftProjectModelPick(prevPick)
+          },
+        },
+      )
+    },
+    [draftProjectModelPick, project.path, projectModelAutoSave.saveNow],
+  )
+
+  const handleProjectDocumentsChange = useCallback(
+    (nextDrafts: Record<AgentProjectDocumentName, string>) => {
+      setProjectDocumentDrafts(nextDrafts)
+      projectDocsAutoSave.scheduleSave({ projectPath: project.path, docs: nextDrafts })
+    },
+    [project.path, projectDocsAutoSave.scheduleSave],
+  )
+
+  const handleProjectContextInstructionsChange = useCallback(
+    (nextInstructions: string) => {
+      if (projectContextReadOnly) return
+      setProjectContextInstructions(nextInstructions)
+      contextInstructionsAutoSave.scheduleSave({ projectPath: project.path, instructions: nextInstructions })
+    },
+    [contextInstructionsAutoSave.scheduleSave, project.path, projectContextReadOnly],
+  )
+
+  const handleSkillModelOverridesChange = useCallback(
+    (nextOverrides: Record<string, ChatModelPick>) => {
+      const prevOverrides = draftSkillModelOverrides
+      setDraftSkillModelOverrides(nextOverrides)
+      void skillModelsAutoSave.saveNow(
+        { projectPath: project.path, overrides: nextOverrides },
+        {
+          onRollback: () => {
+            if (projectPathRef.current === project.path) setDraftSkillModelOverrides(prevOverrides)
+          },
+        },
+      )
+    },
+    [draftSkillModelOverrides, project.path, skillModelsAutoSave.saveNow],
+  )
+
+  const handleMcpServerToggle = useCallback(
+    (nextServers: AgentMcpServerConfig[], nextOverrides: AgentMcpServerOverrides) => {
+      const prevServers = draftMcpServers
+      const prevOverrides = draftMcpServerOverrides
+      setDraftMcpServers(nextServers)
+      setDraftMcpServerOverrides(nextOverrides)
+      void projectMcpAutoSave.saveNow(
+        { projectPath: project.path, servers: nextServers, policies: draftMcpToolPolicies },
+        {
+          onRollback: () => {
+            if (projectPathRef.current === project.path) {
+              setDraftMcpServers(prevServers)
+              setDraftMcpServerOverrides(prevOverrides)
+            }
+          },
+        },
+      )
+    },
+    [draftMcpServerOverrides, draftMcpServers, draftMcpToolPolicies, project.path, projectMcpAutoSave.saveNow],
+  )
+
+  const handleMcpPoliciesChange = useCallback(
+    (nextPolicies: AgentMcpToolPolicies, mode: 'immediate' | 'debounced' = 'immediate') => {
+      setDraftMcpToolPolicies(nextPolicies)
+      if (mode === 'immediate') {
+        void projectMcpAutoSave.saveNow({ projectPath: project.path, servers: draftMcpServers, policies: nextPolicies })
+      } else {
+        projectMcpAutoSave.scheduleSave({ projectPath: project.path, servers: draftMcpServers, policies: nextPolicies })
+      }
+    },
+    [draftMcpServers, project.path, projectMcpAutoSave.saveNow, projectMcpAutoSave.scheduleSave],
+  )
+
+  const handleCardOrderChange = useCallback(
+    (nextOrder: string[]) => {
+      const prevOrder = draftOrder
+      setDraftOrder(nextOrder)
+      void cardOrderAutoSave.saveNow(
+        { projectPath: project.path, order: nextOrder, sizes: draftSizes },
+        {
+          onRollback: () => {
+            if (projectPathRef.current === project.path) setDraftOrder(prevOrder)
+          },
+        },
+      )
+    },
+    [cardOrderAutoSave.saveNow, draftOrder, draftSizes, project.path],
+  )
+
+  const handleCardSizeChange = useCallback(
+    (cardId: string, preferredSize: HomePluginCardSize) => {
+      const prevSizes = draftSizes
+      const nextSizes = { ...draftSizes, [cardId]: preferredSize }
+      setDraftSizes(nextSizes)
+      void cardOrderAutoSave.saveNow(
+        { projectPath: project.path, order: draftOrder, sizes: nextSizes },
+        {
+          onRollback: () => {
+            if (projectPathRef.current === project.path) setDraftSizes(prevSizes)
+          },
+        },
+      )
+    },
+    [cardOrderAutoSave.saveNow, draftOrder, draftSizes, project.path],
+  )
+
+  const projectSettingsSaveState = mergeAutoSaveStates(projectModelAutoSave, projectDocsAutoSave)
 
   const refreshProjectMcpProbeStatus = useCallback(async (servers: AgentMcpServerConfig[]) => {
     const enabledServers = servers.filter((server) => server.enabled)
@@ -901,51 +1090,11 @@ export function ProjectHomeSurface({
     const signatureKey = `${project.path}:${signature}`
     if (!signature || autoTestedProjectMcpSignatureRef.current === signatureKey) return
     autoTestedProjectMcpSignatureRef.current = signatureKey
-    void refreshProjectMcpProbeStatus(enabledServers)
-  }, [agentSettingsOpen, agentSettingsPanel, mcpServers, project.path, refreshProjectMcpProbeStatus])
-
-  const saveSortOrder = async () => {
-    setCardOrderSaving(true)
-    setCardOrderStatus(t('settings.agentMode.saving'))
-    const cardsById = new Map(homeCards.map((card) => [card.cardId, card]))
-    const pluginOrder = draftOrder
-      .map((cardId) => cardsById.get(cardId))
-      .filter((card): card is Extract<HomeCardItem, { kind: 'plugin' }> => card?.kind === 'plugin')
-      .map((card) => card.item.slug)
-    const layoutCards = homeCards
-      .filter((card): card is Extract<HomeCardItem, { kind: 'plugin' }> => card.kind === 'plugin')
-      .map((card) => ({
-        slug: card.item.slug,
-        preferredSize: draftSizes[card.cardId] ?? card.size,
-      }))
-    if (layoutCards.length > 0) {
-      const result = window.desktop?.saveHomePluginLayout
-        ? await window.desktop.saveHomePluginLayout(project.path, pluginOrder, layoutCards)
-        : window.desktop?.saveHomePluginOrder
-          ? await window.desktop.saveHomePluginOrder(project.path, pluginOrder)
-          : null
-      if (result && !result.ok) {
-        setError(result.message)
-        setCardOrderStatus(result.message)
-        return
-      }
+    const uncached = enabledServers.filter((server) => !getMatchingMcpProbeSnapshot(server, mcpServerProbeCache))
+    if (uncached.length > 0) {
+      void refreshProjectMcpProbeStatus(uncached)
     }
-    const nextLayout = normalizeHomeCardLayout({ order: draftOrder, sizes: draftSizes })
-    writeHomeCardLayout(project.path, nextLayout)
-    setCardLayout(nextLayout)
-    setCardOrderStatus(t('settings.agentMode.saved'))
-    outputHashesRef.current = {}
-    window.dispatchEvent(new CustomEvent('project-home:refresh'))
-    setCardOrderSaving(false)
-  }
-
-  const saveSortOrderWithGuard = async () => {
-    try {
-      await saveSortOrder()
-    } finally {
-      setCardOrderSaving(false)
-    }
-  }
+  }, [agentSettingsOpen, agentSettingsPanel, mcpServerProbeCache, mcpServers, project.path, refreshProjectMcpProbeStatus])
 
   const deleteCard = async (item: HomePluginRunItem) => {
     const deleteHomePlugin = window.desktop?.deleteHomePlugin
@@ -1072,6 +1221,7 @@ export function ProjectHomeSurface({
                     skillModelOverrides[card.skill.path],
                     modelRows,
                     modelSettingsSnapshot,
+                    cliBackendSettings,
                   )}
                   onRun={onRunProjectSkill}
                   onStop={onStopProjectSkillRun}
@@ -1121,63 +1271,65 @@ export function ProjectHomeSurface({
         <AgentSettingsModal
           agent={agent}
           activePanel={agentSettingsPanel}
-          onActivePanelChange={onAgentSettingsPanelChange}
+          onActivePanelChange={handleAgentSettingsPanelChangeWithFlush}
           cards={homeCards}
           draftOrder={draftOrder}
           draftSizes={draftSizes}
-          onDraftOrderChange={setDraftOrder}
-          onDraftSizeChange={(cardId, preferredSize) => setDraftSizes((prev) => ({ ...prev, [cardId]: preferredSize }))}
-          projectModelPick={projectModelPick}
+          onDraftOrderChange={handleCardOrderChange}
+          onDraftSizeChange={handleCardSizeChange}
           draftProjectModelPick={draftProjectModelPick}
           projectDocumentDrafts={projectDocumentDrafts}
-          savedProjectDocumentDrafts={savedProjectDocumentDrafts}
           projectSettingsStatus={projectSettingsStatus}
-          projectSettingsSaving={projectSettingsSaving}
+          projectSettingsSaveState={projectSettingsSaveState}
+          onRetryProjectSettings={() => {
+            void projectModelAutoSave.retry()
+            void projectDocsAutoSave.retry()
+          }}
+          onFlushProjectDocuments={() => void projectDocsAutoSave.flush()}
           projectContextEntries={projectContextEntries}
           projectContextInstructions={projectContextInstructions}
-          savedProjectContextInstructions={savedProjectContextInstructions}
           projectContextReadOnly={projectContextReadOnly}
           projectContextTargetPath={projectContextTargetPath}
           projectContextStatus={projectContextStatus}
           projectContextBusy={projectContextBusy}
-          onDraftProjectModelPickChange={setDraftProjectModelPick}
-          onProjectDocumentDraftsChange={setProjectDocumentDrafts}
-          onSaveProjectSettings={() => void saveProjectSettings()}
-          onProjectContextInstructionsChange={setProjectContextInstructions}
+          contextSaveState={contextInstructionsAutoSave}
+          onRetryContext={() => void contextInstructionsAutoSave.retry()}
+          onFlushContext={() => void contextInstructionsAutoSave.flush()}
+          onDraftProjectModelPickChange={handleProjectModelPickChange}
+          onProjectDocumentDraftsChange={handleProjectDocumentsChange}
+          onProjectContextInstructionsChange={handleProjectContextInstructionsChange}
           onAddProjectContext={(mode) => void addProjectContext(mode)}
           onRemoveProjectContextEntry={(entry) => void removeProjectContextEntry(entry)}
           onRefreshProjectContext={() => void loadProjectContext()}
-          onSaveProjectContextInstructions={() => void saveProjectContextInstructions()}
           skills={skills}
           modelRows={modelRows}
           modelSettingsSnapshot={modelSettingsSnapshot}
-          skillModelOverrides={skillModelOverrides}
+          cliBackendSettings={cliBackendSettings}
           draftSkillModelOverrides={draftSkillModelOverrides}
           skillSettingsStatus={skillSettingsStatus}
-          skillSettingsSaving={skillSettingsSaving}
-          onDraftSkillModelOverridesChange={setDraftSkillModelOverrides}
-          onSaveSkillModelOverrides={() => void saveSkillModelSettings()}
+          skillSaveState={skillModelsAutoSave}
+          onRetrySkillSettings={() => void skillModelsAutoSave.retry()}
+          onDraftSkillModelOverridesChange={handleSkillModelOverridesChange}
           mcpServers={mcpServers}
           draftMcpServers={draftMcpServers}
-          mcpServerOverrides={mcpServerOverrides}
           draftMcpServerOverrides={draftMcpServerOverrides}
-          mcpToolPolicies={mcpToolPolicies}
           draftMcpToolPolicies={draftMcpToolPolicies}
           mcpServerProbeCache={mcpServerProbeCache}
           mcpSettingsStatus={mcpSettingsStatus}
           mcpSettingsOperation={mcpSettingsOperation}
           mcpStatusServers={mcpStatusServers}
-          onDraftMcpServersChange={setDraftMcpServers}
-          onDraftMcpServerOverridesChange={setDraftMcpServerOverrides}
-          onDraftMcpToolPoliciesChange={setDraftMcpToolPolicies}
+          mcpSaveState={projectMcpAutoSave}
+          onRetryMcpSettings={() => void projectMcpAutoSave.retry()}
+          onFlushMcpSettings={() => void projectMcpAutoSave.flush()}
+          onToggleMcpServer={handleMcpServerToggle}
+          onDraftMcpPoliciesChange={handleMcpPoliciesChange}
           onRefreshMcpStatus={refreshMcpStatus}
-          onSaveMcpSettings={() => void saveMcpSettings()}
           deletingSlug={deletingSlug}
           cardOrderStatus={cardOrderStatus}
-          cardOrderSaving={cardOrderSaving}
+          cardOrderSaveState={cardOrderAutoSave}
+          onRetryCardOrder={() => void cardOrderAutoSave.retry()}
           onDelete={(item) => void deleteCard(item)}
-          onClose={onCloseAgentSettings}
-          onSave={() => void saveSortOrderWithGuard()}
+          onClose={handleCloseAgentSettingsWithFlush}
         />
       ) : null}
     </div>
@@ -1567,9 +1719,10 @@ function skillModelLabelForCard(
   pick: ChatModelPick | undefined,
   modelRows: ModelPickMenuRow[],
   modelSettingsSnapshot: ClaudeAgentSettingsSnapshot | null,
+  cliBackendSettings: CliAgentBackendSettings | null,
 ): string {
   if (!pick || !modelSettingsSnapshot) return ''
-  const validPick = validateModelPick(modelSettingsSnapshot.settings, pick)
+  const validPick = validateModelPick(modelSettingsSnapshot.settings, pick, cliBackendSettings ?? undefined)
   if (!validPick) return ''
   return modelRowForPick(modelRows, validPick)?.headline ?? validPick.anthropicModel
 }
@@ -2019,6 +2172,17 @@ function TaskCardDialog({
   )
 }
 
+function mergeAutoSaveStates(a: AutoSaveState, b: AutoSaveState): AutoSaveState {
+  if (a.status === 'error') return a
+  if (b.status === 'error') return b
+  if (a.status === 'invalid') return a
+  if (b.status === 'invalid') return b
+  if (a.status === 'saving' || b.status === 'saving') return { status: 'saving', message: null, canRetry: false }
+  if (a.status === 'pending' || b.status === 'pending') return { status: 'pending', message: null, canRetry: false }
+  if (a.status === 'saved' || b.status === 'saved') return { status: 'saved', message: null, canRetry: false }
+  return { status: 'idle', message: null, canRetry: false }
+}
+
 function AgentSettingsModal({
   agent,
   activePanel,
@@ -2028,57 +2192,56 @@ function AgentSettingsModal({
   draftSizes,
   onDraftOrderChange,
   onDraftSizeChange,
-  projectModelPick,
   draftProjectModelPick,
   projectDocumentDrafts,
-  savedProjectDocumentDrafts,
   projectSettingsStatus,
-  projectSettingsSaving,
+  projectSettingsSaveState,
+  onRetryProjectSettings,
+  onFlushProjectDocuments,
   projectContextEntries,
   projectContextInstructions,
-  savedProjectContextInstructions,
   projectContextReadOnly,
   projectContextTargetPath,
   projectContextStatus,
   projectContextBusy,
+  contextSaveState,
+  onRetryContext,
+  onFlushContext,
   onDraftProjectModelPickChange,
   onProjectDocumentDraftsChange,
-  onSaveProjectSettings,
   onProjectContextInstructionsChange,
   onAddProjectContext,
   onRemoveProjectContextEntry,
   onRefreshProjectContext,
-  onSaveProjectContextInstructions,
   skills,
   modelRows,
   modelSettingsSnapshot,
-  skillModelOverrides,
+  cliBackendSettings,
   draftSkillModelOverrides,
   skillSettingsStatus,
-  skillSettingsSaving,
+  skillSaveState,
+  onRetrySkillSettings,
   onDraftSkillModelOverridesChange,
-  onSaveSkillModelOverrides,
   mcpServers,
   draftMcpServers,
-  mcpServerOverrides,
   draftMcpServerOverrides,
-  mcpToolPolicies,
   draftMcpToolPolicies,
   mcpServerProbeCache,
   mcpSettingsStatus,
   mcpSettingsOperation,
   mcpStatusServers,
-  onDraftMcpServersChange,
-  onDraftMcpServerOverridesChange,
-  onDraftMcpToolPoliciesChange,
+  mcpSaveState,
+  onRetryMcpSettings,
+  onFlushMcpSettings,
+  onToggleMcpServer,
+  onDraftMcpPoliciesChange,
   onRefreshMcpStatus,
-  onSaveMcpSettings,
   deletingSlug,
   cardOrderStatus,
-  cardOrderSaving,
+  cardOrderSaveState,
+  onRetryCardOrder,
   onDelete,
   onClose,
-  onSave,
 }: {
   agent: WorkspaceAgentModeState
   activePanel: AgentSettingsPanelId
@@ -2088,61 +2251,74 @@ function AgentSettingsModal({
   draftSizes: Record<string, HomePluginCardSize>
   onDraftOrderChange: (order: string[]) => void
   onDraftSizeChange: (cardId: string, preferredSize: HomePluginCardSize) => void
-  projectModelPick?: ChatModelPick
   draftProjectModelPick?: ChatModelPick
   projectDocumentDrafts: Record<AgentProjectDocumentName, string>
-  savedProjectDocumentDrafts: Record<AgentProjectDocumentName, string>
   projectSettingsStatus: string
-  projectSettingsSaving: boolean
+  projectSettingsSaveState: AutoSaveState
+  onRetryProjectSettings: () => void
+  onFlushProjectDocuments: () => void
   projectContextEntries: ProjectContextEntry[]
   projectContextInstructions: string
-  savedProjectContextInstructions: string
   projectContextReadOnly: boolean
   projectContextTargetPath: string
   projectContextStatus: string
   projectContextBusy: boolean
+  contextSaveState: AutoSaveState
+  onRetryContext: () => void
+  onFlushContext: () => void
   onDraftProjectModelPickChange: (pick: ChatModelPick | undefined) => void
   onProjectDocumentDraftsChange: (drafts: Record<AgentProjectDocumentName, string>) => void
-  onSaveProjectSettings: () => void
   onProjectContextInstructionsChange: (instructions: string) => void
   onAddProjectContext: (mode: ProjectContextAddMode) => void
   onRemoveProjectContextEntry: (entry: ProjectContextEntry) => void
   onRefreshProjectContext: () => void
-  onSaveProjectContextInstructions: () => void
   skills: AgentContextSlashItem[]
   modelRows: ModelPickMenuRow[]
   modelSettingsSnapshot: ClaudeAgentSettingsSnapshot | null
-  skillModelOverrides: Record<string, ChatModelPick>
+  cliBackendSettings: CliAgentBackendSettings | null
   draftSkillModelOverrides: Record<string, ChatModelPick>
   skillSettingsStatus: string
-  skillSettingsSaving: boolean
+  skillSaveState: AutoSaveState
+  onRetrySkillSettings: () => void
   onDraftSkillModelOverridesChange: (overrides: Record<string, ChatModelPick>) => void
-  onSaveSkillModelOverrides: () => void
   mcpServers: AgentMcpServerConfig[]
   draftMcpServers: AgentMcpServerConfig[]
-  mcpServerOverrides: AgentMcpServerOverrides
   draftMcpServerOverrides: AgentMcpServerOverrides
-  mcpToolPolicies: AgentMcpToolPolicies
   draftMcpToolPolicies: AgentMcpToolPolicies
   mcpServerProbeCache: AgentMcpServerProbeCache
   mcpSettingsStatus: string
   mcpSettingsOperation: ProjectMcpOperation
   mcpStatusServers?: ClaudeAgentStatusSnapshot['mcpServers']
-  onDraftMcpServersChange: (servers: AgentMcpServerConfig[]) => void
-  onDraftMcpServerOverridesChange: (overrides: AgentMcpServerOverrides) => void
-  onDraftMcpToolPoliciesChange: (policies: AgentMcpToolPolicies) => void
+  mcpSaveState: AutoSaveState
+  onRetryMcpSettings: () => void
+  onFlushMcpSettings: () => void
+  onToggleMcpServer: (servers: AgentMcpServerConfig[], overrides: AgentMcpServerOverrides) => void
+  onDraftMcpPoliciesChange: (policies: AgentMcpToolPolicies, mode?: 'immediate' | 'debounced') => void
   onRefreshMcpStatus: () => void
-  onSaveMcpSettings: () => void
   deletingSlug: string
   cardOrderStatus: string
-  cardOrderSaving: boolean
+  cardOrderSaveState: AutoSaveState
+  onRetryCardOrder: () => void
   onDelete: (item: HomePluginRunItem) => void
   onClose: () => void
-  onSave: () => void
 }) {
   const { t } = useI18n()
   const [confirmDisableOpen, setConfirmDisableOpen] = useState(false)
   const [status, setStatus] = useState('')
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return
+      if (confirmDisableOpen) {
+        setConfirmDisableOpen(false)
+        return
+      }
+      onClose()
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [confirmDisableOpen, onClose])
+
   const disableAgentMode = async () => {
     setStatus('')
     const ok = await agent.updateAgentModeState({ enabled: false })
@@ -2214,63 +2390,60 @@ function AgentSettingsModal({
               <ProjectSettingsPanel
                 modelRows={modelRows}
                 modelSettingsSnapshot={modelSettingsSnapshot}
-                savedProjectModelPick={projectModelPick}
+                cliBackendSettings={cliBackendSettings}
                 draftProjectModelPick={draftProjectModelPick}
                 documents={projectDocumentDrafts}
-                savedDocuments={savedProjectDocumentDrafts}
                 status={projectSettingsStatus}
-                saving={projectSettingsSaving}
+                saveState={projectSettingsSaveState}
+                onRetry={onRetryProjectSettings}
+                onFlushDocuments={onFlushProjectDocuments}
                 onDraftProjectModelPickChange={onDraftProjectModelPickChange}
                 onDocumentsChange={onProjectDocumentDraftsChange}
-                onClose={onClose}
-                onSave={onSaveProjectSettings}
               />
             ) : activePanel === 'context' ? (
               <ProjectContextSettingsPanel
                 entries={projectContextEntries}
                 instructions={projectContextInstructions}
-                savedInstructions={savedProjectContextInstructions}
                 readOnly={projectContextReadOnly}
                 contextTargetPath={projectContextTargetPath}
                 status={projectContextStatus}
                 busy={projectContextBusy}
+                saveState={contextSaveState}
+                onRetry={onRetryContext}
+                onFlush={onFlushContext}
                 onInstructionsChange={onProjectContextInstructionsChange}
                 onAdd={onAddProjectContext}
                 onRemove={onRemoveProjectContextEntry}
                 onRefresh={onRefreshProjectContext}
-                onSaveInstructions={onSaveProjectContextInstructions}
               />
             ) : activePanel === 'skills' ? (
               <SkillsModelSettingsPanel
                 skills={skills}
                 modelRows={modelRows}
                 modelSettingsSnapshot={modelSettingsSnapshot}
-                savedOverrides={skillModelOverrides}
+                cliBackendSettings={cliBackendSettings}
                 draftOverrides={draftSkillModelOverrides}
                 status={skillSettingsStatus}
-                saving={skillSettingsSaving}
+                saveState={skillSaveState}
+                onRetry={onRetrySkillSettings}
                 onDraftOverridesChange={onDraftSkillModelOverridesChange}
-                onClose={onClose}
-                onSave={onSaveSkillModelOverrides}
               />
             ) : activePanel === 'mcp' ? (
               <McpSettingsPanel
                 savedServers={mcpServers}
                 draftServers={draftMcpServers}
-                savedOverrides={mcpServerOverrides}
                 draftOverrides={draftMcpServerOverrides}
-                savedPolicies={mcpToolPolicies}
                 draftPolicies={draftMcpToolPolicies}
                 probeCache={mcpServerProbeCache}
                 status={mcpSettingsStatus}
                 operation={mcpSettingsOperation}
                 statusServers={mcpStatusServers}
-                onDraftServersChange={onDraftMcpServersChange}
-                onDraftOverridesChange={onDraftMcpServerOverridesChange}
-                onDraftPoliciesChange={onDraftMcpToolPoliciesChange}
+                saveState={mcpSaveState}
+                onRetry={onRetryMcpSettings}
+                onFlush={onFlushMcpSettings}
+                onToggleServer={onToggleMcpServer}
+                onDraftPoliciesChange={onDraftMcpPoliciesChange}
                 onRefreshStatus={onRefreshMcpStatus}
-                onClose={onClose}
-                onSave={onSaveMcpSettings}
               />
             ) : (
               <CardOrderSettingsPanel
@@ -2281,10 +2454,9 @@ function AgentSettingsModal({
                 onDraftSizeChange={onDraftSizeChange}
                 deletingSlug={deletingSlug}
                 status={cardOrderStatus}
-                saving={cardOrderSaving}
+                saveState={cardOrderSaveState}
+                onRetry={onRetryCardOrder}
                 onDelete={onDelete}
-                onClose={onClose}
-                onSave={onSave}
               />
             )}
           </div>
@@ -2352,59 +2524,37 @@ function AgentSettingsGeneralPanel({
   )
 }
 
-function SaveFeedback({ status, dirty, saving, busy = saving }: { status: string; dirty: boolean; saving: boolean; busy?: boolean }) {
-  const { t } = useI18n()
-  const passiveStatus = !status || status === t('settings.agentMode.loaded') || status === t('settings.agentMode.saved')
-  const message = dirty && !busy && passiveStatus
-    ? t('workspace.agentSettingsUnsavedChanges')
-    : status || t('workspace.agentSettingsNoChanges')
-  const tone = busy
-    ? ' is-saving'
-    : dirty && passiveStatus
-      ? ' is-dirty'
-      : status === t('settings.agentMode.saved')
-      ? ' is-success'
-      : ''
-
-  return (
-    <p className={`agent-settings-save-feedback${tone}`} role="status" aria-live="polite">
-      <IconInline name={busy ? 'refresh' : dirty && passiveStatus ? 'save' : status === t('settings.agentMode.saved') ? 'check' : 'check'} />
-      <span>{message}</span>
-    </p>
-  )
-}
-
 function ProjectSettingsPanel({
   modelRows,
   modelSettingsSnapshot,
-  savedProjectModelPick,
+  cliBackendSettings,
   draftProjectModelPick,
   documents,
-  savedDocuments,
   status,
-  saving,
+  saveState,
+  onRetry,
+  onFlushDocuments,
   onDraftProjectModelPickChange,
   onDocumentsChange,
-  onClose,
-  onSave,
 }: {
   modelRows: ModelPickMenuRow[]
   modelSettingsSnapshot: ClaudeAgentSettingsSnapshot | null
-  savedProjectModelPick?: ChatModelPick
+  cliBackendSettings: CliAgentBackendSettings | null
   draftProjectModelPick?: ChatModelPick
   documents: Record<AgentProjectDocumentName, string>
-  savedDocuments: Record<AgentProjectDocumentName, string>
   status: string
-  saving: boolean
+  saveState: AutoSaveState
+  onRetry: () => void
+  onFlushDocuments: () => void
   onDraftProjectModelPickChange: (pick: ChatModelPick | undefined) => void
   onDocumentsChange: (drafts: Record<AgentProjectDocumentName, string>) => void
-  onClose: () => void
-  onSave: () => void
 }) {
   const { t } = useI18n()
   const hasModels = modelRows.length > 0
   const defaultLabel = t('workspace.agentSettingsProjectDefaultModel')
-  const validPick = modelSettingsSnapshot ? validateModelPick(modelSettingsSnapshot.settings, draftProjectModelPick) : draftProjectModelPick
+  const validPick = modelSettingsSnapshot
+    ? validateModelPick(modelSettingsSnapshot.settings, draftProjectModelPick, cliBackendSettings ?? undefined)
+    : draftProjectModelPick
   const row = modelRowForPick(modelRows, validPick)
   const currentValue = row?.pickKey ?? ''
   const setProjectPick = (pickKey: string) => {
@@ -2418,18 +2568,22 @@ function ProjectSettingsPanel({
   const setDocument = (name: AgentProjectDocumentName, value: string) => {
     onDocumentsChange({ ...documents, [name]: value })
   }
-  const reset = () => {
-    onDraftProjectModelPickChange(savedProjectModelPick)
-    onDocumentsChange(savedDocuments)
-  }
-  const isDirty = !sameModelPick(savedProjectModelPick, draftProjectModelPick) || !sameProjectDocuments(savedDocuments, documents)
 
   return (
     <section className="settings-stack agent-settings-panel" aria-labelledby="agent-settings-project-heading">
       <section className="settings-section">
-        <h3 id="agent-settings-project-heading" className="settings-section-heading">
-          {t('workspace.agentSettingsProject')}
-        </h3>
+        <div className="settings-section-header">
+          <h3 id="agent-settings-project-heading" className="settings-section-heading">
+            {t('workspace.agentSettingsProject')}
+          </h3>
+          <SaveStatusIndicator
+            status={saveState.status}
+            message={saveState.message}
+            canRetry={saveState.canRetry}
+            onRetry={onRetry}
+            testId="project-settings-save-status"
+          />
+        </div>
         <p className="settings-section-caption">{t('workspace.agentSettingsProjectHint')}</p>
         <div className="settings-group">
           <div className="settings-field-row settings-field-row--action">
@@ -2468,23 +2622,14 @@ function ProjectSettingsPanel({
                 spellCheck={false}
                 placeholder={agentProjectDocumentPlaceholder(name, t)}
                 onChange={(event) => setDocument(name, event.target.value)}
+                onBlur={onFlushDocuments}
               />
             </label>
           ))}
         </div>
-        <div className="agent-settings-panel-actions">
-          <SaveFeedback status={status} dirty={isDirty} saving={saving} />
-          <button type="button" className="agent-card-secondary-button" disabled={saving || !isDirty} onClick={() => {
-            reset()
-            onClose()
-          }}>
-            {t('settings.agentMode.cancel')}
-          </button>
-          <button type="button" className="agent-card-primary-button" disabled={saving || !isDirty} onClick={onSave}>
-            <IconInline name={saving ? 'refresh' : 'save'} />
-            <span>{saving ? t('settings.agentMode.saving') : t('settings.agentMode.confirm')}</span>
-          </button>
-        </div>
+        {status && status !== t('settings.agentMode.loaded') ? (
+          <p className="settings-switch-status" role="status" aria-live="polite">{status}</p>
+        ) : null}
       </section>
     </section>
   )
@@ -2493,39 +2638,49 @@ function ProjectSettingsPanel({
 function ProjectContextSettingsPanel({
   entries,
   instructions,
-  savedInstructions,
   readOnly,
   contextTargetPath,
   status,
   busy,
+  saveState,
+  onRetry,
+  onFlush,
   onInstructionsChange,
   onAdd,
   onRemove,
   onRefresh,
-  onSaveInstructions,
 }: {
   entries: ProjectContextEntry[]
   instructions: string
-  savedInstructions: string
   readOnly: boolean
   contextTargetPath: string
   status: string
   busy: boolean
+  saveState: AutoSaveState
+  onRetry: () => void
+  onFlush: () => void
   onInstructionsChange: (instructions: string) => void
   onAdd: (mode: ProjectContextAddMode) => void
   onRemove: (entry: ProjectContextEntry) => void
   onRefresh: () => void
-  onSaveInstructions: () => void
 }) {
   const { t } = useI18n()
-  const instructionsDirty = instructions !== savedInstructions
 
   return (
     <section className="settings-stack agent-settings-panel" aria-labelledby="agent-settings-context-heading">
       <section className="settings-section">
-        <h3 id="agent-settings-context-heading" className="settings-section-heading">
-          {t('workspace.agentSettingsContext')}
-        </h3>
+        <div className="settings-section-header">
+          <h3 id="agent-settings-context-heading" className="settings-section-heading">
+            {t('workspace.agentSettingsContext')}
+          </h3>
+          <SaveStatusIndicator
+            status={saveState.status}
+            message={saveState.message}
+            canRetry={saveState.canRetry}
+            onRetry={onRetry}
+            testId="project-context-save-status"
+          />
+        </div>
         <p className="settings-section-caption">{t('workspace.agentSettingsContextHint')}</p>
         {readOnly ? (
           <p className="agent-context-readonly-note">
@@ -2543,9 +2698,11 @@ function ProjectContextSettingsPanel({
               id="agent-settings-context-instructions"
               className="settings-input agent-project-doc-textarea"
               value={instructions}
+              readOnly={readOnly}
               spellCheck={false}
               placeholder={t('workspace.agentSettingsContextInstructionsPlaceholder')}
               onChange={(event) => onInstructionsChange(event.target.value)}
+              onBlur={onFlush}
             />
           </label>
         </div>
@@ -2620,13 +2777,9 @@ function ProjectContextSettingsPanel({
           )}
         </div>
 
-        <div className="agent-settings-panel-actions">
-          <SaveFeedback status={status} dirty={instructionsDirty} saving={busy} />
-          <button type="button" className="agent-card-primary-button" disabled={busy || readOnly || !instructionsDirty} onClick={onSaveInstructions}>
-            <IconInline name={busy ? 'refresh' : 'save'} />
-            <span>{busy ? t('settings.agentMode.saving') : t('workspace.agentSettingsContextSaveInstructions')}</span>
-          </button>
-        </div>
+        {status ? (
+          <p className="settings-switch-status" role="status" aria-live="polite">{status}</p>
+        ) : null}
       </section>
     </section>
   )
@@ -2636,29 +2789,26 @@ function SkillsModelSettingsPanel({
   skills,
   modelRows,
   modelSettingsSnapshot,
-  savedOverrides,
+  cliBackendSettings,
   draftOverrides,
   status,
-  saving,
+  saveState,
+  onRetry,
   onDraftOverridesChange,
-  onClose,
-  onSave,
 }: {
   skills: AgentContextSlashItem[]
   modelRows: ModelPickMenuRow[]
   modelSettingsSnapshot: ClaudeAgentSettingsSnapshot | null
-  savedOverrides: Record<string, ChatModelPick>
+  cliBackendSettings: CliAgentBackendSettings | null
   draftOverrides: Record<string, ChatModelPick>
   status: string
-  saving: boolean
+  saveState: AutoSaveState
+  onRetry: () => void
   onDraftOverridesChange: (overrides: Record<string, ChatModelPick>) => void
-  onClose: () => void
-  onSave: () => void
 }) {
   const { t } = useI18n()
   const hasModels = modelRows.length > 0
   const defaultLabel = t('workspace.agentSettingsSkillDefaultModel')
-  const isDirty = JSON.stringify(savedOverrides) !== JSON.stringify(draftOverrides)
   const setSkillPick = (skillPath: string, pickKey: string) => {
     const next = { ...draftOverrides }
     if (!pickKey) {
@@ -2669,14 +2819,22 @@ function SkillsModelSettingsPanel({
     }
     onDraftOverridesChange(next)
   }
-  const reset = () => onDraftOverridesChange(savedOverrides)
 
   return (
     <section className="settings-stack agent-settings-panel" aria-labelledby="agent-settings-skills-heading">
       <section className="settings-section">
-        <h3 id="agent-settings-skills-heading" className="settings-section-heading">
-          {t('workspace.agentSettingsSkills')}
-        </h3>
+        <div className="settings-section-header">
+          <h3 id="agent-settings-skills-heading" className="settings-section-heading">
+            {t('workspace.agentSettingsSkills')}
+          </h3>
+          <SaveStatusIndicator
+            status={saveState.status}
+            message={saveState.message}
+            canRetry={saveState.canRetry}
+            onRetry={onRetry}
+            testId="project-skills-save-status"
+          />
+        </div>
         <p className="settings-section-caption">{t('workspace.agentSettingsSkillsHint')}</p>
         <div className="agent-skill-model-list" role="list">
           {skills.length === 0 ? (
@@ -2684,7 +2842,9 @@ function SkillsModelSettingsPanel({
           ) : null}
           {skills.map((skill) => {
             const rawPick = draftOverrides[skill.path]
-            const validPick = modelSettingsSnapshot ? validateModelPick(modelSettingsSnapshot.settings, rawPick) : rawPick
+            const validPick = modelSettingsSnapshot
+              ? validateModelPick(modelSettingsSnapshot.settings, rawPick, cliBackendSettings ?? undefined)
+              : rawPick
             const row = modelRowForPick(modelRows, validPick)
             const currentValue = row?.pickKey ?? ''
             return (
@@ -2716,61 +2876,52 @@ function SkillsModelSettingsPanel({
             )
           })}
         </div>
-        <div className="agent-settings-panel-actions">
-          <SaveFeedback status={status} dirty={isDirty} saving={saving} />
-          <button type="button" className="agent-card-secondary-button" disabled={saving || !isDirty} onClick={() => {
-            reset()
-            onClose()
-          }}>
-            {t('settings.agentMode.cancel')}
-          </button>
-          <button type="button" className="agent-card-primary-button" disabled={saving || !isDirty || (!hasModels && skills.length > 0)} onClick={onSave}>
-            <IconInline name={saving ? 'refresh' : 'save'} />
-            <span>{saving ? t('settings.agentMode.saving') : t('settings.agentMode.confirm')}</span>
-          </button>
-        </div>
+        {status && status !== t('settings.agentMode.loaded') ? (
+          <p className="settings-switch-status" role="status" aria-live="polite">{status}</p>
+        ) : null}
       </section>
     </section>
   )
 }
 
+type ManualMcpPolicyRow = {
+  id: string
+  toolName: string
+  policy: AgentMcpToolPolicy
+}
+
 function McpSettingsPanel({
   savedServers,
   draftServers,
-  savedOverrides,
   draftOverrides,
-  savedPolicies,
   draftPolicies,
   probeCache,
   status,
   operation,
   statusServers,
-  onDraftServersChange,
-  onDraftOverridesChange,
+  saveState,
+  onRetry,
+  onFlush,
+  onToggleServer,
   onDraftPoliciesChange,
   onRefreshStatus,
-  onClose,
-  onSave,
 }: {
   savedServers: AgentMcpServerConfig[]
   draftServers: AgentMcpServerConfig[]
-  savedOverrides: AgentMcpServerOverrides
   draftOverrides: AgentMcpServerOverrides
-  savedPolicies: AgentMcpToolPolicies
   draftPolicies: AgentMcpToolPolicies
   probeCache: AgentMcpServerProbeCache
   status: string
   operation: ProjectMcpOperation
   statusServers?: ClaudeAgentStatusSnapshot['mcpServers']
-  onDraftServersChange: (servers: AgentMcpServerConfig[]) => void
-  onDraftOverridesChange: (overrides: AgentMcpServerOverrides) => void
-  onDraftPoliciesChange: (policies: AgentMcpToolPolicies) => void
+  saveState: AutoSaveState
+  onRetry: () => void
+  onFlush: () => void
+  onToggleServer: (servers: AgentMcpServerConfig[], overrides: AgentMcpServerOverrides) => void
+  onDraftPoliciesChange: (policies: AgentMcpToolPolicies, mode?: 'immediate' | 'debounced') => void
   onRefreshStatus: () => void
-  onClose: () => void
-  onSave: () => void
 }) {
   const { t } = useI18n()
-  const saving = operation === 'saving'
   const testing = operation === 'testing'
   const discoveredTools = useMemo<DiscoveredMcpToolOption[]>(() => {
     return draftServers.flatMap((server) => {
@@ -2787,54 +2938,109 @@ function McpSettingsPanel({
   }, [draftServers, probeCache])
   const discoveredToolNames = useMemo(() => new Set(discoveredTools.map((tool) => tool.fullName)), [discoveredTools])
   const discoveredToolGroups = useMemo(() => groupMcpDiscoveredTools(discoveredTools), [discoveredTools])
-  const policyEntries = Object.entries(draftPolicies).filter(([toolName]) => !discoveredToolNames.has(toolName))
-  const isDirty =
-    JSON.stringify(savedOverrides) !== JSON.stringify(draftOverrides) ||
-    !sameMcpSettings(savedServers, draftServers, savedPolicies, draftPolicies)
+
+  // 为手工 Tool Policy 行维护稳定本地 ID，避免输入工具名时 key 变化导致失焦
+  const nextRowIdRef = useRef(1)
+  const [manualRows, setManualRows] = useState<ManualMcpPolicyRow[]>(() =>
+    Object.entries(draftPolicies)
+      .filter(([toolName]) => !discoveredToolNames.has(toolName))
+      .map(([toolName, policy]) => ({ id: `manual-${nextRowIdRef.current++}`, toolName, policy })),
+  )
+  const manualRowsRef = useRef(manualRows)
+  manualRowsRef.current = manualRows
+
+  useEffect(() => {
+    // 仅当外部加载带来未出现在本地行中的策略时同步，避免覆写正在编辑的文本
+    const externalManual = Object.entries(draftPolicies).filter(([toolName]) => !discoveredToolNames.has(toolName))
+    const currentNames = new Set(manualRowsRef.current.map((r) => r.toolName.trim()).filter(Boolean))
+    const externalNames = new Set(externalManual.map(([name]) => name))
+    const sameSet =
+      currentNames.size === externalNames.size &&
+      [...externalNames].every((name) => currentNames.has(name))
+    if (!sameSet && manualRowsRef.current.every((r) => r.toolName.trim() !== '')) {
+      setManualRows(
+        externalManual.map(([toolName, policy]) => {
+          const existing = manualRowsRef.current.find((r) => r.toolName === toolName)
+          return { id: existing?.id ?? `manual-${nextRowIdRef.current++}`, toolName, policy }
+        }),
+      )
+    }
+  }, [discoveredToolNames, draftPolicies])
+
+  const buildPoliciesFromManualRows = (rows: ManualMcpPolicyRow[]): AgentMcpToolPolicies => {
+    const next: AgentMcpToolPolicies = {}
+    for (const [toolName, policy] of Object.entries(draftPolicies)) {
+      if (discoveredToolNames.has(toolName)) {
+        next[toolName] = policy
+      }
+    }
+    for (const row of rows) {
+      const key = row.toolName.trim()
+      if (key) next[key] = row.policy
+    }
+    return next
+  }
+
   const envRefs = collectMcpEnvReferences(draftServers)
   const statusByName = useMemo(() => {
     return new Map((statusServers ?? []).map((server) => [server.name.trim(), server]))
   }, [statusServers])
+
   const updateServer = (index: number, patch: Partial<AgentMcpServerConfig>) => {
     const nextServers = draftServers.map((server, serverIndex) => (serverIndex === index ? { ...server, ...patch } : server))
-    onDraftServersChange(nextServers)
     const target = nextServers[index]
-    if (target && Object.prototype.hasOwnProperty.call(patch, 'enabled')) {
-      onDraftOverridesChange({ ...draftOverrides, [target.name]: { enabled: target.enabled } })
-    }
+    const nextOverrides =
+      target && Object.prototype.hasOwnProperty.call(patch, 'enabled')
+        ? { ...draftOverrides, [target.name]: { enabled: target.enabled } }
+        : draftOverrides
+    onToggleServer(nextServers, nextOverrides)
   }
-  const reset = () => {
-    onDraftServersChange(savedServers)
-    onDraftOverridesChange(savedOverrides)
-    onDraftPoliciesChange(savedPolicies)
-  }
+
   const addPolicy = () => {
     const nextName = uniquePolicyName(draftPolicies, draftServers)
-    onDraftPoliciesChange({ ...draftPolicies, [nextName]: 'ask' })
+    const nextRow: ManualMcpPolicyRow = { id: `manual-${nextRowIdRef.current++}`, toolName: nextName, policy: 'ask' }
+    const nextRows = [...manualRowsRef.current, nextRow]
+    setManualRows(nextRows)
+    onDraftPoliciesChange(buildPoliciesFromManualRows(nextRows), 'immediate')
   }
-  const updatePolicyName = (oldName: string, nextName: string) => {
-    const trimmed = nextName.trim()
-    const next = { ...draftPolicies }
-    const policy = next[oldName] ?? 'ask'
-    delete next[oldName]
-    if (trimmed) next[trimmed] = policy
-    onDraftPoliciesChange(next)
+
+  const updateManualRowName = (rowId: string, nextName: string) => {
+    const nextRows = manualRowsRef.current.map((row) => (row.id === rowId ? { ...row, toolName: nextName } : row))
+    setManualRows(nextRows)
+    onDraftPoliciesChange(buildPoliciesFromManualRows(nextRows), 'debounced')
   }
-  const updatePolicy = (toolName: string, policy: AgentMcpToolPolicy) => {
-    onDraftPoliciesChange({ ...draftPolicies, [toolName]: policy })
+
+  const updateManualRowPolicy = (rowId: string, policy: AgentMcpToolPolicy) => {
+    const nextRows = manualRowsRef.current.map((row) => (row.id === rowId ? { ...row, policy } : row))
+    setManualRows(nextRows)
+    onDraftPoliciesChange(buildPoliciesFromManualRows(nextRows), 'immediate')
   }
-  const removePolicy = (toolName: string) => {
-    const next = { ...draftPolicies }
-    delete next[toolName]
-    onDraftPoliciesChange(next)
+
+  const removeManualRow = (rowId: string) => {
+    const nextRows = manualRowsRef.current.filter((row) => row.id !== rowId)
+    setManualRows(nextRows)
+    onDraftPoliciesChange(buildPoliciesFromManualRows(nextRows), 'immediate')
+  }
+
+  const updateDiscoveredPolicy = (toolName: string, policy: AgentMcpToolPolicy) => {
+    onDraftPoliciesChange({ ...draftPolicies, [toolName]: policy }, 'immediate')
   }
 
   return (
     <section className="settings-stack agent-settings-panel" data-testid="agent-settings-mcp-panel" aria-labelledby="agent-settings-mcp-heading">
       <section className="settings-section">
-        <h3 id="agent-settings-mcp-heading" className="settings-section-heading">
-          {t('workspace.agentSettingsMcp')}
-        </h3>
+        <div className="settings-section-header">
+          <h3 id="agent-settings-mcp-heading" className="settings-section-heading">
+            {t('workspace.agentSettingsMcp')}
+          </h3>
+          <SaveStatusIndicator
+            status={saveState.status}
+            message={saveState.message}
+            canRetry={saveState.canRetry}
+            onRetry={onRetry}
+            testId="project-mcp-save-status"
+          />
+        </div>
         <p className="settings-section-caption">{t('workspace.agentSettingsMcpHint')}</p>
 
         <section className="agent-mcp-installed" aria-labelledby="agent-settings-mcp-installed-heading">
@@ -2843,7 +3049,7 @@ function McpSettingsPanel({
               <h4 id="agent-settings-mcp-installed-heading">{t('workspace.agentSettingsMcpInstalledHeading')}</h4>
               <p>{t('workspace.agentSettingsMcpInstallHint')}</p>
             </div>
-            <button type="button" className="agent-card-secondary-button" disabled={saving || testing} onClick={onRefreshStatus}>
+            <button type="button" className="agent-card-secondary-button" disabled={testing} onClick={onRefreshStatus}>
               <IconInline name="refresh" />
               <span>{t('workspace.agentSettingsMcpRefreshStatus')}</span>
             </button>
@@ -2881,7 +3087,6 @@ function McpSettingsPanel({
                         type="checkbox"
                         className="settings-switch-input"
                         checked={server.enabled}
-                        disabled={saving}
                         onChange={(event) => updateServer(index, { enabled: event.target.checked })}
                       />
                       <span className="settings-switch-track" aria-hidden="true">
@@ -2910,7 +3115,7 @@ function McpSettingsPanel({
               <h4 id="agent-settings-mcp-policy-heading">{t('workspace.agentSettingsMcpPolicies')}</h4>
               <p>{t('workspace.agentSettingsMcpPoliciesHint')}</p>
             </div>
-            <button type="button" className="agent-card-secondary-button" disabled={saving} onClick={addPolicy}>
+            <button type="button" className="agent-card-secondary-button" onClick={addPolicy}>
               <IconInline name="plus" />
               <span>{t('workspace.agentSettingsMcpAddPolicy')}</span>
             </button>
@@ -2949,8 +3154,7 @@ function McpSettingsPanel({
                           <select
                             className="settings-input settings-select"
                             value={draftPolicies[tool.fullName] ?? 'ask'}
-                            disabled={saving}
-                            onChange={(event) => updatePolicy(tool.fullName, event.target.value as AgentMcpToolPolicy)}
+                            onChange={(event) => updateDiscoveredPolicy(tool.fullName, event.target.value as AgentMcpToolPolicy)}
                           >
                             <option value="ask">{t('workspace.agentSettingsMcpPolicyAsk')}</option>
                             <option value="allow">{t('workspace.agentSettingsMcpPolicyAllow')}</option>
@@ -2965,29 +3169,28 @@ function McpSettingsPanel({
             </div>
           ) : null}
           <div className="agent-mcp-policy__list" role="list" data-testid="mcp-tool-policy-list">
-            {policyEntries.length === 0 ? (
+            {manualRows.length === 0 ? (
               <p className="agent-context-empty">{t('workspace.agentSettingsMcpPolicyEmpty')}</p>
             ) : null}
-            {policyEntries.map(([toolName, policy]) => (
-              <div className="agent-mcp-policy-row" role="listitem" key={toolName}>
+            {manualRows.map((row) => (
+              <div className="agent-mcp-policy-row" role="listitem" key={row.id}>
                 <label className="agent-mcp-field">
                   <span>{t('workspace.agentSettingsMcpToolName')}</span>
                   <input
                     className="settings-input"
-                    value={toolName}
-                    disabled={saving}
+                    value={row.toolName}
                     spellCheck={false}
                     placeholder="mcp__github__create_issue"
-                    onChange={(event) => updatePolicyName(toolName, event.target.value)}
+                    onChange={(event) => updateManualRowName(row.id, event.target.value)}
+                    onBlur={onFlush}
                   />
                 </label>
                 <label className="agent-mcp-field">
                   <span>{t('workspace.agentSettingsMcpPolicy')}</span>
                   <select
                     className="settings-input settings-select"
-                    value={policy}
-                    disabled={saving}
-                    onChange={(event) => updatePolicy(toolName, event.target.value as AgentMcpToolPolicy)}
+                    value={row.policy}
+                    onChange={(event) => updateManualRowPolicy(row.id, event.target.value as AgentMcpToolPolicy)}
                   >
                     <option value="ask">{t('workspace.agentSettingsMcpPolicyAsk')}</option>
                     <option value="allow">{t('workspace.agentSettingsMcpPolicyAllow')}</option>
@@ -3000,10 +3203,9 @@ function McpSettingsPanel({
                 <button
                   type="button"
                   className="project-home-icon-button project-home-icon-button--danger"
-                  disabled={saving}
                   title={t('workspace.agentSettingsMcpRemovePolicy')}
-                  aria-label={t('workspace.agentSettingsMcpRemovePolicyNamed', { name: toolName })}
-                  onClick={() => removePolicy(toolName)}
+                  aria-label={t('workspace.agentSettingsMcpRemovePolicyNamed', { name: row.toolName })}
+                  onClick={() => removeManualRow(row.id)}
                 >
                   <IconInline name="trash" />
                 </button>
@@ -3012,19 +3214,9 @@ function McpSettingsPanel({
           </div>
         </section>
 
-        <div className="agent-settings-panel-actions">
-          <SaveFeedback status={status} dirty={isDirty} saving={saving} busy={saving || testing} />
-          <button type="button" className="agent-card-secondary-button" disabled={saving || !isDirty} onClick={() => {
-            reset()
-            onClose()
-          }}>
-            {t('settings.agentMode.cancel')}
-          </button>
-          <button type="button" className="agent-card-primary-button" disabled={saving || !isDirty} onClick={onSave}>
-            <IconInline name={saving ? 'refresh' : 'save'} />
-            <span>{saving ? t('settings.agentMode.saving') : t('settings.agentMode.confirm')}</span>
-          </button>
-        </div>
+        {status && status !== t('settings.agentMode.loaded') ? (
+          <p className="settings-switch-status" role="status" aria-live="polite">{status}</p>
+        ) : null}
       </section>
     </section>
   )
@@ -3038,10 +3230,9 @@ function CardOrderSettingsPanel({
   onDraftSizeChange,
   deletingSlug,
   status,
-  saving,
+  saveState,
+  onRetry,
   onDelete,
-  onClose,
-  onSave,
 }: {
   cards: HomeCardItem[]
   draftOrder: string[]
@@ -3050,15 +3241,13 @@ function CardOrderSettingsPanel({
   onDraftSizeChange: (cardId: string, preferredSize: HomePluginCardSize) => void
   deletingSlug: string
   status: string
-  saving: boolean
+  saveState: AutoSaveState
+  onRetry: () => void
   onDelete: (item: HomePluginRunItem) => void
-  onClose: () => void
-  onSave: () => void
 }) {
   const { t } = useI18n()
   const byId = new Map(cards.map((item) => [item.cardId, item]))
   const ordered = draftOrder.map((cardId) => byId.get(cardId)).filter((item): item is HomeCardItem => Boolean(item))
-  const isDirty = !sameCardLayout(cards, draftOrder, draftSizes)
   const move = (cardId: string, offset: number) => {
     const index = draftOrder.indexOf(cardId)
     const nextIndex = index + offset
@@ -3089,9 +3278,18 @@ function CardOrderSettingsPanel({
   return (
     <section className="settings-stack agent-settings-panel" aria-labelledby="agent-settings-card-order-heading">
       <section className="settings-section">
-        <h3 id="agent-settings-card-order-heading" className="settings-section-heading">
-          {t('workspace.agentSettingsCardOrder')}
-        </h3>
+        <div className="settings-section-header">
+          <h3 id="agent-settings-card-order-heading" className="settings-section-heading">
+            {t('workspace.agentSettingsCardOrder')}
+          </h3>
+          <SaveStatusIndicator
+            status={saveState.status}
+            message={saveState.message}
+            canRetry={saveState.canRetry}
+            onRetry={onRetry}
+            testId="project-card-order-save-status"
+          />
+        </div>
         <p className="settings-section-caption">{t('workspace.agentSettingsCardOrderHint')}</p>
         <div className="project-home-sort-list project-home-sort-list--settings" role="list">
           {ordered.map((card, index) => {
@@ -3159,16 +3357,9 @@ function CardOrderSettingsPanel({
             )
           })}
         </div>
-        <div className="agent-settings-panel-actions">
-          <SaveFeedback status={status} dirty={isDirty} saving={saving} />
-          <button type="button" className="agent-card-secondary-button" disabled={saving} onClick={onClose}>
-            {t('settings.agentMode.cancel')}
-          </button>
-          <button type="button" className="agent-card-primary-button" disabled={saving || !isDirty} onClick={onSave}>
-            <IconInline name={saving ? 'refresh' : 'save'} />
-            <span>{saving ? t('settings.agentMode.saving') : t('settings.agentMode.confirm')}</span>
-          </button>
-        </div>
+        {status ? (
+          <p className="settings-switch-status" role="status" aria-live="polite">{status}</p>
+        ) : null}
       </section>
     </section>
   )
@@ -3215,24 +3406,6 @@ function buildHomeGridItems(cards: HomeCardItem[]): HomeGridItem[] {
   return output
 }
 
-function sameProjectDocuments(
-  left: Record<AgentProjectDocumentName, string>,
-  right: Record<AgentProjectDocumentName, string>,
-): boolean {
-  return AGENT_PROJECT_DOCUMENT_NAMES.every((name) => left[name] === right[name])
-}
-
-function sameCardLayout(
-  cards: HomeCardItem[],
-  draftOrder: string[],
-  draftSizes: Record<string, HomePluginCardSize>,
-): boolean {
-  const currentOrder = cards.map((card) => card.cardId)
-  if (currentOrder.length !== draftOrder.length) return false
-  if (currentOrder.some((cardId, index) => cardId !== draftOrder[index])) return false
-  return cards.every((card) => (draftSizes[card.cardId] ?? card.size) === card.size)
-}
-
 function uniquePolicyName(policies: AgentMcpToolPolicies, servers: AgentMcpServerConfig[]): string {
   const serverName = servers.find((server) => server.name.trim())?.name.trim() || 'server'
   const base = `mcp__${serverName}__tool`
@@ -3243,32 +3416,6 @@ function uniquePolicyName(policies: AgentMcpToolPolicies, servers: AgentMcpServe
     suffix += 1
   }
   return name
-}
-
-function normalizeMcpServersForSave(servers: AgentMcpServerConfig[]): AgentMcpServerConfig[] {
-  const usedNames = new Set<string>()
-  return servers.map((server) => {
-    const rawName = server.name.trim().replace(/\s+/g, '-').replace(/[^a-zA-Z0-9._-]/g, '').slice(0, 64) || 'mcp-server'
-    let name = rawName
-    let suffix = 2
-    while (usedNames.has(name)) {
-      name = `${rawName}-${suffix}`
-      suffix += 1
-    }
-    usedNames.add(name)
-    return {
-      name,
-      enabled: server.enabled,
-      transport: server.transport === 'http' || server.transport === 'sse' ? server.transport : 'stdio',
-      command: server.command.trim(),
-      args: server.args.map((arg) => arg.trim()).filter(Boolean),
-      env: cleanStringRecord(server.env),
-      cwd: server.cwd.trim(),
-      url: server.url.trim(),
-      headers: cleanStringRecord(server.headers),
-      alwaysLoad: server.alwaysLoad,
-    }
-  })
 }
 
 function normalizeMcpPoliciesForSave(policies: AgentMcpToolPolicies): AgentMcpToolPolicies {
@@ -3441,16 +3588,6 @@ function validateMcpSettings(
     }
   }
   return ''
-}
-
-function sameMcpSettings(
-  savedServers: AgentMcpServerConfig[],
-  draftServers: AgentMcpServerConfig[],
-  savedPolicies: AgentMcpToolPolicies,
-  draftPolicies: AgentMcpToolPolicies,
-): boolean {
-  return JSON.stringify(normalizeMcpServersForSave(savedServers)) === JSON.stringify(normalizeMcpServersForSave(draftServers)) &&
-    JSON.stringify(normalizeMcpPoliciesForSave(savedPolicies)) === JSON.stringify(normalizeMcpPoliciesForSave(draftPolicies))
 }
 
 function getMatchingMcpProbeSnapshot(

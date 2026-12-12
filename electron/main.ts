@@ -30,6 +30,12 @@ import { ensureAgentModeFiles, getAgentModeStatus, setAgentModeState } from './a
 import { AgentModeSettingsStore, getDefaultWebSearchSettings, normalizeAgentMcpServers, normalizeWebSearchSettings } from './agent-mode-settings-store'
 import { discoverAgentContext, searchAgentKnowledge } from './agent-context'
 import { ClaudeAgentRunner } from './claude-agent-runner'
+import { AgentBackendSettingsStore, testCliBackendAvailability } from './agent-backend-settings'
+import { CodexBackendAdapter } from './agent-backends/codex/adapter'
+import { AntigravityBackendAdapter } from './agent-backends/antigravity/adapter'
+import { DeepSeekHarnessBackendAdapter } from './agent-backends/deepseek-harness/adapter'
+import { disposeAllStdioJsonRpcClients } from './agent-backends/stdio-jsonrpc'
+import type { AgentBackendCapabilities, AgentBackendId, CliAgentBackendSettings, CliAgentBackendTestPayload } from '../src/claude-chat-types'
 import { createClaudeChatWebContentsSink } from './claude-chat-web-contents-sink'
 import { ClaudeChatEventMultiplexer } from './claude-chat-event-multiplexer'
 import { createProjectChatProductionComposition, projectChatBrokerV2Enabled } from './project-chat-composition'
@@ -197,6 +203,7 @@ let runtimeDevelopmentThreadStore: RuntimeDevelopmentThreadStore | null = null
 let runtimeDevelopmentWindowManager: RuntimeDevelopmentWindowManager | null = null
 let runtimeDevelopmentBroker: RuntimeChatBroker | null = null
 let claudeAgentSettingsStore: ClaudeAgentSettingsStore | null = null
+let agentBackendSettingsStore: AgentBackendSettingsStore | null = null
 let agentModeSettingsStore: AgentModeSettingsStore | null = null
 let chatWorkspaceStore: ChatWorkspaceStore | null = null
 let chatWorkspaceCoordinator: ChatWorkspaceCoordinator | null = null
@@ -450,6 +457,11 @@ function createWindow() {
     },
     () => normalizeUiLocale(getDesktopPreferencesStore().read().locale),
     () => undefined,
+    [
+      new CodexBackendAdapter(() => getAgentBackendSettingsStore().getBackendConfig('codex')),
+      new AntigravityBackendAdapter(() => getAgentBackendSettingsStore().getBackendConfig('antigravity')),
+      new DeepSeekHarnessBackendAdapter(() => getAgentBackendSettingsStore().getBackendConfig('deepseek-harness')),
+    ],
   )
 
   taskHomePluginManager = new TaskHomePluginManager({
@@ -518,6 +530,13 @@ function getClaudeAgentSettingsStore() {
     throw new Error('Claude Agent settings store is not ready.')
   }
   return claudeAgentSettingsStore
+}
+
+function getAgentBackendSettingsStore() {
+  if (!agentBackendSettingsStore) {
+    throw new Error('Agent backend settings store is not ready.')
+  }
+  return agentBackendSettingsStore
 }
 
 function getAgentModeSettingsStore() {
@@ -733,8 +752,15 @@ function installProjectChatProductionComposition(): void {
     },
   })
   runtimeDevelopmentRuntimeBridge = runtimeBridge
+  const getBackendCapabilities = (): Partial<Record<AgentBackendId, AgentBackendCapabilities>> => {
+    const out: Partial<Record<AgentBackendId, AgentBackendCapabilities>> = {}
+    for (const adapter of runner.getRegistry().list()) {
+      out[adapter.id] = { ...adapter.capabilities }
+    }
+    return out
+  }
   const scopedRead = createProjectChatScopedReadCollaborator({
-    workspace, settings: getClaudeAgentSettingsStore(), runner, discoverAgentContext, searchProjectFiles: async (rootPath, query) => searchProjectFiles(rootPath, query),
+    workspace, settings: getClaudeAgentSettingsStore(), backendSettings: getAgentBackendSettingsStore(), getBackendCapabilities, runner, discoverAgentContext, searchProjectFiles: async (rootPath, query) => searchProjectFiles(rootPath, query),
     pickAttachments: async (allowImages) => { const result = await dialog.showOpenDialog(mainWindow, { properties: ['openFile', 'multiSelections'] }); return result.canceled ? { attachments: [], skipped: [] } : readChatAttachments(result.filePaths, allowImages) },
     readAttachments: readChatAttachments, realpath: (input) => fs.realpath(input),
   })
@@ -860,7 +886,7 @@ function installProjectChatProductionComposition(): void {
     createHandlers: (collaborator) => createProjectChatIpcRouter({ broker, capabilities, rendererEntries: [rendererEntry], permissionService: new ProjectChatPermissionService(getDesktopPreferencesStore()), scopedRead, presence, collaborator }).handlers,
   })
   const runtimeScopedRead = createRuntimeChatScopedReadCollaborator({
-    runtimeWorkspace: runtimeStore, resolveScope: resolveRuntimeChatScope, settings: getClaudeAgentSettingsStore(), runner,
+    runtimeWorkspace: runtimeStore, resolveScope: resolveRuntimeChatScope, settings: getClaudeAgentSettingsStore(), backendSettings: getAgentBackendSettingsStore(), getBackendCapabilities, runner,
     discoverAgentContext, searchProjectFiles: async (rootPath, query) => searchProjectFiles(rootPath, query),
     pickAttachments: async (allowImages) => { const result = await dialog.showOpenDialog(mainWindow, { properties: ['openFile', 'multiSelections'] }); return result.canceled ? { attachments: [], skipped: [] } : readChatAttachments(result.filePaths, allowImages) },
     readAttachments: readChatAttachments, realpath: (input) => fs.realpath(input),
@@ -1384,6 +1410,8 @@ if (gotSingleInstanceLock) {
   app.on('before-quit', (event) => {
     agentOSExternalTaskService?.dispose()
     void agentOSPairingService?.cancelAll()
+    void disposeAllStdioJsonRpcClients()
+    void claudeAgentRunner?.dispose()
     if (localAppQuitCleanup) return
     event.preventDefault()
     void prepareForAppQuit().finally(() => app.quit())
@@ -1399,6 +1427,7 @@ if (gotSingleInstanceLock) {
     claudeAgentSettingsStore = new ClaudeAgentSettingsStore(userDataPath, {
       allowEnvConfigSource: isDevRuntime,
     })
+    agentBackendSettingsStore = new AgentBackendSettingsStore(userDataPath)
     agentModeSettingsStore = new AgentModeSettingsStore(userDataPath)
     chatWorkspaceStore = new ChatWorkspaceStore(userDataPath)
     chatWorkspaceCoordinator = new ChatWorkspaceCoordinator()
@@ -1673,7 +1702,32 @@ if (gotSingleInstanceLock) {
       return getClaudeAgentSettingsStore().testProvider(provider)
     })
     ipcMain.handle('claude-agent-settings:set-active-chat-pick', (_event, payload: ActiveChatPickPayload) => {
-      return runClaudeSettingsOperation(async () => getClaudeAgentSettingsStore().setActiveChatPick(payload))
+      return runClaudeSettingsOperation(async () => {
+        const snapshot = getClaudeAgentSettingsStore().setActiveChatPick(payload)
+        for (const win of BrowserWindow.getAllWindows()) {
+          if (!win.isDestroyed()) win.webContents.send('claude-agent-settings:catalog-changed')
+        }
+        return snapshot
+      })
+    })
+    ipcMain.handle('claude-chat:list-backends', () => {
+      return getClaudeAgentRunner().listBackends({ includeAvailability: false })
+    })
+    ipcMain.handle('agent-backend-settings:get', () => {
+      return getAgentBackendSettingsStore().load()
+    })
+    ipcMain.handle('agent-backend-settings:save', (_event, settings: CliAgentBackendSettings) => {
+      return runClaudeSettingsOperation(async () => {
+        const saved = getAgentBackendSettingsStore().save(settings)
+        getClaudeAgentRunner().invalidateBackendAvailabilityCache()
+        for (const win of BrowserWindow.getAllWindows()) {
+          if (!win.isDestroyed()) win.webContents.send('claude-agent-settings:catalog-changed')
+        }
+        return saved
+      })
+    })
+    ipcMain.handle('agent-backend-settings:test', (_event, payload: CliAgentBackendTestPayload) => {
+      return testCliBackendAvailability(payload)
     })
     ipcMain.handle(DESKTOP_INVOKE_CHANNELS.getChatWorkspace, () => {
       return getChatWorkspaceStore().read()
@@ -2528,6 +2582,9 @@ if (gotSingleInstanceLock) {
     ipcMain.handle(DESKTOP_INVOKE_CHANNELS.clearClaudeAgentSettings, () => {
       return runClaudeSettingsOperation(async () => {
         await clearClaudeAgentSettingsData(userDataPath)
+        for (const win of BrowserWindow.getAllWindows()) {
+          if (!win.isDestroyed()) win.webContents.send('claude-agent-settings:catalog-changed')
+        }
       })
     })
     ipcMain.handle(DESKTOP_INVOKE_CHANNELS.pickProjectDirectory, async () => {

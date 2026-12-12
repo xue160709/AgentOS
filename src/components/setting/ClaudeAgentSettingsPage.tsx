@@ -11,7 +11,9 @@ import type {
   ClaudeAgentSettingsSnapshot,
 } from '../../claude-chat-types'
 import { CLAUDE_AGENT_SETTINGS_CHANGED_EVENT } from '../../app-events'
+import { useAutoSave } from '../../hooks/useAutoSave'
 import { IconInline } from '../../icon-inline'
+import { SaveStatusIndicator } from '../SaveStatusIndicator'
 import { getInitialLocale, translate, useI18n } from '../../i18n/i18n'
 import {
   createModelProvider,
@@ -182,7 +184,6 @@ export function ClaudeAgentSettingsPage() {
   const [envStatusTags, setEnvStatusTags] = useState<string[]>(() => [translate(getInitialLocale(), 'settings.models.envNotLoaded')])
   const [status, setStatus] = useState('')
   const [saveDisabled, setSaveDisabled] = useState(false)
-  const [busy, setBusy] = useState(false)
   const [providerPresets, setProviderPresets] = useState<ProviderPreset[]>(
     () => normalizePresetCatalog(LOCAL_PROVIDER_PRESET_CATALOG, locale).providers,
   )
@@ -195,11 +196,10 @@ export function ClaudeAgentSettingsPage() {
     chatActiveProviderId,
     chatActiveAnthropicModel,
   })
-  const saveSeqRef = useRef(0)
+  const hydratedRef = useRef(false)
   /** 相对磁盘是否有未落盘的本地编辑（用于切回窗口时是否静默重新拉取） */
   const dirtyRef = useRef(false)
-  const busyRef = useRef(false)
-  /** 最近一次成功 load / save 的快照，用于「取消」恢复当前厂商条目 */
+  /** 最近一次成功 load / save 的快照 */
   const lastSyncedSnapshotRef = useRef<ClaudeAgentSettingsSnapshot | null>(null)
   const [lastSyncedSeq, setLastSyncedSeq] = useState(0)
   const [addProviderDialogOpen, setAddProviderDialogOpen] = useState(false)
@@ -212,15 +212,47 @@ export function ClaudeAgentSettingsPage() {
     latestRef.current = { providers, configSource, chatActiveProviderId, chatActiveAnthropicModel }
   }, [providers, configSource, chatActiveProviderId, chatActiveAnthropicModel])
 
-  useEffect(() => {
-    busyRef.current = busy
-  }, [busy])
+  const buildSettingsPayload = useCallback(
+    (overrides?: {
+      providers?: ClaudeAgentModelProvider[]
+      configSource?: ClaudeAgentConfigSource
+      chatActiveProviderId?: string
+      chatActiveAnthropicModel?: string
+    }): ClaudeAgentSettings => {
+      const current = latestRef.current
+      const pList = overrides?.providers ?? current.providers
+      const src = overrides?.configSource ?? current.configSource
+      const chatId = overrides?.chatActiveProviderId ?? current.chatActiveProviderId
+      const overlayRaw = overrides?.chatActiveAnthropicModel ?? current.chatActiveAnthropicModel
+      const nextProviders = pList.length ? pList : [createModelProvider()]
+      const persistedChatId = nextProviders.some((provider) => provider.id === chatId)
+        ? chatId
+        : nextProviders[0].id
+      const overlay = pruneStoredAnthropicOverlay(nextProviders, persistedChatId, overlayRaw)
+      return {
+        configSource: IS_DEV_BUILD ? src : 'settings',
+        activeProviderId: persistedChatId,
+        activeAnthropicModel: overlay,
+        providers: nextProviders,
+      }
+    },
+    [],
+  )
 
-  const isDirty = useMemo(() => {
-    const snap = lastSyncedSnapshotRef.current
-    if (!snap) return false
-    return isSettingsDirty(configSource, chatActiveProviderId, chatActiveAnthropicModel, providers, snap)
-  }, [chatActiveAnthropicModel, chatActiveProviderId, configSource, providers, lastSyncedSeq])
+  const autoSave = useAutoSave<ClaudeAgentSettings>({
+    save: async (payload) => {
+      if (!window.claudeChat) {
+        return { ok: false, error: t('settings.models.bridgeUnavailable') }
+      }
+      const snapshot = await window.claudeChat.saveSettings(payload)
+      // 仅更新环境标签、同步基线与跨窗口广播，不覆盖受控输入表单（DI-SAVE-02）
+      setEnvStatusTags(createEnvStatusTags(snapshot, t))
+      lastSyncedSnapshotRef.current = cloneSettingsSnapshot(snapshot)
+      setLastSyncedSeq((n) => n + 1)
+      window.dispatchEvent(new CustomEvent(CLAUDE_AGENT_SETTINGS_CHANGED_EVENT, { detail: snapshot }))
+      return { ok: true }
+    },
+  })
 
   useEffect(() => {
     const snap = lastSyncedSnapshotRef.current
@@ -276,47 +308,6 @@ export function ClaudeAgentSettingsPage() {
     setEnvStatusTags(createEnvStatusTags(snapshot, t))
   }, [providerPresets, t])
 
-  const persist = useCallback(async () => {
-    if (!window.claudeChat) {
-      setStatus(t('settings.models.bridgeUnavailable'))
-      return
-    }
-    const { providers: pList, configSource: src, chatActiveProviderId: chatId, chatActiveAnthropicModel: overlayRaw } =
-      latestRef.current
-    const nextProviders = pList.length ? pList : [createModelProvider()]
-    const persistedChatId = nextProviders.some((provider) => provider.id === chatId)
-      ? chatId
-      : nextProviders[0].id
-    const overlay = pruneStoredAnthropicOverlay(nextProviders, persistedChatId, overlayRaw)
-    const payload: ClaudeAgentSettings = {
-      configSource: IS_DEV_BUILD ? src : 'settings',
-      activeProviderId: persistedChatId,
-      activeAnthropicModel: overlay,
-      providers: nextProviders,
-    }
-
-    const seq = ++saveSeqRef.current
-    setBusy(true)
-    setStatus(t('settings.models.saving'))
-    try {
-      const snapshot = await window.claudeChat.saveSettings(payload)
-      if (seq !== saveSeqRef.current) return
-      applySnapshot(snapshot)
-      lastSyncedSnapshotRef.current = cloneSettingsSnapshot(snapshot)
-      setLastSyncedSeq((n) => n + 1)
-      window.dispatchEvent(new CustomEvent(CLAUDE_AGENT_SETTINGS_CHANGED_EVENT, { detail: snapshot }))
-      setStatus(t('settings.models.saved'))
-    } catch (error) {
-      if (seq === saveSeqRef.current) {
-        setStatus(error instanceof Error ? error.message : String(error))
-      }
-    } finally {
-      if (seq === saveSeqRef.current) {
-        setBusy(false)
-      }
-    }
-  }, [applySnapshot, t])
-
   const load = useCallback(
     async (opts?: { silent?: boolean }) => {
       const silent = opts?.silent === true
@@ -333,9 +324,10 @@ export function ClaudeAgentSettingsPage() {
         applySnapshot(snapshot)
         lastSyncedSnapshotRef.current = cloneSettingsSnapshot(snapshot)
         setLastSyncedSeq((n) => n + 1)
+        hydratedRef.current = true
         setSaveDisabled(false)
         if (!silent) {
-          setStatus(t('settings.models.loaded'))
+          setStatus('')
         }
       } catch (error) {
         setStatus(error instanceof Error ? error.message : String(error))
@@ -346,10 +338,14 @@ export function ClaudeAgentSettingsPage() {
 
   const addProvider = (preset?: ProviderPreset) => {
     const provider = createModelProvider(preset)
-    setProviders((current) => [...current, provider])
+    const nextProviders = [...latestRef.current.providers, provider]
+    latestRef.current.providers = nextProviders
+    setProviders(nextProviders)
     setExpandedProviderId(provider.id)
     setAddProviderDialogOpen(false)
-    setStatus(t('settings.models.addedProvider'))
+    if (hydratedRef.current && !saveDisabled) {
+      void autoSave.saveNow(buildSettingsPayload({ providers: nextProviders }))
+    }
   }
 
   const openAddProviderDialog = useCallback(() => {
@@ -397,17 +393,31 @@ export function ClaudeAgentSettingsPage() {
 
   const removeProvider = useCallback(
     (providerId: string) => {
-      if (providers.length <= 1) return
+      const currentProviders = latestRef.current.providers
+      if (currentProviders.length <= 1) return
 
-      const nextProviders = providers.filter((provider) => provider.id !== providerId)
+      const nextProviders = currentProviders.filter((provider) => provider.id !== providerId)
+      const nextChatActiveId =
+        latestRef.current.chatActiveProviderId === providerId
+          ? nextProviders[0]?.id ?? ''
+          : latestRef.current.chatActiveProviderId
+      latestRef.current.providers = nextProviders
+      latestRef.current.chatActiveProviderId = nextChatActiveId
       setProviders(nextProviders)
       setExpandedProviderId((prev) => (prev === providerId ? nextProviders[0]?.id ?? '' : prev))
-      if (chatActiveProviderId === providerId) {
-        setChatActiveProviderId(nextProviders[0]?.id ?? '')
+      if (nextChatActiveId !== chatActiveProviderId) {
+        setChatActiveProviderId(nextChatActiveId)
       }
-      setStatus(t('settings.models.removedProvider'))
+      if (hydratedRef.current && !saveDisabled) {
+        void autoSave.saveNow(
+          buildSettingsPayload({
+            providers: nextProviders,
+            chatActiveProviderId: nextChatActiveId,
+          }),
+        )
+      }
     },
-    [chatActiveProviderId, providers, t],
+    [autoSave.saveNow, buildSettingsPayload, chatActiveProviderId, saveDisabled],
   )
 
   const confirmDeleteProvider = useCallback(() => {
@@ -422,52 +432,38 @@ export function ClaudeAgentSettingsPage() {
     providerId: string,
     field: K,
     value: ClaudeAgentModelProvider[K],
+    mode: 'debounced' | 'immediate' = 'debounced',
   ) => {
-    setProviders((current) =>
-      current.map((provider) => (provider.id === providerId ? { ...provider, [field]: value } : provider)),
+    const prevProviders = latestRef.current.providers
+    const nextProviders = prevProviders.map((provider) =>
+      provider.id === providerId ? { ...provider, [field]: value } : provider,
     )
+    latestRef.current.providers = nextProviders
+    setProviders(nextProviders)
     setProviderTestStates((current) => {
       if (!current[providerId]) return current
       const next = { ...current }
       delete next[providerId]
       return next
     })
+    if (!hydratedRef.current || saveDisabled) return
+    const payload = buildSettingsPayload({ providers: nextProviders })
+    if (mode === 'immediate') {
+      void autoSave.saveNow(payload, {
+        onRollback: () => {
+          latestRef.current.providers = prevProviders
+          setProviders(prevProviders)
+        },
+      })
+    } else {
+      autoSave.scheduleSave(payload)
+    }
   }
 
   const toggleProviderExpanded = (providerId: string) => {
+    void autoSave.flush()
     setExpandedProviderId((prev) => (prev === providerId ? '' : providerId))
   }
-
-  const cancelExpandedProviderEdits = useCallback(() => {
-    const snap = lastSyncedSnapshotRef.current
-    if (!snap || !expandedProviderId) return
-    const eid = expandedProviderId
-    const saved = snap.settings.providers.find((p) => p.id === eid)
-
-    let nextProviders: ClaudeAgentModelProvider[]
-    let nextChatActiveId = chatActiveProviderId
-
-    if (saved) {
-      nextProviders = providers.map((p) => (p.id === eid ? { ...saved } : p))
-    } else if (providers.length > 1) {
-      nextProviders = providers.filter((p) => p.id !== eid)
-      if (chatActiveProviderId === eid) {
-        nextChatActiveId = nextProviders[0]?.id ?? ''
-      }
-    } else {
-      nextProviders =
-        snap.settings.providers.length > 0
-          ? snap.settings.providers.map((p) => ({ ...p }))
-          : [createModelProvider()]
-      nextChatActiveId = nextProviders[0]?.id ?? ''
-    }
-
-    setProviders(nextProviders)
-    if (nextChatActiveId !== chatActiveProviderId) {
-      setChatActiveProviderId(nextChatActiveId)
-    }
-    setStatus(t('settings.models.editorReverted'))
-  }, [chatActiveProviderId, expandedProviderId, providers, t])
 
   useEffect(() => {
     const onExternal = (event: Event) => {
@@ -489,12 +485,12 @@ export function ClaudeAgentSettingsPage() {
   useEffect(() => {
     const onVisibility = () => {
       if (document.visibilityState !== 'visible') return
-      if (dirtyRef.current || busyRef.current || saveDisabled) return
+      if (dirtyRef.current || autoSave.hasPendingWork() || saveDisabled) return
       void load({ silent: true })
     }
     document.addEventListener('visibilitychange', onVisibility)
     return () => document.removeEventListener('visibilitychange', onVisibility)
-  }, [load, saveDisabled])
+  }, [autoSave.hasPendingWork, load, saveDisabled])
 
   useEffect(() => {
     const el = addProviderDialogRef.current
@@ -533,9 +529,18 @@ export function ClaudeAgentSettingsPage() {
 
   return (
     <section className="app-main-inner settings-page settings-page--models" id="panel-settings" aria-hidden={false}>
-      <header className="settings-page-header">
-        <h1 className="app-main-heading">{t('settings.models.pageTitle')}</h1>
-        <p className="settings-lede">{t('settings.models.pageLede')}</p>
+      <header className="settings-page-header settings-page-header--with-status">
+        <div className="settings-page-header__main">
+          <h1 className="app-main-heading">{t('settings.models.pageTitle')}</h1>
+          <p className="settings-lede">{t('settings.models.pageLede')}</p>
+        </div>
+        <SaveStatusIndicator
+          status={autoSave.status}
+          message={autoSave.message}
+          canRetry={autoSave.canRetry}
+          onRetry={() => void autoSave.retry()}
+          testId="claude-models-save-status"
+        />
       </header>
 
       <form
@@ -567,7 +572,18 @@ export function ClaudeAgentSettingsPage() {
                     aria-labelledby="settings-section-source-heading"
                     aria-label={t('settings.models.configSourceRadiogroup')}
                     onChange={(event) => {
-                      setConfigSource(event.target.value as ClaudeAgentConfigSource)
+                      const prevSource = latestRef.current.configSource
+                      const nextSource = event.target.value as ClaudeAgentConfigSource
+                      latestRef.current.configSource = nextSource
+                      setConfigSource(nextSource)
+                      if (hydratedRef.current && !saveDisabled) {
+                        void autoSave.saveNow(buildSettingsPayload({ configSource: nextSource }), {
+                          onRollback: () => {
+                            latestRef.current.configSource = prevSource
+                            setConfigSource(prevSource)
+                          },
+                        })
+                      }
                     }}
                   >
                     <option value="settings">{t('settings.models.settingsFirst')}</option>
@@ -699,7 +715,8 @@ export function ClaudeAgentSettingsPage() {
                               spellCheck={false}
                               placeholder={t('settings.models.fieldNamePlaceholder')}
                               value={provider.name}
-                              onChange={(event) => updateProvider(pid, 'name', event.target.value)}
+                              onChange={(event) => updateProvider(pid, 'name', event.target.value, 'debounced')}
+                              onBlur={() => void autoSave.flush()}
                             />
                           </div>
                           <div className="settings-field-row">
@@ -729,7 +746,8 @@ export function ClaudeAgentSettingsPage() {
                               spellCheck={false}
                               placeholder="sk-ant-..."
                               value={provider.apiKey}
-                              onChange={(event) => updateProvider(pid, 'apiKey', event.target.value)}
+                              onChange={(event) => updateProvider(pid, 'apiKey', event.target.value, 'debounced')}
+                              onBlur={() => void autoSave.flush()}
                             />
                           </div>
                           <div className="settings-field-row">
@@ -748,7 +766,8 @@ export function ClaudeAgentSettingsPage() {
                               spellCheck={false}
                               placeholder="https://open.bigmodel.cn/api/anthropic"
                               value={provider.baseUrl}
-                              onChange={(event) => updateProvider(pid, 'baseUrl', event.target.value)}
+                              onChange={(event) => updateProvider(pid, 'baseUrl', event.target.value, 'debounced')}
+                              onBlur={() => void autoSave.flush()}
                             />
                           </div>
                           <div className="settings-model-map" aria-label={t('settings.models.modelMappingsAria')}>
@@ -769,7 +788,8 @@ export function ClaudeAgentSettingsPage() {
                                   spellCheck={false}
                                   placeholder={row.placeholder}
                                   value={row.value}
-                                  onChange={(event) => updateProvider(pid, row.field, event.target.value)}
+                                  onChange={(event) => updateProvider(pid, row.field, event.target.value, 'debounced')}
+                                  onBlur={() => void autoSave.flush()}
                                 />
                                 <label
                                   className="settings-model-image-toggle"
@@ -785,7 +805,7 @@ export function ClaudeAgentSettingsPage() {
                                       className="settings-switch-input"
                                       checked={row.supportsImages}
                                       aria-label={t('settings.models.modelImageToggleAria', { slot: row.label })}
-                                      onChange={(event) => updateProvider(pid, row.supportField, event.target.checked)}
+                                      onChange={(event) => updateProvider(pid, row.supportField, event.target.checked, 'immediate')}
                                     />
                                     <span className="settings-switch-track" aria-hidden="true">
                                       <span className="settings-switch-thumb" />
@@ -815,7 +835,7 @@ export function ClaudeAgentSettingsPage() {
                             <button
                               type="button"
                               className="btn btn-ghost btn-compact"
-                              disabled={busy || Boolean(testState?.busy)}
+                              disabled={Boolean(testState?.busy)}
                               onClick={() => void testProviderConnection(provider)}
                             >
                               <IconInline name={testState?.ok ? 'check' : 'refresh'} />
@@ -827,24 +847,8 @@ export function ClaudeAgentSettingsPage() {
                             </button>
                             <button
                               type="button"
-                              className="btn btn-primary btn-compact"
-                              disabled={!isDirty || busy || saveDisabled}
-                              onClick={() => void persist()}
-                            >
-                              {t('settings.models.editorConfirm')}
-                            </button>
-                            <button
-                              type="button"
-                              className="btn btn-ghost btn-compact"
-                              disabled={!isDirty || busy}
-                              onClick={cancelExpandedProviderEdits}
-                            >
-                              {t('settings.models.editorCancel')}
-                            </button>
-                            <button
-                              type="button"
                               className="settings-provider-delete-link"
-                              disabled={providers.length <= 1 || busy}
+                              disabled={providers.length <= 1}
                               title={providers.length <= 1 ? t('settings.models.deleteKeepOne') : undefined}
                               onClick={() => openDeleteConfirmDialog(pid)}
                             >
@@ -877,22 +881,15 @@ export function ClaudeAgentSettingsPage() {
           </section>
         ) : null}
 
-        <div className="settings-footer">
-          <div className="settings-actions">
-            <button
-              type="button"
-              className="btn btn-primary btn-compact"
-              disabled={!isDirty || busy || saveDisabled}
-              onClick={() => void persist()}
-              aria-controls="claude-settings-form"
-            >
-              {t('settings.models.saveChanges')}
-            </button>
-            <span className="settings-status" id="claude-settings-status" role="status" aria-live="polite">
-              {status}
-            </span>
+        {status ? (
+          <div className="settings-footer">
+            <div className="settings-actions settings-actions--status-only">
+              <span className="settings-status" id="claude-settings-status" role="status" aria-live="polite">
+                {status}
+              </span>
+            </div>
           </div>
-        </div>
+        ) : null}
       </form>
       {effectiveConfigSource === 'settings' ? (
         <dialog
@@ -995,7 +992,34 @@ export function GlobalMcpSettingsPage({
   const [globalMcpStatus, setGlobalMcpStatus] = useState('')
   const [globalMcpOperation, setGlobalMcpOperation] = useState<GlobalMcpOperation>('idle')
   const autoTestedGlobalMcpSignatureRef = useRef('')
-  const globalMcpDirty = JSON.stringify(globalMcpServers) !== JSON.stringify(draftGlobalMcpServers)
+  const initialProbeDoneRef = useRef(false)
+  const draftServersRef = useRef<AgentMcpServerConfig[]>([])
+  const editingRef = useRef<{ index: number | null; server: AgentMcpServerConfig } | null>(null)
+  draftServersRef.current = draftGlobalMcpServers
+  editingRef.current = editingGlobalMcpServer
+
+  const mcpAutoSave = useAutoSave<AgentMcpServerConfig[]>({
+    validate: (servers) => validateGlobalMcpServers(servers, t) || null,
+    save: async (servers) => {
+      const saveGlobalMcpSettings = window.desktop?.saveGlobalMcpSettings
+      if (!saveGlobalMcpSettings) {
+        return { ok: false, error: t('settings.mcp.bridgeUnavailable') }
+      }
+      const nextServers = normalizeGlobalMcpServers(servers)
+      const result = await saveGlobalMcpSettings({ mcpServers: nextServers })
+      if (!result.ok) {
+        return { ok: false, error: result.message }
+      }
+      const savedServers = result.settings.mcpServers ?? []
+      setGlobalMcpServers(savedServers)
+      setGlobalMcpProbeCache(result.settings.mcpServerProbeCache ?? {})
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent('agentos:global-mcp-settings-changed'))
+      }
+      return { ok: true }
+    },
+  })
+
   const globalMcpBusy = globalMcpOperation !== 'idle'
 
   const loadGlobalMcpSettings = useCallback(async () => {
@@ -1013,8 +1037,9 @@ export function GlobalMcpSettingsPage({
       const servers = result.settings.mcpServers ?? []
       setGlobalMcpServers(servers)
       setDraftGlobalMcpServers(servers)
+      draftServersRef.current = servers
       setGlobalMcpProbeCache(result.settings.mcpServerProbeCache ?? {})
-      setGlobalMcpStatus(t('settings.mcp.loaded'))
+      setGlobalMcpStatus('')
     } catch (error) {
       setGlobalMcpStatus(error instanceof Error ? error.message : String(error))
     }
@@ -1026,12 +1051,12 @@ export function GlobalMcpSettingsPage({
       setGlobalMcpStatus(t('settings.mcp.bridgeUnavailable'))
       return undefined
     }
-    const nextServers = normalizeGlobalMcpServers(servers)
-    const validationError = validateGlobalMcpServers(nextServers, t)
+    const validationError = validateGlobalMcpServers(servers, t)
     if (validationError) {
       setGlobalMcpStatus(validationError)
       return undefined
     }
+    const nextServers = normalizeGlobalMcpServers(servers)
     setGlobalMcpOperation('saving')
     setGlobalMcpStatus(t('settings.mcp.saving'))
     try {
@@ -1043,8 +1068,12 @@ export function GlobalMcpSettingsPage({
       const savedServers = result.settings.mcpServers ?? []
       setGlobalMcpServers(savedServers)
       setDraftGlobalMcpServers(savedServers)
+      draftServersRef.current = savedServers
       setGlobalMcpProbeCache(result.settings.mcpServerProbeCache ?? {})
       setGlobalMcpStatus(t('settings.mcp.saved'))
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent('agentos:global-mcp-settings-changed'))
+      }
       return savedServers
     } catch (error) {
       setGlobalMcpStatus(error instanceof Error ? error.message : String(error))
@@ -1053,10 +1082,6 @@ export function GlobalMcpSettingsPage({
       setGlobalMcpOperation('idle')
     }
   }, [t])
-
-  const saveGlobalMcpSettings = useCallback(async () => {
-    await persistGlobalMcpSettings(draftGlobalMcpServers)
-  }, [draftGlobalMcpServers, persistGlobalMcpSettings])
 
   const testGlobalMcpServer = useCallback(async (server: AgentMcpServerConfig): Promise<AgentMcpServerProbeResult | undefined> => {
     const testServer = window.desktop?.testGlobalMcpServer
@@ -1124,13 +1149,20 @@ export function GlobalMcpSettingsPage({
   }, [t])
 
   const saveAndTestGlobalMcpEditor = useCallback(async (server: AgentMcpServerConfig, shouldTest: boolean) => {
-    const nextServers =
-      editingGlobalMcpServer?.index === null
-        ? [...draftGlobalMcpServers, server]
-        : draftGlobalMcpServers.map((item, index) => (index === editingGlobalMcpServer?.index ? server : item))
+    const currentIndex = editingRef.current?.index ?? null
+    if (currentIndex !== null) {
+      // 编辑已有条目时：先 flush 自动保存队列，再按需测试连接
+      await mcpAutoSave.flush()
+      if (shouldTest) {
+        await testGlobalMcpServer(server)
+      }
+      return
+    }
+    // 新建条目：显式提交（DI-SAVE-05）
+    const nextServers = [...draftServersRef.current, server]
     const savedServers = await persistGlobalMcpSettings(nextServers)
     if (!savedServers) return
-    const savedIndex = editingGlobalMcpServer?.index === null ? savedServers.length - 1 : editingGlobalMcpServer?.index ?? 0
+    const savedIndex = savedServers.length - 1
     const savedServer = savedServers[savedIndex]
     if (!savedServer) {
       setEditingGlobalMcpServer(null)
@@ -1146,64 +1178,124 @@ export function GlobalMcpSettingsPage({
       return
     }
     setEditingGlobalMcpServer({ index: savedIndex, server: savedServer })
-  }, [draftGlobalMcpServers, editingGlobalMcpServer?.index, persistGlobalMcpSettings, testGlobalMcpServer])
+  }, [mcpAutoSave.flush, persistGlobalMcpSettings, testGlobalMcpServer])
 
   const updateGlobalMcpServer = useCallback((index: number, patch: Partial<AgentMcpServerConfig>) => {
-    setDraftGlobalMcpServers((current) =>
-      current.map((server, serverIndex) => (serverIndex === index ? { ...server, ...patch } : server)),
+    const prevServers = draftServersRef.current
+    const nextServers = prevServers.map((server, serverIndex) =>
+      serverIndex === index ? { ...server, ...patch } : server,
     )
-  }, [])
+    draftServersRef.current = nextServers
+    setDraftGlobalMcpServers(nextServers)
+    void mcpAutoSave.saveNow(nextServers, {
+      onRollback: () => {
+        draftServersRef.current = prevServers
+        setDraftGlobalMcpServers(prevServers)
+      },
+    })
+  }, [mcpAutoSave.saveNow])
 
   const openGlobalMcpEditor = useCallback((index: number | null) => {
+    setGlobalMcpStatus('')
     setEditingGlobalMcpServer({
       index,
-      server: index === null ? createDraftGlobalMcpServer(draftGlobalMcpServers) : draftGlobalMcpServers[index],
+      server: index === null ? createDraftGlobalMcpServer(draftServersRef.current) : draftServersRef.current[index],
     })
-  }, [draftGlobalMcpServers])
-
-  const updateGlobalMcpEditor = useCallback((patch: Partial<AgentMcpServerConfig>) => {
-    setEditingGlobalMcpServer((current) => (current ? { ...current, server: { ...current.server, ...patch } } : current))
   }, [])
+
+  const updateGlobalMcpEditor = useCallback(
+    (patch: Partial<AgentMcpServerConfig>, mode: 'debounced' | 'immediate' = 'debounced') => {
+      const currentEditing = editingRef.current
+      if (!currentEditing) return
+      const nextServer = { ...currentEditing.server, ...patch }
+      const nextEditing = { ...currentEditing, server: nextServer }
+      editingRef.current = nextEditing
+      setEditingGlobalMcpServer(nextEditing)
+
+      // 新建条目不自动保存，等待显式「保存」或「保存并测试」（DI-SAVE-05）
+      if (currentEditing.index === null) return
+
+      const prevServers = draftServersRef.current
+      const nextServers = prevServers.map((item, idx) => (idx === currentEditing.index ? nextServer : item))
+      draftServersRef.current = nextServers
+      setDraftGlobalMcpServers(nextServers)
+
+      if (mode === 'immediate') {
+        void mcpAutoSave.saveNow(nextServers, {
+          onRollback: () => {
+            draftServersRef.current = prevServers
+            setDraftGlobalMcpServers(prevServers)
+            const rolledServer = prevServers[currentEditing.index!]
+            if (rolledServer) {
+              const rolledEditing = { index: currentEditing.index, server: rolledServer }
+              editingRef.current = rolledEditing
+              setEditingGlobalMcpServer(rolledEditing)
+            }
+          },
+        })
+      } else {
+        mcpAutoSave.scheduleSave(nextServers)
+      }
+    },
+    [mcpAutoSave.saveNow, mcpAutoSave.scheduleSave],
+  )
+
+  const closeGlobalMcpEditor = useCallback(() => {
+    if (editingRef.current?.index !== null) {
+      void mcpAutoSave.flush()
+    }
+    setEditingGlobalMcpServer(null)
+  }, [mcpAutoSave.flush])
 
   const removeGlobalMcpServer = useCallback((index: number) => {
-    setDraftGlobalMcpServers((current) => current.filter((_, serverIndex) => serverIndex !== index))
+    const prevServers = draftServersRef.current
+    const nextServers = prevServers.filter((_, serverIndex) => serverIndex !== index)
+    draftServersRef.current = nextServers
+    setDraftGlobalMcpServers(nextServers)
     setEditingGlobalMcpServer((current) => (current?.index === index ? null : current))
-  }, [])
+    void mcpAutoSave.saveNow(nextServers, {
+      onRollback: () => {
+        draftServersRef.current = prevServers
+        setDraftGlobalMcpServers(prevServers)
+      },
+    })
+  }, [mcpAutoSave.saveNow])
 
   const confirmRemoveGlobalMcpServer = useCallback((index: number) => {
-    const name = draftGlobalMcpServers[index]?.name.trim() || t('workspace.agentSettingsMcpUnnamed')
+    const name = draftServersRef.current[index]?.name.trim() || t('workspace.agentSettingsMcpUnnamed')
     if (!window.confirm(t('settings.mcp.deleteConfirm', { name }))) return
     removeGlobalMcpServer(index)
-  }, [draftGlobalMcpServers, removeGlobalMcpServer, t])
+  }, [removeGlobalMcpServer, t])
 
   const duplicateGlobalMcpServer = useCallback((index: number) => {
-    setDraftGlobalMcpServers((current) => {
-      const source = current[index]
-      if (!source) return current
-      return [...current, cloneGlobalMcpServer(source, current)]
-    })
+    const prevServers = draftServersRef.current
+    const source = prevServers[index]
+    if (!source) return
+    const nextServers = [...prevServers, cloneGlobalMcpServer(source, prevServers)]
+    draftServersRef.current = nextServers
+    setDraftGlobalMcpServers(nextServers)
     setEditingGlobalMcpServer(null)
-    setGlobalMcpStatus(t('settings.mcp.duplicated'))
-  }, [t])
-
-  const resetGlobalMcpServers = useCallback(() => {
-    setDraftGlobalMcpServers(globalMcpServers)
-    setEditingGlobalMcpServer(null)
-    setGlobalMcpStatus(t('settings.mcp.reverted'))
-  }, [globalMcpServers, t])
+    void mcpAutoSave.saveNow(nextServers)
+  }, [mcpAutoSave.saveNow])
 
   useEffect(() => {
     void loadGlobalMcpSettings()
   }, [loadGlobalMcpSettings])
 
   useEffect(() => {
-    if (editingGlobalMcpServer || globalMcpDirty) return
+    // 仅在首次加载完成且未处于编辑态时自动探测一次缺失缓存的已启用服务，避免自动保存触发探测风暴
+    if (editingGlobalMcpServer || initialProbeDoneRef.current) return
     const enabledServers = globalMcpServers.filter((server) => server.enabled)
     const signature = enabledServers.map((server) => `${server.name}:${buildGlobalMcpServerConfigSignature(server)}`).join('|')
-    if (!signature || autoTestedGlobalMcpSignatureRef.current === signature) return
+    if (!signature) return
+    initialProbeDoneRef.current = true
+    if (autoTestedGlobalMcpSignatureRef.current === signature) return
     autoTestedGlobalMcpSignatureRef.current = signature
-    void testEnabledGlobalMcpServers(enabledServers)
-  }, [editingGlobalMcpServer, globalMcpDirty, globalMcpServers, testEnabledGlobalMcpServers])
+    const uncached = enabledServers.filter((server) => !getMatchingGlobalMcpProbeSnapshot(server, globalMcpProbeCache))
+    if (uncached.length > 0) {
+      void testEnabledGlobalMcpServers(uncached)
+    }
+  }, [editingGlobalMcpServer, globalMcpProbeCache, globalMcpServers, testEnabledGlobalMcpServers])
 
   return (
     <section
@@ -1212,9 +1304,18 @@ export function GlobalMcpSettingsPage({
       data-testid="global-mcp-settings-page"
       aria-hidden={false}
     >
-      <header className="settings-page-header">
-        <h1 className="app-main-heading">{t('settings.mcp.pageTitle')}</h1>
-        <p className="settings-lede">{t('settings.mcp.pageLede')}</p>
+      <header className="settings-page-header settings-page-header--with-status">
+        <div className="settings-page-header__main">
+          <h1 className="app-main-heading">{t('settings.mcp.pageTitle')}</h1>
+          <p className="settings-lede">{t('settings.mcp.pageLede')}</p>
+        </div>
+        <SaveStatusIndicator
+          status={mcpAutoSave.status}
+          message={mcpAutoSave.message}
+          canRetry={mcpAutoSave.canRetry}
+          onRetry={() => void mcpAutoSave.retry()}
+          testId="global-mcp-save-status"
+        />
       </header>
 
       <GlobalMcpSettingsSection
@@ -1223,20 +1324,22 @@ export function GlobalMcpSettingsPage({
         servers={draftGlobalMcpServers}
         probeCache={globalMcpProbeCache}
         editingServer={editingGlobalMcpServer}
-        dirty={globalMcpDirty}
         busy={globalMcpBusy}
         operation={globalMcpOperation}
         status={globalMcpStatus}
         onServerChange={updateGlobalMcpServer}
         onOpenEditor={openGlobalMcpEditor}
         onEditorChange={updateGlobalMcpEditor}
-        onEditorCancel={() => setEditingGlobalMcpServer(null)}
+        onEditorBlur={() => {
+          if (editingRef.current?.index !== null) {
+            void mcpAutoSave.flush()
+          }
+        }}
+        onEditorCancel={closeGlobalMcpEditor}
         onEditorSave={(server) => void saveAndTestGlobalMcpEditor(server, false)}
         onEditorSaveAndTest={(server) => void saveAndTestGlobalMcpEditor(server, true)}
         onDuplicateServer={duplicateGlobalMcpServer}
         onRemoveServer={confirmRemoveGlobalMcpServer}
-        onReset={resetGlobalMcpServers}
-        onSave={() => void saveGlobalMcpSettings()}
       />
     </section>
   )
@@ -1245,29 +1348,78 @@ export function GlobalMcpSettingsPage({
 /** `#settings/search` global WebSearch routing settings route */
 export function GlobalWebSearchSettingsPage() {
   const { t } = useI18n()
-  const [savedSettings, setSavedSettings] = useState<AgentWebSearchSettings>(DEFAULT_WEB_SEARCH_SETTINGS)
   const [draftSettings, setDraftSettings] = useState<AgentWebSearchSettings>(DEFAULT_WEB_SEARCH_SETTINGS)
   const [status, setStatus] = useState('')
-  const [saving, setSaving] = useState(false)
   const [testingProvider, setTestingProvider] = useState(false)
   const [providerTestResult, setProviderTestResult] = useState<AgentWebSearchProviderTestResult | null>(null)
-  const dirty = JSON.stringify(savedSettings) !== JSON.stringify(draftSettings)
+  const draftRef = useRef<AgentWebSearchSettings>(DEFAULT_WEB_SEARCH_SETTINGS)
+  const hydratedRef = useRef(false)
+  draftRef.current = draftSettings
+
   const usingAgentOs = draftSettings.mode === 'agentos'
   const activeKeyProvider = draftSettings.provider === 'brave' || draftSettings.provider === 'tavily' ? draftSettings.provider : null
   const activeApiKeys = activeKeyProvider ? getWebSearchApiKeyPool(draftSettings, activeKeyProvider) : []
   const visibleApiKeys = activeApiKeys.length > 0 ? activeApiKeys : ['']
   const credentialHint = getWebSearchCredentialHint(draftSettings, providerTestResult, t)
 
-  const updateDraftSettings = useCallback((updater: (current: AgentWebSearchSettings) => AgentWebSearchSettings) => {
-    setProviderTestResult(null)
-    setDraftSettings(updater)
-  }, [])
+  const searchAutoSave = useAutoSave<AgentWebSearchSettings>({
+    save: async (snapshot) => {
+      const saveGlobalWebSearchSettings = window.desktop?.saveGlobalWebSearchSettings
+      if (!saveGlobalWebSearchSettings) {
+        return { ok: false, error: t('settings.search.bridgeUnavailable') }
+      }
+      const result = await saveGlobalWebSearchSettings(normalizeWebSearchSettingsDraft(snapshot))
+      if (!result.ok) {
+        return { ok: false, error: result.message }
+      }
+      // 不覆写 draftSettings，避免空 API Key 行被 normalize 吞掉或打断正在输入的光标
+      return { ok: true }
+    },
+  })
+
+  const applyDraftUpdate = useCallback(
+    (
+      updater: (current: AgentWebSearchSettings) => AgentWebSearchSettings,
+      mode: 'immediate' | 'debounced' | 'local-only',
+      options?: { discreteRollback?: boolean },
+    ) => {
+      const prev = draftRef.current
+      const next = updater(prev)
+      draftRef.current = next
+      setProviderTestResult(null)
+      setDraftSettings(next)
+      if (!hydratedRef.current || mode === 'local-only') return
+      if (mode === 'immediate') {
+        void searchAutoSave.saveNow(
+          next,
+          options?.discreteRollback
+            ? {
+                onRollback: () => {
+                  draftRef.current = prev
+                  setDraftSettings(prev)
+                },
+              }
+            : undefined,
+        )
+      } else {
+        searchAutoSave.scheduleSave(next)
+      }
+    },
+    [searchAutoSave.saveNow, searchAutoSave.scheduleSave],
+  )
 
   const updateWebSearchApiKeyPool = useCallback(
-    (provider: AgentWebSearchProviderId, updater: (keys: string[]) => string[]) => {
-      updateDraftSettings((current) => withWebSearchApiKeyPool(current, provider, updater(getWebSearchApiKeyPool(current, provider))))
+    (
+      provider: AgentWebSearchProviderId,
+      updater: (keys: string[]) => string[],
+      mode: 'immediate' | 'debounced' | 'local-only',
+    ) => {
+      applyDraftUpdate(
+        (current) => withWebSearchApiKeyPool(current, provider, updater(getWebSearchApiKeyPool(current, provider))),
+        mode,
+      )
     },
-    [updateDraftSettings],
+    [applyDraftUpdate],
   )
 
   const loadWebSearchSettings = useCallback(async () => {
@@ -1282,38 +1434,15 @@ export function GlobalWebSearchSettingsPage() {
         setStatus(result.message)
         return
       }
-      setSavedSettings(result.settings)
+      draftRef.current = result.settings
       setDraftSettings(result.settings)
       setProviderTestResult(null)
-      setStatus(t('settings.search.loaded'))
+      hydratedRef.current = true
+      setStatus('')
     } catch (error) {
       setStatus(error instanceof Error ? error.message : String(error))
     }
   }, [t])
-
-  const saveWebSearchSettings = useCallback(async () => {
-    const saveGlobalWebSearchSettings = window.desktop?.saveGlobalWebSearchSettings
-    if (!saveGlobalWebSearchSettings) {
-      setStatus(t('settings.search.bridgeUnavailable'))
-      return
-    }
-    setSaving(true)
-    setStatus(t('settings.search.saving'))
-    try {
-      const result = await saveGlobalWebSearchSettings(normalizeWebSearchSettingsDraft(draftSettings))
-      if (!result.ok) {
-        setStatus(result.message)
-        return
-      }
-      setSavedSettings(result.settings)
-      setDraftSettings(result.settings)
-      setStatus(t('settings.search.saved'))
-    } catch (error) {
-      setStatus(error instanceof Error ? error.message : String(error))
-    } finally {
-      setSaving(false)
-    }
-  }, [draftSettings, t])
 
   const testWebSearchProvider = useCallback(async () => {
     const testGlobalWebSearchProvider = window.desktop?.testGlobalWebSearchProvider
@@ -1326,10 +1455,11 @@ export function GlobalWebSearchSettingsPage() {
       setStatus(t('settings.search.nativeTestUnavailable'))
       return
     }
+    await searchAutoSave.flush()
     setTestingProvider(true)
     setStatus(t('settings.search.testing'))
     try {
-      const result = await testGlobalWebSearchProvider(normalizeWebSearchSettingsDraft(draftSettings))
+      const result = await testGlobalWebSearchProvider(normalizeWebSearchSettingsDraft(draftRef.current))
       setProviderTestResult(result)
       setStatus(formatWebSearchProviderTestStatus(result, t))
     } catch (error) {
@@ -1338,7 +1468,7 @@ export function GlobalWebSearchSettingsPage() {
     } finally {
       setTestingProvider(false)
     }
-  }, [draftSettings, t, usingAgentOs])
+  }, [searchAutoSave.flush, t, usingAgentOs])
 
   useEffect(() => {
     void loadWebSearchSettings()
@@ -1351,9 +1481,18 @@ export function GlobalWebSearchSettingsPage() {
       data-testid="global-web-search-settings-page"
       aria-hidden={false}
     >
-      <header className="settings-page-header">
-        <h1 className="app-main-heading">{t('settings.search.pageTitle')}</h1>
-        <p className="settings-lede">{t('settings.search.pageLede')}</p>
+      <header className="settings-page-header settings-page-header--with-status">
+        <div className="settings-page-header__main">
+          <h1 className="app-main-heading">{t('settings.search.pageTitle')}</h1>
+          <p className="settings-lede">{t('settings.search.pageLede')}</p>
+        </div>
+        <SaveStatusIndicator
+          status={searchAutoSave.status}
+          message={searchAutoSave.message}
+          canRetry={searchAutoSave.canRetry}
+          onRetry={() => void searchAutoSave.retry()}
+          testId="global-web-search-save-status"
+        />
       </header>
 
       <section className="settings-mcp-boundary settings-mcp-boundary--global" aria-labelledby="settings-search-mode-heading">
@@ -1373,8 +1512,8 @@ export function GlobalWebSearchSettingsPage() {
                 name="web-search-mode"
                 value={mode}
                 checked={draftSettings.mode === mode}
-                disabled={saving || testingProvider}
-                onChange={() => updateDraftSettings((current) => ({ ...current, mode }))}
+                disabled={testingProvider}
+                onChange={() => applyDraftUpdate((current) => ({ ...current, mode }), 'immediate', { discreteRollback: true })}
               />
               <span>
                 <strong>{t(`settings.search.mode.${mode}.title`)}</strong>
@@ -1394,7 +1533,7 @@ export function GlobalWebSearchSettingsPage() {
               type="button"
               className="btn btn-ghost btn-compact"
               data-testid="web-search-provider-test"
-              disabled={saving || testingProvider || !usingAgentOs}
+              disabled={testingProvider || !usingAgentOs}
               onClick={() => void testWebSearchProvider()}
             >
               <IconInline name={providerTestResult?.ok ? 'check' : 'refresh'} />
@@ -1410,8 +1549,8 @@ export function GlobalWebSearchSettingsPage() {
                   name="web-search-provider"
                   value={provider}
                   checked={draftSettings.provider === provider}
-                  disabled={saving || testingProvider || !usingAgentOs}
-                  onChange={() => updateDraftSettings((current) => ({ ...current, provider }))}
+                  disabled={testingProvider || !usingAgentOs}
+                  onChange={() => applyDraftUpdate((current) => ({ ...current, provider }), 'immediate', { discreteRollback: true })}
                 />
                 <span>
                   <strong>{t(`settings.search.provider.${provider}.title`)}</strong>
@@ -1432,7 +1571,7 @@ export function GlobalWebSearchSettingsPage() {
                 >
                   {visibleApiKeys.map((apiKey, index) => {
                     const rowId = `web-search-${activeKeyProvider}-key-${index}`
-                    const moveDisabled = saving || testingProvider || !usingAgentOs
+                    const moveDisabled = testingProvider || !usingAgentOs
                     return (
                       <div className="web-search-key-pool__row" role="listitem" key={`${activeKeyProvider}-${index}`}>
                         <label className="sr-only" htmlFor={rowId}>
@@ -1443,16 +1582,22 @@ export function GlobalWebSearchSettingsPage() {
                           className="settings-input web-search-key-pool__input"
                           data-testid={`web-search-key-pool-input-${index}`}
                           value={apiKey}
-                          disabled={saving || testingProvider || !usingAgentOs}
+                          disabled={testingProvider || !usingAgentOs}
                           spellCheck={false}
                           placeholder={activeKeyProvider === 'brave' ? '${BRAVE_SEARCH_API_KEY}' : '${TAVILY_API_KEY}'}
-                          onChange={(event) =>
-                            updateWebSearchApiKeyPool(activeKeyProvider, (keys) => {
-                              const next = keys.length > 0 ? [...keys] : ['']
-                              next[index] = event.target.value
-                              return next
-                            })
-                          }
+                          onChange={(event) => {
+                            const nextVal = event.target.value
+                            updateWebSearchApiKeyPool(
+                              activeKeyProvider,
+                              (keys) => {
+                                const next = keys.length > 0 ? [...keys] : ['']
+                                next[index] = nextVal
+                                return next
+                              },
+                              'debounced',
+                            )
+                          }}
+                          onBlur={() => void searchAutoSave.flush()}
                         />
                         <div className="web-search-key-pool__actions">
                           <button
@@ -1461,13 +1606,17 @@ export function GlobalWebSearchSettingsPage() {
                             aria-label={t('settings.search.apiKeyMoveUp', { index: index + 1 })}
                             disabled={moveDisabled || index === 0}
                             onClick={() =>
-                              updateWebSearchApiKeyPool(activeKeyProvider, (keys) => {
-                                const next = [...keys]
-                                const previous = next[index - 1]
-                                next[index - 1] = next[index]
-                                next[index] = previous
-                                return next
-                              })
+                              updateWebSearchApiKeyPool(
+                                activeKeyProvider,
+                                (keys) => {
+                                  const next = [...keys]
+                                  const previous = next[index - 1]
+                                  next[index - 1] = next[index]
+                                  next[index] = previous
+                                  return next
+                                },
+                                'immediate',
+                              )
                             }
                           >
                             <IconInline name="arrowUp" />
@@ -1478,13 +1627,17 @@ export function GlobalWebSearchSettingsPage() {
                             aria-label={t('settings.search.apiKeyMoveDown', { index: index + 1 })}
                             disabled={moveDisabled || index >= visibleApiKeys.length - 1}
                             onClick={() =>
-                              updateWebSearchApiKeyPool(activeKeyProvider, (keys) => {
-                                const next = [...keys]
-                                const currentValue = next[index]
-                                next[index] = next[index + 1]
-                                next[index + 1] = currentValue
-                                return next
-                              })
+                              updateWebSearchApiKeyPool(
+                                activeKeyProvider,
+                                (keys) => {
+                                  const next = [...keys]
+                                  const currentValue = next[index]
+                                  next[index] = next[index + 1]
+                                  next[index + 1] = currentValue
+                                  return next
+                                },
+                                'immediate',
+                              )
                             }
                           >
                             <IconInline name="arrowDown" />
@@ -1493,9 +1646,13 @@ export function GlobalWebSearchSettingsPage() {
                             type="button"
                             className="btn btn-ghost btn-compact web-search-key-pool__button web-search-key-pool__button--danger"
                             aria-label={t('settings.search.apiKeyRemove', { index: index + 1 })}
-                            disabled={saving || testingProvider || !usingAgentOs}
+                            disabled={testingProvider || !usingAgentOs}
                             onClick={() =>
-                              updateWebSearchApiKeyPool(activeKeyProvider, (keys) => keys.filter((_key, keyIndex) => keyIndex !== index))
+                              updateWebSearchApiKeyPool(
+                                activeKeyProvider,
+                                (keys) => keys.filter((_key, keyIndex) => keyIndex !== index),
+                                'immediate',
+                              )
                             }
                           >
                             <IconInline name="trash" />
@@ -1510,8 +1667,8 @@ export function GlobalWebSearchSettingsPage() {
                   <button
                     type="button"
                     className="btn btn-ghost btn-compact"
-                    disabled={saving || testingProvider || !usingAgentOs}
-                    onClick={() => updateWebSearchApiKeyPool(activeKeyProvider, (keys) => [...keys, ''])}
+                    disabled={testingProvider || !usingAgentOs}
+                    onClick={() => updateWebSearchApiKeyPool(activeKeyProvider, (keys) => [...keys, ''], 'local-only')}
                   >
                     <IconInline name="plus" />
                     <span>{t('settings.search.apiKeyAdd')}</span>
@@ -1535,28 +1692,11 @@ export function GlobalWebSearchSettingsPage() {
           ) : null}
         </div>
 
-        <div className="settings-footer settings-footer--inline">
-          <span>{status}</span>
-          <div className="settings-footer__actions">
-            <button type="button" className="btn btn-ghost" disabled={saving || testingProvider || !dirty} onClick={() => {
-              setDraftSettings(savedSettings)
-              setProviderTestResult(null)
-              setStatus(t('settings.search.reverted'))
-            }}>
-              {t('settings.search.revert')}
-            </button>
-            <button
-              type="button"
-              className="btn btn-primary"
-              data-testid="web-search-settings-save"
-              disabled={saving || testingProvider || !dirty}
-              onClick={() => void saveWebSearchSettings()}
-            >
-              <IconInline name="save" />
-              <span>{t('settings.search.save')}</span>
-            </button>
+        {status ? (
+          <div className="settings-footer settings-footer--inline">
+            <span role="status" aria-live="polite">{status}</span>
           </div>
-        </div>
+        ) : null}
       </section>
     </section>
   )
@@ -1568,40 +1708,36 @@ function GlobalMcpSettingsSection({
   servers,
   probeCache,
   editingServer,
-  dirty,
   busy,
   operation,
   status,
   onServerChange,
   onOpenEditor,
   onEditorChange,
+  onEditorBlur,
   onEditorCancel,
   onEditorSave,
   onEditorSaveAndTest,
   onDuplicateServer,
   onRemoveServer,
-  onReset,
-  onSave,
 }: {
   activeProjectName: string
   projectPathMissing: boolean
   servers: AgentMcpServerConfig[]
   probeCache: AgentMcpServerProbeCache
   editingServer: { index: number | null; server: AgentMcpServerConfig } | null
-  dirty: boolean
   busy: boolean
   operation: GlobalMcpOperation
   status: string
   onServerChange: (index: number, patch: Partial<AgentMcpServerConfig>) => void
   onOpenEditor: (index: number | null) => void
-  onEditorChange: (patch: Partial<AgentMcpServerConfig>) => void
+  onEditorChange: (patch: Partial<AgentMcpServerConfig>, mode?: 'debounced' | 'immediate') => void
+  onEditorBlur: () => void
   onEditorCancel: () => void
   onEditorSave: (server: AgentMcpServerConfig) => void
   onEditorSaveAndTest: (server: AgentMcpServerConfig) => void
   onDuplicateServer: (index: number) => void
   onRemoveServer: (index: number) => void
-  onReset: () => void
-  onSave: () => void
 }) {
   const { t } = useI18n()
   const editingSnapshot = editingServer ? getMatchingGlobalMcpProbeSnapshot(editingServer.server, probeCache) : undefined
@@ -1633,6 +1769,7 @@ function GlobalMcpSettingsSection({
           status={status}
           isNew={editingServer.index === null}
           onChange={onEditorChange}
+          onBlur={onEditorBlur}
           onCancel={onEditorCancel}
           onDelete={editingIndex === null ? undefined : () => onRemoveServer(editingIndex)}
           onSave={() => onEditorSave(editingServer.server)}
@@ -1685,7 +1822,7 @@ function GlobalMcpSettingsSection({
                           type="checkbox"
                           className="settings-switch-input"
                           checked={server.enabled}
-                          disabled={busy}
+                          disabled={operation === 'testing'}
                           onChange={(event) => onServerChange(index, { enabled: event.target.checked })}
                         />
                         <span className="settings-switch-track" aria-hidden="true">
@@ -1708,19 +1845,14 @@ function GlobalMcpSettingsSection({
             </button>
           </div>
 
-          <div className="agent-settings-panel-actions">
-            <p className={`agent-settings-save-feedback${dirty && !busy ? ' is-dirty' : ''}`} role="status" aria-live="polite">
-              <IconInline name={busy ? 'refresh' : dirty ? 'save' : 'check'} />
-              <span>{status || (dirty ? t('workspace.agentSettingsUnsavedChanges') : t('workspace.agentSettingsNoChanges'))}</span>
-            </p>
-            <button type="button" className="agent-card-secondary-button" disabled={busy || !dirty} onClick={onReset}>
-              {t('settings.mcp.cancel')}
-            </button>
-            <button type="button" className="agent-card-primary-button" disabled={busy || !dirty} onClick={onSave}>
-              <IconInline name={operation === 'saving' ? 'refresh' : 'save'} />
-              <span>{operation === 'saving' ? t('settings.mcp.saving') : t('settings.mcp.save')}</span>
-            </button>
-          </div>
+          {status ? (
+            <div className="agent-settings-panel-actions">
+              <p className="agent-settings-save-feedback" role="status" aria-live="polite">
+                <IconInline name={busy ? 'refresh' : 'check'} />
+                <span>{status}</span>
+              </p>
+            </div>
+          ) : null}
         </>
       )}
     </section>
@@ -1735,6 +1867,7 @@ function GlobalMcpServerEditor({
   status,
   isNew,
   onChange,
+  onBlur,
   onCancel,
   onDelete,
   onSave,
@@ -1746,7 +1879,8 @@ function GlobalMcpServerEditor({
   operation: GlobalMcpOperation
   status: string
   isNew: boolean
-  onChange: (patch: Partial<AgentMcpServerConfig>) => void
+  onChange: (patch: Partial<AgentMcpServerConfig>, mode?: 'debounced' | 'immediate') => void
+  onBlur: () => void
   onCancel: () => void
   onDelete?: () => void
   onSave: () => void
@@ -1758,16 +1892,17 @@ function GlobalMcpServerEditor({
   const envHints = getGlobalMcpFieldEnvHints(server, snapshot, t)
   const serverInfo = formatMcpServerInfo(snapshot, t)
   const recoveryHint = getGlobalMcpRecoveryHint(server, snapshot, t)
+  const inputsDisabled = isNew ? busy : operation === 'testing'
 
   return (
     <div className="global-mcp-editor" data-testid="global-mcp-server-editor">
       <div className="global-mcp-editor__topbar">
-        <button type="button" className="agent-card-secondary-button" disabled={busy} onClick={onCancel}>
+        <button type="button" className="agent-card-secondary-button" disabled={operation === 'testing'} onClick={onCancel}>
           <IconInline name="back" />
           <span>{t('settings.mcp.backToList')}</span>
         </button>
         {onDelete ? (
-          <button type="button" className="project-home-icon-button project-home-icon-button--danger" disabled={busy} title={t('workspace.agentSettingsMcpRemoveServer')} onClick={onDelete}>
+          <button type="button" className="project-home-icon-button project-home-icon-button--danger" disabled={operation === 'testing'} title={t('workspace.agentSettingsMcpRemoveServer')} onClick={onDelete}>
             <IconInline name="trash" />
           </button>
         ) : null}
@@ -1792,10 +1927,11 @@ function GlobalMcpServerEditor({
             id={`${serverId}-name`}
             className="settings-input"
             value={server.name}
-            disabled={busy}
+            disabled={inputsDisabled}
             spellCheck={false}
             placeholder="chrome-devtools"
-            onChange={(event) => onChange({ name: event.target.value })}
+            onChange={(event) => onChange({ name: event.target.value }, 'debounced')}
+            onBlur={onBlur}
           />
         </label>
 
@@ -1807,8 +1943,8 @@ function GlobalMcpServerEditor({
               role="tab"
               aria-selected={server.transport === transport}
               className={`global-mcp-segmented__item${server.transport === transport ? ' is-active' : ''}`}
-              disabled={busy}
-              onClick={() => onChange({ transport })}
+              disabled={inputsDisabled}
+              onClick={() => onChange({ transport }, 'immediate')}
             >
               {t(`workspace.agentSettingsMcpTransport.${transport}`)}
             </button>
@@ -1824,10 +1960,11 @@ function GlobalMcpServerEditor({
                   id={`${serverId}-command`}
                   className="settings-input"
                   value={server.command}
-                  disabled={busy}
+                  disabled={inputsDisabled}
                   spellCheck={false}
                   placeholder="npx"
-                  onChange={(event) => onChange({ command: event.target.value })}
+                  onChange={(event) => onChange({ command: event.target.value }, 'debounced')}
+                  onBlur={onBlur}
                 />
                 <GlobalMcpEnvHint hint={envHints.command} />
               </label>
@@ -1837,10 +1974,11 @@ function GlobalMcpServerEditor({
                   id={`${serverId}-args`}
                   className="settings-input agent-mcp-textarea"
                   value={server.args.join('\n')}
-                  disabled={busy}
+                  disabled={inputsDisabled}
                   spellCheck={false}
                   placeholder="-y\nchrome-devtools-mcp@latest"
-                  onChange={(event) => onChange({ args: linesToList(event.target.value) })}
+                  onChange={(event) => onChange({ args: linesToList(event.target.value) }, 'debounced')}
+                  onBlur={onBlur}
                 />
                 <GlobalMcpEnvHint hint={envHints.args} />
               </label>
@@ -1850,10 +1988,11 @@ function GlobalMcpServerEditor({
                   id={`${serverId}-cwd`}
                   className="settings-input"
                   value={server.cwd}
-                  disabled={busy}
+                  disabled={inputsDisabled}
                   spellCheck={false}
                   placeholder="~/code"
-                  onChange={(event) => onChange({ cwd: event.target.value })}
+                  onChange={(event) => onChange({ cwd: event.target.value }, 'debounced')}
+                  onBlur={onBlur}
                 />
                 <GlobalMcpEnvHint hint={envHints.cwd} />
               </label>
@@ -1866,10 +2005,11 @@ function GlobalMcpServerEditor({
                   id={`${serverId}-url`}
                   className="settings-input"
                   value={server.url}
-                  disabled={busy}
+                  disabled={inputsDisabled}
                   spellCheck={false}
                   placeholder="https://mcp.example.com/mcp"
-                  onChange={(event) => onChange({ url: event.target.value })}
+                  onChange={(event) => onChange({ url: event.target.value }, 'debounced')}
+                  onBlur={onBlur}
                 />
                 <GlobalMcpEnvHint hint={envHints.url} />
               </label>
@@ -1879,10 +2019,11 @@ function GlobalMcpServerEditor({
                   id={`${serverId}-headers`}
                   className="settings-input agent-mcp-textarea"
                   value={recordToKeyValueLines(server.headers)}
-                  disabled={busy}
+                  disabled={inputsDisabled}
                   spellCheck={false}
                   placeholder="Authorization=Bearer ${MCP_TOKEN}"
-                  onChange={(event) => onChange({ headers: keyValueLinesToRecord(event.target.value) })}
+                  onChange={(event) => onChange({ headers: keyValueLinesToRecord(event.target.value) }, 'debounced')}
+                  onBlur={onBlur}
                 />
                 <GlobalMcpEnvHint hint={envHints.headers} />
               </label>
@@ -1895,10 +2036,11 @@ function GlobalMcpServerEditor({
               id={`${serverId}-env`}
               className="settings-input agent-mcp-textarea"
               value={recordToKeyValueLines(server.env)}
-              disabled={busy}
+              disabled={inputsDisabled}
               spellCheck={false}
               placeholder="GITHUB_PERSONAL_ACCESS_TOKEN=${GITHUB_TOKEN}"
-              onChange={(event) => onChange({ env: keyValueLinesToRecord(event.target.value) })}
+              onChange={(event) => onChange({ env: keyValueLinesToRecord(event.target.value) }, 'debounced')}
+              onBlur={onBlur}
             />
             <GlobalMcpEnvHint hint={envHints.env} />
           </label>
@@ -1907,8 +2049,8 @@ function GlobalMcpServerEditor({
             <input
               type="checkbox"
               checked={server.alwaysLoad}
-              disabled={busy}
-              onChange={(event) => onChange({ alwaysLoad: event.target.checked })}
+              disabled={inputsDisabled}
+              onChange={(event) => onChange({ alwaysLoad: event.target.checked }, 'immediate')}
             />
             <span>
               <strong>{t('workspace.agentSettingsMcpAlwaysLoad')}</strong>
@@ -1923,20 +2065,33 @@ function GlobalMcpServerEditor({
           <IconInline name={busy ? 'refresh' : statusView.tone === 'ready' ? 'check' : 'server'} />
           <span>{status || statusView.text}</span>
         </p>
-        <button type="button" className="agent-card-secondary-button" disabled={busy} onClick={onSave}>
-          <IconInline name="save" />
-          <span>{t('settings.mcp.save')}</span>
-        </button>
-        <button type="button" className="agent-card-primary-button" disabled={busy} onClick={onSaveAndTest}>
-          <IconInline name={busy ? 'refresh' : 'server'} />
-          <span>
-            {operation === 'saving'
-              ? t('settings.mcp.savingShort')
-              : operation === 'testing'
+        {isNew ? (
+          <>
+            <button type="button" className="agent-card-secondary-button" disabled={busy} onClick={onSave}>
+              <IconInline name="save" />
+              <span>{t('settings.mcp.save')}</span>
+            </button>
+            <button type="button" className="agent-card-primary-button" disabled={busy} onClick={onSaveAndTest}>
+              <IconInline name={busy ? 'refresh' : 'server'} />
+              <span>
+                {operation === 'saving'
+                  ? t('settings.mcp.savingShort')
+                  : operation === 'testing'
+                    ? t('settings.mcp.testingShort')
+                    : t('settings.mcp.saveAndTest')}
+              </span>
+            </button>
+          </>
+        ) : (
+          <button type="button" className="agent-card-primary-button" disabled={operation === 'testing'} onClick={onSaveAndTest}>
+            <IconInline name={operation === 'testing' ? 'refresh' : 'server'} />
+            <span>
+              {operation === 'testing'
                 ? t('settings.mcp.testingShort')
-                : t('settings.mcp.saveAndTest')}
-          </span>
-        </button>
+                : t('settings.mcp.testConnection')}
+            </span>
+          </button>
+        )}
       </div>
     </div>
   )
@@ -2156,13 +2311,22 @@ function validateGlobalMcpServers(
   servers: AgentMcpServerConfig[],
   t: (path: string, params?: Record<string, string | number>) => string,
 ): string {
+  const seenNames = new Set<string>()
   for (const server of servers) {
+    const trimmedName = server.name.trim()
+    if (!trimmedName) {
+      return t('settings.mcp.nameRequired')
+    }
+    if (seenNames.has(trimmedName)) {
+      return t('settings.mcp.nameDuplicate', { name: trimmedName })
+    }
+    seenNames.add(trimmedName)
     if (!server.enabled) continue
     if (server.transport === 'stdio' && !server.command.trim()) {
-      return t('workspace.agentSettingsMcpMissingCommand', { name: server.name })
+      return t('workspace.agentSettingsMcpMissingCommand', { name: trimmedName })
     }
     if (server.transport !== 'stdio' && !server.url.trim()) {
-      return t('workspace.agentSettingsMcpMissingUrl', { name: server.name })
+      return t('workspace.agentSettingsMcpMissingUrl', { name: trimmedName })
     }
   }
   return ''

@@ -480,6 +480,7 @@ export function normalizeStoredChatState(value: unknown): ChatState {
   if (!isRecord(value)) return createEmptyChatState()
   return {
     sessionId: typeof value.sessionId === 'string' ? value.sessionId : undefined,
+    sessionBackendId: isStoredBackendId(value.sessionBackendId) ? value.sessionBackendId : undefined,
     model: typeof value.model === 'string' ? value.model : 'Claude Agent',
     modelPick: normalizeStoredModelPick(value.modelPick),
     cwd: typeof value.cwd === 'string' ? value.cwd : undefined,
@@ -509,6 +510,7 @@ export function serializeChatThreadRollout(
         modelPick: thread.chatState.modelPick,
         cwd: thread.chatState.cwd,
         sessionId: thread.chatState.sessionId,
+        sessionBackendId: thread.chatState.sessionBackendId,
         source: 'agentos',
         ...identity,
       },
@@ -518,6 +520,7 @@ export function serializeChatThreadRollout(
       type: 'thread_state',
       payload: {
         sessionId: thread.chatState.sessionId,
+        sessionBackendId: thread.chatState.sessionBackendId,
         model: thread.chatState.model,
         modelPick: thread.chatState.modelPick,
         cwd: thread.chatState.cwd,
@@ -536,6 +539,7 @@ export function serializeChatThreadRollout(
 export function readChatThreadRollout(text: string, fallback: ChatState): ChatState {
   const state: ChatState = {
     sessionId: fallback.sessionId,
+    sessionBackendId: fallback.sessionBackendId,
     model: fallback.model,
     modelPick: fallback.modelPick,
     cwd: fallback.cwd,
@@ -549,6 +553,7 @@ export function readChatThreadRollout(text: string, fallback: ChatState): ChatSt
       const payload = event.payload
       if (event.type === 'session_meta' || event.type === 'thread_state') {
         state.sessionId = typeof payload.sessionId === 'string' ? payload.sessionId : state.sessionId
+        state.sessionBackendId = isStoredBackendId(payload.sessionBackendId) ? payload.sessionBackendId : state.sessionBackendId
         state.model = typeof payload.model === 'string' ? payload.model : state.model
         state.modelPick = normalizeStoredModelPick(payload.modelPick) ?? state.modelPick
         state.cwd = typeof payload.cwd === 'string' ? payload.cwd : state.cwd
@@ -560,6 +565,10 @@ export function readChatThreadRollout(text: string, fallback: ChatState): ChatSt
     return state
   }
   return state
+}
+
+function isStoredBackendId(value: unknown): value is ChatState['sessionBackendId'] {
+  return value === 'claude-code' || value === 'codex' || value === 'antigravity' || value === 'deepseek-harness'
 }
 
 export function chatTranscriptItemTimestamp(item: ChatState['items'][number], fallback: number): number {
@@ -608,10 +617,13 @@ function normalizeStoredTaskItem(value: unknown): ChatTaskItem[] {
 
 function normalizeStoredModelPick(value: unknown): ChatModelPick | undefined {
   if (!isRecord(value)) return undefined
+  const rawBackendId = typeof value.backendId === 'string' ? value.backendId.trim() : ''
   const providerId = typeof value.providerId === 'string' ? value.providerId.trim() : ''
   const anthropicModel = typeof value.anthropicModel === 'string' ? value.anthropicModel.trim() : ''
   if (!providerId || !anthropicModel) return undefined
-  return { providerId, anthropicModel }
+  return rawBackendId && rawBackendId !== 'claude-code'
+    ? { backendId: rawBackendId, providerId, anthropicModel }
+    : { providerId, anthropicModel }
 }
 
 function normalizeTranscriptItem(value: unknown): ChatState['items'] {
@@ -699,6 +711,8 @@ function normalizeTranscriptItem(value: unknown): ChatState['items'] {
         requestId: typeof value.requestId === 'string' ? value.requestId : '',
         changeSetId: value.changeSetId,
         checkpointId: typeof value.checkpointId === 'string' ? value.checkpointId : undefined,
+        backendId: typeof value.backendId === 'string' && value.backendId.trim() ? value.backendId.trim() : undefined,
+        rewindable: typeof value.rewindable === 'boolean' ? value.rewindable : undefined,
         files: normalizeFileDiffFiles(value.files),
         status: normalizeFileChangeSetStatus(value.status),
         detail: typeof value.detail === 'string' ? value.detail : undefined,

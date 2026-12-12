@@ -1,0 +1,974 @@
+/**
+ * 后端无关的统一 Agent 宿主编排器。
+ * Backend-agnostic host orchestrator: thread routing, cancellation, event coalescing,
+ * permission queue, Runtime mutation fence, cross-backend session invalidation, and status snapshots.
+ */
+
+import { randomUUID } from 'node:crypto'
+import * as path from 'node:path'
+import {
+  DEFAULT_AGENT_BACKEND_ID,
+  type AgentBackendDescriptor,
+  type AgentBackendId,
+  type AgentContextCatalog,
+  type ChatModelPick,
+  type ClaudeAgentStatusRequest,
+  type ClaudeAgentStatusSnapshot,
+  type ClaudeChatAttachment,
+  type ClaudeChatEvent,
+  type ClaudeChatSubmitPayload,
+  type ClaudeChatSubmitResult,
+  type ClaudeFileRewindPayload,
+  type ClaudeFileRewindResult,
+  type ClaudePermissionMode,
+  type ClaudePermissionResponsePayload,
+} from '../src/claude-chat-types'
+import type { AgentModeProjectSettings, AppUiLocale } from '../src/desktop-types'
+import { normalizeModelPick, resolveBackendId } from '../src/model-pick'
+import type { ClaudeChatEventSink } from '../src/project-chat-contract'
+import { buildRuntimeContext, discoverAgentContext, resolvePromptWithContext } from './agent-context'
+import { AgentBackendRegistry } from './agent-backends/registry'
+import type {
+  AgentBackendAdapter,
+  AgentBackendPermissionDecision,
+  AgentBackendPermissionRequest,
+  AgentBackendStatusPatch,
+  AgentBackendUserQuestionRequest,
+} from './agent-backends/types'
+import { runtimeMutationTargetAllowed } from './chat-broker-core'
+import { ClaudeChatEventCoalescer } from './claude-agent-runner/event-coalescer'
+import {
+  HOME_PLUGIN_CARD_CUSTOMIZATION_SYSTEM_PROMPT,
+  HOME_PLUGIN_CUSTOMIZATION_SYSTEM_PROMPT,
+  HOME_PLUGIN_TASK_RUN_SYSTEM_PROMPT,
+} from './home-plugin-customization-prompt'
+import { buildProjectRuntimeSystemPrompt, resolveProjectAgentRuntimeContext } from './project-runtime-prompt'
+import type { RuntimeEditRunnerHook } from './runtime-edit-coordinator'
+import { safeConsoleWarn } from './safe-console'
+
+const HOME_PLUGIN_CUSTOMIZATION_SKILL = 'a2ui-project-home-panel'
+
+type ActiveHostRequest = {
+  requestId: string
+  assistantMessageId: string
+  threadId: string
+  backendId: AgentBackendId
+  cwd: string
+  runtimeRoot?: string
+  projectId?: string
+  projectRuntimePrompt: boolean
+  abortController: AbortController
+  cancelled: boolean
+  didEmitText: boolean
+  didEmitThinking: boolean
+  promptMode?: ClaudeChatSubmitPayload['promptMode']
+  modelPick?: ChatModelPick
+  handoffContext?: string
+  agentModeSettingsOverride?: ClaudeChatSubmitPayload['agentModeSettingsOverride']
+  permissionMode: ClaudePermissionMode
+  effectivePermissionMode: ClaudePermissionMode
+  payload: ClaudeChatSubmitPayload
+  donePromise?: Promise<void>
+}
+
+type PendingPermissionEntry = {
+  requestId: string
+  toolUseId: string
+  toolName: string
+  input: Record<string, unknown>
+  abortSignal: AbortSignal
+  abortListener: () => void
+  resolve: (decision: AgentBackendPermissionDecision) => void
+}
+
+type HostThreadRuntimeState = {
+  sessionId?: string
+  sessionBackendId?: AgentBackendId
+  lastBackendId?: AgentBackendId
+  model: string
+  cwd?: string
+  hostSkills?: string[]
+  hostCommands?: string[]
+  hostContextCwd?: string
+  lastError?: string
+  updatedAt?: number
+}
+
+export type AgentRunnerOptions = {
+  eventSink: ClaudeChatEventSink
+  cwd: string
+  registry: AgentBackendRegistry
+  resolveAgentModeSettings: (rootPath: string) => Promise<AgentModeProjectSettings>
+  resolveUiLocale: () => AppUiLocale
+  observeEvent?: (event: ClaudeChatEvent) => void
+}
+
+export class AgentRunner {
+  readonly activeRequests = new Map<string, ActiveHostRequest>()
+  private readonly activeRequestIdsByThread = new Map<string, string>()
+  readonly threadRuntimeStates = new Map<string, HostThreadRuntimeState>()
+  private readonly pendingPermissionRequests = new Map<string, PendingPermissionEntry>()
+  private readonly eventCoalescer: ClaudeChatEventCoalescer
+  private readonly defaultThreadId = 'default'
+  private runtimeEditHook?: RuntimeEditRunnerHook
+  private readonly additionalRuntimeEditHooks = new Set<RuntimeEditRunnerHook>()
+
+  constructor(private readonly options: AgentRunnerOptions) {
+    this.eventCoalescer = new ClaudeChatEventCoalescer((event) => this.publishEventNow(event))
+  }
+
+  getRegistry(): AgentBackendRegistry {
+    return this.options.registry
+  }
+
+  invalidateBackendAvailabilityCache(): void {
+    for (const adapter of this.options.registry.list()) {
+      adapter.invalidateAvailabilityCache?.()
+    }
+  }
+
+  registerBackend(adapter: AgentBackendAdapter): void {
+    this.options.registry.register(adapter)
+  }
+
+  async listBackends(options: { includeAvailability?: boolean } = {}): Promise<AgentBackendDescriptor[]> {
+    return this.options.registry.listDescriptors(options)
+  }
+
+  setRuntimeEditHook(hook?: RuntimeEditRunnerHook): void {
+    this.runtimeEditHook = hook
+  }
+
+  addRuntimeEditHook(hook: RuntimeEditRunnerHook): () => void {
+    this.additionalRuntimeEditHooks.add(hook)
+    return () => this.additionalRuntimeEditHooks.delete(hook)
+  }
+
+  submit(payload: ClaudeChatSubmitPayload & { runtimeRoot?: string }): ClaudeChatSubmitResult {
+    const text = payload.text.trim()
+    const attachments = normalizeAttachments(payload.attachments)
+    const requestId = randomUUID()
+    const threadId = this.normalizeThreadId(payload.threadId)
+
+    if (!text && attachments.length === 0) {
+      this.emit({
+        type: 'error',
+        requestId,
+        threadId,
+        code: 'empty_prompt',
+        message: '请输入要发送的内容。',
+      })
+      return { requestId }
+    }
+
+    const normalizedPick = normalizeModelPick(payload.modelPick)
+    const targetBackendId = resolveBackendId(normalizedPick?.backendId)
+    const adapter = this.options.registry.resolve(targetBackendId)
+
+    // AC-BACKEND-005: 禁用或未注册后端时阻断提交，绝不静默回退到 claude-code
+    if (!adapter || !adapter.isEnabled()) {
+      const displayName = adapter?.displayName ?? targetBackendId
+      this.emit({
+        type: 'error',
+        requestId,
+        threadId,
+        code: 'backend_disabled',
+        message: `后端 ${displayName} 当前未启用或不可用。请重新选择其他模型，或前往设置启用该后端。`,
+      })
+      return { requestId }
+    }
+
+    // AC-BACKEND-016: 宿主层图片能力双端拦截
+    const hasImages = attachments.some((item) => item.kind === 'image')
+    if (hasImages && !adapter.capabilities.images) {
+      this.emit({
+        type: 'error',
+        requestId,
+        threadId,
+        code: 'image_input_disabled',
+        message: `后端 ${adapter.displayName} 暂不支持图片输入。请移除图片附件或切换到支持图片的后端。`,
+      })
+      return { requestId }
+    }
+
+    const cwd = resolveWorkspaceCwd(payload.cwd, this.options.cwd)
+    const previousRequestId = this.activeRequestIdsByThread.get(threadId)
+    const previousRequest = previousRequestId ? this.activeRequests.get(previousRequestId) : undefined
+    if (previousRequest) {
+      this.cancelRequest(previousRequest)
+    }
+
+    const threadState = this.getThreadRuntimeState(threadId)
+    const persistedSession = typeof payload.sessionId === 'string' ? payload.sessionId.trim() : ''
+    const persistedSessionBackend = resolveBackendId(payload.sessionBackendId)
+
+    // DI-BE-03 / AC-BACKEND-013: 跨后端切换（含应用重启后）必须强制失效旧 sessionId
+    const previousBackendId =
+      threadState.sessionBackendId ??
+      threadState.lastBackendId ??
+      (persistedSession ? persistedSessionBackend : undefined)
+
+    if (previousBackendId && previousBackendId !== targetBackendId) {
+      threadState.sessionId = undefined
+      threadState.sessionBackendId = undefined
+    } else if (persistedSession && !threadState.sessionId) {
+      if (persistedSessionBackend === targetBackendId) {
+        threadState.sessionId = persistedSession
+        threadState.sessionBackendId = persistedSessionBackend
+      } else {
+        threadState.sessionId = undefined
+        threadState.sessionBackendId = undefined
+      }
+    }
+
+    const runtimeRoot =
+      typeof payload.runtimeRoot === 'string' && payload.runtimeRoot.trim()
+        ? path.resolve(payload.runtimeRoot)
+        : undefined
+    const permissionMode = normalizeChatPermissionMode(payload.permissionMode)
+    // Q-004 = A / AC-BACKEND-011: Runtime 专用开发线程禁止免审批
+    const effectivePermissionMode: ClaudePermissionMode =
+      runtimeRoot && permissionMode === 'bypassPermissions' ? 'default' : permissionMode
+
+    const activeRequest: ActiveHostRequest = {
+      requestId,
+      assistantMessageId: `assistant-${requestId}`,
+      threadId,
+      backendId: targetBackendId,
+      cwd,
+      runtimeRoot,
+      projectId: typeof payload.projectId === 'string' && payload.projectId.trim() ? payload.projectId.trim() : undefined,
+      projectRuntimePrompt: payload.projectRuntimePrompt === true,
+      abortController: new AbortController(),
+      cancelled: false,
+      didEmitText: false,
+      didEmitThinking: false,
+      promptMode:
+        payload.promptMode === 'home-plugin-customization' ||
+        payload.promptMode === 'home-plugin-card-customization' ||
+        payload.promptMode === 'home-plugin-task-run'
+          ? payload.promptMode
+          : undefined,
+      modelPick: normalizedPick,
+      handoffContext: typeof payload.handoffContext === 'string' ? payload.handoffContext.trim() : '',
+      agentModeSettingsOverride: normalizeAgentModeSettingsOverride(payload.agentModeSettingsOverride),
+      permissionMode,
+      effectivePermissionMode,
+      payload,
+    }
+
+    this.activeRequests.set(requestId, activeRequest)
+    this.activeRequestIdsByThread.set(threadId, requestId)
+
+    activeRequest.donePromise = this.run(text, attachments, activeRequest, adapter, previousRequest?.donePromise)
+    return { requestId }
+  }
+
+  async cancel(requestId?: string): Promise<void> {
+    if (requestId) {
+      const activeRequest = this.activeRequests.get(requestId)
+      if (!activeRequest) return
+      this.cancelRequest(activeRequest)
+      await activeRequest.donePromise?.catch(() => undefined)
+      return
+    }
+
+    const activeList = [...this.activeRequests.values()]
+    for (const activeRequest of activeList) {
+      this.cancelRequest(activeRequest)
+    }
+    await Promise.all(activeList.map((req) => req.donePromise?.catch(() => undefined)))
+  }
+
+  async newThread(threadId?: string): Promise<void> {
+    const normalizedThreadId = this.normalizeThreadId(threadId)
+    if (!threadId) {
+      await this.cancel()
+      this.threadRuntimeStates.clear()
+      await Promise.all(
+        this.options.registry
+          .list()
+          .map((adapter) => adapter.resetThread?.(normalizedThreadId).catch(() => undefined)),
+      )
+      return
+    }
+    const activeRequestId = this.activeRequestIdsByThread.get(normalizedThreadId)
+    if (activeRequestId) await this.cancel(activeRequestId)
+    this.threadRuntimeStates.delete(normalizedThreadId)
+    await Promise.all(
+      this.options.registry
+        .list()
+        .map((adapter) => adapter.resetThread?.(normalizedThreadId).catch(() => undefined)),
+    )
+  }
+
+  async getStatus(payload?: ClaudeAgentStatusRequest): Promise<ClaudeAgentStatusSnapshot> {
+    const threadId = this.normalizeThreadId(payload?.threadId)
+    const threadState = this.getThreadRuntimeState(threadId)
+    const targetBackendId = resolveBackendId(
+      payload?.modelPick?.backendId ?? threadState.sessionBackendId ?? threadState.lastBackendId,
+    )
+    const adapter = this.options.registry.resolve(targetBackendId) ?? this.options.registry.resolve(DEFAULT_AGENT_BACKEND_ID)
+
+    await this.refreshHostContextStatus(threadId, payload?.cwd, payload?.refresh)
+    const resolvedCwd = resolveWorkspaceCwd(payload?.cwd ?? threadState.cwd, this.options.cwd)
+    const patch: AgentBackendStatusPatch = adapter?.getStatus
+      ? await adapter
+          .getStatus({
+            threadId,
+            sessionId: threadState.sessionId || payload?.sessionId?.trim() || undefined,
+            cwd: resolvedCwd,
+            modelPick: payload?.modelPick,
+            refresh: payload?.refresh,
+          })
+          .catch((error): AgentBackendStatusPatch => ({
+            health: 'error',
+            lastError: error instanceof Error ? error.message : String(error),
+          }))
+      : {}
+
+    const activeRequestId = this.activeRequestIdsByThread.get(threadId)
+    const sessionId = threadState.sessionId || payload?.sessionId?.trim() || undefined
+    const lastError = patch.lastError ?? threadState.lastError
+    const health = activeRequestId
+      ? 'running'
+      : patch.health ?? (lastError ? 'error' : sessionId ? 'ready' : 'idle')
+
+    return {
+      threadId,
+      backendId: adapter?.id ?? targetBackendId,
+      backendDisplayName: adapter?.displayName ?? targetBackendId,
+      backendVersion: patch.backendVersion ?? patch.claudeCodeVersion ?? '',
+      capabilities: adapter ? { ...adapter.capabilities } : undefined,
+      health,
+      active: Boolean(activeRequestId),
+      requestId: activeRequestId,
+      sessionId,
+      cwd: threadState.cwd || payload?.cwd?.trim() || undefined,
+      configSource: patch.configSource ?? 'settings',
+      authentication: patch.authentication ?? (adapter?.kind === 'cli' ? 'api-key' : 'missing'),
+      route: patch.route ?? 'anthropic-default',
+      baseUrl: patch.baseUrl ?? '',
+      endpointHost: patch.endpointHost ?? '',
+      configuredModel: patch.configuredModel ?? payload?.modelPick?.anthropicModel ?? '',
+      reportedModel: patch.reportedModel ?? threadState.model ?? '',
+      claudeCodeVersion: patch.claudeCodeVersion ?? patch.backendVersion ?? '',
+      apiKeySource: patch.apiKeySource ?? '',
+      permissionMode: patch.permissionMode ?? '',
+      tools: patch.tools,
+      skills: threadState.hostSkills,
+      slashCommands: mergeKnownLists(threadState.hostCommands, patch.slashCommands),
+      agents: patch.agents,
+      mcpServers: patch.mcpServers,
+      plugins: patch.plugins,
+      contextUsage: patch.contextUsage,
+      lastUsage: patch.lastUsage,
+      lastError,
+      updatedAt: threadState.updatedAt,
+    }
+  }
+
+  async answerPermissionRequest(payload: ClaudePermissionResponsePayload): Promise<void> {
+    const pending = this.pendingPermissionRequests.get(payload.permissionRequestId)
+    if (!pending) return
+
+    if (payload.behavior === 'allow') {
+      this.resolvePendingPermission(payload.permissionRequestId, {
+        behavior: 'allow',
+        updatedInput: payload.updatedInput ?? pending.input,
+      })
+      this.emit({
+        type: 'tool_update',
+        requestId: pending.requestId,
+        toolUseId: pending.toolUseId,
+        detail: pending.toolName === 'AskUserQuestion' ? '已收到用户回答' : '已允许',
+      })
+      return
+    }
+
+    this.resolvePendingPermission(payload.permissionRequestId, {
+      behavior: 'deny',
+      message: payload.message || 'Denied by user.',
+    })
+    this.emit({
+      type: 'tool_done',
+      requestId: pending.requestId,
+      toolUseId: pending.toolUseId,
+      status: 'denied',
+      detail: payload.message || '用户已拒绝',
+    })
+  }
+
+  async rewindFiles(payload: ClaudeFileRewindPayload): Promise<ClaudeFileRewindResult> {
+    const checkpointId = payload.checkpointId.trim()
+    const requestId = payload.requestId?.trim() || `rewind-${randomUUID()}`
+    const threadId = this.normalizeThreadId(payload.threadId)
+
+    if (!checkpointId) {
+      const result: ClaudeFileRewindResult = {
+        ok: false,
+        changeSetId: payload.changeSetId,
+        message: '缺少可回滚的文件快照。',
+      }
+      this.emitFileRewindResult(requestId, threadId, result)
+      return result
+    }
+
+    const threadState = this.getThreadRuntimeState(threadId)
+    const targetBackendId = resolveBackendId(
+      payload.modelPick?.backendId ?? threadState.sessionBackendId ?? threadState.lastBackendId,
+    )
+    const adapter = this.options.registry.resolve(targetBackendId)
+
+    // AC-BACKEND-015 / DI-BE-05: 能力守卫 + 跨后端切换后拒绝回滚
+    if (!adapter || !adapter.capabilities.fileRewind || !adapter.rewindFiles) {
+      const displayName = adapter?.displayName ?? targetBackendId
+      const result: ClaudeFileRewindResult = {
+        ok: false,
+        changeSetId: payload.changeSetId,
+        message: `后端 ${displayName} 不支持文件回滚。`,
+      }
+      this.emitFileRewindResult(requestId, threadId, result)
+      return result
+    }
+
+    if (threadState.sessionBackendId && threadState.sessionBackendId !== adapter.id) {
+      const result: ClaudeFileRewindResult = {
+        ok: false,
+        changeSetId: payload.changeSetId,
+        message: '线程已切换至其他后端，旧文件快照不可回滚。',
+      }
+      this.emitFileRewindResult(requestId, threadId, result)
+      return result
+    }
+
+    const durableSessionId = typeof payload.sessionId === 'string' ? payload.sessionId.trim() : ''
+    if (durableSessionId && !threadState.sessionId) {
+      threadState.sessionId = durableSessionId
+      threadState.sessionBackendId = adapter.id
+    }
+
+    if (!threadState.sessionId) {
+      const result: ClaudeFileRewindResult = {
+        ok: false,
+        changeSetId: payload.changeSetId,
+        message: '没有可恢复的会话，无法回滚文件。',
+      }
+      this.emitFileRewindResult(requestId, threadId, result)
+      return result
+    }
+
+    const cwd = resolveWorkspaceCwd(payload.cwd ?? threadState.cwd, this.options.cwd)
+    try {
+      const result = await adapter.rewindFiles({
+        payload,
+        threadId,
+        sessionId: threadState.sessionId,
+        cwd,
+        modelPick: payload.modelPick,
+      })
+      this.emitFileRewindResult(requestId, threadId, result)
+      return result
+    } catch (error) {
+      const result: ClaudeFileRewindResult = {
+        ok: false,
+        changeSetId: payload.changeSetId,
+        message: error instanceof Error ? error.message : String(error),
+      }
+      this.emitFileRewindResult(requestId, threadId, result)
+      return result
+    }
+  }
+
+  async dispose(): Promise<void> {
+    await this.cancel()
+    await this.options.registry.disposeAll()
+  }
+
+  private cancelRequest(activeRequest: ActiveHostRequest): void {
+    if (activeRequest.cancelled) return
+    activeRequest.cancelled = true
+    activeRequest.abortController.abort()
+    this.denyPendingRequests(activeRequest.requestId, 'Request cancelled.')
+    this.emit({
+      type: 'cancelled',
+      requestId: activeRequest.requestId,
+      threadId: activeRequest.threadId,
+    })
+  }
+
+  private async run(
+    prompt: string,
+    attachments: ClaudeChatAttachment[],
+    activeRequest: ActiveHostRequest,
+    adapter: AgentBackendAdapter,
+    previousRunPromise?: Promise<void>,
+  ): Promise<void> {
+    try {
+      // AC-BACKEND-007: 同线程重新提交前等待旧请求/子进程完全退出，防止会话锁竞争
+      if (previousRunPromise) {
+        await previousRunPromise.catch(() => undefined)
+      }
+      if (activeRequest.cancelled || activeRequest.abortController.signal.aborted) {
+        return
+      }
+
+      const threadState = this.getThreadRuntimeState(activeRequest.threadId)
+      threadState.cwd = activeRequest.cwd
+      threadState.lastBackendId = adapter.id
+      threadState.lastError = undefined
+      threadState.updatedAt = Date.now()
+
+      const agentModeSettings = {
+        ...(await this.options.resolveAgentModeSettings(activeRequest.cwd)),
+        ...(activeRequest.agentModeSettingsOverride ?? {}),
+      }
+      const runtimeContext = await buildRuntimeContext(activeRequest.cwd, agentModeSettings, this.options.resolveUiLocale())
+      this.captureHostContextCatalog(threadState, runtimeContext.catalog)
+
+      const projectRuntimeContext = activeRequest.projectRuntimePrompt
+        ? await resolveProjectAgentRuntimeContext(activeRequest.projectId, activeRequest.cwd)
+        : null
+      const projectRuntimePrompt = projectRuntimeContext ? buildProjectRuntimeSystemPrompt(projectRuntimeContext) : undefined
+      const appendSystemPrompt = buildRequestAppendSystemPrompt(
+        activeRequest,
+        runtimeContext.appendSystemPrompt,
+        projectRuntimePrompt,
+      )
+      const resolvedPrompt = await resolvePromptWithContext(prompt, runtimeContext.catalog, {
+        forcedSkillCommand:
+          activeRequest.promptMode === 'home-plugin-customization' ||
+          activeRequest.promptMode === 'home-plugin-card-customization'
+            ? HOME_PLUGIN_CUSTOMIZATION_SKILL
+            : undefined,
+      })
+      const finalPrompt = withHandoffContext(resolvedPrompt, activeRequest.handoffContext)
+
+      if (attachments.length > 0) {
+        const imageCount = attachments.filter((a) => a.kind === 'image').length
+        this.emitActivity(
+          activeRequest,
+          'user-attachments',
+          '已添加附件',
+          'done',
+          joinDetails([`${attachments.length} 个文件`, imageCount ? `${imageCount} 张图片` : '']),
+          attachments.map((attachment) => `${attachment.kind}: ${attachment.name}`).join('\n'),
+        )
+      }
+
+      const resumeSessionId =
+        threadState.sessionBackendId === adapter.id ? threadState.sessionId?.trim() || undefined : undefined
+
+      await adapter.runTurn({
+        requestId: activeRequest.requestId,
+        assistantMessageId: activeRequest.assistantMessageId,
+        threadId: activeRequest.threadId,
+        cwd: activeRequest.cwd,
+        runtimeRoot: activeRequest.runtimeRoot,
+        permissionMode: activeRequest.permissionMode,
+        effectivePermissionMode: activeRequest.effectivePermissionMode,
+        modelPick: activeRequest.modelPick,
+        sessionId: resumeSessionId,
+        payload: activeRequest.payload,
+        prompt: finalPrompt,
+        appendSystemPrompt,
+        attachments,
+        agents: runtimeContext.agents,
+        agentModeSettings,
+        uiLocale: this.options.resolveUiLocale(),
+        abortSignal: activeRequest.abortController.signal,
+        emit: (event) => this.handleAdapterEvent(activeRequest, adapter, event),
+        requestPermission: (request) => this.enqueuePermissionRequest(activeRequest, request),
+        requestUserQuestion: (request) => this.enqueueUserQuestion(activeRequest, request),
+        checkRuntimeMutation: async (toolName, input) => {
+          if (!activeRequest.runtimeRoot) return { allowed: true }
+          const allowed = await runtimeMutationTargetAllowed(
+            activeRequest.runtimeRoot,
+            toolName,
+            input,
+            activeRequest.cwd,
+          )
+          if (!allowed) {
+            safeConsoleWarn('[AgentRunner] runtime mutation rejected', {
+              backendId: adapter.id,
+              toolName,
+            })
+            return {
+              allowed: false,
+              reason: 'This Runtime can only modify files inside its Runtime root.',
+            }
+          }
+          return { allowed: true }
+        },
+        notifyBeforeTool: (toolUseId, toolName) => {
+          this.notifyRuntimeEditHooks('beforeTool', {
+            requestId: activeRequest.requestId,
+            toolUseId,
+            toolName,
+          })
+        },
+        notifyAfterTool: (toolUseId, toolName, _input, succeeded, hasProjectDiff = false) => {
+          this.notifyRuntimeEditHooks('afterTool', {
+            requestId: activeRequest.requestId,
+            toolUseId,
+            toolName,
+            succeeded,
+            hasProjectDiff,
+          })
+        },
+      })
+    } catch (error) {
+      if (!activeRequest.cancelled) {
+        this.emit({
+          type: 'error',
+          requestId: activeRequest.requestId,
+          threadId: activeRequest.threadId,
+          code: 'runner_error',
+          message: error instanceof Error ? error.message : String(error),
+        })
+      }
+    } finally {
+      this.finish(activeRequest)
+    }
+  }
+
+  private handleAdapterEvent(activeRequest: ActiveHostRequest, adapter: AgentBackendAdapter, event: ClaudeChatEvent): void {
+    const threadState = this.getThreadRuntimeState(activeRequest.threadId)
+    if (event.type === 'assistant_delta' && event.text) {
+      activeRequest.didEmitText = true
+    } else if (event.type === 'thinking_delta' && event.text) {
+      activeRequest.didEmitThinking = true
+    } else if (event.type === 'session_start') {
+      if (event.sessionId) {
+        threadState.sessionId = event.sessionId
+        threadState.sessionBackendId = adapter.id
+      }
+      if (event.model) threadState.model = event.model
+      threadState.updatedAt = Date.now()
+      this.emit({
+        ...event,
+        backendId: event.backendId ?? adapter.id,
+        threadId: event.threadId ?? activeRequest.threadId,
+      })
+      return
+    } else if (event.type === 'result') {
+      if (event.sessionId) {
+        threadState.sessionId = event.sessionId
+        threadState.sessionBackendId = adapter.id
+      }
+      threadState.updatedAt = Date.now()
+    } else if (event.type === 'error') {
+      if (event.code === 'session_missing') {
+        threadState.sessionId = undefined
+        threadState.sessionBackendId = undefined
+      }
+      threadState.lastError = event.message
+      threadState.updatedAt = Date.now()
+    } else if (event.type === 'file_diff') {
+      this.emit({
+        ...event,
+        backendId: event.backendId ?? adapter.id,
+        rewindable: event.rewindable ?? (adapter.capabilities.fileRewind && Boolean(event.checkpointId)),
+        threadId: event.threadId ?? activeRequest.threadId,
+      })
+      return
+    }
+
+    this.emit({
+      ...event,
+      threadId: event.threadId ?? activeRequest.threadId,
+    })
+  }
+
+  private enqueuePermissionRequest(
+    activeRequest: ActiveHostRequest,
+    request: AgentBackendPermissionRequest,
+  ): Promise<AgentBackendPermissionDecision> {
+    if (activeRequest.cancelled || activeRequest.abortController.signal.aborted) {
+      return Promise.resolve({ behavior: 'deny', message: 'Request cancelled.' })
+    }
+
+    const permissionRequestId = randomUUID()
+    const toolUseId = request.toolUseId || `permission-${permissionRequestId}`
+    const pendingPromise = new Promise<AgentBackendPermissionDecision>((resolve) => {
+      const abortListener = () => {
+        this.resolvePendingPermission(permissionRequestId, {
+          behavior: 'deny',
+          message: 'Request cancelled.',
+        })
+      }
+      activeRequest.abortController.signal.addEventListener('abort', abortListener, { once: true })
+      this.pendingPermissionRequests.set(permissionRequestId, {
+        requestId: activeRequest.requestId,
+        toolUseId,
+        toolName: request.toolName,
+        input: request.input,
+        abortSignal: activeRequest.abortController.signal,
+        abortListener,
+        resolve,
+      })
+    })
+
+    this.emit({
+      type: 'permission_request',
+      requestId: activeRequest.requestId,
+      threadId: activeRequest.threadId,
+      permissionRequestId,
+      toolUseId,
+      toolName: request.toolName,
+      title: request.title,
+      displayName: request.displayName,
+      description: request.description,
+      inputPreview: request.inputPreview,
+    })
+    this.emitActivity(
+      activeRequest,
+      `permission-request-${permissionRequestId}`,
+      '等待权限确认',
+      'running',
+      request.displayName,
+    )
+    return pendingPromise
+  }
+
+  private enqueueUserQuestion(
+    activeRequest: ActiveHostRequest,
+    request: AgentBackendUserQuestionRequest,
+  ): Promise<AgentBackendPermissionDecision> {
+    if (activeRequest.cancelled || activeRequest.abortController.signal.aborted) {
+      return Promise.resolve({ behavior: 'deny', message: 'Request cancelled.' })
+    }
+
+    const permissionRequestId = randomUUID()
+    const toolUseId = request.toolUseId || `permission-${permissionRequestId}`
+    const pendingPromise = new Promise<AgentBackendPermissionDecision>((resolve) => {
+      const abortListener = () => {
+        this.resolvePendingPermission(permissionRequestId, {
+          behavior: 'deny',
+          message: 'Request cancelled.',
+        })
+      }
+      activeRequest.abortController.signal.addEventListener('abort', abortListener, { once: true })
+      this.pendingPermissionRequests.set(permissionRequestId, {
+        requestId: activeRequest.requestId,
+        toolUseId,
+        toolName: 'AskUserQuestion',
+        input: request.input,
+        abortSignal: activeRequest.abortController.signal,
+        abortListener,
+        resolve,
+      })
+    })
+
+    this.emit({
+      type: 'ask_user_question',
+      requestId: activeRequest.requestId,
+      threadId: activeRequest.threadId,
+      permissionRequestId,
+      toolUseId,
+      questions: request.questions,
+    })
+    this.emitActivity(
+      activeRequest,
+      `ask-user-question-${permissionRequestId}`,
+      '等待用户输入',
+      'running',
+      `${request.questions.length} 个问题`,
+    )
+    return pendingPromise
+  }
+
+  private resolvePendingPermission(permissionRequestId: string, decision: AgentBackendPermissionDecision): boolean {
+    const pending = this.pendingPermissionRequests.get(permissionRequestId)
+    if (!pending) return false
+    this.pendingPermissionRequests.delete(permissionRequestId)
+    pending.abortSignal.removeEventListener('abort', pending.abortListener)
+    pending.resolve(decision)
+    return true
+  }
+
+  private denyPendingRequests(requestId: string, message: string): void {
+    for (const [permissionRequestId, pending] of this.pendingPermissionRequests) {
+      if (pending.requestId !== requestId) continue
+      this.resolvePendingPermission(permissionRequestId, {
+        behavior: 'deny',
+        message,
+      })
+    }
+  }
+
+  private finish(activeRequest: ActiveHostRequest): void {
+    this.eventCoalescer.flushRequest(activeRequest.requestId)
+    this.denyPendingRequests(activeRequest.requestId, 'Request finished.')
+    this.activeRequests.delete(activeRequest.requestId)
+    if (this.activeRequestIdsByThread.get(activeRequest.threadId) === activeRequest.requestId) {
+      this.activeRequestIdsByThread.delete(activeRequest.threadId)
+    }
+  }
+
+  private async refreshHostContextStatus(threadId: string, cwd?: string, force = false): Promise<void> {
+    const threadState = this.getThreadRuntimeState(threadId)
+    const resolvedCwd = resolveWorkspaceCwd(cwd ?? threadState.cwd, this.options.cwd)
+    if (!force && threadState.hostContextCwd === resolvedCwd && threadState.hostSkills && threadState.hostCommands) {
+      return
+    }
+    const catalog = await discoverAgentContext(resolvedCwd)
+    if (!catalog.ok) return
+    this.captureHostContextCatalog(threadState, catalog)
+  }
+
+  private captureHostContextCatalog(threadState: HostThreadRuntimeState, catalog: AgentContextCatalog): void {
+    threadState.hostContextCwd = catalog.rootPath
+    threadState.hostSkills = catalog.skills.filter((item) => item.kind === 'skill').map((item) => item.command)
+    threadState.hostCommands = catalog.skills.filter((item) => item.kind === 'command').map((item) => item.command)
+  }
+
+  private notifyRuntimeEditHooks<K extends keyof RuntimeEditRunnerHook>(
+    method: K,
+    input: Parameters<RuntimeEditRunnerHook[K]>[0],
+  ): void {
+    const hooks = new Set<RuntimeEditRunnerHook>(this.additionalRuntimeEditHooks)
+    if (this.runtimeEditHook) hooks.add(this.runtimeEditHook)
+    for (const hook of hooks) {
+      if (method === 'beforeTool') hook.beforeTool(input as Parameters<RuntimeEditRunnerHook['beforeTool']>[0])
+      else hook.afterTool(input as Parameters<RuntimeEditRunnerHook['afterTool']>[0])
+    }
+  }
+
+  private emitActivity(
+    activeRequest: ActiveHostRequest,
+    key: string,
+    title: string,
+    status: 'running' | 'done' | 'error' | 'info',
+    detail?: string,
+    preview?: string,
+  ): void {
+    this.emit({
+      type: 'agent_activity',
+      requestId: activeRequest.requestId,
+      threadId: activeRequest.threadId,
+      activityId: `activity-${activeRequest.requestId}-${key}`,
+      title,
+      status,
+      detail,
+      preview,
+    })
+  }
+
+  emit(event: ClaudeChatEvent): void {
+    const threadId = event.threadId ?? this.activeRequests.get(event.requestId)?.threadId
+    if (threadId && event.type === 'error') {
+      const threadState = this.getThreadRuntimeState(threadId)
+      threadState.lastError = event.message
+      threadState.updatedAt = Date.now()
+    }
+    this.eventCoalescer.emit(threadId ? { ...event, threadId } : event)
+  }
+
+  private publishEventNow(event: ClaudeChatEvent): void {
+    this.options.observeEvent?.(event)
+    try {
+      this.options.eventSink.publish(event)
+    } catch {
+      safeConsoleWarn('Agent runner event sink publish failed', {
+        eventType: event.type,
+        requestId: event.requestId,
+      })
+    }
+  }
+
+  private emitFileRewindResult(requestId: string, threadId: string, result: ClaudeFileRewindResult): void {
+    this.emit({
+      type: 'file_rewind_result',
+      requestId,
+      threadId,
+      changeSetId: result.changeSetId,
+      status: result.ok ? 'reverted' : 'error',
+      detail: result.message,
+    })
+  }
+
+  private normalizeThreadId(threadId?: string): string {
+    const trimmed = threadId?.trim()
+    return trimmed || this.defaultThreadId
+  }
+
+  private getThreadRuntimeState(threadId: string): HostThreadRuntimeState {
+    const existing = this.threadRuntimeStates.get(threadId)
+    if (existing) return existing
+    const next: HostThreadRuntimeState = { model: 'Agent' }
+    this.threadRuntimeStates.set(threadId, next)
+    return next
+  }
+}
+
+// --- Pure host helpers (zero SDK dependency) ---
+
+function resolveWorkspaceCwd(requestedCwd: string | undefined, fallbackCwd: string): string {
+  const trimmed = typeof requestedCwd === 'string' ? requestedCwd.trim() : ''
+  return trimmed ? path.resolve(trimmed) : path.resolve(fallbackCwd)
+}
+
+function normalizeAttachments(attachments?: ClaudeChatAttachment[]): ClaudeChatAttachment[] {
+  if (!Array.isArray(attachments)) return []
+  return attachments.filter((item): item is ClaudeChatAttachment => {
+    if (!item || typeof item !== 'object') return false
+    return (item.kind === 'text' || item.kind === 'image') && typeof item.name === 'string' && typeof item.path === 'string'
+  })
+}
+
+function normalizeChatPermissionMode(value: ClaudePermissionMode | undefined): ClaudePermissionMode {
+  if (value === 'plan' || value === 'default' || value === 'acceptEdits' || value === 'bypassPermissions') return value
+  return 'auto'
+}
+
+function normalizeAgentModeSettingsOverride(
+  value: ClaudeChatSubmitPayload['agentModeSettingsOverride'],
+): ClaudeChatSubmitPayload['agentModeSettingsOverride'] | undefined {
+  if (!value || typeof value !== 'object') return undefined
+  const output: ClaudeChatSubmitPayload['agentModeSettingsOverride'] = {}
+  if (typeof value.enabled === 'boolean') output.enabled = value.enabled
+  if (typeof value.todoEnabled === 'boolean') output.todoEnabled = value.todoEnabled
+  return Object.keys(output).length > 0 ? output : undefined
+}
+
+function buildRequestAppendSystemPrompt(
+  activeRequest: ActiveHostRequest,
+  basePrompt?: string,
+  projectRuntimePrompt?: string,
+): string | undefined {
+  const sections = [basePrompt?.trim(), projectRuntimePrompt?.trim()].filter((s): s is string => Boolean(s))
+  if (activeRequest.promptMode === 'home-plugin-customization') {
+    sections.push(HOME_PLUGIN_CUSTOMIZATION_SYSTEM_PROMPT)
+  }
+  if (activeRequest.promptMode === 'home-plugin-card-customization') {
+    sections.push(HOME_PLUGIN_CARD_CUSTOMIZATION_SYSTEM_PROMPT)
+  }
+  if (activeRequest.promptMode === 'home-plugin-task-run') {
+    sections.push(HOME_PLUGIN_TASK_RUN_SYSTEM_PROMPT)
+  }
+  return sections.length > 0 ? sections.join('\n\n') : undefined
+}
+
+function withHandoffContext(prompt: string, handoffContext?: string): string {
+  const context = handoffContext?.trim()
+  if (!context) return prompt
+  return [context, '', '---', '', '继续处理当前用户消息：', prompt].join('\n')
+}
+
+function joinDetails(parts: Array<string | undefined | null | false>): string | undefined {
+  const text = parts.filter((part): part is string => typeof part === 'string' && part.trim().length > 0).join(' · ')
+  return text || undefined
+}
+
+function mergeKnownLists(...lists: Array<string[] | undefined>): string[] | undefined {
+  if (!lists.some((list) => list !== undefined)) return undefined
+  return Array.from(
+    new Set(
+      lists
+        .flatMap((list) => list ?? [])
+        .map((value) => value.trim())
+        .filter(Boolean),
+    ),
+  )
+}

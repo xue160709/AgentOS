@@ -44,3 +44,6 @@ package-lock.json
 /openspec
 /prd-old
 /test-results
+/.agents
+/changes
+/changes

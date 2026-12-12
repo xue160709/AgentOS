@@ -232,15 +232,52 @@ function readAttachmentsInput(raw: unknown): ReadRuntimeChatAttachmentsInput | n
 function saveViewStateInput(raw: unknown): SaveRuntimeDevelopmentWindowViewStateInput | null { if (!exact(raw, ['patch']) || !record(raw.patch) || Object.keys(raw.patch).some((key) => !['selectedThreadId', 'draft', 'bounds'].includes(key))) return null; const patch = raw.patch; if (patch.selectedThreadId !== undefined && typeof patch.selectedThreadId !== 'string') return null; if (patch.draft !== undefined && typeof patch.draft !== 'string') return null; if (patch.bounds !== undefined && (!record(patch.bounds) || typeof patch.bounds.width !== 'number' || typeof patch.bounds.height !== 'number' || (patch.bounds.x !== undefined && typeof patch.bounds.x !== 'number') || (patch.bounds.y !== undefined && typeof patch.bounds.y !== 'number'))) return null; return { patch: patch as SaveRuntimeDevelopmentWindowViewStateInput['patch'] } }
 function presenceInput(raw: unknown): ReportRuntimeChatPresenceInput | null { return exactOptional(raw, [], ['selectedThreadId']) && (raw.selectedThreadId === undefined || typeof raw.selectedThreadId === 'string') ? { selectedThreadId: raw.selectedThreadId as string | undefined } : null }
 
-function chatModelPick(raw: unknown): ChatModelPick | null { return exact(raw, ['providerId', 'anthropicModel']) && string(raw.providerId) && string(raw.anthropicModel) ? { providerId: raw.providerId, anthropicModel: raw.anthropicModel } : null }
+function chatModelPick(raw: unknown): ChatModelPick | null {
+  if (!exactOptional(raw, ['providerId', 'anthropicModel'], ['backendId']) || !string(raw.providerId) || !string(raw.anthropicModel)) return null
+  if (raw.backendId !== undefined) {
+    if (!string(raw.backendId)) return null
+    return raw.backendId !== 'claude-code' ? { backendId: raw.backendId, providerId: raw.providerId, anthropicModel: raw.anthropicModel } : { providerId: raw.providerId, anthropicModel: raw.anthropicModel }
+  }
+  return { providerId: raw.providerId, anthropicModel: raw.anthropicModel }
+}
 function chatAttachments(raw: unknown): ProjectChatAttachment[] | null { if (!Array.isArray(raw) || raw.length > 8) return null; const items = raw.map(chatAttachment); return items.some((item) => item === null) ? null : items as ProjectChatAttachment[] }
 function chatAttachment(raw: unknown): ProjectChatAttachment | null { if (!record(raw) || !string(raw.id) || (raw.kind !== 'text' && raw.kind !== 'image') || !string(raw.name) || !string(raw.mimeType) || typeof raw.size !== 'number' || !Number.isFinite(raw.size) || raw.size < 0) return null; const allowed = raw.kind === 'text' ? ['id', 'kind', 'name', 'mimeType', 'size', 'text', 'preview'] : ['id', 'kind', 'name', 'mimeType', 'size', 'base64', 'preview', 'dataUrl']; if (Object.keys(raw).some((key) => !allowed.includes(key))) return null; return raw as ProjectChatAttachment }
+
+function projectCliBackends(raw: unknown): ProjectChatModelCatalog['cliBackends'] | undefined {
+  if (!record(raw) || !record(raw.backends)) return undefined
+  const out: Record<string, { enabled: boolean; executablePath: string; defaultModel: string; models: string[]; extraArgs: string[] }> = {}
+  for (const id of ['codex', 'antigravity', 'deepseek-harness'] as const) {
+    const entry = raw.backends[id]
+    if (!record(entry)) continue
+    out[id] = {
+      enabled: entry.enabled === true,
+      executablePath: '',
+      defaultModel: typeof entry.defaultModel === 'string' ? entry.defaultModel : '',
+      models: Array.isArray(entry.models) ? entry.models.filter((m): m is string => typeof m === 'string') : [],
+      extraArgs: [],
+    }
+  }
+  return { version: 1, backends: out as NonNullable<ProjectChatModelCatalog['cliBackends']>['backends'] }
+}
 
 function projectModelCatalog(raw: unknown): ProjectChatResult<ProjectChatModelCatalog> {
   // 空的活动覆盖项和模型档位均是有效配置；只有标识字段要求非空。
   if (!record(raw) || typeof raw.activeProviderId !== 'string' || typeof raw.activeAnthropicModel !== 'string' || !Array.isArray(raw.providers)) return fail('internal-error', 'Runtime Chat operation is unavailable.')
   const providers = raw.providers.flatMap((item) => record(item) && string(item.id) && typeof item.name === 'string' && typeof item.model === 'string' && typeof item.modelSupportsImages === 'boolean' && typeof item.defaultHaikuModel === 'string' && typeof item.defaultHaikuSupportsImages === 'boolean' && typeof item.defaultOpusModel === 'string' && typeof item.defaultOpusSupportsImages === 'boolean' && typeof item.defaultSonnetModel === 'string' && typeof item.defaultSonnetSupportsImages === 'boolean' ? [{ id: item.id, name: item.name, model: item.model, modelSupportsImages: item.modelSupportsImages, defaultHaikuModel: item.defaultHaikuModel, defaultHaikuSupportsImages: item.defaultHaikuSupportsImages, defaultOpusModel: item.defaultOpusModel, defaultOpusSupportsImages: item.defaultOpusSupportsImages, defaultSonnetModel: item.defaultSonnetModel, defaultSonnetSupportsImages: item.defaultSonnetSupportsImages }] : [])
-  return providers.length === raw.providers.length ? { ok: true, value: { activeProviderId: raw.activeProviderId, activeAnthropicModel: raw.activeAnthropicModel, providers } } : fail('internal-error', 'Runtime Chat operation is unavailable.')
+  const cliBackends = projectCliBackends(raw.cliBackends)
+  const backendCapabilities = record(raw.backendCapabilities) ? (raw.backendCapabilities as ProjectChatModelCatalog['backendCapabilities']) : undefined
+  return providers.length === raw.providers.length
+    ? {
+        ok: true,
+        value: {
+          activeProviderId: raw.activeProviderId,
+          activeAnthropicModel: raw.activeAnthropicModel,
+          providers,
+          ...(cliBackends ? { cliBackends } : {}),
+          ...(backendCapabilities ? { backendCapabilities } : {}),
+        },
+      }
+    : fail('internal-error', 'Runtime Chat operation is unavailable.')
 }
 function projectAgentContext(raw: unknown): ProjectChatResult<ProjectChatAgentContext> {
   if (!record(raw) || !Array.isArray(raw.skills) || !Array.isArray(raw.agents)) return fail('internal-error', 'Runtime Chat operation is unavailable.')
@@ -263,7 +300,7 @@ function rendererEntryKey(raw: unknown): string | null { if (typeof raw !== 'str
 function record(raw: unknown): raw is Record<string, unknown> { return raw !== null && typeof raw === 'object' && !Array.isArray(raw) }
 function string(raw: unknown): raw is string { return typeof raw === 'string' && raw.trim().length > 0 }
 function strings(raw: unknown): string[] { return Array.isArray(raw) ? raw.filter((item): item is string => typeof item === 'string') : [] }
-function agentSource(raw: unknown): raw is 'claude' | 'agent' | 'agents' | 'cursor' { return raw === 'claude' || raw === 'agent' || raw === 'agents' || raw === 'cursor' }
+function agentSource(raw: unknown): raw is 'claude' | 'agents' { return raw === 'claude' || raw === 'agents' }
 function exact(raw: unknown, keys: string[]): raw is Record<string, unknown> { return record(raw) && Object.keys(raw).length === keys.length && keys.every((key) => key in raw) }
 function exactOptional(raw: unknown, required: string[], optional: string[]): raw is Record<string, unknown> { return record(raw) && required.every((key) => key in raw) && Object.keys(raw).every((key) => required.includes(key) || optional.includes(key)) }
 function isPositiveInteger(raw: unknown): raw is number { return typeof raw === 'number' && Number.isSafeInteger(raw) && raw > 0 }

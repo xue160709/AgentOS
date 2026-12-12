@@ -887,7 +887,11 @@ const FileDiffRow = memo(function FileDiffRow({
   const [isOpen, setIsOpen] = useState(item.status === 'captured')
   const additions = item.files.reduce((sum, file) => sum + file.additions, 0)
   const deletions = item.files.reduce((sum, file) => sum + file.deletions, 0)
-  const canRewind = Boolean(item.status !== 'reverted' && (rewindUsesBrokerLookup || item.checkpointId))
+  const diffSupportsRewind =
+    item.rewindable !== false && (!item.backendId || item.backendId === 'claude-code')
+  const canRewind = Boolean(
+    item.status !== 'reverted' && diffSupportsRewind && (rewindUsesBrokerLookup || item.checkpointId),
+  )
   const canReview = item.status !== 'reviewed' && item.status !== 'reverted'
 
   useEffect(() => {

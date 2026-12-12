@@ -8,7 +8,7 @@ import { IconInline } from '../icon-inline'
 import { useI18n } from '../i18n/i18n'
 import { sameModelPick } from '../model-pick'
 import type { AgentContextSlashItem, AgentKnowledgeSearchItem, ChatModelPick, ClaudeAgentStatusSnapshot, ProjectFileSearchItem } from '../claude-chat-types'
-import { CLAUDE_AGENT_SETTINGS_CHANGED_EVENT, OPEN_AGENT_STATUS_EVENT } from '../app-events'
+import { CLAUDE_AGENT_MODEL_CATALOG_CHANGED_EVENT, CLAUDE_AGENT_SETTINGS_CHANGED_EVENT, OPEN_AGENT_STATUS_EVENT } from '../app-events'
 import type {
   TranscriptItem,
   AgentSettingsPanelId,
@@ -406,9 +406,11 @@ export function AppShellWorkspace({
       }
     })
     window.addEventListener(CLAUDE_AGENT_SETTINGS_CHANGED_EVENT, refresh)
+    window.addEventListener(CLAUDE_AGENT_MODEL_CATALOG_CHANGED_EVENT, refresh)
     return () => {
       unsubscribe?.()
       window.removeEventListener(CLAUDE_AGENT_SETTINGS_CHANGED_EVENT, refresh)
+      window.removeEventListener(CLAUDE_AGENT_MODEL_CATALOG_CHANGED_EVENT, refresh)
     }
   }, [agentStatusOpen, refreshAgentStatus])
 

@@ -723,10 +723,39 @@ function threadStatusInput(raw: unknown): GetProjectChatThreadStatusInput | null
   return projectId && threadId ? { projectId, threadId } : null
 }
 
+function projectCliBackends(raw: unknown): ProjectChatModelCatalog['cliBackends'] | undefined {
+  if (!isRecord(raw) || !isRecord(raw.backends)) return undefined
+  const out: Record<string, { enabled: boolean; executablePath: string; defaultModel: string; models: string[]; extraArgs: string[] }> = {}
+  for (const id of ['codex', 'antigravity', 'deepseek-harness'] as const) {
+    const entry = raw.backends[id]
+    if (!isRecord(entry)) continue
+    out[id] = {
+      enabled: entry.enabled === true,
+      executablePath: '',
+      defaultModel: typeof entry.defaultModel === 'string' ? entry.defaultModel : '',
+      models: Array.isArray(entry.models) ? entry.models.filter((m): m is string => typeof m === 'string') : [],
+      extraArgs: [],
+    }
+  }
+  return { version: 1, backends: out as NonNullable<ProjectChatModelCatalog['cliBackends']>['backends'] }
+}
+
 function projectModelCatalog(raw: unknown): ProjectChatResult<ProjectChatModelCatalog> | null {
   if (!isRecord(raw) || !isString(raw.activeProviderId) || !isString(raw.activeAnthropicModel) || !Array.isArray(raw.providers)) return null
   const providers = raw.providers.map(projectModelProvider)
-  return providers.every((provider) => provider !== null) ? { ok: true, value: { activeProviderId: raw.activeProviderId, activeAnthropicModel: raw.activeAnthropicModel, providers: providers as ProjectChatModelCatalog['providers'] } } : null
+  if (!providers.every((provider) => provider !== null)) return null
+  const cliBackends = projectCliBackends(raw.cliBackends)
+  const backendCapabilities = isRecord(raw.backendCapabilities) ? (raw.backendCapabilities as ProjectChatModelCatalog['backendCapabilities']) : undefined
+  return {
+    ok: true,
+    value: {
+      activeProviderId: raw.activeProviderId,
+      activeAnthropicModel: raw.activeAnthropicModel,
+      providers: providers as ProjectChatModelCatalog['providers'],
+      ...(cliBackends ? { cliBackends } : {}),
+      ...(backendCapabilities ? { backendCapabilities } : {}),
+    },
+  }
 }
 
 function projectModelProvider(raw: unknown): ProjectChatModelCatalog['providers'][number] | null {
@@ -882,13 +911,19 @@ function projectApiUsage(raw: unknown): { inputTokens: number; outputTokens: num
 function isString(raw: unknown): raw is string { return typeof raw === 'string' }
 function isBoolean(raw: unknown): raw is boolean { return typeof raw === 'boolean' }
 function stringArray(raw: unknown): raw is string[] { return Array.isArray(raw) && raw.every(isString) }
-function isSource(raw: unknown): raw is 'claude' | 'agent' | 'agents' | 'cursor' { return raw === 'claude' || raw === 'agent' || raw === 'agents' || raw === 'cursor' }
+function isSource(raw: unknown): raw is 'claude' | 'agents' { return raw === 'claude' || raw === 'agents' }
 
 function chatModelPick(raw: unknown): ChatModelPick | null {
   if (!isRecord(raw)) return null
   const providerId = validString(raw.providerId)
   const anthropicModel = validString(raw.anthropicModel)
-  return providerId && anthropicModel ? { providerId, anthropicModel } : null
+  if (!providerId || !anthropicModel) return null
+  if (raw.backendId !== undefined) {
+    const backendId = validString(raw.backendId)
+    if (!backendId) return null
+    return backendId !== 'claude-code' ? { backendId, providerId, anthropicModel } : { providerId, anthropicModel }
+  }
+  return { providerId, anthropicModel }
 }
 
 function permissionResponse(raw: unknown): ClaudePermissionResponsePayload | null {

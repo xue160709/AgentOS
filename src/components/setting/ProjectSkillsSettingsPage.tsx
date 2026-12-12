@@ -39,11 +39,6 @@ export function ProjectSkillsSettingsPage({ enabled, onEnabledChange }: ProjectS
     }
   }, [desktopPrefsAvailable])
 
-  useEffect(() => {
-    void window.desktop?.setDesktopPreferences?.({ locale: pickerLocale })
-    void window.desktop?.syncTrayLocale?.(pickerLocale)
-  }, [pickerLocale])
-
   const requestQuit = useCallback(() => {
     const quit = window.desktop?.quitApp
     if (quit) {
@@ -90,6 +85,7 @@ export function ProjectSkillsSettingsPage({ enabled, onEnabledChange }: ProjectS
         /* ignore */
       }
       void window.desktop?.setDesktopPreferences?.({ locale: next })
+      void window.desktop?.syncTrayLocale?.(next)
       if (next !== sessionLocale) {
         setLanguageRestartDialogOpen(true)
       }

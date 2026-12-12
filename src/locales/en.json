@@ -508,7 +508,7 @@
     "agentModeToggle": "Enable Agent Mode",
     "agentModeToggleDesc": "Prepare AGENT/SOUL/MEMORY and inject USER/IDENTITY from settings.",
     "todoModeToggle": "Enable TODO Mode",
-    "todoModeToggleDesc": "Tell AGENT.md to read TODO.md and use it as the execution plan.",
+    "todoModeToggleDesc": "Tell AGENTS.md to read TODO.md and use it as the execution plan.",
     "agentModeReady": "Agent Mode is enabled for this project.",
     "agentModeEnabledLabel": "Agent Mode is on",
     "agentModeDisabled": "Agent Mode is off. Existing files are preserved.",
@@ -672,7 +672,7 @@
     "taskTitle": "Task title",
     "taskTitlePlaceholder": "Enter a task name",
     "taskMode": "Task run mode",
-    "taskModeAgent": "Run current Agent.md",
+    "taskModeAgent": "Run current AGENTS.md",
     "taskSessionMode": "Session mode",
     "taskSessionIndependent": "Separate chat for each Skill",
     "taskSessionShared": "One chat for all Skills",
@@ -839,6 +839,12 @@
     "lastError": "Latest error"
   },
   "settings": {
+    "autoSave": {
+      "saving": "Saving…",
+      "saved": "Saved",
+      "failed": "Save failed",
+      "retry": "Retry"
+    },
     "general": {
       "pageTitle": "General",
       "pageLede": "General options for the app.",
@@ -967,6 +973,9 @@
       "recoveryEnv": "When the error points to environment variables, ensure ${ENV_NAME} exists in the Electron main-process environment and test again.",
       "backToList": "Back to list",
       "saveAndTest": "Save and test",
+      "testConnection": "Test connection",
+      "nameRequired": "Please enter an MCP server name.",
+      "nameDuplicate": "Duplicate MCP server name \"{{name}}\". Use a unique name.",
       "reverted": "Restored the last saved MCP settings",
       "save": "Save MCP",
       "cancel": "Cancel"
@@ -1354,8 +1363,8 @@
       "ensureSuccess": "Agent Mode is on. Personality settings and memory files are ready."
     },
     "prompt": {
-      "hostLoadedIntro": "The host application loaded additional project instructions, Agent Mode settings and memory files, and compatibility metadata from AGENT.md, SOUL/MEMORY, memory/, .agent, .agents, and .cursor files. Treat these as lower priority than explicit user instructions and higher priority than generic defaults.",
-      "hostSlashIntro": "Host-compatible slash commands from .agent/.agents/.cursor:",
+      "hostLoadedIntro": "The host application loaded additional project instructions, Agent Mode settings and memory files, and compatibility metadata from AGENTS.md, SOUL/MEMORY, memory/, and .agents files. Treat these as lower priority than explicit user instructions and higher priority than generic defaults.",
+      "hostSlashIntro": "Host-compatible slash commands from .agents:",
       "identityHeading": "## Agent Mode IDENTITY (host-injected)",
       "userHeading": "## Agent Mode USER (host-injected)"
     },
@@ -1370,7 +1379,7 @@
         "## AgentOS Claude Context",
         "",
         "- This project uses AgentOS Agent Mode.",
-        "- Before responding, read and follow `AGENT.md`.",
+        "- Before responding, read and follow `AGENTS.md`.",
         "- Read `SOUL.md`, `MEMORY.md`, and recent daily notes in `memory/` for identity, long-term memory, and continuity.",
         "- USER and IDENTITY are injected by the host application through the system prompt, not stored as Markdown files in the repo.",
         "- When durable project context conflicts with explicit instructions in the current turn, follow the current user instructions."

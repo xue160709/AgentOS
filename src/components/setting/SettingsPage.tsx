@@ -7,7 +7,8 @@ import '../../styles/settings-page.css'
 import { AgentModeSettingsPage } from './AgentModeSettingsPage'
 import { AppUpdateSettingsPage } from './AppUpdateSettingsPage'
 import { DeveloperSettingsPage } from './DeveloperSettingsPage'
-import { ClaudeAgentSettingsPage, GlobalMcpSettingsPage, GlobalWebSearchSettingsPage } from './ClaudeAgentSettingsPage'
+import { AgentBackendsSettingsPage } from './AgentBackendsSettingsPage'
+import { GlobalMcpSettingsPage, GlobalWebSearchSettingsPage } from './ClaudeAgentSettingsPage'
 import { ProjectSkillsSettingsPage } from './ProjectSkillsSettingsPage'
 import { WebsiteBindingsSettingsPage } from './WebsiteBindingsSettingsPage'
 import { isDeveloperSettingsEnabled } from '../app-shell-constants'
@@ -70,5 +71,5 @@ export function SettingsPage({
     return <DeveloperSettingsPage />
   }
 
-  return <ClaudeAgentSettingsPage />
+  return <AgentBackendsSettingsPage />
 }

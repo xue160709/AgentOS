@@ -5,6 +5,8 @@ import type {
   ClaudePermissionMode,
 } from '../src/claude-chat-types'
 import { randomUUID } from 'node:crypto'
+import { buildHandoffContext } from '../src/chat-handoff'
+import { resolveBackendId } from '../src/model-pick'
 import {
   projectChatError,
   normalizeProjectChatRelativePath,
@@ -248,7 +250,13 @@ export class ProjectChatBroker implements ClaudeChatEventSink {
       if (this.hasActiveRun(input.projectId, input.threadId)) return this.fail('thread-busy', 'Thread already has an active run.')
 
       const modelChanged = input.modelPick !== undefined && !sameModelPick(thread.chatState.modelPick, input.modelPick)
-      if (modelChanged) {
+      const effectiveModelPick = modelChanged ? input.modelPick : thread.chatState.modelPick
+      const backendChanged =
+        Boolean(thread.chatState.sessionId) &&
+        Boolean(effectiveModelPick) &&
+        resolveBackendId(thread.chatState.sessionBackendId) !== resolveBackendId(effectiveModelPick?.backendId)
+      const clearSession = modelChanged || backendChanged
+      if (clearSession) {
         try { await this.core.resetThread(thread.id) } catch { return this.fail('internal-error', 'Unable to reset the thread.') }
       }
 
@@ -262,7 +270,25 @@ export class ProjectChatBroker implements ClaudeChatEventSink {
       }
       const priorHasUserMessage = thread.chatState.items.some((item) => item.type === 'message' && item.role === 'user')
       const title = !priorHasUserMessage && (thread.title === '新对话' || thread.title === 'New thread') ? derivedThreadTitle(input.text) ?? thread.title : thread.title
-      const persistedThread = { ...thread, title, updatedAt: now, chatState: { ...thread.chatState, ...(modelChanged ? { sessionId: undefined, model: input.modelPick!.anthropicModel, modelPick: input.modelPick } : {}), items: [...thread.chatState.items, userMessage] } }
+      const persistedThread = {
+        ...thread,
+        title,
+        updatedAt: now,
+        chatState: {
+          ...thread.chatState,
+          ...(clearSession ? { sessionId: undefined, sessionBackendId: undefined } : {}),
+          ...(modelChanged ? { model: input.modelPick!.anthropicModel, modelPick: input.modelPick } : {}),
+          items: [...thread.chatState.items, userMessage],
+        },
+      }
+      // 主进程兜底：切模型/切后端（含经由 setThreadModel 预先清空 sessionId）或 fork 后开启新 session 时，
+      // 若调用方未显式传入 handoffContext，直接从持久化历史构造原文交接，确保新后端能看到历史聊天。
+      const effectiveHandoffContext =
+        input.handoffContext?.trim()
+          ? input.handoffContext
+          : !persistedThread.chatState.sessionId && thread.chatState.items.length > 0
+            ? buildHandoffContext(thread.chatState.items)
+            : undefined
       const saved = await this.saveMutation({ ...state, threads: state.threads.map((candidate) => candidate.id === thread.id ? persistedThread : candidate) })
       const run: ProjectChatRunSnapshot = { projectId: input.projectId, threadId: input.threadId, requestId: pendingRequestId, phase: 'submitting', routeGeneration, startedAt: now }
       const permissionMode = this.permissionMode()
@@ -271,8 +297,10 @@ export class ProjectChatBroker implements ClaudeChatEventSink {
         await this.options.onProjectRunStarting?.(project.id, project.path)
         const submitted = await this.core.submit(projectRoute(input.projectId, input.threadId, routeGeneration, now), {
           text: input.text, attachments: runnerAttachments, threadId: input.threadId,
-          modelPick: persistedThread.chatState.modelPick, handoffContext: input.handoffContext,
-          sessionId: persistedThread.chatState.sessionId, cwd: project.path, projectId: project.id,
+          modelPick: persistedThread.chatState.modelPick, handoffContext: effectiveHandoffContext,
+          sessionId: persistedThread.chatState.sessionId,
+          ...(persistedThread.chatState.sessionBackendId ? { sessionBackendId: persistedThread.chatState.sessionBackendId } : {}),
+          cwd: project.path, projectId: project.id,
           projectRuntimePrompt: context.projectRuntimePrompt === true, permissionMode,
           ...(thread.purpose === 'home-plugin-card-customization' ? { promptMode: thread.purpose } : {}),
         }, pendingRequestId)
@@ -314,11 +342,12 @@ export class ProjectChatBroker implements ClaudeChatEventSink {
     if (index < 0 || !text) return this.fail('invalid-argument', 'User message is invalid.')
     try { await this.core.resetThread(thread.id) } catch { return this.fail('internal-error', 'Unable to reset the thread.') }
     const now = this.now(); const items = thread.chatState.items.slice(0, index + 1); const message = items[index] as Extract<typeof items[number], { type: 'message' }>; items[index] = { ...message, content: text, status: 'done', completedAt: now }
-    const pick = input.modelPick ?? thread.chatState.modelPick; const edited = { ...thread, updatedAt: now, chatState: { ...thread.chatState, sessionId: undefined, model: pick?.anthropicModel ?? thread.chatState.model, modelPick: pick, items } }; const saved = await this.saveMutation({ ...state, threads: state.threads.map((item) => item.id === thread.id ? edited : item) })
+    const pick = input.modelPick ?? thread.chatState.modelPick; const edited = { ...thread, updatedAt: now, chatState: { ...thread.chatState, sessionId: undefined, sessionBackendId: undefined, model: pick?.anthropicModel ?? thread.chatState.model, modelPick: pick, items } }; const saved = await this.saveMutation({ ...state, threads: state.threads.map((item) => item.id === thread.id ? edited : item) })
     const pendingRequestId = this.createId('pending-run'); const routeGeneration = this.routeGenerationOf(input.projectId); const run: ProjectChatRunSnapshot = { projectId: input.projectId, threadId: input.threadId, requestId: pendingRequestId, phase: 'submitting', routeGeneration, startedAt: now }; const permissionMode = this.permissionMode()
     try {
       await this.options.onProjectRunStarting?.(project.id, project.path)
-      const submitted = await this.core.submit(projectRoute(input.projectId, thread.id, routeGeneration, now), { text, attachments: undefined, threadId: thread.id, modelPick: edited.chatState.modelPick, sessionId: undefined, cwd: project.path, projectId: project.id, projectRuntimePrompt: context.projectRuntimePrompt === true, permissionMode }, pendingRequestId); this.registerRuntimeAccepted(input.projectId, submitted.requestId, permissionMode); this.broadcastSnapshot(saved, input.projectId, permissionMode); return { ok: true, value: { requestId: submitted.requestId } }
+      const editHandoffContext = index > 0 ? buildHandoffContext(thread.chatState.items.slice(0, index)) : undefined
+      const submitted = await this.core.submit(projectRoute(input.projectId, thread.id, routeGeneration, now), { text, attachments: undefined, threadId: thread.id, modelPick: edited.chatState.modelPick, handoffContext: editHandoffContext, sessionId: undefined, cwd: project.path, projectId: project.id, projectRuntimePrompt: context.projectRuntimePrompt === true, permissionMode }, pendingRequestId); this.registerRuntimeAccepted(input.projectId, submitted.requestId, permissionMode); this.broadcastSnapshot(saved, input.projectId, permissionMode); return { ok: true, value: { requestId: submitted.requestId } }
     } catch {
       await this.options.onProjectRunTerminal?.(project.id, project.path)
       const failed: ProjectChatRunSnapshot = { ...run, phase: 'failed', finishedAt: this.now(), error: projectChatError('sdk-submit-failed', 'Unable to submit the run.') }; const failureSaved = await this.saveMutation(this.appendFailedRun(saved, thread.id, failed)); this.broadcastSnapshot(failureSaved, input.projectId, permissionMode); return this.fail('sdk-submit-failed', 'Unable to submit the run.')
@@ -348,7 +377,7 @@ export class ProjectChatBroker implements ClaudeChatEventSink {
     if (this.hasActiveRun(input.projectId, input.threadId) || this.hasCurrentPrompt(input.projectId, input.threadId)) return this.fail('thread-busy', 'Thread already has an active run.')
     if (sameModelPick(thread.chatState.modelPick, input.modelPick)) return { ok: true, value: undefined }
     try { await this.core.resetThread(thread.id) } catch { return this.fail('internal-error', 'Unable to reset the thread.') }
-    const now = this.now(); const saved = await this.saveMutation({ ...state, threads: state.threads.map((item) => item.id === thread.id ? { ...item, updatedAt: now, chatState: { ...item.chatState, model: input.modelPick.anthropicModel, modelPick: input.modelPick, sessionId: undefined } } : item) }); this.broadcastSnapshot(saved, input.projectId); return { ok: true, value: undefined }
+    const now = this.now(); const saved = await this.saveMutation({ ...state, threads: state.threads.map((item) => item.id === thread.id ? { ...item, updatedAt: now, chatState: { ...item.chatState, model: input.modelPick.anthropicModel, modelPick: input.modelPick, sessionId: undefined, sessionBackendId: undefined } } : item) }); this.broadcastSnapshot(saved, input.projectId); return { ok: true, value: undefined }
   }) }
 
   markFileDiffReviewed(input: MarkProjectFileDiffReviewedInput): Promise<ProjectChatResult<void>> { return this.core.enqueue(async () => {
@@ -517,7 +546,7 @@ function projectPromptSnapshot(prompt: ChatBrokerPrompt): ProjectChatOwnedPrompt
   return { projectId: prompt.scopeId, threadId: prompt.threadId, requestId: prompt.requestId, promptId: prompt.promptId, kind: prompt.kind, createdAt: prompt.createdAt, payload: prompt.payload, ownerWebContentsId: prompt.ownerWebContentsId }
 }
 
-function sameModelPick(left: { providerId: string; anthropicModel: string } | undefined, right: { providerId: string; anthropicModel: string } | undefined): boolean { return left?.providerId === right?.providerId && left?.anthropicModel === right?.anthropicModel }
+function sameModelPick(left: { backendId?: string; providerId: string; anthropicModel: string } | undefined, right: { backendId?: string; providerId: string; anthropicModel: string } | undefined): boolean { return (left?.backendId ?? 'claude-code') === (right?.backendId ?? 'claude-code') && left?.providerId === right?.providerId && left?.anthropicModel === right?.anthropicModel }
 function derivedThreadTitle(text: string): string | null { const first = text.split(/\r?\n/).map((line) => line.trim()).find(Boolean); return first ? (first.length > 34 ? `${first.slice(0, 34)}...` : first) : null }
 
 function toRunnerAttachments(attachments?: ProjectChatAttachment[]): ClaudeChatSubmitPayload['attachments'] {
@@ -541,17 +570,17 @@ function projectThreadSnapshot(thread: WorkspaceThread): ProjectChatThreadSnapsh
     archivedAt: thread.archivedAt,
     chatState: {
       model: thread.chatState.model,
-      modelPick: thread.chatState.modelPick ? { providerId: thread.chatState.modelPick.providerId, anthropicModel: thread.chatState.modelPick.anthropicModel } : undefined,
+      modelPick: thread.chatState.modelPick ? { ...(thread.chatState.modelPick.backendId ? { backendId: thread.chatState.modelPick.backendId } : {}), providerId: thread.chatState.modelPick.providerId, anthropicModel: thread.chatState.modelPick.anthropicModel } : undefined,
       tasks: tasks ? {
         updatedAt: tasks.updatedAt,
         items: tasks.items.map((item) => ({ id: item.id, toolUseId: item.toolUseId, subject: item.subject, description: item.description, activeForm: item.activeForm, status: item.status, owner: item.owner, blocks: item.blocks ? [...item.blocks] : undefined, blockedBy: item.blockedBy ? [...item.blockedBy] : undefined, createdAt: item.createdAt, updatedAt: item.updatedAt, order: item.order })),
       } : undefined,
-      items: thread.chatState.items.map(projectChatTranscriptItem),
+      items: thread.chatState.items.map((item) => projectChatTranscriptItem(item, thread.chatState.modelPick?.backendId ?? 'claude-code')),
     },
   }
 }
 
-export function projectChatTranscriptItem(item: WorkspaceThread['chatState']['items'][number]): ProjectChatTranscriptItem {
+export function projectChatTranscriptItem(item: WorkspaceThread['chatState']['items'][number], threadBackendId = 'claude-code'): ProjectChatTranscriptItem {
   switch (item.type) {
     case 'message':
       return { type: 'message', id: item.id, role: item.role, content: item.content, status: item.status, createdAt: item.createdAt, startedAt: item.startedAt, completedAt: item.completedAt, durationMs: item.durationMs, attachments: item.attachments?.map((attachment) => ({ id: attachment.id, kind: attachment.kind, name: projectChatBasename(attachment.name) ?? 'Attachment', mimeType: attachment.mimeType, size: attachment.size, preview: attachment.preview, dataUrl: attachment.dataUrl })) }
@@ -563,10 +592,13 @@ export function projectChatTranscriptItem(item: WorkspaceThread['chatState']['it
       return { type: 'activity', id: item.id, title: item.title, status: item.status, detail: item.detail, preview: item.preview }
     case 'context_compaction':
       return { type: 'context_compaction', id: item.id, status: item.status, trigger: item.trigger, preTokens: item.preTokens, postTokens: item.postTokens, durationMs: item.durationMs, preservedMessageCount: item.preservedMessageCount, summary: item.summary, error: item.error, createdAt: item.createdAt, updatedAt: item.updatedAt }
-    case 'file_diff':
-      return { type: 'file_diff', id: item.id, changeSetId: item.changeSetId, files: item.files.flatMap((file) => {
+    case 'file_diff': {
+      const diffBackendId = item.backendId ?? 'claude-code'
+      const rewindable = item.rewindable !== false && diffBackendId === 'claude-code' && threadBackendId === 'claude-code' && Boolean(item.checkpointId?.trim())
+      return { type: 'file_diff', id: item.id, changeSetId: item.changeSetId, backendId: item.backendId, rewindable, files: item.files.flatMap((file) => {
         const relativePath = normalizeProjectChatRelativePath(file.relativePath)
         return relativePath ? [{ relativePath, status: file.status, additions: file.additions, deletions: file.deletions, hunks: file.hunks.map((hunk) => ({ oldStart: hunk.oldStart, oldLines: hunk.oldLines, newStart: hunk.newStart, newLines: hunk.newLines, lines: hunk.lines.map((line) => ({ kind: line.kind, content: line.content, oldLineNumber: line.oldLineNumber, newLineNumber: line.newLineNumber })) })), truncated: file.truncated }] : []
       }), status: item.status, detail: item.detail }
+    }
   }
 }

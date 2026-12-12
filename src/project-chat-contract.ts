@@ -1,4 +1,6 @@
 import type {
+  AgentBackendCapabilities,
+  AgentBackendId,
   ChatModelPick,
   ClaudeAskUserQuestion,
   ClaudeChatEvent,
@@ -10,6 +12,7 @@ import type {
   ClaudeFileDiffHunk,
   ClaudePermissionMode,
   ClaudePermissionResponsePayload,
+  CliAgentBackendSettings,
 } from './claude-chat-types'
 export type { ProjectThreadCreationSource } from './components/types'
 export type { ChatThreadBase } from './components/types'
@@ -191,7 +194,7 @@ export type ProjectChatTranscriptItem =
   | { type: 'thinking'; id: string; thinkingId: string; title: string; content: string; status: 'running' | 'done' }
   | { type: 'activity'; id: string; title: string; status: 'running' | 'done' | 'error' | 'info'; detail?: string; preview?: string }
   | { type: 'context_compaction'; id: string; status: ClaudeContextCompactionStatus; trigger: ClaudeContextCompactionTrigger; preTokens?: number; postTokens?: number; durationMs?: number; preservedMessageCount?: number; summary?: string; error?: string; createdAt?: number; updatedAt?: number }
-  | { type: 'file_diff'; id: string; changeSetId: string; files: ProjectChatFileDiffFile[]; status: ClaudeFileChangeSetStatus; detail?: string }
+  | { type: 'file_diff'; id: string; changeSetId: string; backendId?: AgentBackendId; rewindable?: boolean; files: ProjectChatFileDiffFile[]; status: ClaudeFileChangeSetStatus; detail?: string }
 export type ProjectChatThreadSnapshot = {
   id: string
   projectId: string
@@ -327,6 +330,8 @@ export type ProjectChatModelCatalog = {
   activeProviderId: string
   activeAnthropicModel: string
   providers: ProjectChatModelProvider[]
+  cliBackends?: CliAgentBackendSettings
+  backendCapabilities?: Partial<Record<AgentBackendId, AgentBackendCapabilities>>
 }
 export type ProjectChatAgentContext = {
   skills: Array<{
@@ -338,7 +343,7 @@ export type ProjectChatAgentContext = {
     argumentHint: string
     relativePath: string
     scope: 'user' | 'project'
-    source: 'claude' | 'agent' | 'agents' | 'cursor'
+    source: 'claude' | 'agents'
     native: boolean
   }>
   agents: Array<{
@@ -347,7 +352,7 @@ export type ProjectChatAgentContext = {
     description: string
     relativePath: string
     scope: 'user' | 'project'
-    source: 'claude' | 'agent' | 'agents' | 'cursor'
+    source: 'claude' | 'agents'
     native: boolean
     model?: string
     tools: string[]

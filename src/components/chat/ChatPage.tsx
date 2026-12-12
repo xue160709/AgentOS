@@ -35,6 +35,7 @@ import type {
   ProjectFileSearchItem,
 } from '../../claude-chat-types'
 import { CLAUDE_AGENT_MODEL_CATALOG_CHANGED_EVENT, CLAUDE_AGENT_SETTINGS_CHANGED_EVENT, OPEN_AGENT_STATUS_EVENT } from '../../app-events'
+import { buildHandoffContext } from '../../chat-handoff'
 import type { HomePluginRunItem, SpeechRecognitionStatus } from '../../desktop-types'
 import { useI18n } from '../../i18n/i18n'
 import {
@@ -42,11 +43,14 @@ import {
   displayModelForPick,
   modelPickFromRow,
   modelPickKey,
+  buildCliBackendModelPickRows,
   modelRowForPick,
+  resolveBackendId,
   resolveEffectiveModelPick,
   sameModelPick,
   supportsImagesForPick,
 } from '../../model-pick'
+import type { CliAgentBackendSettings } from '../../claude-chat-types'
 import type {
   ChatFileDiffItem,
   ChatMessageAttachment,
@@ -447,6 +451,7 @@ export const ChatPage = forwardRef<ChatPageHandle, ChatPageProps>(function ChatP
   const [modelMenuSelectionKey, setModelMenuSelectionKey] = useState('')
   const [activeModelSupportsImages, setActiveModelSupportsImages] = useState(false)
   const [claudeSettingsSnapshot, setClaudeSettingsSnapshot] = useState<ClaudeAgentSettingsSnapshot | null>(null)
+  const [cliBackendSettings, setCliBackendSettings] = useState<CliAgentBackendSettings | undefined>(undefined)
   const [projectModelCatalog, setProjectModelCatalog] = useState<ProjectChatModelCatalog | null>(null)
   const [pendingAttachments, setPendingAttachments] = useState<ClaudeChatAttachment[]>([])
   const pendingAttachmentsRef = useRef<ClaudeChatAttachment[]>([])
@@ -940,9 +945,13 @@ export const ChatPage = forwardRef<ChatPageHandle, ChatPageProps>(function ChatP
     t,
   ])
 
+  const cliBackendSettingsRef = useRef<CliAgentBackendSettings | undefined>(cliBackendSettings)
+  cliBackendSettingsRef.current = cliBackendSettings
+
   const applyGlobalModelFromSettings = useCallback(
-    (snapshot: ClaudeAgentSettingsSnapshot) => {
+    (snapshot: ClaudeAgentSettingsSnapshot, cliSettingsOverride?: CliAgentBackendSettings) => {
       const settings = snapshot.settings
+      const effectiveCliSettings = cliSettingsOverride ?? cliBackendSettingsRef.current
       const slots = {
         primary: t('chat.modelSlotPrimary'),
         haiku: t('chat.modelSlotHaiku'),
@@ -951,7 +960,10 @@ export const ChatPage = forwardRef<ChatPageHandle, ChatPageProps>(function ChatP
       }
 
       setClaudeSettingsSnapshot(snapshot)
-      setModelMenuRows(buildModelPickRows(settings.providers, slots, t('chat.modelFallback')))
+      setModelMenuRows([
+        ...buildModelPickRows(settings.providers, slots, t('chat.modelFallback')),
+        ...buildCliBackendModelPickRows(effectiveCliSettings, t('chat.modelFallback')),
+      ])
     },
     [t],
   )
@@ -972,6 +984,8 @@ export const ChatPage = forwardRef<ChatPageHandle, ChatPageProps>(function ChatP
         seen.add(anthropicModel)
         rows.push({
           pickKey: modelPickKey({ providerId: provider.id, anthropicModel }),
+          backendId: 'claude-code',
+          backendLabel: 'Claude Code',
           providerId: provider.id,
           anthropicModelId: anthropicModel,
           useOverlayPick,
@@ -985,6 +999,9 @@ export const ChatPage = forwardRef<ChatPageHandle, ChatPageProps>(function ChatP
       add(provider.defaultSonnetModel, slots.sonnet, provider.defaultSonnetSupportsImages, true)
       add(provider.defaultOpusModel, slots.opus, provider.defaultOpusSupportsImages, true)
     }
+    if (catalog.cliBackends) {
+      rows.push(...buildCliBackendModelPickRows(catalog.cliBackends, t('chat.modelFallback'), catalog.backendCapabilities))
+    }
     setProjectModelCatalog(catalog)
     setModelMenuRows(rows)
   }, [t])
@@ -994,10 +1011,10 @@ export const ChatPage = forwardRef<ChatPageHandle, ChatPageProps>(function ChatP
     if (projectChatEnabled) return
     const settings = claudeSettingsSnapshot.settings
     const requestedPick = activeThread?.id ? activeThreadModelPick : newThreadModelPick
-    const effectivePick = resolveEffectiveModelPick(settings, requestedPick)
+    const effectivePick = resolveEffectiveModelPick(settings, requestedPick, cliBackendSettings)
     const row = modelRowForPick(modelMenuRows, effectivePick)
-    const displayModel = row?.anthropicModelId ?? displayModelForPick(settings, effectivePick, t('chat.modelFallback'))
-    const supportsImages = supportsImagesForPick(settings, effectivePick, false)
+    const displayModel = row?.anthropicModelId ?? displayModelForPick(settings, effectivePick, t('chat.modelFallback'), cliBackendSettings)
+    const supportsImages = row?.supportsImages ?? supportsImagesForPick(settings, effectivePick, false, cliBackendSettings)
     currentModelPickRef.current = effectivePick
     setModelMenuSelectionKey(effectivePick ? modelPickKey(effectivePick) : '')
     setGlobalDisplayModel(displayModel)
@@ -1005,7 +1022,7 @@ export const ChatPage = forwardRef<ChatPageHandle, ChatPageProps>(function ChatP
     if (!isRunningRef.current) {
       onStatusChange(compactModelName(displayModel, t))
     }
-  }, [activeThreadModelPick, activeThread?.id, claudeSettingsSnapshot, modelMenuRows, newThreadModelPick, onStatusChange, projectChatEnabled, t])
+  }, [activeThreadModelPick, activeThread?.id, claudeSettingsSnapshot, cliBackendSettings, modelMenuRows, newThreadModelPick, onStatusChange, projectChatEnabled, t])
 
   useEffect(() => {
     setHomeComposerMode('normal')
@@ -1025,15 +1042,37 @@ export const ChatPage = forwardRef<ChatPageHandle, ChatPageProps>(function ChatP
       window.addEventListener(CLAUDE_AGENT_MODEL_CATALOG_CHANGED_EVENT, refresh)
       return () => { disposed = true; window.removeEventListener(CLAUDE_AGENT_MODEL_CATALOG_CHANGED_EVENT, refresh) }
     }
-    window.claudeChat?.getSettings().then(applyGlobalModelFromSettings).catch(() => {
-      /* 浏览器独立预览可能没有 Electron 桥接 / Browser preview may run without the Electron bridge */
-    })
+    let legacySeq = 0
+    let legacyDisposed = false
+    const refreshLegacyCatalog = () => {
+      const request = ++legacySeq
+      Promise.all([
+        window.claudeChat?.getSettings().catch(() => undefined),
+        window.claudeChat?.getBackendSettings?.().catch(() => undefined),
+      ])
+        .then(([settingsSnap, cliSnap]) => {
+          if (legacyDisposed || request !== legacySeq) return
+          if (cliSnap) {
+            cliBackendSettingsRef.current = cliSnap
+            setCliBackendSettings(cliSnap)
+          }
+          if (settingsSnap) applyGlobalModelFromSettings(settingsSnap, cliSnap)
+        })
+        .catch(() => undefined)
+    }
+    refreshLegacyCatalog()
 
     const onSettingsChanged = (event: Event) => {
+      legacySeq += 1
       applyGlobalModelFromSettings((event as CustomEvent<ClaudeAgentSettingsSnapshot>).detail)
     }
     window.addEventListener(CLAUDE_AGENT_SETTINGS_CHANGED_EVENT, onSettingsChanged)
-    return () => window.removeEventListener(CLAUDE_AGENT_SETTINGS_CHANGED_EVENT, onSettingsChanged)
+    window.addEventListener(CLAUDE_AGENT_MODEL_CATALOG_CHANGED_EVENT, refreshLegacyCatalog)
+    return () => {
+      legacyDisposed = true
+      window.removeEventListener(CLAUDE_AGENT_SETTINGS_CHANGED_EVENT, onSettingsChanged)
+      window.removeEventListener(CLAUDE_AGENT_MODEL_CATALOG_CHANGED_EVENT, refreshLegacyCatalog)
+    }
   }, [applyGlobalModelFromSettings, applyProjectModelCatalog, chatBridge, projectChatEnabled])
 
   useEffect(() => {
@@ -1184,6 +1223,7 @@ export const ChatPage = forwardRef<ChatPageHandle, ChatPageProps>(function ChatP
           model: pick.anthropicModel,
           modelPick: pick,
           sessionId: changed ? undefined : prev.sessionId,
+          sessionBackendId: changed ? undefined : prev.sessionBackendId,
         }
       })
       setModelMenuSelectionKey(row.pickKey)
@@ -1644,6 +1684,11 @@ export const ChatPage = forwardRef<ChatPageHandle, ChatPageProps>(function ChatP
         onStatusChange(t('shell.projectPathMissingSubmitBlocked'))
         return false
       }
+      // AC-BACKEND-016: 独立项目窗与 Runtime 窗同样执行图片附件拦截并保留草稿
+      if (attachmentsForSubmit.some((attachment) => attachment.kind === 'image') && !activeModelSupportsImages) {
+        onStatusChange(t('chat.imageInputDisabledStatus'))
+        return false
+      }
       let threadId = target?.threadId ?? activeThread?.id
       const creatingThread = !threadId
       const requestedPick = target?.modelPick ?? (creatingThread ? newThreadModelPick : threadId === activeThread?.id ? activeThreadModelPick : undefined)
@@ -1656,11 +1701,31 @@ export const ChatPage = forwardRef<ChatPageHandle, ChatPageProps>(function ChatP
         threadId = created.value.threadId
         onSelectThread(threadId)
       }
+      // Q-001 = A / AC-BACKEND-013: 切模型/切后端时（含已通过 setThreadModel 预先清空 sessionId 的情况）
+      // 只要本次提交不会续接旧 session 且线程已有历史消息，就必须注入最近聊天记录原文 handoffContext。
+      const brokerThreadState = threadId ? threadChatStore.read(threadId) : undefined
+      const brokerModelChanged =
+        Boolean(modelPickForSubmit) &&
+        Boolean(brokerThreadState?.modelPick) &&
+        !sameModelPick(brokerThreadState?.modelPick, modelPickForSubmit)
+      const brokerBackendChanged =
+        Boolean(brokerThreadState?.sessionId) &&
+        Boolean(modelPickForSubmit) &&
+        resolveBackendId(brokerThreadState?.sessionBackendId) !== resolveBackendId(modelPickForSubmit?.backendId)
+      const brokerResumeSessionId =
+        target?.resetSession || brokerModelChanged || brokerBackendChanged
+          ? undefined
+          : brokerThreadState?.sessionId
+      const brokerHandoffContext =
+        !brokerResumeSessionId && brokerThreadState && brokerThreadState.items.length > 0
+          ? buildHandoffContext(brokerThreadState.items)
+          : undefined
       const result = await chatBridge.submitRun({
         threadId,
         text,
         attachments: attachmentsForSubmit.map(projectChatAttachmentFromComposer),
         modelPick: modelPickForSubmit,
+        handoffContext: brokerHandoffContext,
       })
       if (!result?.ok) {
         onStatusChange(result?.error.code === 'thread-busy' ? '当前对话正在处理中，请等待完成后再发送。' : result?.error.message ?? t('chat.errorGeneric'))
@@ -1695,10 +1760,14 @@ export const ChatPage = forwardRef<ChatPageHandle, ChatPageProps>(function ChatP
     const modelPickForSubmit =
       target?.modelPick ??
       (settings
-        ? resolveEffectiveModelPick(settings, submittingChatState.modelPick ?? createdThreadModelPick ?? currentModelPickRef.current)
+        ? resolveEffectiveModelPick(settings, submittingChatState.modelPick ?? createdThreadModelPick ?? currentModelPickRef.current, cliBackendSettings)
         : currentModelPickRef.current)
     const modelPickChanged = !sameModelPick(submittingChatState.modelPick, modelPickForSubmit)
-    const resumeSessionId = target?.resetSession || modelPickChanged
+    const backendChanged =
+      Boolean(submittingChatState.sessionId) &&
+      Boolean(modelPickForSubmit) &&
+      resolveBackendId(submittingChatState.sessionBackendId) !== resolveBackendId(modelPickForSubmit?.backendId)
+    const resumeSessionId = target?.resetSession || modelPickChanged || backendChanged
       ? undefined
       : submittingChatState.sessionId
     const handoffContext =
@@ -1726,6 +1795,7 @@ export const ChatPage = forwardRef<ChatPageHandle, ChatPageProps>(function ChatP
               handoffContext,
               promptMode,
               sessionId: resumeSessionId,
+              sessionBackendId: submittingChatState.sessionBackendId,
               cwd: projectForSubmit.path,
               permissionMode,
             })
@@ -2645,7 +2715,7 @@ export const ChatPage = forwardRef<ChatPageHandle, ChatPageProps>(function ChatP
       onSendClick={handleSendClick}
       onToggleSpeechRecognition={() => void toggleSpeechRecognition()}
       onAddComposerAttachments={() => void addComposerAttachments()}
-      onCompactContext={compactContext}
+      onCompactContext={resolveBackendId(currentModelPickRef.current?.backendId) === 'claude-code' ? compactContext : undefined}
       onCompactContextUnavailable={handleUnsupportedContextCompact}
       onRefreshContextUsage={() => onRefreshAgentStatus(false)}
       onRemoveComposerAttachment={removeComposerAttachment}
@@ -3014,39 +3084,13 @@ function updateFileDiffStatus(
   return { ...state, items: next }
 }
 
-const HANDOFF_MAX_MESSAGES = 18
-const HANDOFF_MAX_CHARS = 12_000
-
-function buildHandoffContext(items: TranscriptItem[]): string | undefined {
-  const messages = items
-    .filter((item): item is ChatMessageItem => item.type === 'message' && Boolean(item.content.trim()))
-    .slice(-HANDOFF_MAX_MESSAGES)
-  if (!messages.length) return undefined
-
-  const lines = messages.map((message) => {
-    const attachments = message.attachments?.length
-      ? `\n附件：${message.attachments.map((item) => `${item.name} (${item.kind})`).join(', ')}`
-      : ''
-    return `${message.role === 'user' ? '用户' : '助手'}：${message.content.trim()}${attachments}`
-  })
-  const omitted = messages.length < items.filter((item) => item.type === 'message').length
-    ? ['较早的对话内容已省略。', '']
-    : []
-  const text = ['以下是当前 thread 的精简历史上下文，用于在新模型 session 中延续对话。', '', ...omitted, ...lines].join('\n')
-  return text.length > HANDOFF_MAX_CHARS
-    ? `${text.slice(-HANDOFF_MAX_CHARS)}\n\n（历史上下文已按长度截断。）`
-    : text
-}
-
 function formatContextScope(scope: 'user' | 'project', t: (path: string, vars?: Record<string, string | number>) => string): string {
   return scope === 'user' ? t('chat.scopeUser') : t('chat.scopeProject')
 }
 
 function formatContextSource(source: AgentContextSource): string {
   if (source === 'claude') return '.claude'
-  if (source === 'agent') return '.agent'
-  if (source === 'agents') return '.agents'
-  return '.cursor'
+  return '.agents'
 }
 
 function readStoredPermissionMode(): ClaudePermissionMode {

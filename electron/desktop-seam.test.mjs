@@ -368,8 +368,9 @@ test('Global MCP settings distinguish auto-test busy state from saving copy', ()
   assert.match(settingsPage, /setGlobalMcpOperation\('testing'\)[\s\S]{0,120}setGlobalMcpStatus\(t\('settings\.mcp\.testing/)
   assert.match(
     settingsPage,
-    /operation === 'saving' \? t\('settings\.mcp\.saving'\) : t\('settings\.mcp\.save'\)/,
+    /operation === 'saving'\s*\?\s*t\('settings\.mcp\.savingShort'\)\s*:\s*operation === 'testing'\s*\?\s*t\('settings\.mcp\.testingShort'\)/,
   )
+  assert.match(settingsPage, /testId="global-mcp-save-status"/)
   assert.doesNotMatch(
     settingsPage,
     /saving \? t\('settings\.mcp\.saving'\) : t\('settings\.mcp\.save'\)/,
@@ -383,7 +384,7 @@ test('Project MCP settings separate testing from saving and ignore stale async r
   const panelStart = projectHomeSurface.indexOf('function McpSettingsPanel')
   const panelEnd = projectHomeSurface.indexOf('function CardOrderSettingsPanel')
   const modalStart = projectHomeSurface.indexOf('function AgentSettingsModal')
-  const saveStart = projectHomeSurface.indexOf('const saveMcpSettings = async () =>')
+  const saveStart = projectHomeSurface.indexOf('const projectMcpAutoSave = useAutoSave')
   const refreshStart = projectHomeSurface.indexOf('const refreshProjectMcpProbeStatus = useCallback')
   assert.notEqual(panelStart, -1)
   assert.notEqual(panelEnd, -1)
@@ -407,7 +408,6 @@ test('Project MCP settings separate testing from saving and ignore stale async r
   assert.match(projectHomeSurface, /if \(!isCurrentRequest\(\)\) return[\s\S]{0,80}if \(!result\.ok\)/)
   assert.match(saveMcpSettings, /projectMcpProbeSeqRef\.current \+= 1/)
   assert.ok(saveMcpSettings.includes("setMcpSettingsOperation((operation) => (operation === 'testing' ? 'idle' : operation))"))
-  assert.ok(saveMcpSettings.includes("setMcpSettingsOperation('saving')"))
   assert.match(
     projectHomeSurface,
     /setMcpSettingsOperation\('testing'\)[\s\S]{0,120}setMcpSettingsStatus\(t\('workspace\.agentSettingsMcpTestingEnabled'/,
@@ -416,13 +416,12 @@ test('Project MCP settings separate testing from saving and ignore stale async r
     projectHomeSurface,
     /projectMcpProbeSeqRef\.current === requestSeq &&[\s\S]{0,120}agentSettingsPanelRef\.current === 'mcp'/,
   )
-  assert.match(projectHomeSurface, /if \(projectPathRef\.current !== requestProjectPath\) return/)
+  assert.match(saveMcpSettings, /if \(projectPathRef\.current !== targetPath\) return/)
 
   assert.match(mcpPanel, /operation: ProjectMcpOperation/)
-  assert.match(mcpPanel, /const saving = operation === 'saving'/)
   assert.match(mcpPanel, /const testing = operation === 'testing'/)
-  assert.match(mcpPanel, /disabled=\{saving \|\| testing\} onClick=\{onRefreshStatus\}/)
-  assert.match(mcpPanel, /SaveFeedback status=\{status\} dirty=\{isDirty\} saving=\{saving\} busy=\{saving \|\| testing\}/)
+  assert.match(mcpPanel, /disabled=\{testing\} onClick=\{onRefreshStatus\}/)
+  assert.match(mcpPanel, /testId="project-mcp-save-status"/)
   assert.doesNotMatch(mcpPanel, /saving: boolean/)
   assert.doesNotMatch(agentSettingsModal, /mcpSettingsSaving/)
 })

@@ -3,6 +3,85 @@
  * Shared types for Claude chat and Agent payloads exchanged via IPC (renderer ↔ Electron main).
  */
 
+// --- Multi-backend Agent contracts / 多 Agent 后端契约 ---
+
+/** 支持的 Agent 后端标识 / Supported Agent backend identifier */
+export type AgentBackendId = 'claude-code' | 'codex' | 'antigravity' | 'deepseek-harness' | (string & {})
+
+/** CLI 类 Agent 后端标识 / CLI-based Agent backend identifier */
+export type CliAgentBackendId = 'codex' | 'antigravity' | 'deepseek-harness'
+
+/** 默认 Agent 后端（存量数据省略 backendId 时的回退值） / Default backend id for legacy snapshots */
+export const DEFAULT_AGENT_BACKEND_ID: AgentBackendId = 'claude-code'
+
+/** 所有内置 CLI 后端标识 / Built-in CLI backend ids */
+export const CLI_AGENT_BACKEND_IDS: readonly CliAgentBackendId[] = ['codex', 'antigravity', 'deepseek-harness'] as const
+
+/** Agent 后端能力声明矩阵 / Capability matrix declared by each Agent backend */
+export type AgentBackendCapabilities = {
+  streaming: boolean
+  thinking: boolean
+  toolCalls: boolean
+  permissionGating: boolean
+  askUserQuestion: boolean
+  fileDiff: boolean
+  fileRewind: boolean
+  sessionResume: boolean
+  contextUsage: boolean
+  mcpServers: boolean
+  images: boolean
+  cancel: boolean
+}
+
+/** Agent 后端可用性探测结果 / Availability probe result for an Agent backend */
+export type AgentBackendAvailability = {
+  available: boolean
+  executablePath?: string
+  version?: string
+  discoveredModels?: string[]
+  reason?: string
+}
+
+/** 渲染进程可见的后端描述符 / Backend descriptor exposed to renderer */
+export type AgentBackendDescriptor = {
+  id: AgentBackendId
+  displayName: string
+  kind: 'sdk' | 'cli'
+  enabled: boolean
+  capabilities: AgentBackendCapabilities
+  availability?: AgentBackendAvailability
+}
+
+/** 单个 CLI 后端的持久化配置 / Persisted config for one CLI Agent backend */
+export type CliAgentBackendConfig = {
+  enabled: boolean
+  /** 留空则自动探测 PATH 与常见可执行目录 / Empty auto-detects from PATH and common bin dirs */
+  executablePath: string
+  defaultModel: string
+  models: string[]
+  extraArgs?: string[]
+  /** DeepSeek Harness 等支持 profile 的 CLI 参数 / Optional profile flag (e.g. dsh --profile sdk) */
+  profile?: string
+}
+
+/** 独立持久化于 userData/agent-backend-settings.json 的 CLI 后端设置 / Persisted CLI backend settings */
+export type CliAgentBackendSettings = {
+  version: 1
+  backends: Record<CliAgentBackendId, CliAgentBackendConfig>
+}
+
+/** 测试 CLI 后端连接/可用性的入参 / Input payload for testing a CLI backend */
+export type CliAgentBackendTestPayload = {
+  backendId: CliAgentBackendId
+  executablePath?: string
+  profile?: string
+}
+
+/** 测试 CLI 后端可用性的结果 / Availability test result for a CLI backend */
+export type CliAgentBackendTestResult = AgentBackendAvailability & {
+  backendId: CliAgentBackendId
+}
+
 // --- Submit payload & attachments / 提交载荷与附件 ---
 
 /** 用户发送对话的载荷 / Payload when submitting a user chat message */
@@ -33,6 +112,8 @@ export type ClaudeChatSubmitPayload = {
    * Last Agent SDK session id (persisted in chatState); resumes after main restart; ignored if session already active.
    */
   sessionId?: string
+  /** 产生该 sessionId 的后端标识（缺省视为 'claude-code'），用于跨重启切后端时安全失效旧会话 / Backend id that owns sessionId */
+  sessionBackendId?: AgentBackendId
   /** 工作区项目绝对路径；省略则回退应用根目录 / Absolute cwd for the workspace project; falls back to app root */
   cwd?: string
   permissionMode?: ClaudePermissionMode
@@ -117,7 +198,7 @@ export type ClaudePermissionResponsePayload =
 export type AgentContextScope = 'user' | 'project'
 
 /** 上下文来源标记（CLI 目录约定）/ Context origin marker for CLI directories */
-export type AgentContextSource = 'claude' | 'agent' | 'agents' | 'cursor'
+export type AgentContextSource = 'claude' | 'agents'
 
 /** Slash 命令种类：技能或命令 / Slash entry kind: skill or command */
 export type AgentContextSlashKind = 'skill' | 'command'
@@ -337,6 +418,7 @@ export type ClaudeAgentSettings = {
 
 /** 当前选用的提供商与模型（聊天 UI）/ Active provider/model pick from chat UI */
 export type ActiveChatPickPayload = {
+  backendId?: AgentBackendId
   providerId: string
   /** 省略或空表示主模型；显式等于主模型时也归并为空 / Omit or empty uses primary model; explicit primary collapses to empty too */
   anthropicModel?: string | null
@@ -344,6 +426,8 @@ export type ActiveChatPickPayload = {
 
 /** 线程或 Skill 绑定的实际模型选择 / Concrete provider + model pick for a thread or Skill */
 export type ChatModelPick = {
+  /** 后端引擎标识；省略视为 'claude-code' / Agent backend id; omitted defaults to 'claude-code' */
+  backendId?: AgentBackendId
   providerId: string
   anthropicModel: string
 }
@@ -466,6 +550,10 @@ export type ClaudeAgentStatusContextUsage = {
 /** 状态面板快照：不包含凭据原文 / Status panel snapshot without credential secrets */
 export type ClaudeAgentStatusSnapshot = {
   threadId: string
+  backendId?: AgentBackendId
+  backendDisplayName?: string
+  backendVersion?: string
+  capabilities?: AgentBackendCapabilities
   health: ClaudeAgentStatusHealth
   active: boolean
   requestId?: string
@@ -593,6 +681,7 @@ export type ClaudeChatEventBase =
       type: 'session_start'
       requestId: string
       sessionId: string
+      backendId?: AgentBackendId
       model: string
       cwd: string
       tools: string[]
@@ -722,6 +811,8 @@ export type ClaudeChatEventBase =
       requestId: string
       changeSetId: string
       checkpointId?: string
+      backendId?: AgentBackendId
+      rewindable?: boolean
       files: ClaudeFileDiffFile[]
     }
   | {
@@ -765,5 +856,9 @@ export type ClaudeChatAPI = {
   saveSettings(settings: ClaudeAgentSettings): Promise<ClaudeAgentSettingsSnapshot>
   testProvider(provider: ClaudeAgentModelProvider): Promise<ClaudeAgentProviderTestResult>
   setActiveChatPick(payload: ActiveChatPickPayload): Promise<ClaudeAgentSettingsSnapshot>
+  listBackends?(): Promise<AgentBackendDescriptor[]>
+  getBackendSettings?(): Promise<CliAgentBackendSettings>
+  saveBackendSettings?(settings: CliAgentBackendSettings): Promise<CliAgentBackendSettings>
+  testBackend?(payload: CliAgentBackendTestPayload): Promise<CliAgentBackendTestResult>
   onEvent(handler: ClaudeChatEventHandler): () => void
 }

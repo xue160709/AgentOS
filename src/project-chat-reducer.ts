@@ -17,7 +17,7 @@ export function reduceProjectChatEvent(state: ProjectChatFoldState, event: Claud
 
 export function foldChatRunEvent(prev: ChatState, event: ClaudeChatEvent, context: ChatRunEventFoldContext = {}): ChatState {
   const now = context.now ?? Date.now(), started = context.requestStartedAt ?? now
-  if (event.type === 'session_start') return { ...prev, sessionId: event.sessionId, model: event.model || context.fallbackModel || prev.model, cwd: event.cwd }
+  if (event.type === 'session_start') return { ...prev, sessionId: event.sessionId, sessionBackendId: event.backendId ?? prev.sessionBackendId ?? 'claude-code', model: event.model || context.fallbackModel || prev.model, cwd: event.cwd }
   if (event.type === 'assistant_delta') {
     const existing = prev.items.findIndex((item) => item.type === 'message' && item.id === event.messageId)
     if (existing >= 0) { const item = prev.items[existing] as ChatMessageItem; return { ...prev, items: replaceAt(prev.items, existing, { ...item, content: item.content + event.text, status: 'streaming', startedAt: item.startedAt ?? started }) } }
@@ -36,7 +36,7 @@ export function foldChatRunEvent(prev: ChatState, event: ClaudeChatEvent, contex
   if (event.type === 'file_diff') return foldDiff(prev, event)
   if (event.type === 'file_rewind_result') return foldRewind(prev, event)
   if (event.type === 'result') return { ...prev, sessionId: event.sessionId, items: completeAssistantMessage(prev.items, event.requestId, context.assistantMessageId, event.result, 'done', started, now) }
-  if (event.type === 'error') { const shouldClearSession = event.code === 'sdk_error' && event.message.includes('No conversation found with session ID'); return { ...prev, sessionId: shouldClearSession ? undefined : prev.sessionId, items: completeAssistantMessage(prev.items, event.requestId, context.assistantMessageId, event.message, 'error', started, now) } }
+  if (event.type === 'error') { const shouldClearSession = event.code === 'session_missing' || (event.code === 'sdk_error' && event.message.includes('No conversation found with session ID')); return { ...prev, sessionId: shouldClearSession ? undefined : prev.sessionId, sessionBackendId: shouldClearSession ? undefined : prev.sessionBackendId, items: completeAssistantMessage(prev.items, event.requestId, context.assistantMessageId, event.message, 'error', started, now) } }
   if (event.type === 'cancelled') return { ...prev, items: completeAssistantMessage(prev.items, event.requestId, context.assistantMessageId, context.stoppedBody ?? '', 'cancelled', started, now) }
   return prev
 }
@@ -73,8 +73,8 @@ function foldCompaction(prev: ChatState, event: Extract<ClaudeChatEvent, { type:
 
 function foldDiff(prev: ChatState, event: Extract<ClaudeChatEvent, { type: 'file_diff' }>): ChatState {
   const index = prev.items.findIndex((item) => item.type === 'file_diff' && item.changeSetId === event.changeSetId)
-  if (index >= 0) { const item = prev.items[index] as ChatFileDiffItem; return { ...prev, items: replaceAt(prev.items, index, { ...item, threadId: item.threadId ?? event.threadId, checkpointId: event.checkpointId ?? item.checkpointId, files: mergeDiffFiles(item.files, event.files), status: item.status === 'reverted' ? item.status : 'captured', detail: undefined }) } }
-  return { ...prev, items: [...prev.items, { type: 'file_diff', id: event.changeSetId, requestId: event.requestId, threadId: event.threadId, changeSetId: event.changeSetId, checkpointId: event.checkpointId, files: event.files, status: 'captured' }] }
+  if (index >= 0) { const item = prev.items[index] as ChatFileDiffItem; return { ...prev, items: replaceAt(prev.items, index, { ...item, threadId: item.threadId ?? event.threadId, checkpointId: event.checkpointId ?? item.checkpointId, backendId: event.backendId ?? item.backendId, rewindable: event.rewindable ?? item.rewindable, files: mergeDiffFiles(item.files, event.files), status: item.status === 'reverted' ? item.status : 'captured', detail: undefined }) } }
+  return { ...prev, items: [...prev.items, { type: 'file_diff', id: event.changeSetId, requestId: event.requestId, threadId: event.threadId, changeSetId: event.changeSetId, checkpointId: event.checkpointId, backendId: event.backendId, rewindable: event.rewindable, files: event.files, status: 'captured' }] }
 }
 
 function foldRewind(prev: ChatState, event: Extract<ClaudeChatEvent, { type: 'file_rewind_result' }>): ChatState {

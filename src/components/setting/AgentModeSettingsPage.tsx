@@ -1,16 +1,23 @@
 /**
- * Agent Mode 项目设置：USER/IDENTITY 与脚手架保存。
+ * Agent Mode 项目设置：USER/IDENTITY 自动保存（600ms 防抖 + 失焦/切项目/卸载 flush）。
  * Agent Mode project panel editing USER/IDENTITY blobs via desktop IPC.
  */
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { IconInline } from '../../icon-inline'
 import { useI18n } from '../../i18n/i18n'
-import type { AgentModeProjectSettings } from '../../desktop-types'
+import { useAutoSave } from '../../hooks/useAutoSave'
+import { SaveStatusIndicator } from '../SaveStatusIndicator'
 import type { WorkspaceProject } from '../types'
 
 type AgentModeSettingsPageProps = {
   project: WorkspaceProject
+}
+
+type AgentModeSnapshot = {
+  projectPath: string
+  user: string
+  identity: string
 }
 
 /** `#settings/agent` 视图 / Agent Mode settings route */
@@ -18,97 +25,122 @@ export function AgentModeSettingsPage({ project }: AgentModeSettingsPageProps) {
   const { t } = useI18n()
   const [user, setUser] = useState('')
   const [identity, setIdentity] = useState('')
-  const [status, setStatus] = useState('')
-  const [busy, setBusy] = useState(false)
-  const [saveDisabled, setSaveDisabled] = useState(false)
-  const savedRef = useRef<Pick<AgentModeProjectSettings, 'user' | 'identity'>>({ user: '', identity: '' })
+  const [loadNotice, setLoadNotice] = useState('')
+  const [hydrated, setHydrated] = useState(false)
 
-  const isDirty = useMemo(
-    () => user !== savedRef.current.user || identity !== savedRef.current.identity,
-    [identity, user],
-  )
+  const loadSeqRef = useRef(0)
+  const activeProjectPathRef = useRef(project.path)
+  const draftRef = useRef({ user: '', identity: '' })
+  const bridgeAvailable = typeof window !== 'undefined' && typeof window.desktop?.saveAgentModeSettings === 'function'
 
-  const applySettings = useCallback((settings: AgentModeProjectSettings) => {
-    const next = { user: settings.user, identity: settings.identity }
-    savedRef.current = next
-    setUser(next.user)
-    setIdentity(next.identity)
-  }, [])
+  const autoSave = useAutoSave<AgentModeSnapshot>({
+    save: async (snapshot) => {
+      const saveAgentModeSettings = window.desktop?.saveAgentModeSettings
+      if (!saveAgentModeSettings) {
+        return { ok: false, error: t('settings.agentMode.bridgeUnavailable') }
+      }
+      const result = await saveAgentModeSettings(snapshot.projectPath, {
+        user: snapshot.user,
+        identity: snapshot.identity,
+      })
+      if (!result.ok) {
+        return { ok: false, error: result.message }
+      }
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(
+          new CustomEvent('agentos:project-agent-settings-changed', {
+            detail: { projectPath: snapshot.projectPath },
+          }),
+        )
+      }
+      return { ok: true }
+    },
+  })
 
-  const load = useCallback(async () => {
+  const loadProject = useCallback(async (projectPath: string) => {
     const getAgentModeSettings = window.desktop?.getAgentModeSettings
     if (!getAgentModeSettings) {
-      setSaveDisabled(true)
-      setStatus(t('settings.agentMode.bridgeUnavailable'))
+      setHydrated(false)
+      setLoadNotice(t('settings.agentMode.bridgeUnavailable'))
       return
     }
 
-    setBusy(true)
-    setStatus(t('settings.agentMode.loading'))
+    const seq = ++loadSeqRef.current
+    setHydrated(false)
+    setLoadNotice(t('settings.agentMode.loading'))
     try {
-      const result = await getAgentModeSettings(project.path)
+      const result = await getAgentModeSettings(projectPath)
+      if (seq !== loadSeqRef.current || activeProjectPathRef.current !== projectPath) return
       if (!result.ok) {
-        setStatus(result.message)
+        setLoadNotice(result.message)
         return
       }
-      applySettings(result.settings)
-      setSaveDisabled(false)
-      setStatus(t('settings.agentMode.loaded'))
+      draftRef.current = { user: result.settings.user, identity: result.settings.identity }
+      setUser(result.settings.user)
+      setIdentity(result.settings.identity)
+      setHydrated(true)
+      setLoadNotice('')
     } catch (error) {
-      setStatus(error instanceof Error ? error.message : String(error))
-    } finally {
-      setBusy(false)
+      if (seq !== loadSeqRef.current || activeProjectPathRef.current !== projectPath) return
+      setLoadNotice(error instanceof Error ? error.message : String(error))
     }
-  }, [applySettings, project.path, t])
-
-  const save = useCallback(async () => {
-    const saveAgentModeSettings = window.desktop?.saveAgentModeSettings
-    if (!saveAgentModeSettings) {
-      setStatus(t('settings.agentMode.bridgeUnavailable'))
-      return
-    }
-
-    setBusy(true)
-    setStatus(t('settings.agentMode.saving'))
-    try {
-      const result = await saveAgentModeSettings(project.path, { user, identity })
-      if (!result.ok) {
-        setStatus(result.message)
-        return
-      }
-      applySettings(result.settings)
-      setStatus(t('settings.agentMode.saved'))
-    } catch (error) {
-      setStatus(error instanceof Error ? error.message : String(error))
-    } finally {
-      setBusy(false)
-    }
-  }, [applySettings, identity, project.path, t, user])
-
-  const cancel = useCallback(() => {
-    setUser(savedRef.current.user)
-    setIdentity(savedRef.current.identity)
-    setStatus(t('settings.agentMode.reverted'))
   }, [t])
 
   useEffect(() => {
-    void load()
-  }, [load])
+    const prevPath = activeProjectPathRef.current
+    if (prevPath !== project.path) {
+      // 切换项目前先将旧项目的待保存防抖任务落盘（目标路径已绑定在快照内，DI-SAVE-03）
+      void autoSave.flush()
+      autoSave.reset()
+      activeProjectPathRef.current = project.path
+    }
+    void loadProject(project.path)
+  }, [autoSave.flush, autoSave.reset, loadProject, project.path])
+
+  const handleUserChange = (nextUser: string) => {
+    draftRef.current.user = nextUser
+    setUser(nextUser)
+    if (!hydrated || !bridgeAvailable) return
+    autoSave.scheduleSave({
+      projectPath: project.path,
+      user: nextUser,
+      identity: draftRef.current.identity,
+    })
+  }
+
+  const handleIdentityChange = (nextIdentity: string) => {
+    draftRef.current.identity = nextIdentity
+    setIdentity(nextIdentity)
+    if (!hydrated || !bridgeAvailable) return
+    autoSave.scheduleSave({
+      projectPath: project.path,
+      user: draftRef.current.user,
+      identity: nextIdentity,
+    })
+  }
+
+  const handleBlur = () => {
+    if (!hydrated || !bridgeAvailable) return
+    void autoSave.flush()
+  }
 
   return (
     <section className="app-main-inner settings-page settings-page--agent-mode" id="panel-settings" aria-hidden={false}>
-      <header className="settings-page-header">
-        <h1 className="app-main-heading">{t('settings.agentMode.pageTitle')}</h1>
-        <p className="settings-lede">{t('settings.agentMode.pageLede', { name: project.name })}</p>
+      <header className="settings-page-header settings-page-header--with-status">
+        <div className="settings-page-header__main">
+          <h1 className="app-main-heading">{t('settings.agentMode.pageTitle')}</h1>
+          <p className="settings-lede">{t('settings.agentMode.pageLede', { name: project.name })}</p>
+        </div>
+        <SaveStatusIndicator
+          status={autoSave.status}
+          message={autoSave.message}
+          canRetry={autoSave.canRetry}
+          onRetry={() => void autoSave.retry()}
+          testId="agent-mode-save-status"
+        />
       </header>
 
-      <form
-        className="settings-stack"
-        onSubmit={(event) => {
-          event.preventDefault()
-          void save()
-        }}
-      >
+      <div className="settings-stack">
         <section className="settings-section" aria-labelledby="agent-mode-context-heading">
           <h2 id="agent-mode-context-heading" className="settings-section-heading">
             {t('settings.agentMode.contextHeading')}
@@ -129,9 +161,11 @@ export function AgentModeSettingsPage({ project }: AgentModeSettingsPageProps) {
                 className="settings-input settings-textarea"
                 rows={10}
                 value={user}
+                disabled={!hydrated && Boolean(loadNotice)}
                 spellCheck={false}
                 placeholder={t('settings.agentMode.userPlaceholder')}
-                onChange={(event) => setUser(event.target.value)}
+                onChange={(event) => handleUserChange(event.target.value)}
+                onBlur={handleBlur}
               />
             </div>
 
@@ -148,31 +182,22 @@ export function AgentModeSettingsPage({ project }: AgentModeSettingsPageProps) {
                 className="settings-input settings-textarea"
                 rows={10}
                 value={identity}
+                disabled={!hydrated && Boolean(loadNotice)}
                 spellCheck={false}
                 placeholder={t('settings.agentMode.identityPlaceholder')}
-                onChange={(event) => setIdentity(event.target.value)}
+                onChange={(event) => handleIdentityChange(event.target.value)}
+                onBlur={handleBlur}
               />
             </div>
           </div>
         </section>
 
-        <div className="settings-editor-actions" aria-label={t('settings.agentMode.actionsAria')}>
-          <p className="settings-editor-actions__hint">{t('settings.agentMode.actionsHint')}</p>
-          <div className="settings-editor-actions__buttons">
-            <button type="button" className="btn btn-ghost" disabled={busy || !isDirty} onClick={cancel}>
-              {t('settings.agentMode.cancel')}
-            </button>
-            <button type="submit" className="btn btn-primary" disabled={busy || saveDisabled || !isDirty}>
-              <IconInline name="save" />
-              <span>{t('settings.agentMode.confirm')}</span>
-            </button>
-          </div>
-        </div>
-
-        <p className="settings-switch-status" role="status" aria-live="polite">
-          {status}
-        </p>
-      </form>
+        {loadNotice ? (
+          <p className="settings-switch-status" role="status" aria-live="polite">
+            {loadNotice}
+          </p>
+        ) : null}
+      </div>
     </section>
   )
 }

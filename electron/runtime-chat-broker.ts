@@ -1,5 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import path from 'node:path'
+import { buildHandoffContext } from '../src/chat-handoff'
+import { resolveBackendId } from '../src/model-pick'
 import type { ClaudeChatEvent, ClaudePermissionMode } from '../src/claude-chat-types'
 import {
   normalizeProjectChatRelativePath,
@@ -179,9 +181,10 @@ export class RuntimeChatBroker {
       if (message.type !== 'message') return this.fail('invalid-argument', 'User message is invalid.')
       items[index] = { ...message, content: text, status: 'done', completedAt: now }
       const modelPick = input.modelPick ?? thread.chatState.modelPick
-      const edited = { ...thread, updatedAt: now, chatState: { ...thread.chatState, sessionId: undefined, model: modelPick?.anthropicModel ?? thread.chatState.model, modelPick, items } }
+      const edited = { ...thread, updatedAt: now, chatState: { ...thread.chatState, sessionId: undefined, sessionBackendId: undefined, model: modelPick?.anthropicModel ?? thread.chatState.model, modelPick, items } }
       await this.options.store.save({ ...state, runtimeDevelopmentThreads: state.runtimeDevelopmentThreads.map((candidate) => candidate.id === thread.id ? edited : candidate) }, state.runtimeThreadRevision)
-      return this.submitAccepted(authority, authorized.scope, edited, text, undefined, undefined, now)
+      const editHandoffContext = index > 0 ? buildHandoffContext(thread.chatState.items.slice(0, index)) : undefined
+      return this.submitAccepted(authority, authorized.scope, edited, text, undefined, editHandoffContext, now)
     })
   }
 
@@ -196,7 +199,7 @@ export class RuntimeChatBroker {
       if (this.busy(authority.runtimeScopeId, thread.id)) return this.fail('thread-busy', 'Thread already has an active run.')
       if (sameModel(thread.chatState.modelPick, input.modelPick)) return { ok: true, value: undefined }
       try { await this.options.core.resetThread(thread.id) } catch { return this.fail('internal-error', 'Unable to reset the thread.') }
-      const now = this.now(); await this.options.store.save({ ...state, runtimeDevelopmentThreads: state.runtimeDevelopmentThreads.map((candidate) => candidate.id === thread.id ? { ...candidate, updatedAt: now, chatState: { ...candidate.chatState, model: input.modelPick.anthropicModel, modelPick: input.modelPick, sessionId: undefined } } : candidate) }, state.runtimeThreadRevision)
+      const now = this.now(); await this.options.store.save({ ...state, runtimeDevelopmentThreads: state.runtimeDevelopmentThreads.map((candidate) => candidate.id === thread.id ? { ...candidate, updatedAt: now, chatState: { ...candidate.chatState, model: input.modelPick.anthropicModel, modelPick: input.modelPick, sessionId: undefined, sessionBackendId: undefined } } : candidate) }, state.runtimeThreadRevision)
       this.broadcastSnapshot(authority.runtimeScopeId); return { ok: true, value: undefined }
     })
   }
@@ -261,19 +264,42 @@ export class RuntimeChatBroker {
     if (!input.text.trim() && !input.attachments?.length) return this.fail('invalid-argument', 'Run text is required.')
     if (this.busy(authority.runtimeScopeId, thread.id)) return this.fail('thread-busy', 'Thread already has an active run.')
     const modelChanged = input.modelPick !== undefined && !sameModel(thread.chatState.modelPick, input.modelPick)
-    if (modelChanged) { try { await this.options.core.resetThread(thread.id) } catch { return this.fail('internal-error', 'Unable to reset the thread.') } }
+    const effectiveModelPick = modelChanged ? input.modelPick : thread.chatState.modelPick
+    const backendChanged =
+      Boolean(thread.chatState.sessionId) &&
+      Boolean(effectiveModelPick) &&
+      resolveBackendId(thread.chatState.sessionBackendId) !== resolveBackendId(effectiveModelPick?.backendId)
+    const clearSession = modelChanged || backendChanged
+    if (clearSession) { try { await this.options.core.resetThread(thread.id) } catch { return this.fail('internal-error', 'Unable to reset the thread.') } }
     const now = this.now(); const attachments = input.attachments?.map((item) => ({ ...item, path: '' }))
     const message = { type: 'message' as const, id: this.createId('user'), role: 'user' as const, content: input.text, status: 'done' as const, createdAt: now, completedAt: now, attachments }
     const title = !thread.chatState.items.some((item) => item.type === 'message' && item.role === 'user') && (thread.title === '新对话' || thread.title === 'New thread') ? derivedTitle(input.text) ?? thread.title : thread.title
-    const persisted = { ...thread, title, updatedAt: now, chatState: { ...thread.chatState, cwd: authorized.scope.cwd, ...(modelChanged ? { sessionId: undefined, model: input.modelPick!.anthropicModel, modelPick: input.modelPick } : {}), items: [...thread.chatState.items, message] } }
+    const persisted = {
+      ...thread,
+      title,
+      updatedAt: now,
+      chatState: {
+        ...thread.chatState,
+        cwd: authorized.scope.cwd,
+        ...(clearSession ? { sessionId: undefined, sessionBackendId: undefined } : {}),
+        ...(modelChanged ? { model: input.modelPick!.anthropicModel, modelPick: input.modelPick } : {}),
+        items: [...thread.chatState.items, message],
+      },
+    }
+    const effectiveHandoffContext =
+      input.handoffContext?.trim()
+        ? input.handoffContext
+        : !persisted.chatState.sessionId && thread.chatState.items.length > 0
+          ? buildHandoffContext(thread.chatState.items)
+          : undefined
     await this.options.store.save({ ...state, runtimeDevelopmentThreads: state.runtimeDevelopmentThreads.map((candidate) => candidate.id === thread.id ? persisted : candidate) }, state.runtimeThreadRevision)
-    return this.submitAccepted(authority, authorized.scope, persisted, input.text, attachments, input.handoffContext, now)
+    return this.submitAccepted(authority, authorized.scope, persisted, input.text, attachments, effectiveHandoffContext, now)
   }
 
   private async submitAccepted(authority: RuntimeChatAuthority, scope: ResolvedRuntimeChatScope, thread: RuntimeDevelopmentThread, text: string, attachments: SubmitRuntimeChatRunInput['attachments'], handoffContext: string | undefined, now: number): Promise<ProjectChatResult<{ requestId: string }>> {
     const pending = this.createId('pending-run'); const permissionMode = this.permissionMode()
     try {
-      const submitted = await this.options.core.submit({ scopeKind: 'runtime', scopeId: authority.runtimeScopeId, threadId: thread.id, routeGeneration: scope.routeGeneration, developmentGeneration: scope.developmentGeneration, startedAt: now }, { text, attachments: attachments?.map((item) => ({ ...item, path: '' })), threadId: thread.id, modelPick: thread.chatState.modelPick, handoffContext, sessionId: thread.chatState.sessionId, cwd: scope.cwd, projectId: scope.runtimeOwner.kind === 'project' ? scope.runtimeOwner.projectId : undefined, projectRuntimePrompt: scope.runtimeOwner.kind === 'project', permissionMode, runtimeRoot: scope.runtimeRoot }, pending)
+      const submitted = await this.options.core.submit({ scopeKind: 'runtime', scopeId: authority.runtimeScopeId, threadId: thread.id, routeGeneration: scope.routeGeneration, developmentGeneration: scope.developmentGeneration, startedAt: now }, { text, attachments: attachments?.map((item) => ({ ...item, path: '' })), threadId: thread.id, modelPick: thread.chatState.modelPick, handoffContext, sessionId: thread.chatState.sessionId, ...(thread.chatState.sessionBackendId ? { sessionBackendId: thread.chatState.sessionBackendId } : {}), cwd: scope.cwd, projectId: scope.runtimeOwner.kind === 'project' ? scope.runtimeOwner.projectId : undefined, projectRuntimePrompt: scope.runtimeOwner.kind === 'project', permissionMode, runtimeRoot: scope.runtimeRoot }, pending)
       this.broadcastSnapshot(authority.runtimeScopeId); return { ok: true, value: { requestId: submitted.requestId } }
     } catch {
       const state = this.options.store.read(); const failedAt = this.now()
@@ -358,7 +384,7 @@ function relativeFileWithin(cwd: string, runtimeRoot: string, relativePath: stri
 }
 
 function runtimeThreadSnapshot(thread: RuntimeDevelopmentThread): RuntimeChatThreadSnapshot {
-  return { id: thread.id, runtimeScopeId: thread.runtimeScopeId, title: thread.title, createdAt: thread.createdAt, updatedAt: thread.updatedAt, pinnedAt: thread.pinnedAt, archivedAt: thread.archivedAt, chatState: { model: thread.chatState.model, modelPick: thread.chatState.modelPick, items: thread.chatState.items.map(projectChatTranscriptItem) } }
+  return { id: thread.id, runtimeScopeId: thread.runtimeScopeId, title: thread.title, createdAt: thread.createdAt, updatedAt: thread.updatedAt, pinnedAt: thread.pinnedAt, archivedAt: thread.archivedAt, chatState: { model: thread.chatState.model, modelPick: thread.chatState.modelPick, items: thread.chatState.items.map((item) => projectChatTranscriptItem(item, thread.chatState.modelPick?.backendId ?? 'claude-code')) } }
 }
 
 function runtimeRunSnapshot(run: ChatBrokerRun): RuntimeChatRunSnapshot {
@@ -369,5 +395,5 @@ function runtimePromptSnapshot(prompt: ChatBrokerPrompt): RuntimeChatOwnedPrompt
   return { runtimeScopeId: prompt.scopeId as RuntimeScopeId, threadId: prompt.threadId, requestId: prompt.requestId, promptId: prompt.promptId, kind: prompt.kind, createdAt: prompt.createdAt, payload: prompt.payload, ownerWebContentsId: prompt.ownerWebContentsId }
 }
 
-function sameModel(left: { providerId: string; anthropicModel: string } | undefined, right: { providerId: string; anthropicModel: string } | undefined): boolean { return left?.providerId === right?.providerId && left?.anthropicModel === right?.anthropicModel }
+function sameModel(left: { backendId?: string; providerId: string; anthropicModel: string } | undefined, right: { backendId?: string; providerId: string; anthropicModel: string } | undefined): boolean { return (left?.backendId ?? 'claude-code') === (right?.backendId ?? 'claude-code') && left?.providerId === right?.providerId && left?.anthropicModel === right?.anthropicModel }
 function derivedTitle(text: string): string | null { const first = text.split(/\r?\n/).map((line) => line.trim()).find(Boolean); return first ? (first.length > 34 ? `${first.slice(0, 34)}...` : first) : null }

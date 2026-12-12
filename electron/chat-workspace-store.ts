@@ -1349,10 +1349,13 @@ function safeJsonParse(value: string | undefined, fallback: unknown): unknown {
 
 function safeModelPick(value: unknown): ChatState['modelPick'] {
   if (!isRecord(value)) return undefined
+  const rawBackendId = typeof value.backendId === 'string' ? value.backendId.trim() : ''
   const providerId = typeof value.providerId === 'string' ? value.providerId.trim() : ''
   const anthropicModel = typeof value.anthropicModel === 'string' ? value.anthropicModel.trim() : ''
   if (!providerId || !anthropicModel) return undefined
-  return { providerId, anthropicModel }
+  return rawBackendId && rawBackendId !== 'claude-code'
+    ? { backendId: rawBackendId, providerId, anthropicModel }
+    : { providerId, anthropicModel }
 }
 
 function itemTimestamp(item: TranscriptItem, fallback: number): number {

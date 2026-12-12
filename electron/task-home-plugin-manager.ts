@@ -577,7 +577,7 @@ export class TaskHomePluginManager {
         }
       } else {
         session.record.runtime.stepIndex = 1
-        session.record.runtime.stepTitle = 'AGENT.md'
+        session.record.runtime.stepTitle = 'AGENTS.md'
         session.record.runtime.detail = `第 ${runIndex + 1}/${runs} 次执行`
         session.record.runtime.status = 'running'
         session.record.runtime.updatedAt = new Date().toISOString()
@@ -837,7 +837,7 @@ function buildTaskExtractorSource(slug: string): string {
   const manifest = (await readJsonIfExists(host, taskRoot + '/manifest.json')) || {}
   const title = normalizeText(task.title || manifest.name || 'Task')
   const mode = task.mode === 'skills' ? 'skills' : 'agent'
-  const modeLabel = mode === 'skills' ? '编排Skills' : '基于当前Agent.md运行'
+  const modeLabel = mode === 'skills' ? '编排Skills' : '基于当前AGENTS.md运行'
   const status = normalizeText(runtime.status || 'idle')
   const statusLabel = statusLabelFor(status)
   const isActive = status === 'running' || status === 'queued' || status === 'waiting'
@@ -1179,7 +1179,7 @@ function buildAgentTaskPrompt(task: HomePluginTaskConfig, runIndex: number, runT
   return [
     `任务标题：${task.title}`,
     `这是第 ${runIndex}/${runTotal} 次运行。`,
-    '请按当前项目的 AGENT.md 执行这个后台任务。',
+    '请按当前项目的 AGENTS.md 执行这个后台任务。',
     task.todoEnabled ? '当前任务已开启 TODO 模式，请把 TODO.md 作为执行计划。' : '当前任务未开启 TODO 模式。',
     '这是后台线程，请保持在同一条任务线程内完成执行。'
   ].join('\n')

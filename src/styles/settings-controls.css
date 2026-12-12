@@ -620,3 +620,110 @@
   font-size: var(--text-sm);
   color: var(--color-token-text-secondary);
 }
+
+/* 自动保存轻量状态胶囊（全局设置页与项目 Agent 设置弹窗共用，必须驻留首屏样式表） */
+.settings-page-header--with-status {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: calc(var(--spacing) * 3);
+}
+
+.settings-page-header--with-status .settings-page-header__main {
+  min-width: 0;
+  flex: 1;
+}
+
+.auto-save-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 24px;
+  padding: 2px 9px;
+  border-radius: var(--radius-full);
+  font-size: var(--text-xs);
+  line-height: 1.35;
+  white-space: nowrap;
+  flex-shrink: 0;
+  border: 1px solid transparent;
+  transition:
+    opacity var(--transition-duration-basic) var(--transition-ease-basic),
+    background var(--transition-duration-basic) var(--transition-ease-basic),
+    border-color var(--transition-duration-basic) var(--transition-ease-basic);
+}
+
+.auto-save-status.is-idle {
+  opacity: 0;
+  pointer-events: none;
+  padding-inline: 0;
+}
+
+.auto-save-status.is-pending,
+.auto-save-status.is-saving {
+  color: var(--color-token-text-secondary);
+  background: var(--color-token-list-hover-background);
+  border-color: var(--color-token-border-light);
+}
+
+.auto-save-status.is-saved {
+  color: var(--color-token-charts-green, #15803d);
+  background: color-mix(in oklab, var(--color-token-charts-green, #15803d) 10%, transparent);
+  border-color: color-mix(in oklab, var(--color-token-charts-green, #15803d) 24%, transparent);
+}
+
+.auto-save-status.is-invalid {
+  color: var(--color-token-charts-orange, #b45309);
+  background: color-mix(in oklab, var(--color-token-charts-orange, #b45309) 10%, transparent);
+  border-color: color-mix(in oklab, var(--color-token-charts-orange, #b45309) 28%, transparent);
+  white-space: normal;
+  max-width: 320px;
+}
+
+.auto-save-status.is-error {
+  color: var(--color-token-error-foreground, #b91c1c);
+  background: color-mix(in oklab, var(--color-token-error-foreground, #b91c1c) 10%, transparent);
+  border-color: color-mix(in oklab, var(--color-token-error-foreground, #b91c1c) 28%, transparent);
+  white-space: normal;
+  max-width: 360px;
+}
+
+.auto-save-status__spinner {
+  width: 11px;
+  height: 11px;
+  border-radius: var(--radius-full);
+  border: 1.5px solid color-mix(in oklab, currentColor 25%, transparent);
+  border-top-color: currentColor;
+  animation: auto-save-spin 0.75s linear infinite;
+  flex-shrink: 0;
+}
+
+.auto-save-status__icon {
+  flex-shrink: 0;
+}
+
+.auto-save-status__text {
+  min-width: 0;
+}
+
+.auto-save-status__retry {
+  margin-left: 2px;
+  padding: 1px 7px;
+  border: 1px solid currentColor;
+  border-radius: var(--radius-full);
+  background: transparent;
+  color: inherit;
+  font-size: inherit;
+  font-weight: var(--font-weight-medium);
+  line-height: 1.3;
+  cursor: pointer;
+}
+
+.auto-save-status__retry:hover {
+  background: color-mix(in oklab, currentColor 12%, transparent);
+}
+
+@keyframes auto-save-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}

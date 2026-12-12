@@ -28,6 +28,8 @@ import type {
   ActiveChatPickPayload,
   ClaudeAgentSettings,
   ClaudeAgentStatusRequest,
+  CliAgentBackendSettings,
+  CliAgentBackendTestPayload,
   ClaudeAgentStatusSnapshot,
   ClaudeChatEvent,
   ClaudeChatEventHandler,
@@ -509,6 +511,18 @@ const claudeChatAdapter: ClaudeChatAPI = {
   },
   setActiveChatPick(payload: ActiveChatPickPayload) {
     return ipcRenderer.invoke('claude-agent-settings:set-active-chat-pick', payload)
+  },
+  listBackends() {
+    return ipcRenderer.invoke('claude-chat:list-backends')
+  },
+  getBackendSettings() {
+    return ipcRenderer.invoke('agent-backend-settings:get')
+  },
+  saveBackendSettings(settings: CliAgentBackendSettings) {
+    return ipcRenderer.invoke('agent-backend-settings:save', settings)
+  },
+  testBackend(payload: CliAgentBackendTestPayload) {
+    return ipcRenderer.invoke('agent-backend-settings:test', payload)
   },
   onEvent(handler: ClaudeChatEventHandler) {
     const listener = (_event: IpcRendererEvent, event: ClaudeChatEvent) => handler(event)

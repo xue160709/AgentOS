@@ -52,7 +52,7 @@ export type ChatBridge = {
   /** 仅用于诊断与文案；能力差异一律用方法是否存在表达，不用 kind 做分支。 */
   kind: 'project' | 'runtime'
   createThread(input: { title: string }): BrokerCall<{ threadId: string }>
-  submitRun(input: ThreadRef & { text: string; attachments?: ProjectChatAttachment[]; modelPick?: ChatModelPick }): BrokerCall<{ requestId: string }>
+  submitRun(input: ThreadRef & { text: string; attachments?: ProjectChatAttachment[]; modelPick?: ChatModelPick; handoffContext?: string }): BrokerCall<{ requestId: string }>
   forkThread(input: ThreadRef & { messageId: string }): BrokerCall<{ threadId: string }>
   editAndSubmitRun(input: ThreadRef & { messageId: string; text: string; modelPick?: ChatModelPick }): BrokerCall<{ requestId: string }>
   setThreadModel(input: ThreadRef & { modelPick: ChatModelPick }): BrokerCall<void>

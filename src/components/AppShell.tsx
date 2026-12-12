@@ -34,12 +34,20 @@ import {
   settingsWorkspaceTitleKey,
   viewFromLocation,
 } from './app-shell-constants.ts'
-import { CHAT_WORKSPACE_CLEARED_EVENT, CLAUDE_AGENT_SETTINGS_CHANGED_EVENT } from '../app-events'
+import {
+  canNavigateAppHistory,
+  createAppNavigationHistory,
+  pushAppNavigationEntry,
+  stepAppNavigationHistory,
+  type AppNavigationEntry,
+  type AppNavigationHistoryState,
+} from './app-navigation-history'
+import { CHAT_WORKSPACE_CLEARED_EVENT, CLAUDE_AGENT_MODEL_CATALOG_CHANGED_EVENT, CLAUDE_AGENT_SETTINGS_CHANGED_EVENT } from '../app-events'
 import { defaultThreadTitleSet, getInitialLocale, translate, useI18n } from '../i18n/i18n'
 import { IconInline } from '../icon-inline'
 import type { DesktopPreferences, HomePluginRunItem, HomePluginTaskEvent } from '../desktop-types'
 import type { RuntimeCreationResult, RuntimeInspectResult, WorkspaceTabResult, RuntimeRelocationResult } from '../desktop-api'
-import type { ChatModelPick, ClaudeAgentModelProvider, ClaudeAgentProviderAuthMode, ClaudeAgentSettingsSnapshot, ClaudePermissionMode } from '../claude-chat-types'
+import type { ChatModelPick, CliAgentBackendSettings, ClaudeAgentModelProvider, ClaudeAgentProviderAuthMode, ClaudeAgentSettingsSnapshot, ClaudePermissionMode } from '../claude-chat-types'
 import {
   LOCAL_PROVIDER_PRESET_CATALOG,
   localizeProviderPresetName,
@@ -333,8 +341,7 @@ export function AppShell() {
   const { t, locale } = useI18n()
   const [activeViewId, setActiveViewId] = useState<AppViewId>(() => viewFromLocation())
   const [settingsCategory, setSettingsCategory] = useState<SettingsCategoryId>(() => settingsCategoryFromLocation())
-  const [canBack, setCanBack] = useState(false)
-  const [canForward, setCanForward] = useState(false)
+  const [navigationHistory, setNavigationHistory] = useState<AppNavigationHistoryState>(() => createAppNavigationHistory())
   const [headerStatus, setHeaderStatus] = useState(() => translate(getInitialLocale(), 'shell.headerDefault'))
   const [chatWorkspace, setChatWorkspace] = useState<WorkspaceMetadataState | null>(null)
   const [localAppInspect, setLocalAppInspect] = useState<RuntimeInspectResult | null>(null)
@@ -1026,19 +1033,20 @@ export function AppShell() {
       return
     }
     try {
-      const [settingsSnapshot, agentSettings] = await Promise.all([
+      const [settingsSnapshot, cliSettings, agentSettings] = await Promise.all([
         window.claudeChat?.getSettings?.().catch(() => undefined),
+        window.claudeChat?.getBackendSettings?.().catch(() => undefined),
         window.desktop?.getAgentModeSettings?.(project.path).catch(() => undefined),
       ])
       const pick = settingsSnapshot && agentSettings?.ok
-        ? validateModelPick(settingsSnapshot.settings, agentSettings.settings.projectModelPick)
+        ? validateModelPick(settingsSnapshot.settings, agentSettings.settings.projectModelPick, cliSettings)
         : undefined
       if (settingsSnapshot) {
         setProjectHomeDraftModelPicks((prev) => {
           let changed = false
           const next: Record<string, ChatModelPick> = {}
           for (const [projectId, draftPick] of Object.entries(prev)) {
-            const valid = validateModelPick(settingsSnapshot.settings, draftPick)
+            const valid = validateModelPick(settingsSnapshot.settings, draftPick, cliSettings)
             if (valid) next[projectId] = valid
             if (!valid || !sameModelPick(valid, draftPick)) changed = true
           }
@@ -1075,9 +1083,11 @@ export function AppShell() {
       }
     }
     window.addEventListener(CLAUDE_AGENT_SETTINGS_CHANGED_EVENT, onSettingsChanged)
+    window.addEventListener(CLAUDE_AGENT_MODEL_CATALOG_CHANGED_EVENT, onSettingsChanged)
     window.addEventListener('agentos:project-agent-settings-changed', onProjectSettingsChanged)
     return () => {
       window.removeEventListener(CLAUDE_AGENT_SETTINGS_CHANGED_EVENT, onSettingsChanged)
+      window.removeEventListener(CLAUDE_AGENT_MODEL_CATALOG_CHANGED_EVENT, onSettingsChanged)
       window.removeEventListener('agentos:project-agent-settings-changed', onProjectSettingsChanged)
     }
   }, [activeProject, loadProjectDefaultModelPick])
@@ -1419,6 +1429,7 @@ export function AppShell() {
     setProjectSkillStates({})
     setThreadRunStates({})
     setSelectedProjectSkill(null)
+    setNavigationHistory(createAppNavigationHistory())
     setHomeModeResetKey((value) => value + 1)
     setHeaderStatus(t('shell.headerDefault'))
     window.location.hash = ''
@@ -1645,8 +1656,9 @@ export function AppShell() {
     async (projectId: string, skill: ProjectSkillRunRequest): Promise<SkillRunModelPickResolution> => {
       const project = chatWorkspace?.projects.find((item) => item.id === projectId)
       const activeThread = chatWorkspace?.threads.find((thread) => thread.id === chatWorkspace.activeThreadId)
-      const [snapshot, result] = await Promise.all([
+      const [snapshot, cliSettings, result] = await Promise.all([
         window.claudeChat?.getSettings?.().catch(() => undefined),
+        window.claudeChat?.getBackendSettings?.().catch(() => undefined),
         project ? window.desktop?.getAgentModeSettings?.(project.path).catch(() => undefined) : undefined,
       ])
       const projectModelPick = result?.ok
@@ -1666,9 +1678,9 @@ export function AppShell() {
         return { modelPick: selected?.pick, consumedProjectDraft: selected?.source === 'project-draft' }
       }
       const settings = snapshot.settings
-      const selected = firstValidModelPickCandidate(settings, candidates)
+      const selected = firstValidModelPickCandidate(settings, candidates, cliSettings)
       return {
-        modelPick: resolveEffectiveModelPick(settings, selected?.pick),
+        modelPick: resolveEffectiveModelPick(settings, selected?.pick, cliSettings),
         consumedProjectDraft: selected?.source === 'project-draft',
       }
     },
@@ -2499,10 +2511,14 @@ export function AppShell() {
   // Preferences stay optimistic for responsiveness and are merged into one
   // debounced Main command; the flush on unmount keeps the last toggle.
   const toggleSidebarCollapsed = useCallback(() => {
-    const next = !chatWorkspaceRef.current?.sidebarPrefs.collapsed
-    updateChatWorkspace((prev) => ({ ...prev, sidebarPrefs: { ...prev.sidebarPrefs, collapsed: next } }))
+    const current = chatWorkspaceRef.current
+    if (!current) return
+    const next = !current.sidebarPrefs.collapsed
+    const updated = { ...current, sidebarPrefs: { ...current.sidebarPrefs, collapsed: next } }
+    chatWorkspaceRef.current = updated
+    setChatWorkspace(updated)
     workspaceCommandClient.queuePreferences({ sidebarCollapsed: next })
-  }, [updateChatWorkspace, workspaceCommandClient])
+  }, [workspaceCommandClient])
 
   const toggleSidebarProjectCollapsed = useCallback((projectId: string) => {
     const current = chatWorkspaceRef.current?.sidebarPrefs.collapsedProjectIds ?? []
@@ -2625,17 +2641,6 @@ export function AppShell() {
     if (Number.isFinite(width)) applySidebarWidthPx(width)
   }, [applySidebarWidthPx, sidebarCollapsed])
 
-  const syncHistoryButtons = useCallback(() => {
-    const nav = (window as unknown as { navigation?: { canGoBack?: boolean; canGoForward?: boolean } }).navigation
-    if (nav && typeof nav.canGoBack === 'boolean') {
-      setCanBack(nav.canGoBack)
-      setCanForward(!!nav.canGoForward)
-      return
-    }
-    setCanBack(window.history.length > 1)
-    setCanForward(false)
-  }, [])
-
   const openSettingsCategory = useCallback(
     (category: SettingsCategoryId) => {
       void setActiveLocalAppPreviewVisible(false)
@@ -2648,31 +2653,148 @@ export function AppShell() {
       const currentHash = window.location.hash.replace(/^#\/?/, '')
       if (currentHash !== nextHash) {
         window.location.hash = nextHash
-      } else {
-        syncHistoryButtons()
       }
     },
-    [setActiveLocalAppPreviewVisible, syncHistoryButtons],
+    [setActiveLocalAppPreviewVisible],
   )
 
-  // --- `hashchange` → settings view; keep back/forward mirrors in sync / hash 变化映射到设置视图；同步前进后退按钮态 ---
+  // --- 应用内视图导航历史（支撑左上角前进/后退键在项目、对话、技能、工作台标签与设置间切换）---
+
+  const isNavigationEntryValid = useCallback(
+    (entry: AppNavigationEntry): boolean => {
+      if (entry.kind === 'settings') return true
+      const workspace = chatWorkspace
+      if (!workspace) return false
+      if (entry.kind === 'workspace-tab') {
+        return workspace.workspaceTabs.some((tab) => tab.id === entry.tabId)
+      }
+      if (entry.kind === 'project-skill') {
+        if (!workspace.projects.some((project) => project.id === entry.projectId)) return false
+        const hidden = hiddenSkillPathsByProject[entry.projectId] ?? []
+        return !hidden.includes(entry.skill.path)
+      }
+      if (entry.kind === 'thread') {
+        return workspace.threads.some((thread) => thread.id === entry.threadId && !thread.archivedAt)
+      }
+      return workspace.projects.some((project) => project.id === entry.projectId)
+    },
+    [chatWorkspace, hiddenSkillPathsByProject],
+  )
+
+  const currentNavigationEntry = useMemo<AppNavigationEntry | null>(() => {
+    if (!chatWorkspace) return null
+    if (activeViewId === 'settings') {
+      return { kind: 'settings', category: settingsCategory }
+    }
+    if (chatWorkspace.activeWorkspaceTabId) {
+      return { kind: 'workspace-tab', tabId: chatWorkspace.activeWorkspaceTabId }
+    }
+    if (selectedProjectSkill) {
+      return { kind: 'project-skill', projectId: selectedProjectSkill.projectId, skill: selectedProjectSkill }
+    }
+    if (chatWorkspace.activeThreadId) {
+      const thread = chatWorkspace.threads.find((item) => item.id === chatWorkspace.activeThreadId)
+      return {
+        kind: 'thread',
+        projectId: thread?.projectId ?? chatWorkspace.activeProjectId,
+        threadId: chatWorkspace.activeThreadId,
+      }
+    }
+    if (chatWorkspace.activeProjectId) {
+      return { kind: 'project', projectId: chatWorkspace.activeProjectId }
+    }
+    return null
+  }, [activeViewId, chatWorkspace, selectedProjectSkill, settingsCategory])
+
+  useEffect(() => {
+    if (!currentNavigationEntry) return
+    setNavigationHistory((prev) => pushAppNavigationEntry(prev, currentNavigationEntry))
+  }, [currentNavigationEntry])
+
+  const canBack = useMemo(
+    () => canNavigateAppHistory(navigationHistory, 'back', isNavigationEntryValid),
+    [isNavigationEntryValid, navigationHistory],
+  )
+  const canForward = useMemo(
+    () => canNavigateAppHistory(navigationHistory, 'forward', isNavigationEntryValid),
+    [isNavigationEntryValid, navigationHistory],
+  )
+
+  const applyNavigationEntry = useCallback(
+    (entry: AppNavigationEntry) => {
+      if (entry.kind === 'settings') {
+        openSettingsCategory(entry.category)
+        return
+      }
+      if (entry.kind === 'workspace-tab') {
+        if (activeWorkspaceTab?.id !== entry.tabId) void setActiveLocalAppPreviewVisible(false)
+        setActiveViewId('home')
+        setSelectedProjectSkill(null)
+        updateChatWorkspace((prev) =>
+          prev.workspaceTabs.some((tab) => tab.id === entry.tabId)
+            ? { ...prev, activeWorkspaceTabId: entry.tabId, activeLocalAppTabId: entry.tabId, activeThreadId: '' }
+            : prev,
+        )
+        goHome()
+        return
+      }
+      void setActiveLocalAppPreviewVisible(false)
+      setActiveViewId('home')
+      if (entry.kind === 'project-skill') {
+        updateChatWorkspace((prev) => workspaceSession.selectProject(prev, entry.projectId))
+        setSelectedProjectSkill(entry.skill)
+        goHome()
+        return
+      }
+      setSelectedProjectSkill(null)
+      if (entry.kind === 'thread') {
+        updateThreadCompletionState(entry.threadId, null)
+        updateChatWorkspace((prev) => workspaceSession.selectThread(prev, entry.threadId))
+        goHome()
+        return
+      }
+      updateChatWorkspace((prev) => workspaceSession.selectProject(prev, entry.projectId))
+      goHome()
+    },
+    [
+      activeWorkspaceTab?.id,
+      goHome,
+      openSettingsCategory,
+      setActiveLocalAppPreviewVisible,
+      updateChatWorkspace,
+      updateThreadCompletionState,
+      workspaceSession,
+    ],
+  )
+
+  const navigateHistory = useCallback(
+    (direction: 'back' | 'forward') => {
+      const stepped = stepAppNavigationHistory(navigationHistory, direction, isNavigationEntryValid)
+      if (!stepped) return
+      setNavigationHistory(stepped.history)
+      applyNavigationEntry(stepped.entry)
+    },
+    [applyNavigationEntry, isNavigationEntryValid, navigationHistory],
+  )
+
+  const goBack = useCallback(() => navigateHistory('back'), [navigateHistory])
+  const goForward = useCallback(() => navigateHistory('forward'), [navigateHistory])
+
+  // --- `hashchange` → settings view / hash 变化映射到设置视图 ---
 
   useEffect(() => {
     const onHash = () => {
       setActiveViewId(viewFromLocation())
       setSettingsCategory(settingsCategoryFromLocation())
-      syncHistoryButtons()
     }
     window.addEventListener('hashchange', onHash)
-    window.addEventListener('popstate', syncHistoryButtons)
     window.addEventListener('resize', handleWindowResize)
     onHash()
     return () => {
       window.removeEventListener('hashchange', onHash)
-      window.removeEventListener('popstate', syncHistoryButtons)
       window.removeEventListener('resize', handleWindowResize)
     }
-  }, [handleWindowResize, syncHistoryButtons])
+  }, [handleWindowResize])
 
   // --- On boot, reapply stored sidebar width token / 启动时重新应用已保存的侧栏宽度 ---
 
@@ -3145,6 +3267,8 @@ export function AppShell() {
           hiddenSkillPathsByProject={hiddenSkillPathsByProject}
           canBack={canBack}
           canForward={canForward}
+          onGoBack={goBack}
+          onGoForward={goForward}
           onCreateProject={createProject}
           workspaceTabs={chatWorkspace.workspaceTabs}
           activeWorkspaceTabId={chatWorkspace.activeWorkspaceTabId}
@@ -3417,9 +3541,10 @@ function firstDefinedModelPickCandidate(
 function firstValidModelPickCandidate(
   settings: ClaudeAgentSettingsSnapshot['settings'],
   candidates: SkillRunModelPickCandidate[],
+  cliSettings?: CliAgentBackendSettings,
 ): SkillRunModelPickCandidate | undefined {
   for (const candidate of candidates) {
-    const pick = validateModelPick(settings, candidate.pick)
+    const pick = validateModelPick(settings, candidate.pick, cliSettings)
     if (pick) return { ...candidate, pick }
   }
   return undefined

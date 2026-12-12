@@ -508,7 +508,7 @@
     "agentModeToggle": "开启 Agent 模式",
     "agentModeToggleDesc": "准备 AGENT/SOUL/MEMORY，并注入设置里的 USER/IDENTITY。",
     "todoModeToggle": "开启 TODO 模式",
-    "todoModeToggleDesc": "让 AGENT.md 读取 TODO.md，并把 TODO.md 作为执行计划。",
+    "todoModeToggleDesc": "让 AGENTS.md 读取 TODO.md，并把 TODO.md 作为执行计划。",
     "agentModeReady": "当前项目已启用 Agent 模式。",
     "agentModeEnabledLabel": "Agent 模式已开启",
     "agentModeDisabled": "Agent 模式已关闭，已保留现有文件。",
@@ -672,7 +672,7 @@
     "taskTitle": "任务标题",
     "taskTitlePlaceholder": "输入任务名称",
     "taskMode": "任务运行方式",
-    "taskModeAgent": "基于当前Agent.md运行",
+    "taskModeAgent": "基于当前AGENTS.md运行",
     "taskSessionMode": "会话方式",
     "taskSessionIndependent": "每个 Skill 独立会话",
     "taskSessionShared": "所有 Skill 共用会话",
@@ -839,6 +839,12 @@
     "lastError": "最近错误"
   },
   "settings": {
+    "autoSave": {
+      "saving": "保存中…",
+      "saved": "已保存",
+      "failed": "保存失败",
+      "retry": "重试"
+    },
     "general": {
       "pageTitle": "常规",
       "pageLede": "与应用相关的通用选项。",
@@ -967,6 +973,9 @@
       "recoveryEnv": "连接错误指向环境变量时，请确认 ${ENV_NAME} 存在于 Electron 主进程环境并重新测试。",
       "backToList": "返回列表",
       "saveAndTest": "保存并测试",
+      "testConnection": "测试连接",
+      "nameRequired": "请填写 MCP 服务名称。",
+      "nameDuplicate": "MCP 服务名称「{{name}}」重复，请使用唯一名称。",
       "reverted": "已恢复到上次保存的 MCP 设置",
       "save": "保存 MCP",
       "cancel": "取消"
@@ -1354,8 +1363,8 @@
       "ensureSuccess": "Agent 模式已开启，身份设置和记忆文件已准备好。"
     },
     "prompt": {
-      "hostLoadedIntro": "宿主应用加载了额外的项目指令、Agent 模式设置与记忆文件，以及与 AGENT.md、SOUL/MEMORY、memory/、.agent、.agents、.cursor 等路径相关的兼容元数据。这些内容的优先级低于用户当轮明确指令，高于通用默认假设。",
-      "hostSlashIntro": "宿主兼容 Slash 命令（来自 .agent / .agents / .cursor）：",
+      "hostLoadedIntro": "宿主应用加载了额外的项目指令、Agent 模式设置与记忆文件，以及与 AGENTS.md、SOUL/MEMORY、memory/、.agents 等路径相关的兼容元数据。这些内容的优先级低于用户当轮明确指令，高于通用默认假设。",
+      "hostSlashIntro": "宿主兼容 Slash 命令（来自 .agents）：",
       "identityHeading": "## Agent Mode IDENTITY（宿主注入）",
       "userHeading": "## Agent Mode USER（宿主注入）"
     },
@@ -1370,7 +1379,7 @@
         "## AgentOS Claude 上下文",
         "",
         "- 本项目启用了 AgentOS Agent 模式。",
-        "- 回复前先阅读并遵循 `AGENT.md`。",
+        "- 回复前先阅读并遵循 `AGENTS.md`。",
         "- 读取 `SOUL.md`、`MEMORY.md` 以及 `memory/` 中最近的每日记忆，用于理解身份、长期记忆与连续性。",
         "- USER 与 IDENTITY 由宿主应用通过 system prompt 注入，不作为仓库里的 Markdown 文件。",
         "- 当持久项目上下文与当前这一轮用户明确指令冲突时，以当前用户指令为准。"

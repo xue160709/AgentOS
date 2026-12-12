@@ -130,6 +130,9 @@ export function AppAgentStatusPopover({
                 <McpList servers={snapshot.mcpServers} onOpenMcpSettings={onOpenMcpSettings} />
               </StatusDetails>
               <StatusDetails title={t('statusPanel.diagnosticSection')}>
+                {snapshot.backendDisplayName ? (
+                  <StatusRow label="Agent Backend" value={snapshot.backendDisplayName} />
+                ) : null}
                 <StatusRow label={t('statusPanel.route')} value={t(`statusPanel.routeValue.${snapshot.route}`)} />
                 {snapshot.route === 'custom-gateway' ? (
                   <StatusRow label={t('statusPanel.endpoint')} value={snapshot.endpointHost || snapshot.baseUrl || t('statusPanel.unknown')} mono />
@@ -138,7 +141,10 @@ export function AppAgentStatusPopover({
                 <StatusRow label={t('statusPanel.sessionId')} value={snapshot.sessionId || t('statusPanel.notEstablished')} mono />
                 <StatusRow label={t('statusPanel.cwd')} value={snapshot.cwd || t('statusPanel.unknown')} mono />
                 <StatusRow label={t('statusPanel.permissionMode')} value={snapshot.permissionMode || t('statusPanel.notReported')} />
-                <StatusRow label={t('statusPanel.claudeCodeVersion')} value={snapshot.claudeCodeVersion || t('statusPanel.notReported')} />
+                <StatusRow
+                  label={t('statusPanel.claudeCodeVersion')}
+                  value={snapshot.backendVersion || snapshot.claudeCodeVersion || t('statusPanel.notReported')}
+                />
               </StatusDetails>
               {usage ? (
                 <div className="agent-status-panel__usage">

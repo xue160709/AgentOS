@@ -55,7 +55,13 @@
   gap: 4px;
   width: var(--width-chrome-toolbar);
   height: var(--height-toolbar-pane);
-  -webkit-app-region: drag;
+  /* 仅容纳三颗窗口导航按钮，显式 no-drag 避免 macOS hiddenInset 下拖拽区吞掉点击 */
+  -webkit-app-region: no-drag;
+}
+
+.app-chrome-toolbar button,
+.app-chrome-toolbar button * {
+  -webkit-app-region: no-drag;
 }
 
 html[data-windows-titlebar-overlay='true'] .app-chrome-toolbar {

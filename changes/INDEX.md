@@ -2,6 +2,8 @@
 
 | Change ID | 标题 | 状态 | 路径 |
 |---|---|---|---|
+| `chg-20261211-settings-auto-save` | 设置页全量自动保存与即时生效优化 | active（Revision 1 implementing · aligned 2026-12-11 · verify_policy=blocking · 已实现并通过 80/80 自动化测试与构建，待正式验收归档） | `active/chg-20261211-settings-auto-save/` |
+| `chg-20261210-agent-backend-decoupling` | 多 Agent 后端解耦与四后端接入（Claude Code / Codex / Antigravity / DeepSeek Harness） | active（Revision 1 ready · aligned 2026-12-10 · verify_policy=blocking · 18 条正式验收契约，待开发） | `active/chg-20261210-agent-backend-decoupling/` |
 | `chg-20261119-task-skill-sessions` | 任务卡 Skill 独立会话 | 已归档（verified，revision 1） | [验收场景](archive/2026/chg-20261119-task-skill-sessions/ExampleMapping.md) |
 | `chg-20260818-agent-command-channel` | Agent 指令通道、独立项目 Chat 与 Runtime 开发会话 | active（Revision 4 implementing：R3 开发会话与 R4 伺服探测已落码、Development Check 与 GUI smoke 通过；正式 GUI 验收未全量执行；2026-08-31 用户视角评审证据见 exploration.md §5） | `active/chg-20260818-agent-command-channel/` |
 | `chg-20260825-local-app-tabs-runtime` | 通用 Workspace Tab 与可复用 Runtime | done (coverage_gate=degraded) | `archive/2026/chg-20260825-local-app-tabs-runtime/` |

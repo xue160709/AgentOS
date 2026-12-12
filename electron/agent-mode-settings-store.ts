@@ -326,10 +326,13 @@ function resolveWorkspacePath(rawPath: string): string {
 function normalizeModelPick(value: unknown): ChatModelPick | undefined {
   if (!value || typeof value !== 'object') return undefined
   const pick = value as Record<string, unknown>
+  const rawBackendId = typeof pick.backendId === 'string' ? pick.backendId.trim() : ''
   const providerId = typeof pick.providerId === 'string' ? pick.providerId.trim() : ''
   const anthropicModel = typeof pick.anthropicModel === 'string' ? pick.anthropicModel.trim() : ''
   if (!providerId || !anthropicModel) return undefined
-  return { providerId, anthropicModel }
+  return rawBackendId && rawBackendId !== 'claude-code'
+    ? { backendId: rawBackendId, providerId, anthropicModel }
+    : { providerId, anthropicModel }
 }
 
 function normalizeSkillModelOverrides(value: unknown): Record<string, ChatModelPick> {

@@ -14,6 +14,7 @@ import {
   type ProjectChatPromptPayload,
   type ProjectChatRunPhase,
 } from '../src/project-chat-contract'
+import { isFileMutationToolName } from './agent-backends/types'
 
 export type ChatBrokerScopeKind = 'project' | 'runtime'
 
@@ -430,18 +431,48 @@ function parseScopeKey(value: string): { scopeKind: ChatBrokerScopeKind; scopeId
 }
 
 function isReliableMutationTool(toolName: string): boolean {
-  return toolName === 'Edit' || toolName === 'Write' || toolName === 'NotebookEdit'
+  return toolName === 'Edit' || toolName === 'Write' || toolName === 'NotebookEdit' || isFileMutationToolName(toolName)
+}
+
+function extractMutationTargetPaths(toolName: string, input: Record<string, unknown>): string[] {
+  if (toolName === 'NotebookEdit') {
+    return typeof input.notebook_path === 'string' && input.notebook_path.trim() ? [input.notebook_path.trim()] : []
+  }
+  const directKeys = ['file_path', 'path', 'target_file', 'TargetFile', 'filename', 'file', 'destination']
+  for (const key of directKeys) {
+    const value = input[key]
+    if (typeof value === 'string' && value.trim()) {
+      return [value.trim()]
+    }
+  }
+  if (Array.isArray(input.paths)) {
+    const paths = input.paths.filter((p): p is string => typeof p === 'string' && p.trim().length > 0).map((p) => p.trim())
+    if (paths.length > 0) return paths
+  }
+  if (Array.isArray(input.changes)) {
+    const paths = input.changes
+      .map((entry) => (entry && typeof entry === 'object' ? (entry as Record<string, unknown>).path : undefined))
+      .filter((p): p is string => typeof p === 'string' && p.trim().length > 0)
+      .map((p) => p.trim())
+    if (paths.length > 0) return paths
+  }
+  return []
 }
 
 export async function runtimeMutationTargetAllowed(runtimeRoot: string, toolName: string, input: Record<string, unknown>, cwd = runtimeRoot): Promise<boolean> {
   if (!isReliableMutationTool(toolName)) return true
-  const rawTarget = toolName === 'NotebookEdit' ? input.notebook_path : input.file_path
-  if (typeof rawTarget !== 'string' || !rawTarget.trim()) return false
+  const rawTargets = extractMutationTargetPaths(toolName, input)
+  if (rawTargets.length === 0) return false
   try {
     const root = await canonicalPotentialPath(path.resolve(runtimeRoot))
-    const target = await canonicalPotentialPath(path.isAbsolute(rawTarget) ? path.resolve(rawTarget) : path.resolve(cwd, rawTarget))
-    const relative = path.relative(root, target)
-    return relative !== '..' && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative)
+    for (const rawTarget of rawTargets) {
+      const target = await canonicalPotentialPath(path.isAbsolute(rawTarget) ? path.resolve(rawTarget) : path.resolve(cwd, rawTarget))
+      const relative = path.relative(root, target)
+      if (relative === '..' || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative)) {
+        return false
+      }
+    }
+    return true
   } catch {
     return false
   }
