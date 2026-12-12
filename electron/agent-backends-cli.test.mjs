@@ -384,6 +384,8 @@ test('AC-HARNESS-017 stop writes the pending refusal before EOF on all three tra
       } else if(m.method==='session/prompt' && m.params.contentBlocks){
         answer(m.id,{messageId:'m'})
         send({id:333,method:'approval/request',params:{toolName:'bash',callId:'tool'}})
+        // Simulate a busy CLI which only reads the refusal after the next scheduling slice.
+        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 200)
       } else if(m.method==='session/prompt'){
         send({id:333,method:'session/request_permission',params:{options:[{kind:'allow_once',optionId:'a'}]}})
       }

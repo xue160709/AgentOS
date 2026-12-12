@@ -258,7 +258,8 @@ export class StdioJsonRpcClient {
 
   private async closeTransport(): Promise<void> {
     // 取消触发的审批答复仍需经过 Promise 队列。给已收到的请求一次有界写回机会。
-    if (this.replies.size && !this.exited) {
+    const drainingReplies = this.replies.size > 0
+    if (drainingReplies && !this.exited) {
       await Promise.race([Promise.allSettled([...this.replies]), new Promise(resolve => setTimeout(resolve, 350))])
     }
     if (this.closed && this.exited) return
@@ -276,8 +277,15 @@ export class StdioJsonRpcClient {
       // ignore
     }
 
-    // 先让对端消费最后一行和 EOF，再终止没有响应的进程。
-    await Promise.race([this.exitPromise, new Promise(resolve => setTimeout(resolve, 100))])
+    // 写入管道不代表对端已处理审批。给正在收尾的请求留出读取最后一行和 EOF 的时间。
+    const eofGraceMs = drainingReplies ? 1_000 : 100
+    await new Promise<void>((resolve) => {
+      const timer = setTimeout(resolve, eofGraceMs)
+      void this.exitPromise.then(() => {
+        clearTimeout(timer)
+        resolve()
+      })
+    })
     if (this.exited) return
     try {
       this.child.kill('SIGTERM')
