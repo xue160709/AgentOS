@@ -1200,6 +1200,8 @@
     "probePassed": "已通过",
     "probeFailed": "未通过",
     "probeVersion": "程序版本",
+    "restoreFailed": "恢复原文重试",
+    "restoreWithAttachments": "恢复原文并重新选择附件",
     "retryLoad": "重新加载",
     "modelPickerTitle": "选择对话使用的模型配置",
     "modelPickerAria": "选择对话使用的模型配置",

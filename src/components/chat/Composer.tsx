@@ -49,6 +49,8 @@ type ComposerProps = {
   submitting: boolean
   submitError?: string
   onReload?: () => void
+  onRestoreFailed?: () => void
+  retryWithAttachments?: boolean
   onConfigure: () => void
   inputValue: string
   isRunning: boolean
@@ -107,7 +109,7 @@ type ComposerProps = {
 /** 主composer表单容器 / Primary composer form rendering portals */
 export function Composer({
   backend, switching, pickerLocked, permissionManaged, submitIssue, showSettings, showHandoff,
-  onBackendChange, onConfigure, submitting, submitError, onReload,
+  onBackendChange, onConfigure, submitting, submitError, onReload, onRestoreFailed, retryWithAttachments,
   inputValue,
   isRunning,
   disabled = false,
@@ -306,11 +308,16 @@ export function Composer({
               document.body,
             )
           : null}
-        {(submitIssue || submitError || switching || showHandoff || permissionManaged) && (
+        {(submitIssue || submitError || switching || showHandoff || permissionManaged || onRestoreFailed) && (
           <div className="composer-notices" role="status">
             {submitIssue && <span>{submitIssue}</span>}
             {switching && <button type="button" disabled={pickerLocked} onClick={() => onBackendChange()}>{t('chat.cancelBackend')}</button>}
             {submitError && !submitIssue && <span>{submitError}</span>}
+            {onRestoreFailed && (
+              <button type="button" className="composer-restore" onClick={onRestoreFailed}>
+                {t(retryWithAttachments ? 'chat.restoreWithAttachments' : 'chat.restoreFailed')}
+              </button>
+            )}
             {onReload && <button type="button" onClick={onReload}>{t('chat.retryLoad')}</button>}
             {showSettings && <button type="button" onClick={onConfigure}>{t('chat.configureBackend')}</button>}
             {showHandoff && <span>{t('chat.handoffNotice')}</span>}

@@ -165,7 +165,19 @@ async function chat(kind) {
   threadChatStore.set('t',{model:'Claude Agent',items:[]})
   await wait()
   check(backend.value==='codex' && !send.disabled,'unbound new thread lost CLI default')
-  passed.push('PASS '+kind+' · '+innerWidth+'px · controls, focus, expiry, cancellation, handoff, attachments, direct command, question, denial, stop, late stop, dsh retry, failed selection, image correction, legacy isolation')
+  threadChatStore.set('t',{model:'same',modelPick,items:[
+    {id:'q',type:'message',role:'user',status:'done',content:'recover me'},
+    {id:'a',type:'message',role:'assistant',status:'error',content:'partial'},
+  ]})
+  await wait()
+  const retryInput=find('#chat-form textarea')
+  check(!find('.composer-restore') && retryInput.value==='legacy-draft','retry would overwrite draft')
+  await change(retryInput,'')
+  check(find('.composer-restore'),'failed response lacks retry action')
+  await click(find('.composer-restore'))
+  check(retryInput.value==='recover me' && document.activeElement===retryInput && submitted.length===3 && !find('.composer-restore'),
+    'retry should restore only the original text, without resending')
+  passed.push('PASS '+kind+' · '+innerWidth+'px · controls, focus, expiry, cancellation, handoff, attachments, direct command, question, denial, stop, late stop, dsh retry, failed selection, image correction, legacy isolation, restore failed prompt')
 }
 async function probe(){
   let resolve, writes=0

@@ -1200,6 +1200,8 @@
     "probePassed": "Passed",
     "probeFailed": "Failed",
     "probeVersion": "CLI version",
+    "restoreFailed": "Restore message to retry",
+    "restoreWithAttachments": "Restore message and reselect attachments",
     "retryLoad": "Reload",
     "modelPickerTitle": "Choose model configuration for this chat",
     "modelPickerAria": "Choose model configuration for this chat",

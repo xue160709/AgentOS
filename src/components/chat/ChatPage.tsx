@@ -541,6 +541,18 @@ export const ChatPage = forwardRef<ChatPageHandle, ChatPageProps>(function ChatP
 
   // 这几个派生值在一次流式回答里都不变，因此订阅它们不会带来渲染。
   const hasMessages = useThreadChatSelector(activeThread?.id, (chatState) => chatState.items.length > 0)
+  const failedPrompt = useThreadChatSelector(activeThread?.id, ({ items }) => {
+    // Only the most recent failed turn is eligible. Ignore tool and trace rows.
+    let failed = false
+    for (let i = items.length - 1; i >= 0; i--) {
+      const item = items[i]
+      if (item.type !== 'message') continue
+      if (item.role === 'user') return failed ? item : undefined
+      if (!failed && item.status !== 'error') return undefined
+      failed = true
+    }
+    return undefined
+  })
   const hasVisibleTasks = useThreadChatSelector(
     activeThread?.id,
     (chatState) => (chatState.tasks?.items ?? []).some((task) => task.status !== 'deleted'),
@@ -2773,6 +2785,16 @@ export const ChatPage = forwardRef<ChatPageHandle, ChatPageProps>(function ChatP
       submitIssue={selectionIssue || inputIssue(inputValue, pendingAttachments, currentRow)}
       submitting={submitting}
       submitError={submitting && backend === 'deepseek-harness' ? t('chat.checkingBackend') : submitError}
+      onRestoreFailed={failedPrompt && !pickerLocked && !inputValue && !pendingAttachments.length &&
+        !pendingBackend && !submitBlockedReason && !activeProject.pathMissing && speechRecognitionStatus !== 'listening'
+        ? () => {
+            if (inputValueRef.current || isRunningRef.current) return
+            setComposerDraftValue(failedPrompt.content)
+            requestAnimationFrame(() => chatInputRef.current?.focus())
+            if (failedPrompt.attachments?.length) void addComposerAttachments()
+          }
+        : undefined}
+      retryWithAttachments={Boolean(failedPrompt?.attachments?.length)}
       onReload={catalogError ? () => window.dispatchEvent(new Event(CLAUDE_AGENT_MODEL_CATALOG_CHANGED_EVENT)) : undefined}
       showSettings={missingModel || Boolean(pickerError || submitError)}
       showHandoff={hasMessages && (Boolean(pendingBackend) || handoffPending)}
