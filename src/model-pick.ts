@@ -151,6 +151,15 @@ export function modelPickKey(pick: ChatModelPick): string {
   return `${backendId}:${pick.providerId}:${pick.anthropicModel}`
 }
 
+// 未保存 pick 的历史来自旧版 Claude。CLI 只能通过显式 setThreadModel 接手。
+export function implicitBackendSwitch(
+  state: { modelPick?: ChatModelPick; sessionId?: string; items: readonly unknown[] },
+  requested?: ChatModelPick,
+): boolean {
+  return !state.modelPick && Boolean(state.sessionId || state.items.length) &&
+    resolveBackendId(requested?.backendId) !== DEFAULT_AGENT_BACKEND_ID
+}
+
 export function sameModelPick(a: ChatModelPick | undefined, b: ChatModelPick | undefined): boolean {
   if (!a && !b) return true
   if (!a || !b) return false

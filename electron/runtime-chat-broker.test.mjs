@@ -281,3 +281,18 @@ test('AC-HARNESS-005/009/012 Runtime reports effective permission, preserves bin
   assert.equal(h.runner.submitted[1].handoffContext,undefined)
   assert.match(h.runner.submitted[1].retryHandoffContext,/marker/)
 })
+
+test('AC-HARNESS-006 Runtime legacy Claude history cannot be reassigned by submit',async()=>{
+  const h=harness()
+  const auth=authority('workspace:w1')
+  const {value:{threadId}}=await h.runtime.createThread(auth,{title:'old'})
+  const first=await h.runtime.submitRun(auth,{threadId,text:'private'})
+  h.core.publish({type:'session_start',requestId:first.value.requestId,sessionId:'keep',model:'old'})
+  h.core.publish({type:'result',requestId:first.value.requestId,sessionId:'keep',result:'ok'})
+  await h.core.idle()
+  const modelPick={backendId:'codex',providerId:'codex',anthropicModel:'same'}
+  assert.equal((await h.runtime.submitRun(auth,{threadId,modelPick,text:'wrong'})).ok,false)
+  assert.equal(h.runner.submitted.length,1)
+  assert.equal((await h.runtime.submitRun(auth,{threadId,text:'follow up'})).ok,true)
+  assert.equal(h.runner.submitted[1].sessionId,'keep')
+})

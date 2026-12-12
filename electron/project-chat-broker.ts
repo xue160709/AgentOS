@@ -6,7 +6,7 @@ import type {
 } from '../src/claude-chat-types'
 import { randomUUID } from 'node:crypto'
 import { buildHandoffContext } from '../src/chat-handoff'
-import { resolveBackendId } from '../src/model-pick'
+import { implicitBackendSwitch, resolveBackendId } from '../src/model-pick'
 import {
   projectChatError,
   normalizeProjectChatRelativePath,
@@ -258,6 +258,7 @@ export class ProjectChatBroker implements ClaudeChatEventSink {
       if (!input.text.trim() && !(input.attachments?.length)) return this.fail('invalid-argument', 'Run text is required.')
       if (this.hasActiveRun(input.projectId, input.threadId)) return this.fail('thread-busy', 'Thread already has an active run.')
 
+      if (implicitBackendSwitch(thread.chatState, input.modelPick)) return this.fail('invalid-argument', '请先在原 Claude 线程中确认新的后端和模型。')
       const stored = thread.chatState.modelPick
       const issue = (stored && this.options.preflight?.({ modelPick: stored })) ??
         this.options.preflight?.({ ...input, modelPick: input.modelPick ?? stored })
@@ -350,6 +351,7 @@ export class ProjectChatBroker implements ClaudeChatEventSink {
     if (!thread || thread.archivedAt) return this.fail('thread-not-found', 'Thread not found.')
     if (project.pathMissing || !project.path.trim()) return this.fail('project-path-missing', 'Project path is missing.')
     if (this.hasActiveRun(input.projectId, input.threadId) || this.hasCurrentPrompt(input.projectId, input.threadId)) return this.fail('thread-busy', 'Thread already has an active run.')
+    if (implicitBackendSwitch(thread.chatState, input.modelPick)) return this.fail('invalid-argument', '请先在原 Claude 线程中确认新的后端和模型。')
     const issue = this.options.preflight?.({ modelPick: input.modelPick ?? thread.chatState.modelPick, text: input.text })
     if (issue) return this.fail('invalid-argument', issue)
     if (this.options.preflight && input.modelPick && thread.chatState.modelPick && !sameModelPick(input.modelPick, thread.chatState.modelPick)) return this.fail('invalid-argument', '请先确认线程模型。')

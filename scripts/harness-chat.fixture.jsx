@@ -155,7 +155,17 @@ async function chat(kind) {
   await click(send)
   check(submitted.length===3 && submitted[2].attachments.length===2 && submitted[2].text==='attachment draft','correction failed')
   check(find('.composer-footer').scrollWidth<=find('.composer-footer').clientWidth+1,'composer overflow')
-  passed.push('PASS '+kind+' · '+innerWidth+'px · controls, focus, expiry, cancellation, handoff, attachments, direct command, question, denial, stop, late stop, dsh retry, failed selection, image correction')
+  threadChatStore.set('t',{model:'legacy-model',items:[{id:'old',type:'message',role:'user',status:'done',content:'legacy'}]})
+  await wait()
+  await change(text,'legacy-draft')
+  check(backend.value==='claude-code' && model.textContent.includes('legacy-model') && send.disabled,
+    'legacy Claude implicitly switched to current CLI default')
+  await change(backend,'codex');await click(model);await click(find('.composer-model-option'))
+  check(!send.disabled && text.value==='legacy-draft','explicit selection did not recover legacy thread')
+  threadChatStore.set('t',{model:'Claude Agent',items:[]})
+  await wait()
+  check(backend.value==='codex' && !send.disabled,'unbound new thread lost CLI default')
+  passed.push('PASS '+kind+' · '+innerWidth+'px · controls, focus, expiry, cancellation, handoff, attachments, direct command, question, denial, stop, late stop, dsh retry, failed selection, image correction, legacy isolation')
 }
 async function probe(){
   let resolve, writes=0

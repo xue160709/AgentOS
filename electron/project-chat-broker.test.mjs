@@ -819,3 +819,19 @@ test('AC-HARNESS-013 handoff budget includes the truncation notice', () => {
   assert.ok(value.length <= 12000)
   assert.match(value,/tail/)
 })
+
+test('AC-HARNESS-006 historical Claude session without a pick requires explicit backend change', async () => {
+  const thread = {id:'old',projectId:'project-1',title:'old',creationSource:{kind:'user'},chatState:{
+    model:'legacy',sessionId:'keep',items:[{id:'u',type:'message',role:'user',content:'private',status:'done'}],
+  }}
+  const h=makeHarness(workspace([thread]))
+  const input={projectId:'project-1',threadId:'old',text:'follow up'}
+  const modelPick={backendId:'codex',providerId:'codex',anthropicModel:'same'}
+  assert.equal((await h.broker.submitRun({...input,modelPick})).ok,false)
+  assert.equal((await h.broker.editAndSubmitRun({...input,messageId:'u',routeGeneration:1,modelPick})).ok,false)
+  assert.deepEqual(h.state().threads,[thread])
+  assert.equal(h.runner.submitted.length+h.runner.resets.length,0)
+  assert.equal((await h.broker.submitRun(input)).ok,true)
+  assert.equal(h.runner.submitted[0].sessionId,'keep')
+  assert.equal(h.runner.submitted[0].handoffContext,undefined)
+})

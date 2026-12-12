@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import path from 'node:path'
 import { buildHandoffContext } from '../src/chat-handoff'
-import { resolveBackendId } from '../src/model-pick'
+import { implicitBackendSwitch, resolveBackendId } from '../src/model-pick'
 import type { ClaudeChatEvent, ClaudePermissionMode } from '../src/claude-chat-types'
 import {
   normalizeProjectChatRelativePath,
@@ -186,6 +186,7 @@ export class RuntimeChatBroker {
       const state = this.options.store.read(); const thread = this.thread(state, authority.runtimeScopeId, input.threadId)
       if (!thread || thread.archivedAt) return this.fail('thread-not-found', 'Thread not found.')
       if (this.busy(authority.runtimeScopeId, thread.id)) return this.fail('thread-busy', 'Thread already has an active run.')
+      if (implicitBackendSwitch(thread.chatState, input.modelPick)) return this.fail('invalid-argument', '请先在原 Claude 线程中确认新的后端和模型。')
       const issue = this.options.preflight?.({ modelPick: input.modelPick ?? thread.chatState.modelPick, text: input.text })
       if (issue) return this.fail('invalid-argument', issue)
       if (this.options.preflight && input.modelPick && thread.chatState.modelPick && !sameModel(input.modelPick, thread.chatState.modelPick)) return this.fail('invalid-argument', '请先确认线程模型。')
@@ -280,6 +281,7 @@ export class RuntimeChatBroker {
     if (!thread || thread.archivedAt) return this.fail('thread-not-found', 'Thread not found.')
     if (!input.text.trim() && !input.attachments?.length) return this.fail('invalid-argument', 'Run text is required.')
     if (this.busy(authority.runtimeScopeId, thread.id)) return this.fail('thread-busy', 'Thread already has an active run.')
+    if (implicitBackendSwitch(thread.chatState, input.modelPick)) return this.fail('invalid-argument', '请先在原 Claude 线程中确认新的后端和模型。')
     const stored = thread.chatState.modelPick
     const issue = (stored && this.options.preflight?.({ modelPick: stored })) ??
       this.options.preflight?.({ ...input, modelPick: input.modelPick ?? stored })

@@ -547,6 +547,15 @@ export const ChatPage = forwardRef<ChatPageHandle, ChatPageProps>(function ChatP
   )
   const activeThreadSessionId = useThreadChatSelector(activeThread?.id, (chatState) => chatState.sessionId)
   const activeThreadModelPick = useThreadChatSelector(activeThread?.id, (chatState) => chatState.modelPick, sameModelPick)
+  // 旧版 Claude 线程可能只有模型名和历史。不能把当前目录首项当成它的选择。
+  const historicalModel = useThreadChatSelector(activeThread?.id, state => state.model)
+  const legacyClaude = Boolean(activeThread?.id && !activeThreadModelPick && (hasMessages || activeThreadSessionId))
+  const legacyProvider = projectChatEnabled ? projectModelCatalog : claudeSettingsSnapshot?.settings
+  const legacyRow = legacyClaude ? modelMenuRows.find(row =>
+    resolveBackendId(row.backendId) === 'claude-code' && row.providerId === legacyProvider?.activeProviderId &&
+    row.anthropicModelId === legacyProvider.activeAnthropicModel &&
+    (!historicalModel || historicalModel === 'Claude Agent' || historicalModel === row.anthropicModelId)
+  ) : undefined
   const ownedBrokerPrompt = useBrokerSnapshotSelector(
     projectChatSnapshots,
     activeProject.id,
@@ -1018,18 +1027,18 @@ export const ChatPage = forwardRef<ChatPageHandle, ChatPageProps>(function ChatP
     if (projectChatEnabled) return
     const settings = claudeSettingsSnapshot.settings
     const requestedPick = activeThread?.id ? activeThreadModelPick : newThreadModelPick
-    const effectivePick = requestedPick ?? defaultModelPickForSettings(settings, cliBackendSettings)
-    const row = modelRowForPick(modelMenuRows, effectivePick)
+    const effectivePick = legacyClaude ? undefined : requestedPick ?? defaultModelPickForSettings(settings, cliBackendSettings)
+    const row = legacyClaude ? legacyRow : modelRowForPick(modelMenuRows, effectivePick)
     const displayModel = row?.anthropicModelId ?? requestedPick?.anthropicModel ?? displayModelForPick(settings, effectivePick, t('chat.modelFallback'), cliBackendSettings)
     const supportsImages = row?.supportsImages ?? supportsImagesForPick(settings, effectivePick, false, cliBackendSettings)
     currentModelPickRef.current = effectivePick
-    setModelMenuSelectionKey(effectivePick ? modelPickKey(effectivePick) : '')
+    setModelMenuSelectionKey(row?.pickKey ?? (effectivePick ? modelPickKey(effectivePick) : ''))
     setGlobalDisplayModel(displayModel)
     setActiveModelSupportsImages(supportsImages)
     if (!isRunningRef.current) {
       onStatusChange(compactModelName(displayModel, t))
     }
-  }, [activeThreadModelPick, activeThread?.id, claudeSettingsSnapshot, cliBackendSettings, modelMenuRows, newThreadModelPick, onStatusChange, projectChatEnabled, t])
+  }, [legacyClaude, legacyRow, activeThreadModelPick, activeThread?.id, claudeSettingsSnapshot, cliBackendSettings, modelMenuRows, newThreadModelPick, onStatusChange, projectChatEnabled, t])
 
   useEffect(() => {
     setHomeComposerMode('normal')
@@ -1090,14 +1099,14 @@ export const ChatPage = forwardRef<ChatPageHandle, ChatPageProps>(function ChatP
     const requestedPick = activeThread?.id ? activeThreadModelPick : newThreadModelPick
     const defaultPick = { providerId: projectModelCatalog.activeProviderId, anthropicModel: projectModelCatalog.activeAnthropicModel }
     const effectiveRow = requestedPick ? modelRowForPick(modelMenuRows, requestedPick) : modelRowForPick(modelMenuRows, defaultPick) ?? modelMenuRows[0]
-    const effectivePick = requestedPick ?? (effectiveRow ? modelPickFromRow(effectiveRow) : undefined)
-    const row = modelRowForPick(modelMenuRows, effectivePick)
+    const effectivePick = legacyClaude ? undefined : requestedPick ?? (effectiveRow ? modelPickFromRow(effectiveRow) : undefined)
+    const row = legacyClaude ? legacyRow : modelRowForPick(modelMenuRows, effectivePick)
     const displayModel = row?.anthropicModelId ?? effectivePick?.anthropicModel ?? t('chat.modelFallback')
     currentModelPickRef.current = effectivePick
-    setModelMenuSelectionKey(effectivePick ? modelPickKey(effectivePick) : '')
+    setModelMenuSelectionKey(row?.pickKey ?? (effectivePick ? modelPickKey(effectivePick) : ''))
     setGlobalDisplayModel(displayModel)
     setActiveModelSupportsImages(row?.supportsImages ?? false)
-  }, [activeThread?.id, activeThreadModelPick, modelMenuRows, newThreadModelPick, projectChatEnabled, projectModelCatalog, t])
+  }, [legacyClaude, legacyRow, activeThread?.id, activeThreadModelPick, modelMenuRows, newThreadModelPick, projectChatEnabled, projectModelCatalog, t])
 
   // 后端改选只属于当前输入框。选齐以后再一次提交完整的线程绑定。
   const [pendingBackend, setPendingBackend] = useState<string>()
@@ -1106,7 +1115,7 @@ export const ChatPage = forwardRef<ChatPageHandle, ChatPageProps>(function ChatP
   const [handoffPending, setHandoffPending] = useState(false)
   const pickerGeneration = useRef(0)
   const boundPick = activeThread?.id ? activeThreadModelPick : newThreadModelPick
-  const currentRow = boundPick ? modelRowForPick(modelMenuRows, boundPick) : modelMenuRows.find(row => row.pickKey === modelMenuSelectionKey)
+  const currentRow = legacyClaude ? legacyRow : boundPick ? modelRowForPick(modelMenuRows, boundPick) : modelMenuRows.find(row => row.pickKey === modelMenuSelectionKey)
   const boundBackend = resolveBackendId((boundPick ?? currentRow)?.backendId)
   const backend = pendingBackend ?? boundBackend
   const backendRows = modelMenuRows.filter(row => resolveBackendId(row.backendId) === backend)
@@ -1116,7 +1125,7 @@ export const ChatPage = forwardRef<ChatPageHandle, ChatPageProps>(function ChatP
   const loadingModels = !(projectChatEnabled ? projectModelCatalog : claudeSettingsSnapshot)
   const missingModel = !loadingModels && (!backendRows.length || (!pendingBackend && !currentRow))
   const selectionIssue = catalogError ? t('chat.errorGeneric') : loadingModels ? t('chat.loadingModels')
-    : pickerError || (missingModel ? t(boundPick && !pendingBackend ? 'chat.modelUnavailable' : 'chat.noBackendModels')
+    : pickerError || (missingModel ? t((boundPick || legacyClaude) && !pendingBackend ? 'chat.modelUnavailable' : 'chat.noBackendModels')
       : pendingBackend || applyingPick ? t('chat.chooseModel') : '')
   const inputIssue = (text: string, files: ClaudeChatAttachment[], row?: ChatModelMenuRow) => {
     if (isCompactCommand(text) && resolveBackendId(row?.backendId) !== 'claude-code') return t('chat.backendNoCompact')
@@ -1773,7 +1782,7 @@ export const ChatPage = forwardRef<ChatPageHandle, ChatPageProps>(function ChatP
       }
       let threadId = target?.threadId ?? activeThread?.id
       const createdHere = !threadId
-      const modelPickForSubmit = intent ?? (differentThread || !row ? undefined : modelPickFromRow(row))
+      const modelPickForSubmit = intent ?? (differentThread || legacyClaude || !row ? undefined : modelPickFromRow(row))
       if (!threadId) {
         const created = await chatBridge.createThread({ title: '新对话' })
         if (!created?.ok) { onStatusChange(created?.error.message ?? t('chat.errorGeneric')); return false }
@@ -2776,7 +2785,7 @@ export const ChatPage = forwardRef<ChatPageHandle, ChatPageProps>(function ChatP
       modelMenuSelectionKey={modelMenuSelectionKey}
       modelPopoverBox={modelPopoverBox}
       displayModelName={pendingBackend ? t('chat.chooseModel') : loadingModels ? t('chat.loadingModels') :
-        currentRow?.headline ?? boundPick?.anthropicModel ?? t('chat.chooseModel')}
+        currentRow?.headline ?? boundPick?.anthropicModel ?? (legacyClaude && historicalModel ? historicalModel : t('chat.chooseModel'))}
       contextUsage={composerContextUsage}
       composerAutocompleteOpen={composerAutocompleteOpen}
       composerAutocompleteBox={composerAutocompleteBox}
