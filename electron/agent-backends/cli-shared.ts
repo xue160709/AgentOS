@@ -24,7 +24,7 @@ import {
 
 export function isCliSessionMissingError(error: unknown): boolean {
   const text = error instanceof Error ? error.message : String(error ?? '')
-  return /session.*not found|session.*expired|unknown session|thread not found|no conversation found|invalid session/i.test(text)
+  return /session.*(?:not found|expired|does not exist)|unknown session|thread not found|no rollout found for thread id\b|no conversation found|invalid session/i.test(text)
 }
 
 /**

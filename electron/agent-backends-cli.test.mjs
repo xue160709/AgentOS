@@ -340,7 +340,7 @@ test('AC-HARNESS-015/016 Codex maps question IDs and only grants explicitly requ
 
 test('AC-HARNESS-010/013/018/019 Codex retries expired resume once, retains partial output and ignores late completion', async () => {
   const events = await exercise(CodexBackendAdapter, () => m => {
-    if(m.method==='thread/resume') send({id:m.id,error:{code:1,message:'thread not found'}})
+    if(m.method==='thread/resume') send({id:m.id,error:{code:-32600,message:'no rollout found for thread id 154bcf23-f18f-4bfe-93d5-165ec0ab8561'}})
     if(m.method==='turn/start'){
       answer(m.id,{turn:{id:'new'}})
       notify('item/agentMessage/delta',{delta:'partial'})
@@ -409,6 +409,20 @@ test('AC-HARNESS-015 unknown Codex requests fail closed',async()=>{
   },{},(wire,{approvals})=>{
     assert.ok(wire.find(m=>m.id==='unknown')?.error)
     assert.equal(approvals.length,0)
+  })
+  assert.equal(events.at(-1).type,'error')
+})
+
+test('AC-HARNESS-015 unsupported secret questions end without waiting for a response', async () => {
+  let questions = 0
+  const events = await exercise(CodexBackendAdapter, () => m => {
+    if (m.method === 'turn/start') {
+      answer(m.id, {turn:{id:'t'}})
+      send({id:90,method:'item/tool/requestUserInput',params:{questions:[{id:'q',question:'Secret',isSecret:true}]}})
+    }
+  }, {requestUserQuestion: async () => { questions++; return {behavior:'deny'} }}, wire => {
+    assert.ok(wire.find(m => m.id === 90)?.error)
+    assert.equal(questions, 0)
   })
   assert.equal(events.at(-1).type,'error')
 })

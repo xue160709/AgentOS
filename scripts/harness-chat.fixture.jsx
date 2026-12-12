@@ -30,12 +30,13 @@ async function chat(kind) {
   const initial={routeGeneration:1,runs:[],pendingPrompts:[],permissionMode:'default'}
   store.set('p',initial)
   const submitted=[], picks=[], cancelled=[], permissions=[]
-  let enabled = true
+  const responses=[]
+  let enabled = true, dshEnabled = false, handshakeOk = false
   const cli = (enabled,models)=>({enabled,models,defaultModel:models[0],executablePath:''})
   const bridge = {
     getModelCatalog:async()=>ok({providers:[],activeProviderId:'',activeAnthropicModel:'',cliBackends:{backends:{
       codex:cli(enabled,['same','only-codex']),antigravity:cli(true,['same','only-agy']),
-      'deepseek-harness':cli(false,[]),
+      'deepseek-harness':cli(dshEnabled,['flash']),
     }}}),
     getAgentContext:async()=>ok({skills:[],agents:[]}),
     setThreadModel:async({modelPick})=>{
@@ -43,7 +44,14 @@ async function chat(kind) {
       threadChatStore.set('t',prev=>({...prev,modelPick}))
       return ok()
     },
-    submitRun:async input=>{ submitted.push(input);return ok({requestId:'r'}) },
+    answerPrompt:async input=>{responses.push(input);store.set('p',initial);return ok()},
+    submitRun:async input=>{
+      if (input.modelPick.backendId==='deepseek-harness' && !handshakeOk) {
+        return {ok:false,error:{code:'invalid-argument',message:'invalid SDK profile'}}
+      }
+      submitted.push(input)
+      return ok({requestId:'r'})
+    },
     cancelRun:async input=>{cancelled.push(input);store.set('p',initial);return ok()},
     pickAttachments:async()=>ok({attachments:['a','b'].map(id=>({id,name:id+'.txt',mimeType:'text/plain',size:4,text:'xyz'+id,kind:'text'})),skipped:[]}),
     ...kind==='runtime'?{}:{setPermissionMode:async mode=>{permissions.push(mode);return ok(mode)}},
@@ -93,8 +101,39 @@ async function chat(kind) {
   check(backend.disabled && model.disabled && permission.disabled,'unlocked during approval')
   await click(find('[role=dialog] button'))
   check(cancelled[0]?.requestId==='r' && !find('[role=dialog]') && document.activeElement===text,'stop or focus failure')
+  const waiting = (id, payload) => store.set('p',{...initial,
+    runs:[{threadId:'t',requestId:id,phase:'waiting_permission'}],
+    pendingPrompts:[{threadId:'t',requestId:id,promptId:id,isOwnedByCaller:true,payload:{...payload,permissionRequestId:id,toolUseId:'u'}}]})
+  waiting('q',{kind:'question',questions:[{header:'Color',question:'Choose',options:[{label:'Blue'}]}]})
+  await wait()
+  await click(find('.agent-question-option input'))
+  await click(find('[role=dialog] .btn-primary'))
+  check(responses[0]?.response.updatedInput.answers.Choose==='Blue','question answer lost')
+  waiting('deny',{kind:'permission',toolName:'Test',inputPreview:'marker-scope'})
+  await wait()
+  check(find('[role=dialog]').innerText.includes('marker-scope'),'approval scope missing')
+  await click(all('[role=dialog] button')[1])
+  check(responses[1]?.response.behavior==='deny' && cancelled.length===1,'denial cancelled turn')
+  waiting('old',{kind:'permission',toolName:'Test'})
+  await wait()
+  const oldStop=find('[role=dialog] button')
+  store.set('p',{...initial,runs:[{threadId:'t',requestId:'next',phase:'running'}]})
+  oldStop.click()
+  await wait()
+  check(cancelled.length===1,'late stop cancelled replacement run')
+  store.set('p',initial)
+  dshEnabled=true
+  window.dispatchEvent(new Event(CLAUDE_AGENT_MODEL_CATALOG_CHANGED_EVENT)); await wait()
+  await change(backend,'deepseek-harness');await click(model);await click(find('.composer-model-option'))
+  await change(text,'retry draft'); await click(find('.composer-actions .composer-icon-button'))
+  await click(send)
+  check(submitted.length===1 && text.value==='retry draft' && all('.composer-attachment').length===2 &&
+    find('.composer-notices')?.innerText.includes('invalid SDK profile') && find('.composer-notices button'),'startup failure lost input or recovery')
+  handshakeOk=true; await click(send)
+  check(submitted.length===2 && submitted[1].modelPick.backendId==='deepseek-harness' &&
+    submitted[1].attachments.length===2 && text.value==='','unexpected retry')
   check(find('.composer-footer').scrollWidth<=find('.composer-footer').clientWidth+1,'composer overflow')
-  passed.push('PASS '+kind+' · '+innerWidth+'px · controls, focus, expiry, cancellation, handoff, attachments, direct command, stop')
+  passed.push('PASS '+kind+' · '+innerWidth+'px · controls, focus, expiry, cancellation, handoff, attachments, direct command, question, denial, stop, late stop, dsh retry')
 }
 async function probe(){
   let resolve, writes=0

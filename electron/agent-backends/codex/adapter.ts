@@ -301,7 +301,10 @@ export class CodexBackendAdapter implements AgentBackendAdapter {
         if (method === 'item/tool/requestUserInput') {
           const source = Array.isArray(rec.questions) ? rec.questions.map(asRecord) : []
           if (!source.length || source.some(q => !readString(q, 'id') || !readString(q, 'question') || q.isSecret)) {
-            throw new Error('Codex 问题格式不支持，请勿输入密钥。')
+            const error = new Error('Codex 问题格式不支持，请勿输入密钥。')
+            didEmitTerminal = true
+            rejectTurnDone(error)
+            throw error
           }
           const questions = source.map((q, index) => ({
             header: readString(q, 'header'),

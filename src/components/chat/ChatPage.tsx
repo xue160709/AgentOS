@@ -2116,9 +2116,10 @@ export const ChatPage = forwardRef<ChatPageHandle, ChatPageProps>(function ChatP
 
   // --- Cancel streaming + answer permission / tool questions from modal / 停止生成；在弹窗中应答权限或工具提问 ---
 
-  const cancelActiveRequest = async () => {
+  const cancelActiveRequest = async (expectedRequestId?: string) => {
     if (projectChatEnabled) return
     const requestId = chatRun.runStateForThread(activeThread?.id ?? activeThreadIdRef.current)?.requestId
+    if (expectedRequestId && requestId !== expectedRequestId) return
     if (!requestId || isPendingRequestId(requestId) || !window.claudeChat) return
     await window.claudeChat.cancel(requestId)
   }
@@ -2129,7 +2130,7 @@ export const ChatPage = forwardRef<ChatPageHandle, ChatPageProps>(function ChatP
 
     if (projectChatEnabled) {
       const activePrompt = readBrokerSnapshot()?.pendingPrompts.find((item) => item.promptId === prompt.permissionRequestId)
-      if (!activePrompt?.isOwnedByCaller) return
+      if (!activePrompt?.isOwnedByCaller || activePrompt.requestId !== prompt.requestId) return
       const result = await chatBridge?.answerPrompt({
         threadId: activePrompt.threadId,
         requestId: activePrompt.requestId,
@@ -2489,9 +2490,10 @@ export const ChatPage = forwardRef<ChatPageHandle, ChatPageProps>(function ChatP
     stopTurn()
   }
 
-  const stopTurn = () => {
+  const stopTurn = (expectedRequestId?: string) => {
     if (projectChatEnabled) {
       const run = activeThread ? readBrokerSnapshot()?.runs.find((candidate) => candidate.threadId === activeThread.id && candidate.phase !== 'succeeded' && candidate.phase !== 'failed' && candidate.phase !== 'cancelled') : undefined
+      if (expectedRequestId && run?.requestId !== expectedRequestId) return
       if (!run) {
         onStatusChange('当前对话正在处理中，请等待完成后再发送。')
         return
@@ -2501,7 +2503,7 @@ export const ChatPage = forwardRef<ChatPageHandle, ChatPageProps>(function ChatP
       }).catch(() => onStatusChange(t('chat.errorGeneric')))
       return
     }
-    void cancelActiveRequest()
+    void cancelActiveRequest(expectedRequestId)
   }
 
   const restartSpeechRecognitionAfterManualEdit = useCallback(() => {
@@ -2904,7 +2906,7 @@ export const ChatPage = forwardRef<ChatPageHandle, ChatPageProps>(function ChatP
       ) : null}
       {activeUserInputPrompt ? (
         <AgentInputPromptModal key={activeUserInputPrompt.permissionRequestId} prompt={activeUserInputPrompt}
-          onStop={stopTurn} onResolve={resolveActiveUserInputPrompt} />
+          onStop={() => stopTurn(activeUserInputPrompt.requestId)} onResolve={resolveActiveUserInputPrompt} />
       ) : null}
       {activeReadOnlyPrompt ? <p className="chat-prompt-readonly" role="status">此请求正在其他窗口等待处理。</p> : null}
     </section>
