@@ -1,9 +1,8 @@
 /**
- * 扫描 `.claude`/`.agent`/`.cursor` 等目录，组装技能、子 Agent 与指令上下文。
+ * 扫描 `.claude`/`.agents` 目录，组装技能、子 Agent 与指令上下文。
  * Discover slash skills, sub-agents, and instruction files under conventional folders.
  */
 
-import type { AgentDefinition } from '@anthropic-ai/claude-agent-sdk'
 import fs from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
@@ -39,9 +38,18 @@ type ParsedMarkdown = {
   body: string
 }
 
+/** 宿主自有的子 Agent 定义（与任何特定 SDK 类型解耦） / Host-owned subagent definition */
+export type AgentSubagentDefinition = {
+  description: string
+  prompt: string
+  tools?: string[]
+  model?: string
+  skills?: string[]
+}
+
 type RuntimeContext = {
   catalog: AgentContextCatalog
-  agents: Record<string, AgentDefinition>
+  agents: Record<string, AgentSubagentDefinition>
   appendSystemPrompt?: string
 }
 
@@ -51,9 +59,7 @@ type DiscoverAgentContextOptions = {
 
 const SOURCE_DIRECTORIES: Array<{ directoryName: string; source: AgentContextSource }> = [
   { directoryName: '.claude', source: 'claude' },
-  { directoryName: '.agent', source: 'agent' },
   { directoryName: '.agents', source: 'agents' },
-  { directoryName: '.cursor', source: 'cursor' },
 ]
 
 const MAX_CONTEXT_ROOT_ANCESTORS = 8
@@ -266,7 +272,7 @@ async function collectProjectKnowledge(project: AgentKnowledgeSearchProject): Pr
 
 async function collectKnowledgeFileItems(project: AgentKnowledgeSearchProject): Promise<AgentKnowledgeSearchItem[]> {
   const items: AgentKnowledgeSearchItem[] = []
-  const candidates = ['AGENT.md', 'AGENTS.md', 'SOUL.md', 'MEMORY.md', 'memory.md', 'TODO.md']
+  const candidates = ['AGENTS.md', 'SOUL.md', 'MEMORY.md', 'memory.md', 'TODO.md']
   for (const candidate of candidates) {
     const filePath = path.join(project.path, candidate)
     if (await exists(filePath)) {
@@ -584,6 +590,7 @@ async function collectContextSourceRoots(projectRoot: string): Promise<ContextSo
   const bundledAgentsDirectories = [
     path.join(process.cwd(), '.agents'),
     path.join(path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..'), '.agents'),
+    ...(process.resourcesPath ? [path.join(process.resourcesPath, '.agents')] : []),
   ]
   const seenBundledDirectories = new Set<string>()
   for (const bundledAgentsDirectory of bundledAgentsDirectories) {
@@ -692,9 +699,7 @@ async function readInstructionFiles(
   const scopedCandidates = [
     'CLAUDE.md',
     'CLAUDE.local.md',
-    'AGENT.md',
     'AGENTS.md',
-    path.join('rules', 'project.mdc'),
   ]
 
   for (const candidate of scopedCandidates) {
@@ -704,7 +709,7 @@ async function readInstructionFiles(
 
   if (sourceRoot.scope === 'project' && sourceRoot.source === 'claude') {
     const projectDirectory = path.dirname(sourceRoot.directory)
-    for (const candidate of ['CLAUDE.md', 'CLAUDE.local.md', 'AGENT.md', 'AGENTS.md']) {
+    for (const candidate of ['CLAUDE.md', 'CLAUDE.local.md', 'AGENTS.md']) {
       const filePath = path.join(projectDirectory, candidate)
       await pushInstructionFile(files, filePath, sourceRoot, candidate)
     }
@@ -721,20 +726,6 @@ async function readInstructionFiles(
         await pushInstructionFile(files, filePath, sourceRoot, candidate)
       }
     }
-  }
-
-  const cursorRuleFiles =
-    sourceRoot.source === 'cursor' ? await readMarkdownFiles(path.join(sourceRoot.directory, 'rules')) : []
-  for (const filePath of cursorRuleFiles) {
-    if (!filePath.toLowerCase().endsWith('.mdc')) continue
-    files.push({
-      name: path.basename(filePath),
-      path: filePath,
-      relativePath: formatContextRelativePath(filePath, sourceRoot),
-      scope: sourceRoot.scope,
-      source: sourceRoot.source,
-      loadMode: 'host',
-    })
   }
 
   return files
@@ -806,8 +797,8 @@ async function createAgentItem(filePath: string, sourceRoot: ContextSourceRoot):
   }
 }
 
-async function buildAgentDefinitions(items: AgentContextAgentItem[]): Promise<Record<string, AgentDefinition>> {
-  const definitions: Record<string, AgentDefinition> = {}
+async function buildAgentDefinitions(items: AgentContextAgentItem[]): Promise<Record<string, AgentSubagentDefinition>> {
+  const definitions: Record<string, AgentSubagentDefinition> = {}
   for (const item of items) {
     const parsed = await readMarkdown(item.path)
     const prompt = parsed.body.trim() || item.description
@@ -889,7 +880,7 @@ function sanitizeInstructionContent(
 
 function isAgentInstructionFile(file: AgentInstructionFile): boolean {
   const name = path.basename(file.path).toLowerCase()
-  return name === 'agent.md' || name === 'agents.md'
+  return name === 'agents.md'
 }
 
 function stripMarkedSection(content: string, startMarker: string, endMarker: string): string {
@@ -1103,9 +1094,7 @@ function scopeRank(scope: AgentContextScope): number {
 
 function sourceRank(source: AgentContextSource): number {
   if (source === 'claude') return 0
-  if (source === 'agents') return 1
-  if (source === 'agent') return 2
-  return 3
+  return 1
 }
 
 function fuzzyPathScore(value: string, query: string): number {
@@ -1136,7 +1125,10 @@ function normalizeQuery(value: string): string {
 
 function formatContextRelativePath(filePath: string, sourceRoot: ContextSourceRoot): string {
   if (sourceRoot.scope === 'user') {
-    return `~/${normalizeRelativePath(path.relative(os.homedir(), filePath))}`
+    const relative = path.relative(os.homedir(), filePath)
+    return relative === '..' || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative)
+      ? filePath
+      : `~/${normalizeRelativePath(relative)}`
   }
   return normalizeRelativePath(path.relative(sourceRoot.projectRoot, filePath))
 }

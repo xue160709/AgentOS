@@ -20,8 +20,56 @@ function loadChatRunModule() {
     fileName: modulePath,
   })
   const module = { exports: {} }
+  const localRequire = (specifier) => {
+    if (specifier === '../../project-chat-reducer') return loadProjectChatReducerModule()
+    return require(specifier)
+  }
+  Function('exports', 'module', 'require', outputText)(module.exports, module, localRequire)
+  return module.exports
+}
+
+function loadProjectChatReducerModule() {
+  const modulePath = resolve(testDir, '../src/project-chat-reducer.ts')
+  const source = readFileSync(modulePath, 'utf8')
+  const { outputText } = ts.transpileModule(source, {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 },
+    fileName: modulePath,
+  })
+  const module = { exports: {} }
   Function('exports', 'module', 'require', outputText)(module.exports, module, require)
   return module.exports
+}
+
+function loadRunnerModule() {
+  class Coalescer { constructor(publish) { this.publish = publish } emit(event) { this.publish(event) } flushRequest() {} }
+  class Router { constructor() {} }
+  const cache = new Map()
+  const loadTs = (absPath) => {
+    if (cache.has(absPath)) return cache.get(absPath).exports
+    const source = readFileSync(absPath, 'utf8')
+    const { outputText } = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 }, fileName: absPath })
+    const mod = { exports: {} }
+    cache.set(absPath, mod)
+    const dir = resolve(absPath, '..')
+    const localRequire = (specifier) => {
+      if (specifier === '@anthropic-ai/claude-agent-sdk') return { query: () => undefined }
+      if (specifier.endsWith('/event-coalescer') || specifier === './claude-agent-runner/event-coalescer') return { ClaudeChatEventCoalescer: Coalescer }
+      if (specifier.endsWith('/sdk-message-router') || specifier === './claude-agent-runner/sdk-message-router') return { ClaudeSdkMessageRouter: Router }
+      if (specifier.endsWith('/input') || specifier === './claude-agent-runner/input') return { normalizeSubmitAttachments: () => [], resolveWorkspaceCwd: (cwd, fallback) => cwd ?? fallback, buildSdkPromptInput: (p) => p }
+      if (specifier.endsWith('/chat-broker-core') || specifier === './chat-broker-core') return { runtimeMutationTargetAllowed: async () => true }
+      if (specifier.endsWith('/safe-console') || specifier === './safe-console') return { safeConsoleError() {}, safeConsoleInfo() {}, safeConsoleWarn() {} }
+      if (specifier.includes('/claude-agent-runner/') || specifier.endsWith('/agent-context') || specifier.endsWith('/home-plugin-customization-prompt')) return {}
+      if (specifier.endsWith('/project-runtime-prompt')) return { resolveProjectAgentRuntimeContext: async () => null, buildProjectRuntimeSystemPrompt: () => '' }
+      if (specifier.startsWith('.')) {
+        const candidate = resolve(dir, `${specifier}.ts`)
+        try { return loadTs(candidate) } catch {}
+      }
+      return require(specifier)
+    }
+    Function('exports', 'module', 'require', outputText)(mod.exports, mod, localRequire)
+    return mod.exports
+  }
+  return loadTs(resolve(testDir, './claude-agent-runner.ts'))
 }
 
 function createHarness(initialNow = 100) {
@@ -610,4 +658,14 @@ test('Chat Run interface absorbs terminal-before-submit-acknowledgement races', 
   assert.equal(accepted, undefined)
   assert.equal(harness.run.runStateForThread('thread-1'), undefined)
   assert.equal(harness.scheduled[0].delayMs, 30_000)
+})
+
+test('runner rewind restores a durable session only when no in-memory session exists', async () => {
+  const { ClaudeAgentRunner } = loadRunnerModule()
+  const runner = new ClaudeAgentRunner({ publish() {} }, '/workspace', () => ({}), async () => ({}), async () => ({}), () => 'zh')
+  await runner.rewindFiles({ threadId: 'restart-thread', checkpointId: 'checkpoint', sessionId: ' durable-session ' })
+  assert.equal(runner.threadRuntimeStates.get('restart-thread').sessionId, 'durable-session')
+  runner.threadRuntimeStates.set('live-thread', { sessionId: 'live-session' })
+  await runner.rewindFiles({ threadId: 'live-thread', checkpointId: 'checkpoint', sessionId: 'durable-session' })
+  assert.equal(runner.threadRuntimeStates.get('live-thread').sessionId, 'live-session')
 })

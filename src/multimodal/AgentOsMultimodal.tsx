@@ -6,7 +6,7 @@ import {
 import { useEffect, useMemo, useRef, type RefObject } from 'react'
 
 import { OPEN_AGENT_STATUS_EVENT } from '../app-events'
-import type { AppSearchScope, AppViewId, ProjectSkillRunRequest, SettingsCategoryId, WorkspaceProject, WorkspaceThread } from '../components/types'
+import type { AppSearchScope, AppViewId, ProjectSkillRunRequest, SettingsCategoryId, WorkspaceProject, ThreadMetadata } from '../components/types'
 import type { ChatPageHandle } from '../components/chat/ChatPage'
 import { providerHasCredential, resolveEffectiveModelPick } from '../model-pick'
 import { useI18n } from '../i18n/i18n'
@@ -46,18 +46,18 @@ type AgentOsMultimodalRuntimeProps = {
   settingsCategory: SettingsCategoryId
   sidebarCollapsed: boolean
   activeProject: WorkspaceProject
-  activeThread: WorkspaceThread | undefined
+  activeThread: ThreadMetadata | undefined
   projects: WorkspaceProject[]
-  threads: WorkspaceThread[]
+  threads: ThreadMetadata[]
   projectSkills: ProjectSkillRunRequest[]
   chatRef: RefObject<ChatPageHandle | null>
   onNavigateView: (view: Exclude<AppViewId, 'settings'>) => void
   onSelectProject: (projectId: string) => void
   onSelectThread: (threadId: string) => void
-  onToggleProjectPinned: (projectId: string) => void
-  onToggleThreadPinned: (threadId: string) => void
+  onToggleProjectPinned: (projectId: string, pinned: boolean) => Promise<boolean>
+  onToggleThreadPinned: (threadId: string, pinned: boolean) => Promise<boolean>
   onRunProjectSkill: (projectId: string, skill: ProjectSkillRunRequest, preserveComposerDraft?: boolean) => Promise<boolean>
-  onNewThread: (projectId?: string) => string | void
+  onNewThread: (projectId: string) => Promise<string | void>
   onOpenSettingsCategory: (category: SettingsCategoryId) => void
   onSetSidebarCollapsed: (collapsed: boolean) => void
   onArchiveThread: (threadId: string) => Promise<boolean>
@@ -120,14 +120,14 @@ export function AgentOsMultimodalRuntime({
     return { status: 'changed', message: t('multimodal.projectOpened', { name: project?.name ?? t('multimodal.targetProject') }) }
   })
 
-  useActionExecutor(projectPinAction, (params, context) => {
+  useActionExecutor(projectPinAction, async (params, context) => {
     const targetProjectId = context.target.entity?.id ?? params.projectId ?? activeProject.id
     const project = projects.find((item) => item.id === targetProjectId)
     if (!project) return { status: 'rejected', reason: t('multimodal.projectNotFound'), code: 'project_not_found' }
     const alreadyPinned = Boolean(project.pinnedAt)
     const message = t(params.pinned ? 'multimodal.projectPinned' : 'multimodal.projectUnpinned', { name: project.name })
     if (alreadyPinned === params.pinned) return { status: 'unchanged', reason: message }
-    onToggleProjectPinned(project.id)
+    if (!await onToggleProjectPinned(project.id, params.pinned)) return stale()
     return { status: 'changed', message }
   })
 
@@ -142,19 +142,19 @@ export function AgentOsMultimodalRuntime({
     return { status: activeThread?.id === targetThreadId ? 'unchanged' : 'changed', reason: message, message }
   })
 
-  useActionExecutor(threadPinAction, (params, context) => {
+  useActionExecutor(threadPinAction, async (params, context) => {
     const targetThreadId = context.target.entity?.id ?? params.threadId ?? activeThread?.id
     const thread = threads.find((item) => item.id === targetThreadId && !item.archivedAt)
     if (!thread) return { status: 'rejected', reason: t('multimodal.threadNotFound'), code: 'thread_not_found' }
     const alreadyPinned = Boolean(thread.pinnedAt)
     const message = t(params.pinned ? 'multimodal.threadPinned' : 'multimodal.threadUnpinned', { title: thread.title })
     if (alreadyPinned === params.pinned) return { status: 'unchanged', reason: message }
-    onToggleThreadPinned(thread.id)
+    if (!await onToggleThreadPinned(thread.id, params.pinned)) return stale()
     return { status: 'changed', message }
   })
 
-  useActionExecutor(threadNewAction, () => {
-    const threadId = onNewThread(activeProject.id)
+  useActionExecutor(threadNewAction, async () => {
+    const threadId = await onNewThread(activeProject.id)
     return threadId
       ? { status: 'changed', message: t('multimodal.threadCreated'), data: { threadId } }
       : { status: 'failed', reason: t('multimodal.threadCreateFailed'), error: new Error('thread.new failed') }
@@ -172,8 +172,11 @@ export function AgentOsMultimodalRuntime({
     }
     // This question is also valid outside the settings page. Read the effective
     // thread pick instead of assuming the global default is the current model.
-    const { settings } = await window.claudeChat.getSettings()
-    const pick = resolveEffectiveModelPick(settings, chatRef.current?.currentModelPick() ?? activeThread?.chatState.modelPick)
+    const [{ settings }, cliSettings] = await Promise.all([
+      window.claudeChat.getSettings(),
+      window.claudeChat.getBackendSettings?.().catch(() => undefined),
+    ])
+    const pick = chatRef.current?.currentModelPick() ?? resolveEffectiveModelPick(settings, undefined, cliSettings)
     const providers = settings.providers
     const provider = providers.find((item) => item.id === pick?.providerId)
     const snapshot = api.getSnapshot()

@@ -2,7 +2,7 @@
 
 ## 项目概览
 
-AgentOS 是面向本地项目与长期任务的 Electron 桌面 Agent 工作台。当前产品以本地项目文件夹为工作单位，把项目、线程、Claude Agent SDK 运行、文件上下文、模型配置、Agent Mode、首页卡片和长期任务编排组织在同一个工作区内。
+AgentOS 是面向本地项目与长期任务的 Electron 桌面 Agent 工作台。当前产品以本地项目文件夹为工作单位，把项目、线程、Claude Code、Codex、Antigravity 和 DeepSeek Harness 四种后端、文件上下文、模型配置、Agent Mode、首页卡片和长期任务编排组织在同一个工作区内。
 
 本目录在 2026-06-23 基于产品代码和历史资料重建。2026-07-05 的模块验收快照覆盖 11 个模块和 124 个场景，115 项通过，9 项保留为真实环境人工确认。后续变更按各自的验收场景单独记录，避免把新旧范围合计或替代。
 
@@ -12,22 +12,30 @@ AgentOS 是面向本地项目与长期任务的 Electron 桌面 Agent 工作台�
 | --- | --- | --- | --- |
 | 产品总览 | 已实现，正式验收通过 | `agentos/README.md` | `agentos/technical.md` |
 | 工作区与会话 | 已实现，正式验收通过 | `workspace-session/README.md` | `workspace-session/technical.md` |
-| 聊天与 Agent 运行时 | 已实现，正式验收通过 | `chat-agent-runtime/README.md` | `chat-agent-runtime/technical.md` |
+| 聊天与 Agent 运行时 | 三种对话窗口共用多后端运行时 | `chat-agent-runtime/README.md` | `chat-agent-runtime/technical.md` |
 | 本地文件上下文 | 已实现，正式验收通过 | `file-context/README.md` | `file-context/technical.md` |
-| 模型与 Provider 设置 | 已实现，正式验收通过 | `model-settings/README.md` | `model-settings/technical.md` |
+| 模型与 Provider 设置 | 支持 Claude Provider 与三种 CLI 配置 | `model-settings/README.md` | `model-settings/technical.md` |
 | 持久化 | 已实现，正式验收通过 | `persistence/README.md` | `persistence/technical.md` |
 | Agent Mode | 已实现，正式验收通过 | `agent-mode/README.md` | `agent-mode/technical.md` |
 | Home Plugin 数据卡片 | 已实现，正式验收通过 | `home-plugin/README.md` | `home-plugin/technical.md` |
 | Task Home Plugin | 已实现，正式验收通过 | `task-home-plugin/README.md` | `task-home-plugin/technical.md` |
 | 桌面外壳、设置与发布 | 已实现，18/21 通过，3 项人工确认 | `desktop-shell-settings-release/README.md` | `desktop-shell-settings-release/technical.md` |
 | omni-ui 多模态融合与语音控制 | 命令与聊天、录音互斥、目标选择、确认和回执 | [产品说明](multimodal-voice-control/README.md) · [交互](multimodal-voice-control/design.md) | [技术说明](multimodal-voice-control/technical.md) |
+| Workspace Runtime | Revision 2 已实现并通过 Development Check；尚待正式验收；Revision 1 历史正式验收 10/16 通过、6 项待补证据 | `local-app-runtime/README.md` | `local-app-runtime/technical.md` |
 
-## 当前重点
+## 变更记录
 
+产品变更查看 [变更索引](../changes/INDEX.md)，正在实施和待补验的内容分别保存在 `changes/active/` 和 `changes/deferred/`。
+
+## 历史记录
+
+- `chg-20260818-agent-command-channel` Revision 2 已完成产品、技术、网站协议、Acceptance 计划和 Terra work orders 冻结；业务实现尚未开始，下一步是串行完成 M0 Main-owned Chat broker 与独立项目 Chat 窗口。
+- `chg-20260825-local-app-tabs-runtime` 已按用户指示关闭并归档；关闭不等于正式验收，已知 GUI/Development Check 缺口保留在归档证据与根 TODO。
+- 根 `TODO.md` 当前以后续正式 Acceptance 与真实 Electron 证据为入口；既有模块的正式验收事实继续以各自 `acceptance.md` 为准。
 - 2026-12-18 已同步命令窗口的语音和文本处理、对象核对、投递反馈、快捷键、任务卡与模型凭据处理。变更记录见 [索引](../changes/INDEX.md)。
 
 - 2026-07-05 完成 omni-ui 首版和命令窗口混合入口，支持自动、命令和聊天模式。原有场景见 [多模态模块验收清单](multimodal-voice-control/acceptance.md)。
-- 全量正式验收已执行并回写 `acceptance.md`：当前剩余 `desktop-shell-settings-release` 的 close-to-tray、macOS 语音授权成功、macOS 语音权限拒绝 3 项人工确认，以及 `multimodal-voice-control` 的 live Provider、真实语音悬浮窗、权限拒绝、helper 异常恢复、真实打开应用、默认浏览器打开网页 6 项人工确认。
+- 全量正式验收已执行并回写 `acceptance.md`：当时剩余 `desktop-shell-settings-release` 的 close-to-tray、macOS 语音授权成功、macOS 语音权限拒绝 3 项人工确认，以及 `multimodal-voice-control` 的 live Provider、真实语音悬浮窗、权限拒绝、helper 异常恢复、真实打开应用、默认浏览器打开网页 6 项人工确认。
 - 交互流程复查未发现新的阻断级状态机缺陷；剩余工作是把 Composer 语音/提交、权限弹窗、Generative UI、状态面板跳转、项目首页任务卡等全页面点击路径沉淀成可重复 E2E 脚本证据。
 - Workspace 持久化已完成本轮架构加固：Snapshot Resolution、Workspace Session durability timing、History Search Index internal seam 和 workspace revision clock 已落地并通过正式验收状态同步。
 - MCP 与 WebSearch 接入已完成主要实现与正式验收；真实 Brave/Tavily 外网成功搜索、真实 MCP server 进程/网络连通仍属于可选 live smoke，不作为当前通过门槛。

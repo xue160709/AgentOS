@@ -1,7 +1,7 @@
 import type { CommandEnvelope, InteractionSnapshot } from '@xue160709/omni-ui-react'
 import type { ChatModelPick } from '../claude-chat-types'
 import type { AgentMcpServerOverrides } from '../desktop-types'
-import type { ProjectSkillRunRequest, WorkspaceProject, WorkspaceThread } from '../components/types'
+import type { ProjectSkillRunRequest, WorkspaceProject, ThreadMetadata } from '../components/types'
 import type { TranslateFn } from './voice-result'
 import { findMcpServer, findModelPick, findProjectSkill } from './voice-targets'
 
@@ -16,7 +16,7 @@ type Preview = { error: string } | { key: string; message: string; target: Bound
 export async function previewCommand(
   command: CommandEnvelope,
   project: WorkspaceProject,
-  threads: WorkspaceThread[],
+  threads: ThreadMetadata[],
   projects: WorkspaceProject[],
   skills: ProjectSkillRunRequest[],
   snapshot: InteractionSnapshot,

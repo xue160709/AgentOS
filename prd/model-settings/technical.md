@@ -8,7 +8,8 @@
 | `src/claude-chat-types.ts` | Provider、模型选择和配置快照类型。 |
 | `src/model-provider-presets.ts`、`src/model-provider-presets.json` | Provider 预设与归一化。 |
 | `src/model-pick.ts` | 模型候选构建、选择和能力判断。 |
-| `src/components/AgentModeMenu.tsx`、`src/components/AgentModeControls.tsx` | 聊天与项目模型选择入口。 |
+| `src/components/chat/Composer.tsx`、`src/components/chat/ChatPage.tsx` | 独立选择后端、模型和权限，绑定确认前保留原会话。 |
+| `src/components/setting/CliBackendSettingsPanel.tsx`、`electron/agent-backend-settings.ts` | 校验 CLI 配置并按探测代次更新版本、握手和候选。 |
 | `src/components/setting/ClaudeAgentSettingsPage.tsx` | 全局模型 Provider 设置页；只管理 Provider、凭据和模型映射。 |
 | `src/components/setting/GlobalMcpSettingsPage`（由 `ClaudeAgentSettingsPage.tsx` 导出） | 全局 MCP 设置 Tab；管理 MCP server 定义、新增/编辑/删除和全局启用开关。 |
 | `src/components/chat/ProjectHomeSurface.tsx` | 项目 Agent 设置模态；MCP 面板只展示全局已启用的 server，并保存当前项目开关覆盖与 tool policy。 |
@@ -18,7 +19,7 @@
 
 - `ClaudeAgentSettings`：Provider 列表、activeProviderId、activeAnthropicModel 和配置来源。
 - `ClaudeAgentModelProvider`：认证模式、Base URL、主模型、档位模型和图片能力。
-- `ChatModelPick`：线程/项目/Skill 选择的 providerId + anthropicModel。
+- `ChatModelPick`：线程/项目/Skill 选择的 backendId + providerId + anthropicModel。旧数据缺少 backendId 时按 Claude Code 解释。
 - `ClaudeAgentResolvedConfig`：运行时给 SDK 使用的脱敏配置。
 - MCP 边界：不要把 `mcpServers` 存入 `ClaudeAgentSettings` 或 `ClaudeAgentModelProvider`；全局 MCP server 定义通过桌面设置接口保存，项目只保存 `mcpServerOverrides` 与 tool policy 后进入 runner。
 
@@ -30,7 +31,9 @@
   -> ClaudeAgentSettingsStore.save
   -> userData/claude-agent-settings.json
 
-聊天提交携带 modelPick
+CLI 提交 → 复核后端启用状态和模型候选 → 对应 CLI 适配器
+
+Claude Code 聊天提交携带 modelPick
   -> ClaudeAgentSettingsStore.resolve(modelPick)
   -> buildSdkEnv
   -> Claude Agent SDK query

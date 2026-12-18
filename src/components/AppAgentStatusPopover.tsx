@@ -133,15 +133,21 @@ export function AppAgentStatusPopover({
                 <McpList servers={snapshot.mcpServers} onOpenMcpSettings={onOpenMcpSettings} />
               </StatusDetails>
               <StatusDetails title={t('statusPanel.diagnosticSection')}>
-                <StatusRow label={t('statusPanel.route')} value={t(`statusPanel.routeValue.${snapshot.route}`)} />
+                {snapshot.backendDisplayName ? (
+                  <StatusRow label="Agent Backend" value={snapshot.backendDisplayName} />
+                ) : null}
+                <StatusRow label={t('statusPanel.route')} value={routeSummary(snapshot, t)} />
                 {snapshot.route === 'custom-gateway' ? (
                   <StatusRow label={t('statusPanel.endpoint')} value={snapshot.endpointHost || snapshot.baseUrl || t('statusPanel.unknown')} mono />
                 ) : null}
-                <StatusRow label={t('statusPanel.authentication')} value={t(`statusPanel.authValue.${snapshot.authentication}`)} />
+                <StatusRow label={t('statusPanel.authentication')} value={snapshot.authentication === 'unverified' ? t('chat.probeUnknown') : t(`statusPanel.authValue.${snapshot.authentication}`)} />
                 <StatusRow label={t('statusPanel.sessionId')} value={snapshot.sessionId || t('statusPanel.notEstablished')} mono />
                 <StatusRow label={t('statusPanel.cwd')} value={snapshot.cwd || t('statusPanel.unknown')} mono />
                 <StatusRow label={t('statusPanel.permissionMode')} value={snapshot.permissionMode || t('statusPanel.notReported')} />
-                <StatusRow label={t('statusPanel.claudeCodeVersion')} value={snapshot.claudeCodeVersion || t('statusPanel.notReported')} />
+                <StatusRow
+                  label={t(snapshot.route === 'cli' ? 'chat.probeVersion' : 'statusPanel.claudeCodeVersion')}
+                  value={snapshot.backendVersion || snapshot.claudeCodeVersion || t('statusPanel.notReported')}
+                />
               </StatusDetails>
               {usage ? (
                 <div className="agent-status-panel__usage">
@@ -300,6 +306,7 @@ function McpList({
 }
 
 function routeSummary(snapshot: ClaudeAgentStatusSnapshot, t: (path: string) => string): string {
+  if (snapshot.route === 'cli') return snapshot.backendDisplayName || 'CLI'
   if (snapshot.route === 'custom-gateway') return snapshot.endpointHost || t('statusPanel.routeValue.custom-gateway')
   return t('statusPanel.routeValue.anthropic-default')
 }

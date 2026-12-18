@@ -56,6 +56,7 @@ export const Transcript = memo(function Transcript({
   onUserMessageEditDismissed,
   onReviewFileChanges,
   onRewindFileChanges,
+  rewindUsesBrokerLookup = false,
 }: {
   items: TranscriptItem[]
   isRunning?: boolean
@@ -66,8 +67,8 @@ export const Transcript = memo(function Transcript({
   onUserMessageEditDismissed?: () => void
   onReviewFileChanges?: (item: ChatFileDiffItem) => void
   onRewindFileChanges?: (item: ChatFileDiffItem) => void
+  rewindUsesBrokerLookup?: boolean
 }) {
-  const now = useLiveNow(Boolean(activeRunState?.startedAt))
   const entries = useMemo(() => groupTranscriptForRendering(items, activeRunState), [items, activeRunState])
   const renderItem = (item: TranscriptItem): ReactNode => {
     if (item.type === 'tool') return <ToolRow key={item.id} item={item} />
@@ -81,6 +82,7 @@ export const Transcript = memo(function Transcript({
           item={item}
           onReviewFileChanges={onReviewFileChanges}
           onRewindFileChanges={onRewindFileChanges}
+          rewindUsesBrokerLookup={rewindUsesBrokerLookup}
         />
       )
     }
@@ -102,11 +104,10 @@ export const Transcript = memo(function Transcript({
       {entries.map((entry) => {
         if (entry.kind === 'item') return renderItem(entry.item)
         if (entry.kind === 'process-group') {
-          const elapsedMs = entry.startedAt ? Math.max(1, now - entry.startedAt) : undefined
           return (
             <ProcessTraceBlock
               key={`process-group-${entry.requestId}`}
-              durationMs={elapsedMs}
+              liveStartedAt={entry.startedAt}
               processItems={entry.processItems}
               renderItem={renderItem}
               isRunning
@@ -115,14 +116,16 @@ export const Transcript = memo(function Transcript({
         }
         const requestId = getAssistantRequestId(entry.message)
         const isActiveAssistantTurn = Boolean(activeRunState?.requestId && activeRunState.requestId === requestId)
-        const activeElapsedMs = isActiveAssistantTurn && activeRunState?.startedAt ? Math.max(1, now - activeRunState.startedAt) : undefined
-        const processDurationMs = entry.message.durationMs ?? activeElapsedMs
-        const hasProcessTrace = Boolean(processDurationMs && (entry.processItems.length > 0 || isActiveAssistantTurn))
+        const liveStartedAt = isActiveAssistantTurn ? activeRunState?.startedAt : undefined
+        const processDurationMs = entry.message.durationMs
+        const hasProcessTrace = Boolean((processDurationMs || liveStartedAt) && (entry.processItems.length > 0 || isActiveAssistantTurn))
         return (
           <Fragment key={`assistant-turn-${entry.message.id}`}>
             {hasProcessTrace ? (
               <ProcessTraceBlock
+                status={entry.message.status}
                 durationMs={processDurationMs}
+                liveStartedAt={liveStartedAt}
                 processItems={entry.processItems}
                 renderItem={renderItem}
                 isRunning={isActiveAssistantTurn}
@@ -310,22 +313,45 @@ function handleTranscriptLayoutToggle(
   })
 }
 
+/**
+ * 运行中的时长标签自己计时，避免整棵记录树每秒重渲染。
+ * Only this leaf re-renders on the one-second tick; hoisting the clock to the
+ * transcript root re-rendered every message and tool row once per second for
+ * the whole run.
+ */
+const LiveProcessDuration = memo(function LiveProcessDuration({ startedAt }: { startedAt: number }) {
+  const now = useLiveNow(true)
+  return <span>{formatDuration(Math.max(1, now - startedAt))}</span>
+})
+
+function responseLabelKey(status: ChatMessageItem['status']) {
+  if (status === 'cancelled') return 'chat.responseCancelled'
+  if (status === 'error') return 'chat.responseInterrupted'
+  return 'chat.responseProcessed'
+}
+
 function ProcessTraceBlock({
+  status = 'streaming',
   durationMs,
+  liveStartedAt,
   processItems,
   renderItem,
   isRunning = false,
 }: {
+  status?: ChatMessageItem['status']
   durationMs?: number
+  liveStartedAt?: number
   processItems: ProcessTranscriptItem[]
   renderItem: (item: TranscriptItem) => ReactNode
   isRunning?: boolean
 }) {
   const { t } = useI18n()
   const [isOpen, setIsOpen] = useState(false)
-  const durationLabel = durationMs ? formatDuration(durationMs) : ''
+  const traceLabel = t(status === 'error' || status === 'cancelled' ? 'chat.responseTrace' : 'chat.responseProcessed')
+  const settledLabel = durationMs ? formatDuration(durationMs) : ''
+  const hasDuration = Boolean(settledLabel) || liveStartedAt !== undefined
 
-  if (!durationLabel || (!isRunning && processItems.length === 0)) return null
+  if (!hasDuration || (!isRunning && processItems.length === 0)) return null
 
   return (
     <section className="chat-process-group">
@@ -333,14 +359,14 @@ function ProcessTraceBlock({
         type="button"
         className="chat-message__duration chat-message__duration--toggle chat-process-group__summary"
         title={t('chat.responseDurationTitle')}
-        aria-label={t('chat.responseDurationTitle')}
+        aria-label={traceLabel + ' · ' + t('chat.responseDurationTitle')}
         aria-expanded={isOpen}
         data-mm-label={t('chat.responseDurationTitle')}
         data-mm-aliases={t('chat.responseProcessed')}
         onClick={(event) => handleTranscriptLayoutToggle(event, () => setIsOpen((value) => !value))}
       >
-        <span>{t('chat.responseProcessed')}</span>
-        <span>{durationLabel}</span>
+        <span>{traceLabel}</span>
+        {settledLabel ? <span>{settledLabel}</span> : liveStartedAt !== undefined ? <LiveProcessDuration startedAt={liveStartedAt} /> : null}
         <IconInline name="chevron" />
       </button>
       {isOpen && processItems.length > 0 ? <div className="chat-process-group__body">{processItems.map((item) => renderItem(item))}</div> : null}
@@ -390,6 +416,7 @@ const ChatMessage = memo(function ChatMessage({
   const hasBody =
     item.role === 'assistant' ? item.content.trim().length > 0 || attachments.length > 0 : item.content.trim().length > 0
   const durationLabel = showDurationLabel && item.role === 'assistant' && item.durationMs ? formatDuration(item.durationMs) : ''
+  const showOutcome = item.role === 'assistant' && (item.status === 'cancelled' || item.status === 'error')
   const canCopy = item.content.trim().length > 0
   const canFork = hasBody && item.status !== 'streaming'
   const canSaveEdit = draft.trim().length > 0 && draft.trim() !== item.content.trim()
@@ -468,10 +495,10 @@ const ChatMessage = memo(function ChatMessage({
   return (
     <article className={`chat-message chat-message--${item.role} chat-message--${item.status}`} data-transcript-item-id={item.id}>
       <div className="chat-message__stack">
-        {durationLabel ? (
-          <span className="chat-message__duration" title={t('chat.responseDurationTitle')} aria-label={t('chat.responseDurationTitle')}>
-            <span>{t('chat.responseProcessed')}</span>
-            <span>{durationLabel}</span>
+        {durationLabel || showOutcome ? (
+          <span className="chat-message__duration" title={durationLabel ? t('chat.responseDurationTitle') : undefined}>
+            <span>{t(responseLabelKey(item.status))}</span>
+            {durationLabel && <span>{durationLabel}</span>}
           </span>
         ) : null}
         {shouldRenderBubble ? <div className="chat-message__bubble markdown-body">{contentNode}</div> : null}
@@ -888,16 +915,22 @@ const FileDiffRow = memo(function FileDiffRow({
   item,
   onReviewFileChanges,
   onRewindFileChanges,
+  rewindUsesBrokerLookup,
 }: {
   item: ChatFileDiffItem
   onReviewFileChanges?: (item: ChatFileDiffItem) => void
   onRewindFileChanges?: (item: ChatFileDiffItem) => void
+  rewindUsesBrokerLookup: boolean
 }) {
   const { t } = useI18n()
   const [isOpen, setIsOpen] = useState(item.status === 'captured')
   const additions = item.files.reduce((sum, file) => sum + file.additions, 0)
   const deletions = item.files.reduce((sum, file) => sum + file.deletions, 0)
-  const canRewind = Boolean(item.checkpointId && item.status !== 'reverted')
+  const diffSupportsRewind =
+    item.rewindable !== false && (!item.backendId || item.backendId === 'claude-code')
+  const canRewind = Boolean(
+    item.status !== 'reverted' && diffSupportsRewind && (rewindUsesBrokerLookup || item.checkpointId),
+  )
   const canReview = item.status !== 'reviewed' && item.status !== 'reverted'
 
   useEffect(() => {
@@ -921,6 +954,7 @@ const FileDiffRow = memo(function FileDiffRow({
           >
             {isOpen ? t('chat.fileDiffHide') : t('chat.fileDiffView')}
           </button>
+          {!diffSupportsRewind && <span className="file-diff-row__detail">{t('chat.backendNoRewind')}</span>}
           {item.detail ? <span className="file-diff-row__detail">{item.detail}</span> : null}
         </div>
         <div className="file-diff-row__stats" aria-label={t('chat.fileDiffStats')}>

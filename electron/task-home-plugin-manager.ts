@@ -22,7 +22,16 @@ import type {
   HomePluginTaskSkillStep,
   HomePluginTaskStopResult,
 } from '../src/desktop-types'
-import type { ClaudeAgentRunner } from './claude-agent-runner'
+
+/** Deliberately narrow: TaskHome never owns a Claude runner or Chat persistence. */
+export type TaskHomeRunPort = {
+  ensureThread(input: { projectId: string; threadId: string; title: string; purpose: 'task-run'; homePluginSlug: string }): Promise<void>
+  submit(input: {
+    projectId: string; threadId: string; title: string; purpose: 'task-run'; homePluginSlug: string
+    text: string; promptMode: 'home-plugin-task-run'; agentModeSettingsOverride: { enabled: true; todoEnabled: boolean }
+  }): Promise<{ requestId: string }>
+  cancel(input: { projectId: string; threadId: string; requestId: string }): Promise<void>
+}
 
 const HOME_PLUGIN_ROOT_DIR = '.agents/home-plugins'
 const TASK_MANIFEST_FILE = 'manifest.json'
@@ -75,6 +84,7 @@ type TaskDraftInput = {
   slug?: string
   title: string
   mode: HomePluginTaskMode
+  sessionMode?: HomePluginTaskConfig['sessionMode']
   skillSteps: HomePluginTaskSkillStep[]
   todoEnabled: boolean
   runCount: number
@@ -83,7 +93,7 @@ type TaskDraftInput = {
 }
 
 type TaskManagerDeps = {
-  getRunner: () => ClaudeAgentRunner | null
+  getRunPort: () => TaskHomeRunPort | null
   getWorkspace: () => ChatWorkspaceState | null
   emitTaskEvent: (event: HomePluginTaskEvent) => void
 }
@@ -197,6 +207,7 @@ export class TaskHomePluginManager {
         slug,
         title: input.title,
         mode: input.mode,
+        sessionMode: input.sessionMode,
         skillSteps: input.skillSteps,
         todoEnabled: input.todoEnabled,
         runCount: input.runCount,
@@ -292,22 +303,19 @@ export class TaskHomePluginManager {
     }
     record.projectId = project.id
 
-    if (!this.deps.getRunner()) {
+    const runPort = this.deps.getRunPort()
+    if (!runPort) {
       return { ok: false, rootPath: resolvedProjectPath, slug: record.task.slug, message: 'Claude runner is not ready' }
     }
 
-    const threadId = createThreadId(record.task.slug)
-    const threadTitle = deriveTaskThreadTitle(record.task)
-    const threadSeed = {
-      id: threadId,
-      projectId: project.id,
-      title: threadTitle,
-      purpose: TASK_THREAD_PURPOSE,
-      homePluginSlug: record.task.slug,
-      createdAt: Date.now(),
-      updatedAt: Date.now(),
+    let threadSeed: NonNullable<HomePluginTaskEvent['thread']>
+    try {
+      threadSeed = await createTaskThread(runPort, record)
+    } catch {
+      return { ok: false, rootPath: resolvedProjectPath, slug: record.task.slug, message: 'Claude runner is not ready' }
     }
 
+    const { id: threadId, title: threadTitle } = threadSeed
     record.runtime.threadId = threadId
     record.runtime.threadTitle = threadTitle
     record.runtime.projectPath = resolvedProjectPath
@@ -348,7 +356,7 @@ export class TaskHomePluginManager {
       record.runtime.detail = message
       record.runtime.updatedAt = new Date().toISOString()
       void writeJson(record.runtimePath, record.runtime)
-      this.emitTaskEvent(record, threadSeed)
+      this.emitTaskEvent(record, session.threadSeed)
       session.resolveStarted({ requestId: record.runtime.requestId || '' })
       this.finishSession(session, { ok: false, requestId: record.runtime.requestId || '', status: 'error', message })
     })
@@ -373,10 +381,13 @@ export class TaskHomePluginManager {
   }
 
   /** 停止某个任务卡的当前运行 / Stop the active run for a task-card */
-  async stopTask(projectPath: string, slug: string): Promise<HomePluginTaskStopResult> {
+  async stopTask(projectPath: string, slug: string, expectedThreadId?: string): Promise<HomePluginTaskStopResult> {
     const resolvedProjectPath = resolveProjectPath(projectPath)
     const key = this.taskKey(resolvedProjectPath, slug)
     const session = this.activeSessions.get(key)
+    if (expectedThreadId && session?.threadId !== expectedThreadId) {
+      return { ok: true, rootPath: resolvedProjectPath, slug, stopped: false }
+    }
     if (!session) {
       const record = await this.ensureRecord(resolvedProjectPath, slug)
       if (record && isActiveTaskRuntimeStatus(record.runtime.status)) {
@@ -387,9 +398,10 @@ export class TaskHomePluginManager {
     }
 
     session.cancelled = true
-    const requestId = session.record.runtime.requestId || session.activeRequestId
-    if (requestId && this.deps.getRunner()) {
-      await this.deps.getRunner()!.cancel(requestId)
+    const requestId = session.activeRequestId
+    const runPort = this.deps.getRunPort()
+    if (requestId && runPort) {
+      await runPort.cancel({ projectId: session.record.projectId, threadId: session.threadId, requestId })
     }
     session.record.runtime.status = 'cancelled'
     session.record.runtime.lastCompletedAt = new Date().toISOString()
@@ -399,8 +411,6 @@ export class TaskHomePluginManager {
     this.emitTaskEvent(session.record, session.threadSeed)
     if (requestId) {
       this.resolveWaiter(requestId, { ok: false, requestId, status: 'cancelled', message: '已终止' })
-    } else {
-      this.finishSession(session, { ok: false, requestId: '', status: 'cancelled', message: '已终止' })
     }
     return { ok: true, rootPath: resolvedProjectPath, slug, stopped: true }
   }
@@ -422,10 +432,11 @@ export class TaskHomePluginManager {
     if (session) {
       session.cancelled = true
       session.deleted = true
-      const activeRequestId = session.record.runtime.requestId || session.activeRequestId
-      if (activeRequestId && this.deps.getRunner()) {
+      const activeRequestId = session.activeRequestId
+      const runPort = this.deps.getRunPort()
+      if (activeRequestId && runPort) {
         try {
-          await this.deps.getRunner()!.cancel(activeRequestId)
+          await runPort.cancel({ projectId: session.record.projectId, threadId: session.threadId, requestId: activeRequestId })
         } catch {
           /* best-effort cancellation before removing the card files */
         }
@@ -516,8 +527,8 @@ export class TaskHomePluginManager {
     const runs = Math.max(1, Math.min(100, Math.trunc(task.runCount) || 1))
     const steps = task.mode === 'skills' ? task.skillSteps : []
     const totalSteps = task.mode === 'skills' ? Math.max(1, steps.length) : 1
-    const runner = this.deps.getRunner()
-    if (!runner) throw new Error('Claude runner is not ready')
+    const runPort = this.deps.getRunPort()
+    if (!runPort) throw new Error('Claude runner is not ready')
 
     session.record.runtime.status = 'running'
     session.record.runtime.runTotal = runs
@@ -533,6 +544,15 @@ export class TaskHomePluginManager {
       if (task.mode === 'skills') {
         for (let stepIndex = 0; stepIndex < steps.length; stepIndex += 1) {
           if (session.cancelled) break
+          if (task.sessionMode === 'independent' && (stepIndex > 0 || runIndex > 0)) {
+            const thread = await createTaskThread(runPort, record)
+            if (session.cancelled) break
+            session.threadSeed = thread
+            session.threadId = thread.id
+            record.runtime.threadId = thread.id
+            record.runtime.threadTitle = thread.title
+            record.runtime.requestId = undefined
+          }
           const step = steps[stepIndex]
           const prompt = buildSkillStepPrompt(task, step, runIndex + 1, runs, stepIndex + 1, steps.length)
           session.record.runtime.stepIndex = stepIndex + 1
@@ -542,7 +562,8 @@ export class TaskHomePluginManager {
           session.record.runtime.updatedAt = new Date().toISOString()
           await this.flushRuntime(record, session.threadSeed)
 
-          const outcome = await this.submitAndWait(runner, session, prompt, {
+          if (session.cancelled) break
+          const outcome = await this.submitAndWait(runPort, session, prompt, {
             mode: 'home-plugin-task-run',
             todoEnabled: task.todoEnabled,
           })
@@ -556,14 +577,14 @@ export class TaskHomePluginManager {
         }
       } else {
         session.record.runtime.stepIndex = 1
-        session.record.runtime.stepTitle = 'AGENT.md'
+        session.record.runtime.stepTitle = 'AGENTS.md'
         session.record.runtime.detail = `第 ${runIndex + 1}/${runs} 次执行`
         session.record.runtime.status = 'running'
         session.record.runtime.updatedAt = new Date().toISOString()
         await this.flushRuntime(record, session.threadSeed)
 
         const prompt = buildAgentTaskPrompt(task, runIndex + 1, runs)
-        const outcome = await this.submitAndWait(runner, session, prompt, {
+        const outcome = await this.submitAndWait(runPort, session, prompt, {
           mode: 'home-plugin-task-run',
           todoEnabled: task.todoEnabled,
         })
@@ -578,6 +599,7 @@ export class TaskHomePluginManager {
     }
 
     if (session.cancelled) {
+      session.resolveStarted({ requestId: '' })
       record.runtime.status = 'cancelled'
       record.runtime.detail = '已终止'
     } else if (record.runtime.status !== 'error') {
@@ -593,23 +615,17 @@ export class TaskHomePluginManager {
   }
 
   private async submitAndWait(
-    runner: ClaudeAgentRunner,
+    runPort: TaskHomeRunPort,
     session: TaskRunSession,
     prompt: string,
     options: { mode: 'home-plugin-task-run'; todoEnabled: boolean },
   ): Promise<TaskRequestOutcome> {
     const key = session.key
-    const payload = {
-      text: prompt,
-      threadId: session.threadId,
-      cwd: session.record.projectPath,
-      promptMode: options.mode,
-      agentModeSettingsOverride: {
-        enabled: true,
-        todoEnabled: options.todoEnabled,
-      },
-    } as const
-    const { requestId } = runner.submit(payload)
+    const { requestId } = await runPort.submit({
+      projectId: session.record.projectId, threadId: session.threadId, title: session.record.runtime.threadTitle || deriveTaskThreadTitle(session.record.task),
+      purpose: TASK_THREAD_PURPOSE, homePluginSlug: session.record.task.slug, text: prompt, promptMode: options.mode,
+      agentModeSettingsOverride: { enabled: true, todoEnabled: options.todoEnabled },
+    })
     session.activeRequestId = requestId
     session.record.runtime.requestId = requestId
     session.record.runtime.status = 'running'
@@ -627,7 +643,7 @@ export class TaskHomePluginManager {
       session.settleWaiters.delete(requestId)
       this.requestToTaskKey.delete(requestId)
       try {
-        await runner.cancel(requestId)
+        await runPort.cancel({ projectId: session.record.projectId, threadId: session.threadId, requestId })
       } catch {
         /* best-effort cancellation */
       }
@@ -657,7 +673,7 @@ export class TaskHomePluginManager {
 
   private finishSession(session: TaskRunSession, outcome?: TaskRequestOutcome): void {
     const current = this.activeSessions.get(session.key)
-    if (!current) return
+    if (current !== session) return
     if (current.activeRequestId) {
       this.requestToTaskKey.delete(current.activeRequestId)
     }
@@ -821,7 +837,7 @@ function buildTaskExtractorSource(slug: string): string {
   const manifest = (await readJsonIfExists(host, taskRoot + '/manifest.json')) || {}
   const title = normalizeText(task.title || manifest.name || 'Task')
   const mode = task.mode === 'skills' ? 'skills' : 'agent'
-  const modeLabel = mode === 'skills' ? '编排Skills' : '基于当前Agent.md运行'
+  const modeLabel = mode === 'skills' ? '编排Skills' : '基于当前AGENTS.md运行'
   const status = normalizeText(runtime.status || 'idle')
   const statusLabel = statusLabelFor(status)
   const isActive = status === 'running' || status === 'queued' || status === 'waiting'
@@ -1058,6 +1074,7 @@ function normalizeTaskConfig(raw: unknown, slug: string): HomePluginTaskConfig {
     slug,
     title: typeof value.title === 'string' && value.title.trim() ? value.title.trim() : titleFromSlug(slug),
     mode: value.mode === 'skills' ? 'skills' : 'agent',
+    sessionMode: value.sessionMode === 'shared' ? 'shared' : 'independent',
     skillSteps,
     todoEnabled: value.todoEnabled === true,
     runCount: clampNumber(value.runCount, 1, 100, 1),
@@ -1162,7 +1179,7 @@ function buildAgentTaskPrompt(task: HomePluginTaskConfig, runIndex: number, runT
   return [
     `任务标题：${task.title}`,
     `这是第 ${runIndex}/${runTotal} 次运行。`,
-    '请按当前项目的 AGENT.md 执行这个后台任务。',
+    '请按当前项目的 AGENTS.md 执行这个后台任务。',
     task.todoEnabled ? '当前任务已开启 TODO 模式，请把 TODO.md 作为执行计划。' : '当前任务未开启 TODO 模式。',
     '这是后台线程，请保持在同一条任务线程内完成执行。'
   ].join('\n')
@@ -1212,8 +1229,17 @@ function createTaskSlug(title: string): string {
   return `${base}-${randomUUID().slice(0, 8)}`
 }
 
+async function createTaskThread(runPort: TaskHomeRunPort, record: ManagedTaskRecord) {
+  const id = createThreadId(record.task.slug)
+  const title = deriveTaskThreadTitle(record.task)
+  const metadata = { projectId: record.projectId, title, purpose: TASK_THREAD_PURPOSE, homePluginSlug: record.task.slug }
+  await runPort.ensureThread({ ...metadata, threadId: id })
+  const now = Date.now()
+  return { ...metadata, id, createdAt: now, updatedAt: now }
+}
+
 function createThreadId(slug: string): string {
-  return `task-${normalizeSlug(slug) || 'run'}-${randomUUID().slice(0, 8)}`
+  return `task-${normalizeSlug(slug) || 'run'}-${randomUUID()}`
 }
 
 function normalizeSlug(value: string): string {

@@ -71,6 +71,11 @@ export class AgentModeSettingsStore {
     }
   }
 
+  // 刷新窗口的模型目录不需要读取 USER/IDENTITY 或暴露完整项目配置。
+  getProjectModelPick(rootPath: string): ChatModelPick | undefined {
+    return this.readFile().projects[resolveWorkspacePath(rootPath)]?.projectModelPick
+  }
+
   async resolve(rootPath: string): Promise<AgentModeProjectSettings> {
     const root = resolveWorkspacePath(rootPath)
     const file = this.readFile()
@@ -326,10 +331,13 @@ function resolveWorkspacePath(rawPath: string): string {
 function normalizeModelPick(value: unknown): ChatModelPick | undefined {
   if (!value || typeof value !== 'object') return undefined
   const pick = value as Record<string, unknown>
+  const rawBackendId = typeof pick.backendId === 'string' ? pick.backendId.trim() : ''
   const providerId = typeof pick.providerId === 'string' ? pick.providerId.trim() : ''
   const anthropicModel = typeof pick.anthropicModel === 'string' ? pick.anthropicModel.trim() : ''
   if (!providerId || !anthropicModel) return undefined
-  return { providerId, anthropicModel }
+  return rawBackendId && rawBackendId !== 'claude-code'
+    ? { backendId: rawBackendId, providerId, anthropicModel }
+    : { providerId, anthropicModel }
 }
 
 function normalizeSkillModelOverrides(value: unknown): Record<string, ChatModelPick> {

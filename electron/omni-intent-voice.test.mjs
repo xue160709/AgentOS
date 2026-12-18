@@ -382,11 +382,11 @@ test('settings.describe executes model and control summaries from the interactio
   )
   assert.equal(controls.status, 'unchanged')
   assert.equal(controls.data.missingCount, 0)
-  assert.equal(controls.data.nativeControls.total, 180)
+  assert.equal(controls.data.nativeControls.total, 259)
   assert.equal(controls.data.customInteractiveControls.total, 52)
   assert.equal(controls.data.currentPageObjectCount, 2)
   assert.match(controls.reason, /静态接入缺口为 0 个/)
-  assert.match(controls.reason, /原生控件 180\/180/)
+  assert.match(controls.reason, /原生控件 259\/259/)
   const controlsVoiceResult = mapSubmitResult(
     createSubmitResultWithExecution(controls, '还有多少控件没有实现'),
     {
@@ -496,6 +496,8 @@ test('High-value AgentOS controls register explicit Omni semantics with i18n lab
   assert.match(semanticControls, /semanticAliases/)
   assert.match(projectHome, /useInteractionObject/)
   assert.match(modelSettings, /useInteractionObjects/)
+  assert.match(modelSettings, /<SaveStatusIndicator\s+status=\{autoSave\.status\}/)
+  assert.match(modelSettings, /onRetry=\{\(\) => void autoSave\.retry\(\)\}/)
   assert.match(modelSettings, /agentos\.settings\.models\.summary/)
   assert.match(modelSettings, /entity=\{\{ type: 'model-provider'/)
   assert.match(modelSettings, /data-mm-exposure="value"/)
@@ -519,7 +521,8 @@ test('High-value AgentOS controls register explicit Omni semantics with i18n lab
     'agentos.control.projectHome.addCard',
     'agentos.control.todoCard.open',
     'agentos.control.settings.models.addProvider',
-    'agentos.control.settings.models.save',
+    'agentos.control.settings.models.provider.${provider.id}.test',
+    'agentos.control.settings.models.provider.${provider.id}.delete',
     'agentos.settings.modelProvider.',
   ]) {
     assert.match(`${sidebar}\n${workspace}\n${composer}\n${projectHome}\n${modelSettings}`, new RegExp(id.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')))
@@ -655,7 +658,8 @@ test('Voice command window has isolated route, shortcut, and request/result IPC'
   const voiceState = read('src/voice-state.ts')
   const runtime = read('src/multimodal/AgentOsMultimodal.tsx')
   const appShell = read('src/components/AppShell.tsx')
-  const style = read('src/style.css')
+  const style = read('src/styles/base.css')
+  assert.match(read('src/style.css'), /@import '\.\/styles\/base\.css'/)
   const voiceCss = read('src/voice.css')
   const viteConfig = read('vite.config.ts')
 

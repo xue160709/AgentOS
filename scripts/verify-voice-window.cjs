@@ -204,8 +204,10 @@ function handlers() {
     },
     openExternal: (_, url) => { urls.push(url) },
   }
+  const registered = new Set()
   for (const [name, channel] of Object.entries(invoke)) {
-    if (name === 'getAppVersion') continue
+    if (name === 'getAppVersion' || registered.has(channel)) continue
+    registered.add(channel)
     ipcMain.handle(channel, adapter[name] ?? (() => ({ ok: false, currentVersion: 'test', message: 'fixture: ' + name })))
   }
   ipcMain.handle('claude-chat:get-status', (_, request) => ({
@@ -220,6 +222,7 @@ function handlers() {
   })
   ipcMain.handle('claude-chat:new-thread', () => undefined)
   ipcMain.handle('claude-chat:cancel', () => undefined)
+  ipcMain.handle('agent-backend-settings:get', () => load('electron/agent-backend-settings.ts').createDefaultCliAgentBackendSettings())
   ipcMain.handle('claude-agent-settings:get', () => settings.getSnapshot())
   ipcMain.handle('claude-agent-settings:save', (_, next) => settings.save(next))
 }
@@ -510,7 +513,7 @@ async function run() {
   assert.match(skill.message, /技能「日报」/)
   assert.equal((await respond(confirm)).status, 'success')
   await until(() => workspace.threads.some(t => t.purpose === 'skill-run' && t.skillPath === daily.path), 'skill run thread')
-  assert.equal(chat.at(-1).text, '日报')
+  assert.equal(chat.at(-1).text, '/' + daily.command)
   assert.equal(chat.at(-1).attachments.length, 0)
   assert.equal(await value(main, 'textarea.chat-input'), '保留的第二稿')
   assert.equal(await count(main, '.composer-attachment'), 1)
@@ -528,18 +531,14 @@ async function run() {
   await setValue(main, '#claude-api-key-provider-a', 'synthetic-never-send')
   assert.equal((await sent('草莓信号紫色', 'command')).status, 'unsupported')
   assert.doesNotMatch(JSON.stringify(prompts), /synthetic-never-send|fixture-secret/)
-  const saveProvider = 'button[aria-controls="claude-settings-form"]:enabled'
-  await click(main, saveProvider)
   await until(() => settings.read().providers[0].apiKey === 'synthetic-never-send', 'explicit replacement')
   await until(() => value(main, '#claude-api-key-provider-a').then((s) => s === ''), 'redacted replacement')
   assert.doesNotMatch(await js(main, 'window.claudeChat.getSettings().then(JSON.stringify)'), /synthetic-never-send/)
   await capture(main, '04b-redaction')
   await click(main, 'button.settings-api-key-link')
-  await click(main, saveProvider)
   await until(() => !settings.read().providers[0].apiKey, 'explicit clear')
   assert.equal(settings.getSnapshot().settings.providers[0].hasStoredCredential, false)
   await setValue(main, '#claude-api-key-provider-a', 'fixture-secret')
-  await click(main, saveProvider)
   await until(() => settings.read().providers[0].apiKey === 'fixture-secret', 'fixture replacement')
   pass('AC-VOICE-009 renderer gets empty key with saved hint, sensitive values do not enter intent prompts')
 

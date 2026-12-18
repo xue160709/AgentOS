@@ -3,7 +3,7 @@ import type {
   CommandEnvelope, InteractionApi, InteractionSnapshot, ResolvedInteraction,
 } from '@xue160709/omni-ui-react'
 import type { VoiceCommandExecutionResult, VoiceCommandRequestEvent, VoiceCommandResponseRequest } from '../desktop-types'
-import type { WorkspaceProject, WorkspaceThread } from '../components/types'
+import type { WorkspaceProject, ThreadMetadata } from '../components/types'
 import { providerHasCredential } from '../model-pick'
 import { agentOsMultimodalConfig, takeIntentFailure } from './config'
 import { explicitVoiceSelection } from './voice-selection'
@@ -16,7 +16,7 @@ export type VoiceContext = {
   api: InteractionApi
   t: TranslateFn
   projects: WorkspaceProject[]
-  threads: WorkspaceThread[]
+  threads: ThreadMetadata[]
   preview: (command: CommandEnvelope) => Promise<CommandPreview>
   submitChat: (text: string) => Promise<boolean>
 }
@@ -128,7 +128,7 @@ export class VoiceCommandSession {
       const text = normalizeVoiceCommand(utterance)
       if ((mode === 'command' && isComposerQuestion(text)) || (mode !== 'chat' && !text)) return this.fail(id, t('multimodal.unrecognized'), 'unsupported')
       const block = mode !== 'chat' && voiceSafetyBlock(text)
-      if (block) return this.fail(id, t('multimodal.' + block), 'unsupported')
+      if (block) return this.fail(id, t(`multimodal.${block}`), 'unsupported')
       const route = mode === 'auto' ? classifyVoiceAutoRoute(utterance) : mode
       if (route !== 'command') {
         const ok = await submitChat(utterance.trim())
@@ -144,7 +144,7 @@ export class VoiceCommandSession {
       const snapshot = api.getSnapshot()
       const { rules } = agentOsMultimodalConfig
       const selection = explicitVoiceSelection(text, snapshot, Array.isArray(rules) ? rules : rules?.rules ?? [], id)
-      if (selection?.kind === 'blocked') return this.fail(id, t('multimodal.' + selection.reason, { url: '' }), 'unsupported')
+      if (selection?.kind === 'blocked') return this.fail(id, t(`multimodal.${selection.reason}`, { url: '' }), 'unsupported')
       if (selection?.kind === 'choose') return this.ask(id, snapshot, selection.options)
       if (selection?.kind === 'resolved') return await this.dispatch(id, selection.resolution, snapshot)
 

@@ -3,6 +3,8 @@
  * Composer chrome managing textarea attachments plus portal pickers.
  */
 
+import { CLI_AGENT_BACKEND_IDS, DEFAULT_AGENT_BACKEND_ID } from '../../claude-chat-types'
+import { backendDisplayName } from '../../model-pick'
 import { createPortal } from 'react-dom'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import type {
@@ -37,8 +39,23 @@ type PopoverBox = {
 }
 
 type ComposerProps = {
+  backend: string
+  switching: boolean
+  pickerLocked: boolean
+  permissionManaged: boolean
+  submitIssue?: string
+  showSettings: boolean
+  showHandoff: boolean
+  onBackendChange: (id?: string) => void
+  submitting: boolean
+  submitError?: string
+  onReload?: () => void
+  onRestoreFailed?: () => void
+  retryWithAttachments?: boolean
+  onConfigure: () => void
   inputValue: string
   isRunning: boolean
+  disabled?: boolean
   activeModelSupportsImages: boolean
   pendingAttachments: ClaudeChatAttachment[]
   permissionMode: ClaudePermissionMode
@@ -92,8 +109,11 @@ type ComposerProps = {
 
 /** 主composer表单容器 / Primary composer form rendering portals */
 export function Composer({
+  backend, switching, pickerLocked, permissionManaged, submitIssue, showSettings, showHandoff,
+  onBackendChange, onConfigure, submitting, submitError, onReload, onRestoreFailed, retryWithAttachments,
   inputValue,
   isRunning,
+  disabled = false,
   activeModelSupportsImages,
   pendingAttachments,
   permissionMode,
@@ -212,7 +232,7 @@ export function Composer({
       state: {
         open: modelPickerOpen,
         model: displayModelName,
-        enabled: !isRunning && modelMenuRows.length > 0,
+        enabled: !pickerLocked && !disabled && modelMenuRows.length > 0,
       },
       hint: { aliases: semanticAliases(t, 'omni.aliases.modelPicker') },
     },
@@ -265,6 +285,7 @@ export function Composer({
         ) : null}
         <textarea
           ref={chatInputSemanticRef}
+          readOnly={submitting}
           className="chat-input"
           id="chat-input"
           rows={1}
@@ -273,6 +294,7 @@ export function Composer({
           spellCheck={false}
           data-mm-label={t('omni.controls.composerInput')}
           data-mm-aliases={semanticAliases(t, 'omni.aliases.composerInput')}
+          disabled={disabled}
           value={inputValue}
           onChange={(event) => onInputChange(event.target.value, event.target.selectionStart, event.target.selectionEnd)}
           onCompositionStart={onCompositionStart}
@@ -332,6 +354,22 @@ export function Composer({
               document.body,
             )
           : null}
+        {(submitIssue || submitError || switching || showHandoff || permissionManaged || onRestoreFailed) && (
+          <div className="composer-notices" role="status">
+            {submitIssue && <span>{submitIssue}</span>}
+            {switching && <button data-mm-label={t('chat.cancelBackend')} type="button" disabled={pickerLocked} onClick={() => onBackendChange()}>{t('chat.cancelBackend')}</button>}
+            {submitError && !submitIssue && <span>{submitError}</span>}
+            {onRestoreFailed && (
+              <button data-mm-label={t(retryWithAttachments ? 'chat.restoreWithAttachments' : 'chat.restoreFailed')} type="button" className="composer-restore" onClick={onRestoreFailed}>
+                {t(retryWithAttachments ? 'chat.restoreWithAttachments' : 'chat.restoreFailed')}
+              </button>
+            )}
+            {onReload && <button data-mm-label={t('chat.retryLoad')} type="button" onClick={onReload}>{t('chat.retryLoad')}</button>}
+            {showSettings && <button data-mm-label={t('chat.configureBackend')} type="button" onClick={onConfigure}>{t('chat.configureBackend')}</button>}
+            {showHandoff && <span>{t('chat.handoffNotice')}</span>}
+            {permissionManaged && <span>{t('chat.permissionModeManagedElsewhere')}</span>}
+          </div>
+        )}
         <div className="composer-footer">
           <div className="composer-actions">
             <SemanticButton
@@ -339,92 +377,30 @@ export function Composer({
               className="composer-icon-button"
               title={activeModelSupportsImages ? t('chat.addAttachmentTitle') : t('chat.addTextAttachmentTitle')}
               aria-label={activeModelSupportsImages ? t('chat.addAttachmentAria') : t('chat.addTextAttachmentAria')}
-              disabled={isRunning}
+              disabled={isRunning || disabled}
               semantic={{
                 id: 'agentos.control.composer.addAttachment',
                 role: 'button',
                 label: activeModelSupportsImages ? t('chat.addAttachmentAria') : t('chat.addTextAttachmentAria'),
                 actions: ['press'],
-                state: { enabled: !isRunning, supportsImages: activeModelSupportsImages },
+                state: { enabled: !isRunning && !disabled, supportsImages: activeModelSupportsImages },
                 hint: { aliases: semanticAliases(t, 'omni.aliases.addAttachment') },
               }}
               onClick={() => onAddComposerAttachments()}
             >
               <IconInline name="paperclip" />
             </SemanticButton>
-            <div className="composer-mode-picker" ref={permissionModePickerRef}>
-              <button
-                ref={permissionModeButtonRef}
-                type="button"
-                className={`composer-mode-button${permissionModeOpen ? ' is-open' : ''}`}
-                title={t('chat.permissionModeTitle')}
-                aria-label={t('chat.permissionModeAria')}
-                aria-expanded={permissionModeOpen}
-                aria-haspopup="menu"
-                disabled={isRunning}
-                onClick={() => {
-                  if (isRunning) return
-                  setPermissionModeOpen((open) => !open)
-                }}
-              >
-                <IconInline name="shield" />
-                <span>{permissionModeLabel}</span>
-                <IconInline name="chevron" />
-              </button>
-              {permissionModeOpen && permissionModePopoverBox
-                ? createPortal(
-                    <div
-                      ref={permissionModePopoverSurfaceRef}
-                      className="composer-mode-popover"
-                      role="menu"
-                      aria-label={t('chat.permissionModeMenuAria')}
-                      style={{
-                        position: 'fixed',
-                        left: permissionModePopoverBox.left,
-                        bottom: permissionModePopoverBox.bottom,
-                        width: permissionModePopoverBox.width,
-                        maxHeight: permissionModePopoverBox.maxHeight,
-                      }}
-                    >
-                      {permissionModeRows.map((row) => {
-                        const checked = row.mode === permissionMode
-                        return (
-                          <button
-                            key={row.mode}
-                            type="button"
-                            role="menuitemradio"
-                            className={`composer-mode-option${checked ? ' is-selected' : ''}`}
-                            aria-checked={checked}
-                            data-mm-label={row.label}
-                            data-mm-aliases={row.description}
-                            onClick={() => {
-                              setPermissionMode(row.mode)
-                              setPermissionModeOpen(false)
-                            }}
-                          >
-                            <span className="composer-mode-option__label">{row.label}</span>
-                            <span className="composer-mode-option__meta">{row.description}</span>
-                          </button>
-                        )
-                      })}
-                    </div>,
-                    document.body,
-                  )
-                : null}
-            </div>
-          </div>
-          <div className="composer-actions composer-actions--end">
-            <span className={`composer-context-meter-shell${contextUsage ? ' has-meter' : ''}`} aria-hidden={contextUsage ? undefined : true}>
-              {contextUsage ? (
-                <ContextUsageMeter
-                  context={contextUsage}
-                  compactDisabledReason={isRunning ? 'running' : onCompactContext ? undefined : 'unsupported'}
-                  onCompact={onCompactContext}
-                  onDisabledClick={onCompactContextUnavailable}
-                  onRefresh={onRefreshContextUsage}
-                />
-              ) : null}
-            </span>
+            <label className="composer-model-button composer-backend">
+              <span>{backendDisplayName(backend)}</span>
+              <IconInline name="chevron" />
+              <select data-mm-label={t('chat.backendPicker')} aria-label={t('chat.backendPicker')} value={backend} disabled={pickerLocked || disabled}
+                onChange={(event) => onBackendChange(event.currentTarget.value)}
+                onKeyDown={(event) => { if (event.key === 'Escape') onBackendChange() }}>
+                {[...new Set([DEFAULT_AGENT_BACKEND_ID, ...CLI_AGENT_BACKEND_IDS, backend])].map((id) => (
+                  <option key={id} value={id}>{backendDisplayName(id)}</option>
+                ))}
+              </select>
+            </label>
             <div className="composer-model-picker" ref={modelPickerRef}>
               <button
                 ref={modelButtonRef}
@@ -432,12 +408,12 @@ export function Composer({
                 className={`composer-model-button${modelPickerOpen ? ' is-open' : ''}`}
                 id="composer-model-trigger"
                 title={t('chat.modelPickerTitle')}
-                aria-label={t('chat.modelPickerAria')}
+                aria-label={t('chat.modelPickerAria') + ' · ' + displayModelName}
                 aria-expanded={modelPickerOpen}
                 aria-haspopup="menu"
-                disabled={isRunning || modelMenuRows.length === 0}
+                disabled={pickerLocked || disabled || modelMenuRows.length === 0}
                 onClick={() => {
-                  if (isRunning || modelMenuRows.length === 0) return
+                  if (pickerLocked || modelMenuRows.length === 0) return
                   setModelPickerOpen((open) => !open)
                 }}
               >
@@ -494,6 +470,78 @@ export function Composer({
                   )
                 : null}
             </div>
+            <div className="composer-mode-picker" ref={permissionModePickerRef}>
+              <button
+                ref={permissionModeButtonRef}
+                type="button"
+                className={`composer-mode-button${permissionModeOpen ? ' is-open' : ''}`}
+                title={t(permissionManaged ? 'chat.permissionModeManagedElsewhere' : 'chat.permissionModeTitle')}
+                aria-label={t('chat.permissionModeAria') + ' · ' + permissionModeLabel}
+                aria-expanded={permissionModeOpen}
+                aria-haspopup="menu"
+                disabled={pickerLocked || disabled || permissionManaged}
+                onClick={() => {
+                  if (isRunning) return
+                  setPermissionModeOpen((open) => !open)
+                }}
+              >
+                <IconInline name="shield" />
+                <span>{permissionModeLabel}</span>
+                <IconInline name="chevron" />
+              </button>
+              {permissionModeOpen && permissionModePopoverBox
+                ? createPortal(
+                    <div
+                      ref={permissionModePopoverSurfaceRef}
+                      className="composer-mode-popover"
+                      role="menu"
+                      aria-label={t('chat.permissionModeMenuAria')}
+                      style={{
+                        position: 'fixed',
+                        left: permissionModePopoverBox.left,
+                        bottom: permissionModePopoverBox.bottom,
+                        width: permissionModePopoverBox.width,
+                        maxHeight: permissionModePopoverBox.maxHeight,
+                      }}
+                    >
+                      {permissionModeRows.map((row) => {
+                        const checked = row.mode === permissionMode
+                        return (
+                          <button data-mm-label={row.label} data-mm-aliases={row.description}
+                            key={row.mode}
+                            type="button"
+                            role="menuitemradio"
+                            className={`composer-mode-option${checked ? ' is-selected' : ''}`}
+                            aria-checked={checked}
+                            onClick={() => {
+                              setPermissionMode(row.mode)
+                              setPermissionModeOpen(false)
+                              chatInputRef.current?.focus()
+                            }}
+                          >
+                            <span className="composer-mode-option__label">{row.label}</span>
+                            <span className="composer-mode-option__meta">{row.description}</span>
+                          </button>
+                        )
+                      })}
+                    </div>,
+                    document.body,
+                  )
+                : null}
+            </div>
+          </div>
+          <div className="composer-actions composer-actions--end">
+            <span className={`composer-context-meter-shell${contextUsage ? ' has-meter' : ''}`} aria-hidden={contextUsage ? undefined : true}>
+              {contextUsage ? (
+                <ContextUsageMeter
+                  context={contextUsage}
+                  compactDisabledReason={isRunning ? 'running' : onCompactContext ? undefined : 'unsupported'}
+                  onCompact={onCompactContext}
+                  onDisabledClick={onCompactContextUnavailable}
+                  onRefresh={onRefreshContextUsage}
+                />
+              ) : null}
+            </span>
             {speechRecognitionSupported ? (
               <SemanticButton
                 type="button"
@@ -501,7 +549,7 @@ export function Composer({
                 title={speechRecognitionButtonTitle}
                 aria-label={speechRecognitionButtonAriaLabel}
                 aria-pressed={speechRecognitionActive}
-                disabled={isRunning}
+                disabled={isRunning || disabled}
                 semantic={{
                   id: 'agentos.control.composer.voice',
                   role: 'button',
@@ -510,7 +558,7 @@ export function Composer({
                   state: {
                     active: speechRecognitionActive,
                     status: speechRecognitionStatus,
-                    enabled: !isRunning,
+                    enabled: !isRunning && !disabled,
                   },
                   hint: { aliases: semanticAliases(t, 'omni.aliases.voiceInput') },
                 }}
@@ -526,7 +574,7 @@ export function Composer({
               id="btn-send"
               title={isRunning ? t('chat.stop') : hasUnsupportedImageAttachment ? t('chat.imageInputDisabledTitle') : t('chat.send')}
               aria-label={isRunning ? t('chat.stop') : t('chat.send')}
-              disabled={!isRunning && ((!hasSendText && !hasComposerAttachments) || hasUnsupportedImageAttachment)}
+              disabled={disabled || (!isRunning && (submitting || Boolean(submitIssue) || (!hasSendText && !hasComposerAttachments) || hasUnsupportedImageAttachment))}
               semantic={{
                 id: 'agentos.control.composer.send',
                 role: 'button',

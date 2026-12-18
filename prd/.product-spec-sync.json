@@ -8,5 +8,15 @@
   ],
   "changeId": "chg-20261217-voice-reliability",
   "verifyCommit": "d3fc34d1aa8e1da672c0c96af1a4d29f6d6159b7",
-  "notes": "首次按新版同步格式记录这两个相关模块。保留既有 .update-prd-state.json 和其它模块基线。按当前代码核对命令窗口、语音、聊天投递和模型凭据。包含未提交代码观察，lastPrdSyncCommit 指向当前分支基线，verifyCommit 仅在隔离验收副本中。"
+  "notes": "首次按新版同步格式记录这两个相关模块。保留既有 .update-prd-state.json 和其它模块基线。按当前代码核对命令窗口、语音、聊天投递和模型凭据。包含未提交代码观察，lastPrdSyncCommit 指向当前分支基线，verifyCommit 仅在隔离验收副本中。",
+  "mergedBranchSync": {
+    "lastPrdSyncCommit": "b0c3592fe55f2db1cfd70f3b8da0323fd4b6210b",
+    "lastPrdSyncAt": "2026-12-12",
+    "workflow": "incremental",
+    "modulesUpdated": [
+      "chat-agent-runtime",
+      "model-settings"
+    ],
+    "notes": "chg-20261212-harness-interaction-fixes 多后端对话与审批。"
+  }
 }

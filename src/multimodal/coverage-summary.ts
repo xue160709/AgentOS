@@ -1,8 +1,8 @@
 export const OMNI_CONTROL_COVERAGE = {
-  tsxFileCount: 35,
+  tsxFileCount: 52,
   nativeControls: {
-    total: 180,
-    covered: 180,
+    total: 259,
+    covered: 259,
     missing: 0,
   },
   customInteractiveControls: {
