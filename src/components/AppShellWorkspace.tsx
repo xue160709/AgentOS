@@ -167,7 +167,7 @@ export function AppShellWorkspace({
   const [sidePanel, setSidePanel] = useState<SidePanelState>(() => ({ open: false, tab: 'files' }))
   const [filePreview, setFilePreview] = useState<ProjectFilePreviewOverlayState | null>(null)
   const [searchOpen, setSearchOpen] = useState(false)
-  const [searchScope, setSearchScope] = useState<AppSearchScope>('all')
+  const [searchRequest, setSearchRequest] = useState<{ scope: AppSearchScope; query?: string; id: number }>({ scope: 'all', id: 0 })
   const [agentSettingsOpen, setAgentSettingsOpen] = useState(false)
   const [agentSettingsPanel, setAgentSettingsPanel] = useState<AgentSettingsPanelId>('project')
   const [agentStatusOpen, setAgentStatusOpen] = useState(false)
@@ -237,8 +237,10 @@ export function AppShellWorkspace({
     })
   }, [])
 
-  const openSearch = useCallback((scope: AppSearchScope) => {
-    setSearchScope(scope)
+  const openSearch = useCallback((scope: AppSearchScope, query?: string) => {
+    // A new spoken query replaces an open search. Switching tabs manually
+    // keeps the text that is already in the search box.
+    setSearchRequest((previous) => ({ scope, query, id: previous.id + (query ? 1 : 0) }))
     setSearchOpen(true)
   }, [])
 
@@ -342,8 +344,8 @@ export function AppShellWorkspace({
 
   useEffect(() => {
     const onOpenSearch = (event: Event) => {
-      const scope = (event as CustomEvent<{ scope?: AppSearchScope }>).detail?.scope
-      openSearch(scope === 'files' || scope === 'chats' || scope === 'messages' || scope === 'memory' || scope === 'skills' || scope === 'tasks' ? scope : 'all')
+      const { scope, query } = (event as CustomEvent<{ scope?: AppSearchScope; query?: string }>).detail ?? {}
+      openSearch(scope === 'files' || scope === 'chats' || scope === 'messages' || scope === 'memory' || scope === 'skills' || scope === 'tasks' ? scope : 'all', typeof query === 'string' ? query : undefined)
     }
     window.addEventListener('agentos:open-search', onOpenSearch)
     return () => window.removeEventListener('agentos:open-search', onOpenSearch)
@@ -615,7 +617,9 @@ export function AppShellWorkspace({
           threads={threads}
           projectSkills={projectSkills}
           threadRunStates={threadRunStates}
-          initialScope={searchScope}
+          key={searchRequest.id}
+          initialScope={searchRequest.scope}
+          initialQuery={searchRequest.query}
           onClose={() => setSearchOpen(false)}
           onOpenFile={openSearchFileResult}
           onRunProjectSkill={onRunProjectSkill}

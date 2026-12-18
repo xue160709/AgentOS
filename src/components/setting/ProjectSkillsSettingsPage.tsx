@@ -4,6 +4,7 @@
  */
 
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { VOICE_COMMAND_SHORTCUT, voiceShortcuts, isVoiceShortcut, type VoiceShortcut } from '../../voice-shortcuts'
 import { IconInline } from '../../icon-inline'
 import { getInitialLocale, LOCALE_STORAGE_KEY, useI18n, type AppLocale } from '../../i18n/i18n'
 
@@ -21,6 +22,9 @@ export function ProjectSkillsSettingsPage({ enabled, onEnabledChange }: ProjectS
   const [closeToTray, setCloseToTray] = useState(false)
   const [openAtLogin, setOpenAtLogin] = useState(false)
   const [eyeComfortMode, setEyeComfortMode] = useState(false)
+  const [voiceShortcut, setVoiceShortcut] = useState<VoiceShortcut>(VOICE_COMMAND_SHORTCUT)
+  const [shortcutBusy, setShortcutBusy] = useState(false)
+  const [shortcutError, setShortcutError] = useState('')
   const [desktopPrefsHydrated, setDesktopPrefsHydrated] = useState(false)
 
   const desktopPrefsAvailable = typeof window !== 'undefined' && typeof window.desktop?.getDesktopPreferences === 'function'
@@ -30,6 +34,8 @@ export function ProjectSkillsSettingsPage({ enabled, onEnabledChange }: ProjectS
     let cancelled = false
     void window.desktop?.getDesktopPreferences?.().then((prefs) => {
       if (cancelled) return
+      setVoiceShortcut(prefs.voiceShortcut ?? VOICE_COMMAND_SHORTCUT)
+      if (prefs.voiceShortcutAvailable === false) setShortcutError('settings.general.voiceShortcutConflict')
       setCloseToTray(prefs.closeToTray)
       setOpenAtLogin(prefs.openAtLogin)
       setEyeComfortMode(prefs.eyeComfortMode)
@@ -54,6 +60,21 @@ export function ProjectSkillsSettingsPage({ enabled, onEnabledChange }: ProjectS
     }
     window.close()
   }, [])
+
+  const onVoiceShortcutChange = async (value: string) => {
+    if (!isVoiceShortcut(value) || shortcutBusy) return
+    setShortcutBusy(true)
+    try {
+      const prefs = await window.desktop?.setDesktopPreferences?.({ voiceShortcut: value })
+      if (prefs?.voiceShortcut !== value || !prefs.voiceShortcutAvailable) throw new Error()
+      setVoiceShortcut(value)
+      setShortcutError('')
+    } catch {
+      setShortcutError('settings.general.voiceShortcutError')
+    } finally {
+      setShortcutBusy(false)
+    }
+  }
 
   const onCloseToTrayChange = useCallback((next: boolean) => {
     setCloseToTray(next)
@@ -185,6 +206,33 @@ export function ProjectSkillsSettingsPage({ enabled, onEnabledChange }: ProjectS
               {t('settings.general.desktopHeading')}
             </h2>
             <div className="settings-group">
+              <div className="settings-select-row">
+                <div className="settings-field-row__meta">
+                  <label className="settings-field-row__label" htmlFor="voice-shortcut">
+                    {t('settings.general.voiceShortcut')}
+                  </label>
+                  <span className="settings-field-row__hint" role="status">
+                    {t(shortcutError || 'settings.general.voiceShortcutHint')}
+                  </span>
+                </div>
+                <div className="settings-select-wrap">
+                  <select
+                    id="voice-shortcut"
+                    className="settings-input settings-select"
+                    value={voiceShortcut}
+                    disabled={!desktopPrefsHydrated || shortcutBusy}
+                    data-mm-label={t('settings.general.voiceShortcut')}
+                    data-mm-exposure="value"
+                    onChange={(event) => void onVoiceShortcutChange(event.target.value)}
+                  >
+                    {voiceShortcuts.map((shortcut) => <option key={shortcut} value={shortcut}>
+                      {shortcut.replace('CommandOrControl', navigator.platform.includes('Mac') ? '⌘' : 'Ctrl')
+                        .replace('Option', navigator.platform.includes('Mac') ? '⌥' : 'Alt')}
+                    </option>)}
+                  </select>
+                  <span className="settings-select-wrap__chevron" aria-hidden><IconInline name="chevron" /></span>
+                </div>
+              </div>
               <label className="settings-switch-row">
                 <span className="settings-field-row__meta">
                   <span className="settings-field-row__label">{t('settings.general.closeToTray')}</span>

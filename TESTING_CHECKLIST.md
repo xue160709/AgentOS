@@ -1,6 +1,6 @@
 # AgentOS 全量验收清单
 
-最后更新：2026-07-05
+全量快照为 2026-07-05，语音增量记录更新至 2026-12-18。
 主框架：Electron + React + Vite
 验证类别：正式验收（project-verify）
 验证范围：正式验收快照覆盖 `prd/*/acceptance.md` 全部 11 个模块、124 个场景；`multimodal-voice-control` 命令窗口混合入口与 BDD 路由审计已纳入本清单
@@ -128,3 +128,11 @@
 | `desktop-shell-settings-release` / 启用 close-to-tray | 复查 `electron/main.ts` close handler、托盘恢复入口；运行 `npm run typecheck`、`npm run test:electron`、`check-acceptance --all`、drift check | ⚠️ | skipped + static | 代码路径存在，但仍需真实 Electron 托盘与窗口关闭事件确认，不能无 GUI 证据盖 ✅ |
 | `desktop-shell-settings-release` / 用户开始语音输入 | 复查 `electron/speech-recognition.ts` status/partial/final 转发；运行当前集成测试 | ⚠️ | skipped + static | 事件桥接代码存在，但需真实 macOS Speech/Microphone 授权和 speech helper 事件，不能无系统权限证据盖 ✅ |
 | `desktop-shell-settings-release` / 用户拒绝语音权限 | 复查 speech helper error 转发与状态置错路径；运行当前集成测试 | ⚠️ | skipped + static | 错误事件路径存在，但需真实 macOS 权限拒绝状态，不能无系统权限证据盖 ✅ |
+
+## 2026-12-18 语音命令窗独立增量验收
+
+[语音控制可靠性](changes/archive/2026/chg-20261217-voice-reliability/product.md) revision 1 由独立验收者按 [11 个场景](changes/archive/2026/chg-20261217-voice-reliability/ExampleMapping.md) 核对。固定版本为 `d3fc34d1aa8e1da672c0c96af1a4d29f6d6159b7`，仅提交到一次性隔离副本，基线为 `c7d45e176b592eae6ed5235f5124f02a66226543`。11 项通过，失败、跳过、阻塞及被替代均为 0。历史 124 个场景中的人工项维持原状态。
+
+- `npm run test:electron` 通过 110/110。类型检查、6 项审计、Swift 助手编译、Vite 和开发开关构建的退出码均为 0。
+- 真实 Electron 与 preload 下，生产版和开发开关版双窗各 16/16，独立补验 3/3。语音事件、模型、外部打开、系统快捷键及聊天端点受控，未验证实际设备、联网服务或外部程序副作用。
+- [逐项证据与命令](changes/archive/2026/chg-20261217-voice-reliability/verification.md) · [独立统计](changes/archive/2026/chg-20261217-voice-reliability/evidence/crosscheck.json) · [540 句预期和实际结果](changes/archive/2026/chg-20261217-voice-reliability/voice-phrases-results.md)。35 句已知能力缺口单列。

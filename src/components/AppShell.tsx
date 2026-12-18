@@ -75,6 +75,7 @@ type InitialModelFormState = {
   apiKeyUrl: string
   authMode: ClaudeAgentProviderAuthMode
   apiKey: string
+  storedProviderId?: string
   baseUrl: string
   model: string
   modelSupportsImages: boolean
@@ -365,7 +366,8 @@ export function AppShell() {
         name: localizedProvider?.name ?? '',
         apiKeyUrl: localizedProvider?.apiKeyUrl ?? '',
         authMode: localizedProvider?.authMode ?? 'apiKey',
-        apiKey: localizedProvider?.apiKey ?? '',
+        apiKey: '',
+        storedProviderId: localizedProvider?.hasStoredCredential ? localizedProvider.id : undefined,
         baseUrl: localizedProvider?.baseUrl ?? '',
         model: localizedProvider?.model ?? '',
         modelSupportsImages: localizedProvider?.modelSupportsImages ?? false,
@@ -774,16 +776,14 @@ export function AppShell() {
   )
 
   const runProjectSkill = useCallback(
-    (projectId: string, skill: ProjectSkillRunRequest) => {
-      void (async () => {
+    async (projectId: string, skill: ProjectSkillRunRequest, preserveComposerDraft = false) => {
+      try {
         setSelectedProjectSkill(null)
         const { modelPick, consumedProjectDraft } = await resolveSkillRunModelPick(projectId, skill)
-        if (!chatWorkspace?.projects.some((project) => project.id === projectId)) {
-          createThreadInProject(projectId)
-          return
-        }
+        if (!chatWorkspace?.projects.some((project) => project.id === projectId && !project.pathMissing) || !window.claudeChat) return false
         const threadId = createId('thread')
         const prompt = skill.title
+        if (preserveComposerDraft) chatRef.current?.preserveDraftForThread(threadId)
 
         updateChatWorkspace((prev) =>
           workspaceSession.addThread(prev, {
@@ -802,16 +802,17 @@ export function AppShell() {
         }
         goHome()
 
-        requestAnimationFrame(() => {
-          void (async () => {
-            await window.claudeChat?.newThread(threadId)
-            const submitted = await chatRef.current?.submitPromptInThread(projectId, threadId, prompt, { modelPick })
-            if (!submitted) setHeaderStatus(t('shell.headerProcessingThread'))
-          })()
-        })
-      })()
+        await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()))
+        await window.claudeChat.newThread(threadId)
+        const submitted = await chatRef.current?.submitPromptInThread(projectId, threadId, prompt, { modelPick, preserveComposerDraft })
+        if (!submitted) setHeaderStatus(t('shell.headerProcessingThread'))
+        return Boolean(submitted)
+      } catch {
+        setHeaderStatus(t('chat.sendFailedStatus'))
+        return false
+      }
     },
-    [chatWorkspace?.projects, createThreadInProject, goHome, resolveSkillRunModelPick, setProjectHomeDraftModelPick, t, updateChatWorkspace, workspaceSession],
+    [chatWorkspace?.projects, goHome, resolveSkillRunModelPick, setProjectHomeDraftModelPick, t, updateChatWorkspace, workspaceSession],
   )
 
   const stopProjectSkillRun = useCallback(
@@ -973,7 +974,7 @@ export function AppShell() {
       setInitialModelStatus(t('shell.initModelRequired'))
       return false
     }
-    if (!initialModelForm.apiKey.trim()) {
+    if (!initialModelForm.apiKey.trim() && !initialModelForm.storedProviderId) {
       setInitialModelStatus(t('shell.initModelApiKeyRequired'))
       return false
     }
@@ -987,6 +988,11 @@ export function AppShell() {
         snapshot.settings.providers.find((provider) => provider.id === snapshot.settings.activeProviderId) ??
         snapshot.settings.providers[0] ??
         createInitialModelProvider()
+      if (!initialModelForm.apiKey.trim() &&
+          (activeProvider.id !== initialModelForm.storedProviderId || !activeProvider.hasStoredCredential)) {
+        setInitialModelStatus(t('shell.initModelApiKeyRequired'))
+        return false
+      }
       const configuredProvider: ClaudeAgentModelProvider = {
         ...activeProvider,
         presetId: initialModelForm.presetId,
@@ -1100,7 +1106,7 @@ export function AppShell() {
   const archiveThread = useCallback(
     async (threadId: string) => {
       const target = chatWorkspace?.threads.find((thread) => thread.id === threadId)
-      if (!target || target.archivedAt) return
+      if (!target || target.archivedAt) return false
 
       if (target.purpose === 'task-run' && target.homePluginSlug) {
         const project = chatWorkspace?.projects.find((item) => item.id === target.projectId)
@@ -1125,6 +1131,7 @@ export function AppShell() {
       updateChatWorkspace((prev) => workspaceSession.archiveThread(prev, threadId))
       setSelectedProjectSkill(null)
       goHome()
+      return true
     },
     [chatWorkspace, goHome, threadRunStates, updateChatWorkspace, workspaceSession],
   )
@@ -1608,6 +1615,7 @@ export function AppShell() {
                         autoComplete="off"
                         spellCheck={false}
                         value={initialModelForm.apiKey}
+                        placeholder={initialModelForm.storedProviderId ? t('settings.models.storedKeyHint') : undefined}
                         data-mm-label={t('settings.models.fieldApiKey')}
                         data-mm-sensitive="true"
                         onChange={(event) => updateInitialModelField('apiKey', event.target.value)}

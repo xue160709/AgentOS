@@ -9,7 +9,8 @@ export const OMNI_MANUAL_READINESS_SCENARIOS = [
     heading: '场景：启用 close-to-tray',
     checklistLabel: '`desktop-shell-settings-release` / 启用 close-to-tray',
     sourceChecks: [
-      { file: 'electron/main.ts', pattern: /prefs\.closeToTray[\s\S]{0,120}event\.preventDefault\(\)[\s\S]{0,80}win\?\.hide\(\)/ },
+      { file: 'electron/main.ts', pattern: /prefs\.closeToTray[\s\S]{0,120}event\.preventDefault\(\)[\s\S]{0,80}hideSpeechWindow\(win, speechRecognitionService\)/ },
+      { file: 'electron/speech-window.ts', pattern: /service\?\.releaseWindow\(owner\.id\)[\s\S]{0,40}owner\.hide\(\)/ },
       { file: 'electron/main.ts', pattern: /app\.on\('window-all-closed'[\s\S]{0,220}prefs\.closeToTray\) return/ },
       { file: 'src/components/setting/ProjectSkillsSettingsPage.tsx', pattern: /setDesktopPreferences\?\.\(\{ closeToTray: next \}\)/ },
     ],
@@ -54,8 +55,9 @@ export const OMNI_MANUAL_READINESS_SCENARIOS = [
     heading: '场景：快捷键唤起悬浮窗并完成一次语音命令',
     checklistLabel: '`multimodal-voice-control` / 快捷键唤起悬浮窗并完成一次语音命令',
     sourceChecks: [
-      { file: 'electron/main.ts', pattern: /VOICE_COMMAND_SHORTCUT\s*=\s*'Option\+Space'/ },
-      { file: 'electron/main.ts', pattern: /globalShortcut\.register\(VOICE_COMMAND_SHORTCUT,\s*toggleVoiceCommandWindow\)/ },
+      { file: 'src/voice-shortcuts.ts', pattern: /VOICE_COMMAND_SHORTCUT\s*=\s*'Option\+Space'/ },
+      { file: 'electron/main.ts', pattern: /new VoiceShortcutRegistration\(globalShortcut,\s*toggleVoiceCommandWindow\)/ },
+      { file: 'electron/voice-shortcut.ts', pattern: /this\.shortcuts\.register\(shortcut,\s*this.toggle\)/ },
       { file: 'src/voice-main.tsx', pattern: /data-testid="voice-window-start"/ },
       { file: 'src/voice-main.tsx', pattern: /data-testid="voice-window-result"/ },
     ],
@@ -101,7 +103,7 @@ export const OMNI_MANUAL_READINESS_SCENARIOS = [
     sourceChecks: [
       { file: 'src/multimodal/actions.ts', pattern: /id:\s*'system\.openUrl'/ },
       { file: 'src/multimodal/AgentOsMultimodal.tsx', pattern: /normalizeExternalUrl/ },
-      { file: 'src/multimodal/AgentOsMultimodal.tsx', pattern: /https:\/\/www\.google\.com\// },
+      { file: 'src/multimodal/voice-targets.ts', pattern: /https:\/\/www\.google\.com\// },
       { file: 'electron/main.ts', pattern: /isExternalHttpUrl\(rawUrl\)/ },
     ],
   },

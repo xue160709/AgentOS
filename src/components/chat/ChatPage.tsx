@@ -88,6 +88,7 @@ const ACTIVE_SPEECH_RECOGNITION_STATUSES = new Set<SpeechRecognitionStatus>([
 type SpeechDraftRange = {
   start: number
   end: number
+  replacedText: string
   committedText: string
   liveText: string
 }
@@ -211,8 +212,11 @@ export type ChatPageHandle = {
   insertComposerText: (text: string) => void
   setComposerText: (text: string) => void
   submitComposerDraft: () => Promise<boolean>
+  preserveDraftForThread: (threadId: string) => void
+  currentModelPick: () => ChatModelPick | undefined
+  selectModel: (pick: ChatModelPick, projectId: string, threadId?: string) => Promise<boolean>
   revealMessage: (messageId: string) => boolean
-  submitPromptInNewThread: (projectId: string, prompt: string) => Promise<boolean>
+  submitPromptInNewThread: (projectId: string, prompt: string, options?: SubmitPromptOptions) => Promise<boolean>
   submitPromptInThread: (
     projectId: string,
     threadId: string,
@@ -222,6 +226,7 @@ export type ChatPageHandle = {
 }
 
 export type SubmitPromptOptions = {
+  preserveComposerDraft?: boolean
   promptMode?: ClaudeChatSubmitPayload['promptMode']
   modelPick?: ChatModelPick
 }
@@ -380,6 +385,7 @@ export const ChatPage = forwardRef<ChatPageHandle, ChatPageProps>(function ChatP
   const [claudeSettingsSnapshot, setClaudeSettingsSnapshot] = useState<ClaudeAgentSettingsSnapshot | null>(null)
   const [pendingAttachments, setPendingAttachments] = useState<ClaudeChatAttachment[]>([])
   const pendingAttachmentsRef = useRef<ClaudeChatAttachment[]>([])
+  const keepDraftForThreadRef = useRef<string | undefined>(undefined)
   const [agentContext, setAgentContext] = useState<AgentContextCatalog | null>(null)
   const [permissionMode, setPermissionMode] = useState<ClaudePermissionMode>(() => readStoredPermissionMode())
   const [permissionModeOpen, setPermissionModeOpen] = useState(false)
@@ -444,8 +450,8 @@ export const ChatPage = forwardRef<ChatPageHandle, ChatPageProps>(function ChatP
   const ignoredSpeechRecognitionGenerationsRef = useRef<Set<number>>(new Set())
   const speechRestartAfterEditRef = useRef(false)
   const speechRecognitionStatusRef = useRef(speechRecognitionStatus)
-  const speechSettleWaitersRef = useRef<Array<() => void>>([])
-  const submitComposerRef = useRef<(() => Promise<void>) | null>(null)
+  const speechSettleWaitersRef = useRef<Array<(hasFinal: boolean) => void>>([])
+  const submitComposerRef = useRef<(() => Promise<boolean>) | null>(null)
 
   const [composerAutocompleteBox, setComposerAutocompleteBox] = useState<{
     left: number
@@ -510,27 +516,27 @@ export const ChatPage = forwardRef<ChatPageHandle, ChatPageProps>(function ChatP
     const currentGeneration = speechRecognitionGenerationRef.current
     return currentGeneration !== null && generation < currentGeneration
   }, [])
-  const resolveSpeechRecognitionSettleWaiters = useCallback(() => {
+  const resolveSpeechRecognitionSettleWaiters = useCallback((hasFinal = false) => {
     const waiters = speechSettleWaitersRef.current
     speechSettleWaitersRef.current = []
-    waiters.forEach((resolve) => resolve())
+    waiters.forEach((resolve) => resolve(hasFinal))
   }, [])
   const waitForSpeechRecognitionSettle = useCallback((timeoutMs = 9500) => {
-    return new Promise<void>((resolve) => {
+    return new Promise<boolean>((resolve) => {
       if (!ACTIVE_SPEECH_RECOGNITION_STATUSES.has(speechRecognitionStatusRef.current)) {
-        resolve()
+        resolve(false)
         return
       }
 
       let settled = false
-      const finish = () => {
+      const finish = (hasFinal: boolean) => {
         if (settled) return
         settled = true
         window.clearTimeout(timeout)
         speechSettleWaitersRef.current = speechSettleWaitersRef.current.filter((item) => item !== finish)
-        resolve()
+        resolve(hasFinal)
       }
-      const timeout = window.setTimeout(finish, timeoutMs)
+      const timeout = window.setTimeout(() => finish(false), timeoutMs)
       speechSettleWaitersRef.current = [...speechSettleWaitersRef.current, finish]
     })
   }, [])
@@ -552,6 +558,7 @@ export const ChatPage = forwardRef<ChatPageHandle, ChatPageProps>(function ChatP
     speechDraftRangeRef.current = {
       start: selectionStart,
       end: selectionEnd,
+      replacedText: currentInput.slice(selectionStart, selectionEnd),
       committedText: '',
       liveText: '',
     }
@@ -574,9 +581,9 @@ export const ChatPage = forwardRef<ChatPageHandle, ChatPageProps>(function ChatP
     const currentInput = inputValueRef.current
     const replacementStart = Math.max(0, Math.min(draftRange.start, currentInput.length))
     const replacementEnd = Math.max(replacementStart, Math.min(draftRange.end, currentInput.length))
-    const nextValue = `${currentInput.slice(0, replacementStart)}${currentInput.slice(replacementEnd)}`
+    const nextValue = `${currentInput.slice(0, replacementStart)}${draftRange.replacedText}${currentInput.slice(replacementEnd)}`
     clearSpeechDraft()
-    setComposerDraftValue(nextValue, replacementStart, replacementStart)
+    setComposerDraftValue(nextValue, replacementStart, replacementStart + draftRange.replacedText.length)
   }, [clearSpeechDraft, setComposerDraftValue])
   const replaceSpeechDraftText = useCallback((text: string) => {
     const cleanText = text.trim()
@@ -616,6 +623,7 @@ export const ChatPage = forwardRef<ChatPageHandle, ChatPageProps>(function ChatP
     speechDraftRangeRef.current = {
       start: replacementStart,
       end: nextCursor,
+      replacedText: draftRange.replacedText,
       committedText,
       liveText,
     }
@@ -733,28 +741,28 @@ export const ChatPage = forwardRef<ChatPageHandle, ChatPageProps>(function ChatP
     }
 
     let disposed = false
+    let receivedEvent = false
     window.desktop?.getSpeechRecognitionStatus?.()
       .then((snapshot) => {
-        if (!disposed) {
+        if (!disposed && !receivedEvent) {
           rememberSpeechRecognitionGeneration(snapshot.generation)
           setSpeechStatus(snapshot.status)
         }
       })
       .catch(() => {
-        if (!disposed) setSpeechStatus('error')
+        if (!disposed && !receivedEvent) setSpeechStatus('error')
     })
 
     const unsubscribe = window.desktop?.onSpeechRecognitionEvent?.((event) => {
       const hasGeneration = typeof event.generation === 'number'
-      if (hasGeneration && shouldIgnoreSpeechRecognitionEvent(event.generation)) {
-        if (event.type === 'final' || event.type === 'error') resolveSpeechRecognitionSettleWaiters()
-        return
-      }
+      if (hasGeneration && shouldIgnoreSpeechRecognitionEvent(event.generation)) return
+      receivedEvent = true
       rememberSpeechRecognitionGeneration(event.generation)
 
       if (event.type === 'status') {
         setSpeechStatus(event.status)
         if (!ACTIVE_SPEECH_RECOGNITION_STATUSES.has(event.status)) {
+          if (speechDraftRangeRef.current) discardSpeechDraftText()
           resolveSpeechRecognitionSettleWaiters()
         }
         if (event.status === 'requesting_permission') {
@@ -783,20 +791,17 @@ export const ChatPage = forwardRef<ChatPageHandle, ChatPageProps>(function ChatP
           replaceSpeechDraftText(event.text)
           clearSpeechDraft()
           onStatusChange(t('chat.voiceInserted'))
-        } else if (speechDraftRangeRef.current?.committedText || speechDraftRangeRef.current?.liveText) {
-          clearSpeechDraft()
-          onStatusChange(t('chat.voiceInserted'))
         } else {
-          clearSpeechDraft()
+          discardSpeechDraftText()
           onStatusChange(t('chat.voiceNoSpeech'))
         }
-        resolveSpeechRecognitionSettleWaiters()
+        resolveSpeechRecognitionSettleWaiters(Boolean(event.text.trim()))
         return
       }
 
       const message = speechRecognitionErrorMessage(event.code, event.message)
       ignoreSpeechRecognitionTextRef.current = false
-      clearSpeechDraft()
+      discardSpeechDraftText()
       setSpeechStatus('error')
       resolveSpeechRecognitionSettleWaiters()
       onStatusChange(message)
@@ -809,6 +814,7 @@ export const ChatPage = forwardRef<ChatPageHandle, ChatPageProps>(function ChatP
     }
   }, [
     clearSpeechDraft,
+    discardSpeechDraftText,
     rememberSpeechRecognitionGeneration,
     onStatusChange,
     replaceSpeechDraftText,
@@ -962,7 +968,7 @@ export const ChatPage = forwardRef<ChatPageHandle, ChatPageProps>(function ChatP
   // --- Model & permission pickers: floating position + click-outside / 模型与权限选择器：浮层定位与点击外部关闭 ---
 
   const pickChatMenuRow = useCallback(async (row: ChatModelMenuRow) => {
-    if (isRunningRef.current) return
+    if (isRunningRef.current) return false
     const pick = modelPickFromRow(row)
     if (activeThread?.id) {
       currentModelPickRef.current = pick
@@ -979,7 +985,7 @@ export const ChatPage = forwardRef<ChatPageHandle, ChatPageProps>(function ChatP
       setGlobalDisplayModel(pick.anthropicModel)
       setActiveModelSupportsImages(row.supportsImages)
       setModelPickerOpen(false)
-      return
+      return true
     }
 
     onProjectHomeModelPickChange(activeProject.id, pick)
@@ -988,6 +994,7 @@ export const ChatPage = forwardRef<ChatPageHandle, ChatPageProps>(function ChatP
     setGlobalDisplayModel(pick.anthropicModel)
     setActiveModelSupportsImages(row.supportsImages)
     setModelPickerOpen(false)
+    return true
   }, [activeProject.id, activeThread?.id, onProjectHomeModelPickChange, setThreadChatState])
 
   useLayoutEffect(() => {
@@ -1145,8 +1152,11 @@ export const ChatPage = forwardRef<ChatPageHandle, ChatPageProps>(function ChatP
     scrollIntentRef.current = hasSavedScrollTop ? 'none' : 'force-bottom'
     setShowScrollButton(false)
     setModelPickerOpen(false)
-    pendingAttachmentsRef.current = []
-    setPendingAttachments([])
+    if (keepDraftForThreadRef.current !== nextThreadId) {
+      pendingAttachmentsRef.current = []
+      setPendingAttachments([])
+    }
+    keepDraftForThreadRef.current = undefined
 
     let frame = 0
     if (hasSavedScrollTop) {
@@ -1395,14 +1405,14 @@ export const ChatPage = forwardRef<ChatPageHandle, ChatPageProps>(function ChatP
     rawText: string,
     target?: SubmitPromptTarget,
     attachmentsForSubmit: ClaudeChatAttachment[] = [],
-  ) => {
+  ): Promise<boolean> => {
     const text = rawText.trim()
-    if (!text && attachmentsForSubmit.length === 0) return
+    if (!text && attachmentsForSubmit.length === 0) return false
     if (text.toLowerCase() === '/status' && attachmentsForSubmit.length === 0) {
-      clearComposerDraft()
+      if (!target?.preserveComposerDraft) clearComposerDraft()
       window.dispatchEvent(new CustomEvent(OPEN_AGENT_STATUS_EVENT, { detail: { refresh: true } }))
       onStatusChange(t('chat.statusPanelOpened'))
-      return
+      return true
     }
     const isLocalCompactCommand = text.toLowerCase() === '/compact' && attachmentsForSubmit.length === 0
     const projectForSubmit =
@@ -1410,17 +1420,17 @@ export const ChatPage = forwardRef<ChatPageHandle, ChatPageProps>(function ChatP
 
     if (projectForSubmit.pathMissing) {
       onStatusChange(t('shell.projectPathMissingSubmitBlocked'))
-      return
+      return false
     }
     if (attachmentsForSubmit.some((attachment) => attachment.kind === 'image') && !activeModelSupportsImages) {
       onStatusChange(t('chat.imageInputDisabledStatus'))
-      return
+      return false
     }
     let submittingThreadId = target?.threadId ?? activeThreadIdRef.current
     let createdThreadModelPick: ChatModelPick | undefined
     if (!submittingThreadId) {
       const createdThreadId = onNewThread(projectForSubmit.id)
-      if (!createdThreadId) return
+      if (!createdThreadId) return false
       submittingThreadId = createdThreadId
       createdThreadModelPick = newThreadModelPick
       activeThreadIdRef.current = createdThreadId
@@ -1468,13 +1478,13 @@ export const ChatPage = forwardRef<ChatPageHandle, ChatPageProps>(function ChatP
             })
         : undefined,
     })
-    if (!submitAttempt) return
+    if (!submitAttempt) return false
 
     if (activeThreadIdRef.current === submittingThreadId) scrollIntentRef.current = 'force-bottom'
     if (!target?.suppressUserMessage && !isLocalCompactCommand) onThreadPromptSubmit(submittingThreadId, text)
     applyChatRunTransition(submitAttempt.startTransition)
     if (!target?.preserveComposerDraft) clearComposerDraft()
-    if (attachmentsForSubmit.length > 0 || !target?.threadId) {
+    if (!target?.preserveComposerDraft && (attachmentsForSubmit.length > 0 || !target?.threadId)) {
       pendingAttachmentsRef.current = []
       setPendingAttachments([])
     }
@@ -1484,11 +1494,10 @@ export const ChatPage = forwardRef<ChatPageHandle, ChatPageProps>(function ChatP
     applyChatRunTransition(submitResult.transition)
     if (submitResult.status === 'bridge_unavailable') {
       onStatusChange(t('chat.bridgeUnavailableStatus'))
-      return
-    }
-    if (submitResult.status === 'failed') {
+    } else if (submitResult.status === 'failed') {
       onStatusChange(t('chat.sendFailedStatus'))
     }
+    return submitResult.status === 'accepted'
   }
 
   // --- Generative UI can dispatch follow-up user text / 生成式 UI 可派发后续用户文案 ---
@@ -1643,18 +1652,24 @@ export const ChatPage = forwardRef<ChatPageHandle, ChatPageProps>(function ChatP
         requestAnimationFrame(() => chatInputRef.current?.focus())
       },
       submitComposerDraft: async () => {
-        if (!inputValueRef.current.trim()) return false
-        const submit = submitComposerRef.current
-        if (!submit) return false
-        await submit()
-        return true
+        if (!inputValueRef.current.trim() && !pendingAttachmentsRef.current.length) return false
+        if (ACTIVE_SPEECH_RECOGNITION_STATUSES.has(speechRecognitionStatusRef.current)) return false
+        return submitComposerRef.current?.() ?? false
+      },
+      preserveDraftForThread: (threadId) => { keepDraftForThreadRef.current = threadId },
+      currentModelPick: () => currentModelPickRef.current,
+      selectModel: async (pick, projectId, threadId) => {
+        if (activeProject.id !== projectId || activeThread?.id !== threadId) return false
+        const row = modelRowForPick(modelMenuRows, pick)
+        return row ? pickChatMenuRow(row) : false
       },
       revealMessage,
-      submitPromptInNewThread: async (projectId: string, prompt: string) => {
+      submitPromptInNewThread: async (projectId: string, prompt: string, options?: SubmitPromptOptions) => {
         const projectForSubmit = projects.find((project) => project.id === projectId)
-        if (!projectForSubmit) return false
+        if (!projectForSubmit || projectForSubmit.pathMissing || !prompt.trim() || !window.claudeChat) return false
         const threadId = onNewThread(projectId)
         if (!threadId) return false
+        if (options?.preserveComposerDraft) keepDraftForThreadRef.current = threadId
 
         activeThreadIdRef.current = threadId
         isFirstTranscriptLayoutRef.current = true
@@ -1663,9 +1678,9 @@ export const ChatPage = forwardRef<ChatPageHandle, ChatPageProps>(function ChatP
         if (modelPick) {
           setThreadChatState(threadId, (prev) => ({ ...prev, model: modelPick.anthropicModel, modelPick }))
         }
-        await submitPrompt(prompt, { threadId, project: projectForSubmit, modelPick })
-        requestAnimationFrame(() => chatInputRef.current?.focus())
-        return true
+        const submitted = await submitPrompt(prompt, { threadId, project: projectForSubmit, modelPick, ...options })
+        if (!options?.preserveComposerDraft) requestAnimationFrame(() => chatInputRef.current?.focus())
+        return submitted
       },
       submitPromptInThread: async (
         projectId: string,
@@ -1678,6 +1693,7 @@ export const ChatPage = forwardRef<ChatPageHandle, ChatPageProps>(function ChatP
 
         const resolvedOptions: SubmitPromptOptions =
           typeof options === 'string' ? { promptMode: options } : options ?? {}
+        if (resolvedOptions.preserveComposerDraft && (activeThread?.id !== threadId || activeThread.projectId !== projectId)) return false
         activeThreadIdRef.current = threadId
         isFirstTranscriptLayoutRef.current = true
         scrollIntentRef.current = 'force-bottom'
@@ -1689,24 +1705,11 @@ export const ChatPage = forwardRef<ChatPageHandle, ChatPageProps>(function ChatP
             sessionId: sameModelPick(prev.modelPick, resolvedOptions.modelPick) ? prev.sessionId : undefined,
           }))
         }
-        await submitPrompt(prompt, { threadId, project: projectForSubmit, ...resolvedOptions })
-        requestAnimationFrame(() => chatInputRef.current?.focus())
-        return true
+        const submitted = await submitPrompt(prompt, { threadId, project: projectForSubmit, ...resolvedOptions })
+        if (!resolvedOptions.preserveComposerDraft) requestAnimationFrame(() => chatInputRef.current?.focus())
+        return submitted
       },
     }),
-    [
-      clearComposerDraft,
-      clearSpeechDraft,
-      newThreadModelPick,
-      onNewThread,
-      onStatusChange,
-      projectDefaultModelPick,
-      projects,
-      revealMessage,
-      setComposerDraftValue,
-      setThreadChatState,
-      t,
-    ],
   )
 
   // --- Cancel streaming + answer permission / tool questions from modal / 停止生成；在弹窗中应答权限或工具提问 ---
@@ -1951,14 +1954,13 @@ export const ChatPage = forwardRef<ChatPageHandle, ChatPageProps>(function ChatP
       const settled = waitForSpeechRecognitionSettle()
       try {
         const result = await window.desktop?.stopSpeechRecognition?.()
-        if (result && !result.ok) {
-          setSpeechStatus(result.status)
-          onStatusChange(result.message)
+        if (!result?.ok) {
+          setSpeechStatus(result?.status ?? 'error')
+          onStatusChange(result?.message ?? t('chat.voiceError'))
           resolveSpeechRecognitionSettleWaiters()
           return false
         }
-        await settled
-        return true
+        return settled
       } catch (error) {
         const message = error instanceof Error ? error.message : t('chat.voiceError')
         clearSpeechDraft()
@@ -1971,11 +1973,11 @@ export const ChatPage = forwardRef<ChatPageHandle, ChatPageProps>(function ChatP
 
     if (status === 'transcribing') {
       onStatusChange(t('chat.voiceTranscribing'))
-      await waitForSpeechRecognitionSettle()
-      return true
+      return waitForSpeechRecognitionSettle()
     }
 
-    return cancelSpeechRecognitionDraft(false)
+    await cancelSpeechRecognitionDraft(false)
+    return false
   }, [
     cancelSpeechRecognitionDraft,
     clearSpeechDraft,
@@ -1989,15 +1991,15 @@ export const ChatPage = forwardRef<ChatPageHandle, ChatPageProps>(function ChatP
 
   const submitDataCardDraft = async (rawText = inputValueRef.current) => {
     const text = rawText.trim()
-    if (!text) return
+    if (!text) return false
     const threadId = onCreateHomePluginCardThread(activeProject.id, text)
-    if (!threadId) return
+    if (!threadId) return false
     activeThreadIdRef.current = threadId
     isFirstTranscriptLayoutRef.current = true
     scrollIntentRef.current = 'force-bottom'
     setHomeComposerMode('normal')
     await window.claudeChat?.newThread(threadId)
-    await submitPrompt(buildDataCardPrompt(text, threadId), {
+    return submitPrompt(buildDataCardPrompt(text, threadId), {
       threadId,
       project: activeProject,
       promptMode: 'home-plugin-card-customization',
@@ -2006,14 +2008,13 @@ export const ChatPage = forwardRef<ChatPageHandle, ChatPageProps>(function ChatP
 
   const submitComposer = async () => {
     const speechReady = await finalizeSpeechRecognitionBeforeSubmit()
-    if (!speechReady) return
+    if (!speechReady) return false
 
     const text = inputValueRef.current
     if (homeComposerMode === 'data-card-draft' && !hasMessages && !activeThread) {
-      await submitDataCardDraft(text)
-      return
+      return submitDataCardDraft(text)
     }
-    await submitPrompt(text, getActiveSubmitTarget(), pendingAttachmentsRef.current)
+    return submitPrompt(text, getActiveSubmitTarget(), pendingAttachmentsRef.current)
   }
   submitComposerRef.current = submitComposer
 

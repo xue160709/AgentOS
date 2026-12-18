@@ -1,38 +1,31 @@
 # omni-ui 多模态融合与语音控制技术说明
 
-## 代码入口
+## 从录音到回执
 
-- `src/main.tsx`：挂载 `MultimodalProvider`，加载 omni-ui 样式，注册规则优先 resolver。
-- `src/multimodal/config.ts`：定义确定性应用内本地规则、LLM action policy 与 Claude SDK resolver prompt；Google/谷歌等已知安全网页有窄范围本地规则，其它开放应用/网页名不在本地 rules 中泛化硬编码。
-- `src/multimodal/actions.ts`：定义 AgentOS 命令 action 与运行时参数 schema。
-- `src/multimodal/AgentOsMultimodal.tsx`：注册 action executor，作为主窗口 headless runtime 处理独立窗口提交、确认和澄清响应。
-- `src/components/AppShell.tsx`、`src/components/AppShellSidebar.tsx`、`src/components/chat/ProjectHomeSurface.tsx`：用 `MultimodalPage` / `MultimodalGroup` 标注页面、项目、会话和任务卡。
-- `voice.html`、`src/voice-main.tsx`、`src/voice.css`：独立命令窗口入口与 UI，承载文本输入、语音识别、确认和澄清。
-- `electron/main.ts`：语音窗口、全局快捷键、intent resolve IPC、`system.openApp` IPC、`desktop.openExternal` 网页打开桥与语音结果中转。
-- `electron/speech-recognition.ts`：Apple Speech helper 多窗口消费者路由与互斥。
-- `src/desktop-seam.ts`、`electron/preload.ts`、`src/desktop-api.ts`、`src/desktop-types.ts`：Desktop Seam IPC 契约。
-- `electron/omni-intent-voice.test.mjs`：新增静态/契约测试。
+1. `electron/main.ts` 创建独立的 `voice.html` 窗口，用 `showInactive` 唤起。快捷键由 `electron/voice-shortcut.ts` 管理。先注册新按键再保存偏好，保存失败时撤销新注册，旧按键仍可用。
+2. `electron/speech-recognition.ts` 在第一次异步调用前占用录音会话。启动、停止、取消和助手事件按窗口及代次校验。`electron/speech-window.ts` 处理窗口退出。`native/speech-cli/SpeechCLI.swift` 丢弃已取消的授权回调，转写失败不把中间稿变成最终稿。
+3. `src/voice-main.tsx` 与 `src/voice-state.ts` 管理录音状态、错误、可编辑终稿、请求编号和待决定状态。IPC 调用前就登记请求，防止早到的回执被后到的接收确认覆盖。快捷键信息不能结束待处理请求。
+4. `electron/voice-command-gate.ts` 与主进程限制提交、选择和结果的来源，一次只转发一个待处理请求。执行等待 40 秒，候选或确认等待 30 秒，超时释放并通知主窗口取消待处理轮次。超时不代表外部动作已撤销。
+5. 主窗口的 `src/multimodal/AgentOsMultimodal.tsx` 注册业务执行器。`voice-session.ts` 关联原始解析、快照、请求、候选和确认，避免再读其他请求留下的最后一次解析。选择和确认时复核页面、项目、对话和目标状态。
+6. `src/components/chat/ChatPage.tsx` 返回实际投递结果。独立请求不附带当前草稿或附件。搜索参数经 AppShell 到 AppSearchModal，任务卡由 `task-card-bridge.ts` 等待匹配项目的 ProjectHomeSurface 回应，接收端不存在或刷新失败会拒绝操作。
 
-## 安全边界
+## 解析和授权
 
-- 意图识别只在主进程执行，renderer 不接触 API Key 或 auth token。
-- Claude Agent SDK query 使用 `maxTurns: 1`，`allowedTools: []`、`tools: []`、`mcpServers: {}`、`settingSources: []`、`skills: []`，仅作为无副作用 JSON 意图解析器。
-- `system.openApp` 不配置本地短语 rules，也不进入 local fast path；`system.openUrl` 仅为 Google/谷歌等已知安全网页提供窄范围本地规则，其它网页名仍由模型从 allowlisted `modelActionPolicy` 中选择；执行始终由本地 action executor 接管。
-- SDK JSON 返回后会对 page/app/system 级 action 做 target 规范化：模型负责选择 `actionId` 与业务参数，本地只把这类 action 绑定回当前 `snapshot.page.id`，避免把网站名或应用名误当成 UI target 后被 omni-ui hard validation 拦截。
-- `system.openApp` 使用 `spawn('/usr/bin/open', ['-a', appName], { shell: false })`，应用名永远作为单一参数，不经 shell 拼接。
-- `system.openUrl` 只把规范化后的 HTTP/HTTPS URL 交给既有 `desktop.openExternal`，用于默认浏览器打开网页；不接受 shell 片段或非网页协议。
-- 语音悬浮窗只采集 utterance 和显示结果，主窗口仍是唯一命令执行方。
+- `voice-routing.ts` 处理口语、否定、改口、复合命令、正文和路由。`voice-selection.ts` 先保留自由文本、检索范围与明确网址，按规则提取可见实体。同名列候选，位置按可见顺序匹配。其它命令交给 omni-ui 规则和模型解析。
+- `config.ts` 只传入原话和白名单语义数据，包含可执行节点的名称和标识。敏感控件、输入框内容、路径别名和原始状态不作为快照发送。主进程 Claude Agent SDK 意图请求最多一轮，关闭工具、MCP、技能和外部设置来源。聊天任务沿用现有聊天权限。
+- `intent-normalizer.ts` 只把纯页面动作重新绑定到当前页面。保留模型给出的实体、动作和参数。模型建议在融合前校验原始置信度、允许的动作、目标和参数，拒绝低于 0.7 的建议、原始控件操作、无效对象和非法布尔值。业务执行前再由 omni-ui 做校验。
+- `voice-targets.ts` 优先精确匹配模型、技能和 MCP 服务，简称必须唯一。`voice-preview.ts` 为归档、模型、技能和服务生成确认文案与对象标识。确认前重新读取目标，目标变更时停止。切换模型使用当前对话的模型选择路径。
+- `system.openApp` 通过主进程参数化的 `/usr/bin/open -a` 运行，不拼接 shell。明确网址和 Google 等已知网页在本地处理，拒绝非 HTTP(S) 协议、用户名密码或无效主机，保留路径、查询和片段。只由业务执行器调用外部桥。
+- 模型设置快照只暴露 `hasStoredCredential`，已存凭据在主进程按厂商 ID、地址、鉴权方式匹配。意图日志记录来源、型号、原话长度及摘要、耗时和结果类别，不输出原话、凭据片段或服务端原始错误。
 
-## omni-ui 集成注意点
+## 界面集成
 
-- `MultimodalProvider` 会渲染真实 `div[data-mm-root]` 包住 children。AgentOS 主窗口依赖 `html/body/#app/AppShell` 的全高链路，因此接入时必须给 `#app > [data-mm-root]` 明确 `height: 100%`、`min-height: 0`，否则主窗口会被 `body overflow: hidden` 裁剪，表现为无法滚动且 Composer 不可见。
-- `MultimodalPage` 在 AppShell 外层只承担语义注册职责，不应参与主窗口排版；当前使用 `display: contents` 让它保留注册属性但不制造额外布局盒。
-- omni-ui 自带的可见命令输入适合 demo/debug，但在 AgentOS 主聊天窗口底部会和 Composer 抢位置、截获滚动/点击；正式路径改为主窗口 headless executor + 独立命令窗口。
+- `src/main.tsx` 挂载 MultimodalProvider。保持 `#app > [data-mm-root]` 全高和 `min-height: 0`，避免主窗口裁剪。MultimodalPage 以 `display: contents` 参与语义注册。
+- 侧栏项目、对话和首页任务卡以实体注册。主窗口只提供执行环境，命令输入留在独立窗口。开发环境按 Ctrl / Command + Shift + O 打开检查器，生产环境不提供该入口。
+- Desktop Seam 使用 `src/desktop-seam.ts`、`electron/preload.ts`、`src/desktop-api.ts` 与 `src/desktop-types.ts` 定义 IPC 契约。
 
-## 验收
+## 本地检查
 
-- `npm run typecheck`：通过。
-- `npm run test:electron`：83/83 通过。
-- `npm run build`：通过，生成 `dist/voice.html` 与 macOS app/dmg/zip；notarization 因未配置选项按预期跳过。
-
-保留人工项见 `README.md` 与 `acceptance.md`。
+- `npm run typecheck` 与 `npm run test:electron` 检查类型、录音所有权、窗口状态、凭据和已有功能。原生助手在 macOS 上通过 `npm run build:speech-cli` 单独编译。
+- `npm run audit:voice-command-bdd` 检查原始路由。`npm run audit:voice-phrases -- --write-report` 在 `test-results/voice-reliability/` 生成逐句预期与实际结果。使用固定快照和模拟动作终点，不能证明外部程序已经执行。
+- `node_modules/.bin/vite build` 生成主进程、预加载及渲染包，再运行 `node_modules/.bin/electron scripts/verify-voice-window.cjs`。开发入口另运行 `node scripts/build-voice-dev-fixture.mjs`，并为前述 Electron 命令添加 `--dev-fixture`。测试隔离用户目录，使用真实窗口和预加载，主进程 IPC 使用测试适配器，语音、模型及外部系统使用替身。

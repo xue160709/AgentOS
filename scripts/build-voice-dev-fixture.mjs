@@ -1,0 +1,36 @@
+// Build a separate test-only renderer with the development inspector enabled.
+// The production renderer and the signed-in user's development server are not used.
+import fs from 'node:fs'
+import path from 'node:path'
+import { build } from 'esbuild'
+
+const dir = 'test-results/voice-reliability/dev'
+fs.mkdirSync(dir, { recursive: true })
+await build({
+  entryPoints: { main: 'src/main.tsx', voice: 'src/voice-main.tsx' },
+  platform: 'browser',
+  target: 'chrome120',
+  bundle: true,
+  format: 'esm',
+  jsx: 'automatic',
+  define: {
+    'import.meta.env': JSON.stringify({ DEV: true, PROD: false }),
+    'process.env.NODE_ENV': '"production"',
+  },
+  outdir: dir,
+  loader: { '.woff': 'file', '.woff2': 'file', '.ttf': 'file' },
+  logLevel: 'warning',
+})
+
+for (const id of ['main', 'voice']) {
+  const html = `<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <link rel="stylesheet" href="./${id}.css">
+  <script src="./${id}.js" type="module"></script>
+</head>
+<body><div id="${id === 'main' ? 'app' : 'voice-app'}"></div></body>
+</html>`
+  fs.writeFileSync(path.join(dir, id === 'main' ? 'index.html' : 'voice.html'), html)
+}

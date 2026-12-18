@@ -37,13 +37,18 @@ export function isSpeechRecordingStatus(status: SpeechRecognitionStatus): boolea
   return ACTIVE_SPEECH_STATUSES.has(status)
 }
 
-export function selectVoiceCommandText(state: Pick<VoiceUiState, 'finalText' | 'partialText'>): string {
-  return state.finalText.trim() || state.partialText.trim()
+export function selectVoiceCommandText(state: Pick<VoiceUiState, 'finalText' | 'status'>): string {
+  return isSpeechRecordingStatus(state.status) ? '' : state.finalText.trim()
 }
 
 export function reduceSpeechEvent(state: VoiceUiState, event: SpeechRecognitionEvent): VoiceUiState {
   if (event.type === 'status') {
-    return { ...state, status: event.status, error: event.status === 'error' ? state.error : '' }
+    if (event.status === 'starting') {
+      return { ...state, status: 'starting', finalText: '', partialText: '', error: '', permissionHint: '', result: null }
+    }
+    // 原生拒绝和助手退出后可能紧跟 idle，保留恢复指引直到重试。
+    if (event.status === 'idle' && state.status === 'error') return state
+    return { ...state, status: event.status, partialText: event.status === 'idle' ? '' : state.partialText }
   }
   if (event.type === 'partial') {
     return { ...state, partialText: event.text, error: '' }
@@ -51,13 +56,15 @@ export function reduceSpeechEvent(state: VoiceUiState, event: SpeechRecognitionE
   if (event.type === 'final') {
     return { ...state, finalText: event.text, partialText: '', status: 'idle', error: '' }
   }
+  const microphone = event.code === 'microphone_denied'
   const denied = event.code === 'speech_denied' || event.message.includes('语音识别权限')
   const helperExited = event.code === 'helper_exited'
   return {
     ...state,
     status: 'error',
     error: event.message,
-    permissionHint: denied
+    partialText: '',
+    permissionHint: microphone ? '请在系统设置的「隐私与安全性 → 麦克风」中允许 AgentOS 使用麦克风。' : denied
       ? '请在系统设置中允许 AgentOS 使用语音识别，然后重新开始。'
       : helperExited ? '' : state.permissionHint,
   }
@@ -67,13 +74,16 @@ export function reduceVoiceCommandResult(
   state: VoiceUiState,
   result: VoiceCommandExecutionResult,
 ): VoiceUiState {
-  if (result.id !== 'voice-window-meta' && state.submittingId && result.id !== state.submittingId) return state
-  return {
-    ...state,
-    result,
-    submittingId: result.id === state.submittingId ? null : state.submittingId,
-    error: result.status === 'failed' ? result.message : state.error,
+  if (result.id === 'voice-window-meta') {
+    // A shortcut warning can be displayed during submission, but it cannot
+    // complete that request or replace a decision, receipt or speech error.
+    if ((state.result && state.result.id !== result.id) || (state.error && !state.result)) return state
+    if (state.submittingId) return result.status === 'failed' ? { ...state, error: result.message } : state
+    return { ...state, result, error: result.status === 'failed' ? result.message : '' }
   }
+  const pending = state.result?.status === 'needs_confirmation' || state.result?.status === 'needs_clarification'
+  if (result.id !== state.submittingId && !(pending && state.result?.id === result.id && result.status === 'failed')) return state
+  return { ...state, result, submittingId: null, error: result.status === 'failed' ? result.message : '' }
 }
 
 export function statusLabel(status: SpeechRecognitionStatus, submittingId: string | null): string {

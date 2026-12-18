@@ -10,6 +10,9 @@ export type AppUiLocale = 'zh' | 'en'
 
 /** Electron 偏好：托盘、登录启动与语言（持久化 userData）/ Electron prefs: tray, login item, locale (persisted userData) */
 export type DesktopPreferences = {
+  voiceShortcut?: import('./voice-shortcuts').VoiceShortcut
+  /** Computed at runtime and never persisted. */
+  voiceShortcutAvailable?: boolean
   closeToTray: boolean
   openAtLogin: boolean
   /** 界面整体暖色叠层 / Warm interface overlay */
@@ -125,6 +128,7 @@ export type SystemOpenAppResult =
 export type VoiceCommandMode = 'auto' | 'command' | 'chat'
 
 export type VoiceCommandSubmitRequest = {
+  id?: string
   utterance: string
   mode?: VoiceCommandMode
 }

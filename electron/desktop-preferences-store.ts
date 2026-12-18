@@ -6,11 +6,13 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import type { DesktopPreferences } from '../src/desktop-types'
+import { VOICE_COMMAND_SHORTCUT, isVoiceShortcut } from '../src/voice-shortcuts'
 import { normalizeUiLocale } from './ui-locale'
 
 const PREFS_FILE_NAME = 'desktop-preferences.json'
 
 const DEFAULT_PREFS: DesktopPreferences = {
+  voiceShortcut: VOICE_COMMAND_SHORTCUT,
   closeToTray: false,
   openAtLogin: false,
   eyeComfortMode: false,
@@ -21,6 +23,7 @@ function normalizePrefs(raw: unknown): DesktopPreferences {
   if (!raw || typeof raw !== 'object') return { ...DEFAULT_PREFS }
   const o = raw as Record<string, unknown>
   return {
+    voiceShortcut: isVoiceShortcut(o.voiceShortcut) ? o.voiceShortcut : VOICE_COMMAND_SHORTCUT,
     closeToTray: o.closeToTray === true,
     openAtLogin: o.openAtLogin === true,
     eyeComfortMode: o.eyeComfortMode === true,
@@ -47,10 +50,7 @@ export class DesktopPreferencesStore {
   }
 
   save(partial: Partial<DesktopPreferences>): DesktopPreferences {
-    const next: DesktopPreferences = {
-      ...this.read(),
-      ...partial,
-    }
+    const next = normalizePrefs({ ...this.read(), ...partial })
     mkdirSync(path.dirname(this.filePath), { recursive: true })
     writeFileSync(this.filePath, `${JSON.stringify(next, null, 2)}\n`, 'utf8')
     return next

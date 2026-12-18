@@ -32,7 +32,10 @@ export function mapSubmitResult(
   if (result.resolution.status === 'unsupported' || result.resolution.status === 'not_found') {
     return { status: 'unsupported', message: result.resolution.reason ?? t('multimodal.unrecognized') }
   }
-  return { status: 'failed', message: friendlySubmitError(result.error, validationMessage(result.validation), t) }
+  if (result.validation && !result.validation.ok && result.validation.code === 'invalid_params') {
+    return { status: 'failed', message: t('multimodal.invalidParams') }
+  }
+  return { status: 'failed', message: executionMessage(result.dispatch?.execution) ?? friendlySubmitError(result.error, validationMessage(result.validation), t) }
 }
 
 export function executionMessage(execution: ActionExecutionResult | undefined): string | undefined {

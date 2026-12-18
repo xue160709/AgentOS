@@ -35,8 +35,17 @@ export class ClaudeAgentSettingsStore {
   }
 
   getSnapshot(): ClaudeAgentSettingsSnapshot {
+    const settings = this.read()
     return {
-      settings: this.read(),
+      settings: {
+        ...settings,
+        providers: settings.providers.map((provider) => ({
+          ...provider,
+          hasStoredCredential: Boolean(provider.apiKey || provider.authToken),
+          apiKey: '',
+          authToken: '',
+        })),
+      },
       env: this.getEnvSnapshot(),
     }
   }
@@ -53,6 +62,18 @@ export class ClaudeAgentSettingsStore {
   }
 
   save(settings: unknown): ClaudeAgentSettingsSnapshot {
+    // 不按列表位置继承密钥。仅允许同一条记录在同一鉴权方式和地址下复用。
+    if (isRecord(settings) && Array.isArray(settings.providers)) {
+      const previous = this.read().providers
+      const ids = new Set<string>()
+      const providers = settings.providers.map((raw) => {
+        const id = isRecord(raw) ? normalizeString(raw.id) : ''
+        if (id && ids.has(id)) throw new Error('模型厂商标识重复，请重新加载设置。')
+        ids.add(id)
+        return restoreStoredCredential(raw, previous)
+      })
+      settings = { ...settings, providers }
+    }
     const normalized = normalizeSettings(settings, this.allowEnvConfigSource)
     mkdirSync(path.dirname(this.settingsFilePath), { recursive: true })
     writeFileSync(this.settingsFilePath, `${JSON.stringify(normalized, null, 2)}\n`, 'utf8')
@@ -61,7 +82,12 @@ export class ClaudeAgentSettingsStore {
   }
 
   async testProvider(provider: unknown): Promise<ClaudeAgentProviderTestResult> {
-    const normalized = normalizeProvider(provider, 'test-provider')
+    let normalized: ClaudeAgentModelProvider | undefined
+    try {
+      normalized = normalizeProvider(restoreStoredCredential(provider, this.read().providers), 'test-provider')
+    } catch {
+      return { ok: false, message: '服务地址或鉴权方式已改变，请重新输入密钥。' }
+    }
     if (!normalized) {
       return { ok: false, message: '配置格式无效。' }
     }
@@ -95,6 +121,7 @@ export class ClaudeAgentSettingsStore {
     try {
       const response = await fetch(endpoint, {
         method: 'POST',
+        redirect: 'error',
         headers,
         body: JSON.stringify({
           model,
@@ -106,20 +133,10 @@ export class ClaudeAgentSettingsStore {
       if (response.ok) {
         return { ok: true, status: response.status, message: `连接成功，已验证 ${model}。` }
       }
-      const message = await readProviderTestError(response)
-      return {
-        ok: false,
-        status: response.status,
-        message: message ? `连接失败（${response.status}）：${message}` : `连接失败（${response.status}）。`,
-      }
-    } catch (error) {
-      const message =
-        error instanceof Error && error.name === 'AbortError'
-          ? '连接超时，请检查网络、Base URL 或厂商服务状态。'
-          : error instanceof Error
-            ? error.message
-            : String(error)
-      return { ok: false, message }
+      // 上游响应和网络异常可能包含请求头，禁止转发原文。
+      return { ok: false, status: response.status, message: `连接失败（${response.status}），请检查地址、凭据和模型。` }
+    } catch {
+      return { ok: false, message: controller.signal.aborted ? '连接超时，请重试。' : '无法连接，请检查服务地址和网络。' }
     } finally {
       clearTimeout(timeout)
     }
@@ -221,6 +238,15 @@ export class ClaudeAgentSettingsStore {
       defaultSonnetModel: readEnv('ANTHROPIC_DEFAULT_SONNET_MODEL'),
     }
   }
+}
+
+function restoreStoredCredential(raw: unknown, previous: ClaudeAgentModelProvider[]): unknown {
+  if (!isRecord(raw) || raw.hasStoredCredential !== true || normalizeString(raw.apiKey) || normalizeString(raw.authToken)) return raw
+  const original = previous.find((p) => p.id === normalizeString(raw.id))
+  if (!original?.apiKey || original.baseUrl !== normalizeString(raw.baseUrl) || original.authMode !== raw.authMode) {
+    throw new Error('模型配置已改变，请重新输入密钥或明确清除已存密钥。')
+  }
+  return { ...raw, apiKey: original.apiKey }
 }
 
 function resolveProviderConfig(provider: ClaudeAgentModelProvider, model: string): ClaudeAgentResolvedConfig {
@@ -474,11 +500,8 @@ function summarizeSettingsForLog(settings: ClaudeAgentSettings): Record<string, 
       id: provider.id,
       presetId: provider.presetId,
       name: provider.name,
-      apiKeyUrl: provider.apiKeyUrl,
       authMode: provider.authMode,
       hasApiKey: Boolean(provider.apiKey),
-      apiKey: redactSecret(provider.apiKey),
-      baseUrl: provider.baseUrl,
       model: provider.model,
       defaultHaikuModel: provider.defaultHaikuModel,
       defaultSonnetModel: provider.defaultSonnetModel,
@@ -497,23 +520,13 @@ function summarizeResolvedConfigForLog(config: ClaudeAgentResolvedConfig): Recor
   return {
     configSource: config.configSource,
     hasApiKey: Boolean(config.apiKey),
-    apiKey: redactSecret(config.apiKey),
     hasAuthToken: Boolean(config.authToken),
-    authToken: redactSecret(config.authToken),
-    baseUrl: config.baseUrl,
     model: config.model,
     supportsImages: config.supportsImages,
     defaultHaikuModel: config.defaultHaikuModel,
     defaultSonnetModel: config.defaultSonnetModel,
     defaultOpusModel: config.defaultOpusModel,
   }
-}
-
-function redactSecret(value: string): string {
-  const trimmed = value.trim()
-  if (!trimmed) return ''
-  if (trimmed.length <= 8) return `***(${trimmed.length})`
-  return `${trimmed.slice(0, 4)}...${trimmed.slice(-4)}(${trimmed.length})`
 }
 
 function normalizeBoolean(value: unknown, fallback: boolean): boolean {
@@ -580,31 +593,4 @@ function buildAnthropicMessagesEndpoint(baseUrl: string): string {
   url.search = ''
   url.hash = ''
   return url.toString()
-}
-
-async function readProviderTestError(response: Response): Promise<string> {
-  const contentType = response.headers.get('content-type') ?? ''
-  try {
-    if (contentType.includes('application/json')) {
-      const data = (await response.json()) as unknown
-      const message = findProviderErrorMessage(data)
-      if (message) return message.slice(0, 300)
-    }
-    const text = await response.text()
-    return text.trim().replace(/\s+/g, ' ').slice(0, 300)
-  } catch {
-    return ''
-  }
-}
-
-function findProviderErrorMessage(value: unknown): string {
-  if (!isRecord(value)) return ''
-  const direct = normalizeString(value.message)
-  if (direct) return direct
-  const error = value.error
-  if (typeof error === 'string') return error.trim()
-  if (isRecord(error)) {
-    return normalizeString(error.message) || normalizeString(error.type) || normalizeString(error.code)
-  }
-  return ''
 }

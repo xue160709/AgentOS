@@ -136,7 +136,7 @@ final class SpeechCLI: NSObject, SFSpeechRecognizerDelegate {
     case "start":
       let locale = payload["locale"] as? String
       let requiresOnDevice = (payload["requiresOnDevice"] as? Bool) ?? true
-      startRecognition(localeIdentifier: locale, requiresOnDevice: requiresOnDevice)
+      startRecognition(localeIdentifier: locale, requiresOnDevice: requiresOnDevice, requestedGeneration: payload["generation"] as? Int)
     case "stop":
       stopRecognition()
     case "cancel":
@@ -148,13 +148,13 @@ final class SpeechCLI: NSObject, SFSpeechRecognizerDelegate {
     }
   }
 
-  private func startRecognition(localeIdentifier: String?, requiresOnDevice: Bool) {
+  private func startRecognition(localeIdentifier: String?, requiresOnDevice: Bool, requestedGeneration: Int?) {
     if isRecording || isStopping {
       emitStatus(currentStatus)
       return
     }
 
-    recognitionGeneration += 1
+    recognitionGeneration = max(recognitionGeneration + 1, requestedGeneration ?? 0)
     let generation = recognitionGeneration
     latestText = ""
     didEmitFinal = false
@@ -275,7 +275,8 @@ final class SpeechCLI: NSObject, SFSpeechRecognizerDelegate {
 
   private func stopRecognition() {
     guard isRecording || recognitionRequest != nil else {
-      emitStatus("idle")
+      // 授权回调可能晚于停止操作，废弃旧代次后才允许再次开始。
+      cancelRecognition(emitIdle: true)
       return
     }
 
@@ -289,7 +290,8 @@ final class SpeechCLI: NSObject, SFSpeechRecognizerDelegate {
     fallbackFinalTimer?.invalidate()
     fallbackFinalTimer = Timer.scheduledTimer(withTimeInterval: 8, repeats: false) { [weak self] _ in
       guard let self, self.recognitionGeneration == generation, self.isStopping, !self.didEmitFinal else { return }
-      self.emitFinalIfNeeded(generation: generation)
+      // A partial result is editable live text, never an acknowledgement to send.
+      self.emitError(code: "recognition_timeout", message: "没有收到最终识别结果，请重新录音。", generation: generation)
       self.cleanupRecognition()
       self.emitStatus("idle")
     }
@@ -309,7 +311,7 @@ final class SpeechCLI: NSObject, SFSpeechRecognizerDelegate {
   }
 
   private func handleRecognitionResult(result: SFSpeechRecognitionResult?, error: Error?, generation: Int) {
-    guard recognitionGeneration == generation else { return }
+    guard recognitionGeneration == generation, recognitionRequest != nil else { return }
     if let result {
       latestText = result.bestTranscription.formattedString
       if result.isFinal {
@@ -326,11 +328,7 @@ final class SpeechCLI: NSObject, SFSpeechRecognizerDelegate {
     }
 
     if let error {
-      if isStopping {
-        emitFinalIfNeeded(generation: generation)
-      } else {
-        emitError(code: "recognition_failed", message: error.localizedDescription, generation: generation)
-      }
+      emitError(code: "recognition_failed", message: error.localizedDescription, generation: generation)
       cleanupRecognition()
       emitStatus("idle")
     }
@@ -357,11 +355,12 @@ final class SpeechCLI: NSObject, SFSpeechRecognizerDelegate {
   }
 
   private func cleanupRecognition() {
+    // 自然结束和异常路径也需要真正移除音频 tap。
+    stopAudio()
     fallbackFinalTimer?.invalidate()
     fallbackFinalTimer = nil
     isRecording = false
     isStopping = false
-    hasInputTap = false
     recognitionRequest = nil
     recognitionTask = nil
     speechRecognizer?.delegate = nil

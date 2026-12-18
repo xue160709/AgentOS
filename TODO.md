@@ -1,14 +1,14 @@
 # AgentOS 产品 TODO
 
 > 2026-07-05 重整：原 agentic runtime 优化清单（§1–§13，全部完成）已归档到 `docs/archive/TODO-agentic-runtime-2026-06.md`。
-> 本 TODO 以 AgentOS 产品 backlog 为主线；验收标准只写在 `prd/<模块>/acceptance.md`，本文件只放任务 checkbox + 指针。
+> 本文件记录产品任务和验收入口。原模块场景见 `prd/<模块>/acceptance.md`，增量变更场景见对应的 `ExampleMapping.md`。
 
 ## §1 项目概览
 
 - 工具形态：Electron 桌面应用（macOS 优先）+ Vite 5 + React 19 + TypeScript。
 - 产品名称：AgentOS —— 面向本地项目与长期任务的桌面 Agent 工作台。
-- 现状：11 个 prd 模块、124 个验收场景中 115 ✅ / 0 ❌ / 9 ⚠️ / 0 ⬜（`desktop-shell-settings-release` 的真实托盘/macOS 语音权限人工项；`multimodal-voice-control` 的 live Provider、真实语音悬浮窗、helper 异常恢复、真实打开应用与默认浏览器打开人工项）。
-- 当前主线：**omni-ui 多模态组件融合 + 语音输入悬浮窗控制主窗口**（§2）。
+- 2026-07-05 模块验收快照：11 个 prd 模块、124 个验收场景中 115 ✅ / 0 ❌ / 9 ⚠️ / 0 ⬜（`desktop-shell-settings-release` 的真实托盘/macOS 语音权限人工项；`multimodal-voice-control` 的 live Provider、真实语音悬浮窗、helper 异常恢复、真实打开应用与默认浏览器打开人工项）。
+- 当前主线为 **omni-ui 多模态组件融合和语音命令窗口**。第一阶段可靠性修复见 [验收记录](changes/archive/2026/chg-20261217-voice-reliability/verification.md) 和 [540 句口语报告](changes/archive/2026/chg-20261217-voice-reliability/view.html)。这批增量检查与原模块的人工项分开计数。
 
 ## §2 开发任务
 
@@ -31,19 +31,19 @@
 
 **阶段 B｜LLM 意图识别（走 Claude Agent SDK，约 1–1.5 天）**
 
-- [x] 主进程新增 `intent:resolve` IPC（走 Desktop Seam）：renderer 传入 omni-ui resolver prompt，主进程用 Claude Agent SDK 执行一次性意图识别 query（复用 `ClaudeAgentSettingsStore.resolve()` 的 Provider 解析与 `buildSdkEnv`），返回意图 JSON；API Key 不进 renderer。
+- [x] 主进程通过 Desktop Seam 处理 `intent:resolve`。意图只使用精简的语义快照，回传的模型设置不含已存密钥。表单可保留、替换或清除密钥。
 - [x] 意图识别 query 隔离：不挂 MCP server、文件、Bash 等任何业务工具，最大 turn 数为 1，模型只能返回意图 JSON，无副作用。
 - [x] renderer 侧用 `createLlmResolver({ complete: ipc 代理 })` 注册 model resolver，与规则 resolver 融合（`rule-first` 模式）。
-- [x] 意图识别调用记录脱敏日志：provider 名称、模型、utterance 长度/hash、耗时、结果状态；禁止输出 Key 与用户语句原文以外的敏感头。
+- [x] 意图识别只记录来源、模型、输入长度和摘要、耗时、结果类别。凭据、原话和服务端原始错误不进入意图日志。
 - [x] Provider 未配置或调用失败时的降级：返回 `unsupported`，UI 提示「无法识别，请在设置中配置模型」或回退纯规则解析。
 
 **阶段 C｜语音输入悬浮窗（约 3–4 天，难点）**
 
 - [x] 新建语音命令窗（Voice Command Window）：无边框、置顶、小面板、不抢主窗口焦点的第二个 `BrowserWindow`，独立 HTML 入口（vite 多页）。
-- [x] 全局快捷键（`globalShortcut`，默认可配）唤起/隐藏悬浮窗；托盘或菜单补充入口。
+- [x] 默认 Option+Space 唤起或隐藏悬浮窗，可在设置选择四种按键组合。新注册失败时保留原快捷键，托盘仍可进入。
 - [x] 改造 `MacSpeechRecognitionService` 支持多窗口事件路由：语音会话由悬浮窗发起时，partial/final/status/error 事件发往悬浮窗，不再单播主窗口；与 Composer 语音输入互斥（同一时间仅一个消费者）。
 - [x] 悬浮窗 UI（参考苹果听写）：手动点击开始/停止录音按钮、partial 实时文字、可编辑的 final 文本、提交按钮、执行状态回显（成功 / 失败 / 需澄清 / 需确认）。
-- [x] IPC 链路：悬浮窗提交 utterance → 主进程转发主窗口 → 主窗口 omni-ui `useSubmitUtterance` 提交 → 解析执行 → 结果（含澄清候选/确认请求）回传悬浮窗。
+- [x] 悬浮窗一次提交一个请求。主进程按窗口和编号校验，主窗口 `VoiceCommandSession` 处理规则、候选、确认和回执。等待执行超时会提示先核对，禁止自动重发。
 - [x] 权限与错误路径：麦克风/语音权限拒绝时悬浮窗展示恢复提示；helper 进程退出时状态落回 idle 并可重试。
 
 **阶段 D｜命令面扩展与安全交互（约 2–3 天）**
@@ -53,9 +53,9 @@
 - [x] 读取当前 UI 数据（`settings.describe` 首批）：命令窗口能回答设置 · 模型里的模型厂商数量、名称、当前请求模型和 API Key 配置状态，也能回答“还有多少控件没接入 omni”的静态覆盖统计；模型设置页、搜索、Transcript、项目首页、Composer、状态弹窗、文件面板、设置/开发者/更新页等原生控件已接入显式 omni 语义，API Key / Token / MCP headers/env 等敏感字段仅标记敏感不暴露明文；`project-verify` 已通过（2026-07-05），见本模块验收契约。
 - [x] 打开电脑应用（`system.openApp`）：主进程新增参数化 `open -a` IPC（spawn 参数数组，禁止 shell 拼接）；应用不存在时回显「未找到应用」；覆盖应用名注入防护单测。
 - [ ] 打开网页（`system.openUrl`）：语音/文本命令「打开 Google 页面」优先由本地安全规则解析为网页 action，再经默认浏览器打开网页，不再误判为本机应用，也不依赖 live Provider；`project-verify` 已覆盖 2 个新增场景，其中非法 URL 拦截 ✅，真实打开 Google 页面仍因默认浏览器副作用标 ⚠️ 跳过，待用户本机 GUI 复验后打勾。
-- [x] 风险分级：读/导航类 `risk: low` 直接执行；写/状态变更类 `risk: medium` 以上走 omni-ui 确认流，在悬浮窗或主窗口展示确认卡。
+- [x] 归档对话、切换模型、运行技能和开关服务在命令窗先确认。选择或确认时再核对同一对象和上下文。导航、置顶等按动作策略处理。
 - [x] 多候选澄清：解析出多个假设时在悬浮窗列出候选让用户点选。
-- [x] `OmniDevTools` 开发者入口（仅 dev 或设置开关后可见），用于调试命令轨迹。
+- [x] `OmniDevTools` 仅开发环境可用，按 Ctrl / Command + Shift + O 开关。
 
 **阶段 E｜验收与证据（约 1–2 天）**
 
@@ -68,8 +68,14 @@
 
 > 验收契约 → `prd/multimodal-voice-control/acceptance.md`
 
-- [x] 接入独立命令窗口的「自动 / 命令 / 聊天」模式：自动模式中 AgentOS 内部命令直接走 omni action，系统级任务（如打开蓝牙设置、截屏、音量、窗口控制）交给当前 Chat 的 Claude Agent SDK，普通问题/总结/解释进入当前聊天并返回内容。
+- [x] 支持自动、命令和聊天模式。自动模式区分应用操作、需要交给当前聊天的任务和问答。任务和问答只提示投递结果，授权、执行及回答在主窗口查看。
   - 验收：2026-07-05，`project-verify` 已回写新增 4 个场景状态戳；`npm run audit:voice-command-bdd` 覆盖 50/50 条 BDD（18 command / 30 agent_task / 2 answer）。
+
+### 2.2.1 第一阶段可靠性修复与口语检查
+
+- [x] 2026-12-18 完成 [revision 1 的 11 个验收场景](changes/archive/2026/chg-20261217-voice-reliability/ExampleMapping.md)。独立验收副本 `d3fc34d1aa8e1da672c0c96af1a4d29f6d6159b7` 全部通过后归档。生产、开发开关双窗各 16 组，额外补验 3 组。见 [验收、版本和风险](changes/archive/2026/chg-20261217-voice-reliability/verification.md)。
+- [x] `npm run audit:voice-phrases -- --write-report` 覆盖 50 句原始输入和 490 句扩展输入。267 句本地动作，46 句确认，6 句选择，58 句任务和 35 句问答转交，93 句安全拒绝，35 句暴露 [10 类能力缺口](changes/archive/2026/chg-20261217-voice-reliability/voice-gaps.md)。构造样例的预期偏差为 0。
+- [ ] 保留原模块的 6 项真实环境验证，按 [原有步骤](prd/multimodal-voice-control/acceptance.md) 核对在线模型、真实录音、权限拒绝、助手恢复、打开应用与默认浏览器。系统快捷键的真实注册和冲突效果也待真机检查。旧场景与本次离线验证分开记录。
 
 ### 2.3 遗留正式验收收口（沿自旧 §14）
 
@@ -94,7 +100,7 @@
   -> 低风险：直接执行主窗口 action，悬浮窗回显“已执行”
   -> 系统级：除已知安全本地规则外，交给当前 Chat 的 Claude Agent SDK 并复用权限模式
   -> 多候选：悬浮窗列出候选点选
-  -> 高风险：确认卡，确认后执行
+  -> 需确认的动作：展示操作与对象，复核未变后执行
   -> 失败/无法识别：悬浮窗提示原因与建议说法
 ```
 
@@ -102,10 +108,10 @@
 
 - omni-ui 以 npm 依赖接入，不 fork、不复制源码进本仓库；升级走版本号。
 - 模型永远不直接调用业务代码：omni-ui 只提议命令，所有 executor 由 AgentOS 页面注册并持有。
-- LLM 意图识别走 Claude Agent SDK：主进程一次性 query、不挂任何业务工具（无 MCP/文件/Bash），复用模型设置 active Provider；renderer 经 Desktop Seam IPC 调用，Key 不外泄到 renderer。
+- LLM 意图识别走 Claude Agent SDK：主进程一次性 query、不挂任何业务工具（无 MCP/文件/Bash），复用模型设置 active Provider。已保存凭据只在主进程使用，渲染端经 Desktop Seam IPC 调用。
 - 开放名词系统命令中，`Google/谷歌` 等已知安全网页可走窄范围本地 rules；任意应用名与其它开放网页名不配置泛化本地短语 rules，只保留 allowlisted `system.openApp` / `system.openUrl` executor 和安全校验，意图理解交给 Claude Agent SDK。
 - 系统级 action 目前仅覆盖打开本机应用与打开明确网页：`system.openApp` 在主进程参数化 `open -a`，禁止任意 shell 命令执行；`system.openUrl` 复用 `desktop.openExternal`，只允许 HTTP/HTTPS 网页。
-- 命令窗口的自动路由只直接执行 AgentOS 内部命令和已知安全网页规则；macOS 设置深链、窗口/音量/截图/文件夹/开放网页搜索等系统级长尾任务不在本地继续硬编码，发送到当前 Chat 的 Claude Agent SDK，由既有权限模式和工具审查兜底。
+- 命令窗口的自动路由可以直接处理 AgentOS 内部命令、明确网址和已知安全网页规则。macOS 设置深链、窗口/音量/截图/文件夹/开放网页搜索等系统级长尾任务不在本地继续硬编码，发送到当前 Chat 的 Claude Agent SDK，由既有权限模式和工具审查兜底。
 - 语音识别复用现有 Swift Apple Speech helper（NDJSON/unix socket），不引入 Web Speech API。
 - 悬浮窗与主窗口通过主进程中转 utterance / 结果事件；主窗口是唯一的命令执行方。
 
@@ -131,6 +137,10 @@
 - 增量（同日）：确认命令窗口升级为「自动 / 命令 / 聊天」混合入口；AgentOS 内部命令直接执行，系统级长尾任务交给当前 Chat 的 Claude Agent SDK，普通问题与总结解释返回内容。`voice-command-bdd.md` 已按直接执行 / SDK 执行 / 返回内容分级。
 
 ## 验证记录
+
+### 2026-12-18
+
+- 多模态第一阶段已完成独立正式验收和归档。固定版本、命令、风险、截图和能力缺口按 [§2.2.1 的验收记录](changes/archive/2026/chg-20261217-voice-reliability/verification.md) 查阅。历史快照记录保持原样。
 
 ### 2026-07-05
 

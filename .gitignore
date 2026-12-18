@@ -45,3 +45,5 @@ package-lock.json
 TODO.md
 /prd-old
 /test-results
+/.agents
+/changes

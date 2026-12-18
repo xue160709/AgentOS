@@ -8,6 +8,8 @@
 
 - 支持新增、编辑、删除和选择活跃 Provider。
 - Provider 可保存 API Key 或 Auth Token、Base URL、主模型、Haiku/Sonnet/Opus 档位和图片能力。
+- 已保存的凭据只在主进程读取。设置表单显示空输入框和已保存提示，可以保留、替换或显式清除。更换地址或认证方式时，原密钥不能直接用于新目标。
+- 命令窗切换模型时优先精确匹配，歧义时停止。确认后当前聊天的下一次请求使用选中的厂商和型号。
 - 支持本地 Provider 预设，并通过设置页辅助新增厂商配置。
 - 连接测试会调用 Anthropic 兼容 `/v1/messages`，按认证模式使用 `x-api-key` 或 `Authorization: Bearer`。
 - 聊天线程、项目默认模型和 Skill 模型覆盖共用 `ChatModelPick`。
@@ -28,7 +30,7 @@
 ## 还没做什么
 
 - 远程 Provider 预设加载策略在当前代码中以本地预设为主要事实；若后续接远程源，需要更新 PRD 与验收。
-- 模型设置 acceptance 已完成正式验收状态同步；API Key 不泄漏、Provider 候选和 packaged 配置源已有验收证据，后续可补全页面点击式安全回归。
+- 连接测试取决于实际厂商端点、凭据和网络。离线检查不代表厂商接口当前可用。
 - MCP server 配置已与模型 Provider 表单分离；全局设置提供独立 MCP Tab 管理 server 定义，项目 Agent 设置只保存当前项目开关覆盖与 tool policy。
 
 ## 关键决策

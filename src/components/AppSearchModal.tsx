@@ -36,6 +36,7 @@ type AppSearchModalProps = {
   projectSkills: AgentContextSlashItem[]
   threadRunStates: Record<string, ThreadRunState>
   initialScope: AppSearchScope
+  initialQuery?: string
   onClose: () => void
   onOpenFile: (item: ProjectFileSearchItem) => void
   onRunProjectSkill: (projectId: string, skill: ProjectSkillRunRequest) => void
@@ -98,6 +99,7 @@ export function AppSearchModal({
   projectSkills,
   threadRunStates,
   initialScope,
+  initialQuery = '',
   onClose,
   onOpenFile,
   onRunProjectSkill,
@@ -108,7 +110,7 @@ export function AppSearchModal({
 }: AppSearchModalProps) {
   const { locale, t } = useI18n()
   const [scope, setScope] = useState<AppSearchScope>(initialScope)
-  const [query, setQuery] = useState('')
+  const [query, setQuery] = useState(initialQuery)
   const [fileItems, setFileItems] = useState<ProjectFileSearchItem[]>([])
   const [fileLoading, setFileLoading] = useState(false)
   const [fileError, setFileError] = useState('')

@@ -38,13 +38,14 @@
 
 ## 日志与调试
 
-- 保存和解析设置只记录 provider 名称、模型、endpoint host 等摘要。
-- 连接测试失败记录厂商 HTTP 状态和错误摘要，禁止输出 API Key/Auth Token。
+- `ClaudeAgentSettingsStore.getSnapshot()` 把 `apiKey` 和 `authToken` 置空，使用 `hasStoredCredential` 表示已保存。渲染端仍能填写新凭据。主进程通过本地设置文件持有实际值，此次改动没有迁移到系统钥匙串。
+- 保存和连接测试在主进程按 Provider ID、Base URL 与鉴权方式恢复未改动的凭据。切换地址或鉴权方式需要新凭据或显式清除，重复 ID 被拒绝。连接测试禁用重定向。
+- 连接错误和日志不包含密钥片段或服务端原始错误。意图请求限制回传错误信息，聊天模型菜单用已保存标志判断可用性。
 
 ## 测试与验收
 
 - 自动测试：`electron/model-pick.test.mjs`、`electron/claude-agent-settings.test.mjs`。
-- 覆盖点：无凭据 provider 不进入候选、主/档位模型候选、设置页主模型字段、legacy 预设清理、连接测试模型选择。
+- 覆盖点：无凭据 provider 不进入候选、主/档位模型候选、设置页主模型字段、legacy 预设清理、连接测试模型选择、凭据保留与显式清除、地址变更和错误脱敏。
 - 验收契约：`prd/model-settings/acceptance.md`。
 
 ## 边界情况

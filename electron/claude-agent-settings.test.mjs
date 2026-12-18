@@ -124,3 +124,74 @@ test('connection tests send the visible primary model before tier fallbacks', as
     }
   })
 })
+
+test('AC-VOICE-009: public snapshots never return credentials, editing preserves by id and clearing is explicit', () => {
+  withSettingsStore((store) => {
+    const providers = ['one', 'two'].map((id, i) => ({
+      id,
+      name: id,
+      baseUrl: 'https://provider.invalid/' + id,
+      model: 'test',
+      authMode: i ? 'authToken' : 'apiKey',
+      apiKey: 'synthetic-secret-' + id,
+    }))
+    const initial = store.save({ providers })
+    const selected = store.setActiveChatPick({ providerId: 'two' })
+    for (const result of [initial, selected, store.getSnapshot()]) {
+      assert.doesNotMatch(JSON.stringify(result), /synthetic-secret/)
+      assert.deepEqual(
+        result.settings.providers.map((p) => p.hasStoredCredential),
+        [true, true],
+      )
+    }
+    const edited = selected.settings.providers.reverse()
+    edited[0].name = 'renamed'
+    store.save({ ...selected.settings, providers: edited })
+    assert.deepEqual(
+      store.read().providers.map((p) => p.apiKey),
+      ['synthetic-secret-two', 'synthetic-secret-one'],
+    )
+    assert.throws(() => store.save({ providers: [{ ...edited[0], baseUrl: 'https://other.invalid' }] }))
+    assert.throws(() => store.save({ providers: [edited[0], edited[0]] }))
+    assert.equal(store.resolve().authToken, 'synthetic-secret-two')
+    const changed = store.save({
+      providers: [
+        { ...edited[1], hasStoredCredential: false },
+        { ...edited[0], apiKey: 'new-value' },
+      ],
+    })
+    assert.equal(changed.settings.providers[0].hasStoredCredential, false)
+    assert.deepEqual(
+      store.read().providers.map((p) => p.apiKey),
+      ['', 'new-value'],
+    )
+    assert.doesNotMatch(JSON.stringify(changed), /new-value/)
+  })
+})
+
+test('AC-VOICE-009: test connection reuses only the bound endpoint, never echoes provider errors', async () => {
+  await withSettingsStore(async (store) => {
+    const [p] = store.save({
+      providers: [{ id: 'a', model: 'm', apiKey: 'synthetic-secret', baseUrl: 'https://provider.invalid' }],
+    }).settings.providers
+    const original = globalThis.fetch
+    let calls = 0
+    globalThis.fetch = async (_url, init) => {
+      calls++
+      assert.equal(init.redirect, 'error')
+      assert.equal(init.headers['x-api-key'], 'synthetic-secret')
+      return new Response('synthetic-secret', { status: 401 })
+    }
+    try {
+      const wrong = await store.testProvider({ ...p, baseUrl: 'https://other.invalid' })
+      assert.equal(wrong.ok, false)
+      assert.equal(calls, 0)
+      const result = await store.testProvider(p)
+      assert.equal(result.status, 401)
+      assert.equal(calls, 1)
+      assert.doesNotMatch(JSON.stringify(result), /synthetic-secret/)
+    } finally {
+      globalThis.fetch = original
+    }
+  })
+})

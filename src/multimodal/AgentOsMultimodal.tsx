@@ -1,15 +1,14 @@
 import {
   useActionExecutor,
   useInteractionApi,
-  type InteractionSubmitResult,
+  type ActionExecutionResult,
 } from '@xue160709/omni-ui-react'
-import { useCallback, useEffect, useMemo, useRef, type RefObject } from 'react'
+import { useEffect, useMemo, useRef, type RefObject } from 'react'
 
-import { CLAUDE_AGENT_SETTINGS_CHANGED_EVENT, OPEN_AGENT_STATUS_EVENT } from '../app-events'
+import { OPEN_AGENT_STATUS_EVENT } from '../app-events'
 import type { AppSearchScope, AppViewId, ProjectSkillRunRequest, SettingsCategoryId, WorkspaceProject, WorkspaceThread } from '../components/types'
 import type { ChatPageHandle } from '../components/chat/ChatPage'
-import type { AgentMcpServerConfig, VoiceCommandResponseRequest } from '../desktop-types'
-import type { ClaudeAgentSettingsSnapshot } from '../claude-chat-types'
+import { providerHasCredential, resolveEffectiveModelPick } from '../model-pick'
 import { useI18n } from '../i18n/i18n'
 import {
   agentStatusOpenAction,
@@ -28,21 +27,19 @@ import {
   skillRunAction,
   systemOpenAppAction,
   systemOpenUrlAction,
+  taskCardOpenAction,
   taskCardRefreshAction,
   threadArchiveAction,
   threadNewAction,
   threadPinAction,
   threadSwitchAction,
   type AppNavigateParams,
-  type McpToggleParams,
-  type ModelSwitchParams,
-  type ProjectPinParams,
-  type SkillRunParams,
-  type ThreadPinParams,
 } from './actions'
 import { describeSettingsSnapshot, type TranslateFn } from './settings-describe'
-import { executionMessage, mapSubmitResult } from './voice-result'
-import { classifyVoiceAutoRoute, type VoiceAutoRoute } from './voice-routing'
+import { normalizeExternalUrl } from './voice-targets'
+import { VoiceCommandSession, type VoiceContext } from './voice-session'
+import { previewCommand, type BoundTarget } from './voice-preview'
+import { requestTaskCard } from './task-card-bridge'
 
 type AgentOsMultimodalRuntimeProps = {
   activeViewId: AppViewId
@@ -59,11 +56,11 @@ type AgentOsMultimodalRuntimeProps = {
   onSelectThread: (threadId: string) => void
   onToggleProjectPinned: (projectId: string) => void
   onToggleThreadPinned: (threadId: string) => void
-  onRunProjectSkill: (projectId: string, skill: ProjectSkillRunRequest) => void
+  onRunProjectSkill: (projectId: string, skill: ProjectSkillRunRequest, preserveComposerDraft?: boolean) => Promise<boolean>
   onNewThread: (projectId?: string) => string | void
   onOpenSettingsCategory: (category: SettingsCategoryId) => void
   onSetSidebarCollapsed: (collapsed: boolean) => void
-  onArchiveThread: (threadId: string) => void | Promise<void>
+  onArchiveThread: (threadId: string) => Promise<boolean>
 }
 
 export function AgentOsMultimodalRuntime({
@@ -89,21 +86,32 @@ export function AgentOsMultimodalRuntime({
 }: AgentOsMultimodalRuntimeProps) {
   const { t } = useI18n()
   const api = useInteractionApi()
-  const pendingConfirmationRef = useRef<{ requestId: string; turnId: string } | null>(null)
-  const pendingClarificationRef = useRef<{ requestId: string } | null>(null)
+  const binding = useRef<{ commandId: string; target: BoundTarget } | null>(null)
+  const bound = (id?: string) => binding.current?.commandId === id ? binding.current?.target : undefined
+  const stale = () => ({ status: 'rejected' as const, reason: t('multimodal.candidateExpired'), code: 'target_changed' })
+  const submitChat = async (text: string) => {
+    const chat = chatRef.current
+    if (!chat) return false
+    const options = { preserveComposerDraft: true }
+    return activeThread?.id
+      ? chat.submitPromptInThread(activeProject.id, activeThread.id, text, options)
+      : chat.submitPromptInNewThread(activeProject.id, text, options)
+  }
 
   const projectIds = useMemo(() => new Set(projects.map((project) => project.id)), [projects])
-  const threadIds = useMemo(() => new Set(threads.map((thread) => thread.id)), [threads])
+  const threadIds = useMemo(() => new Set(threads.filter((thread) => !thread.archivedAt).map((thread) => thread.id)), [threads])
 
   useActionExecutor(appNavigateAction, ({ view }) => {
     const nextView = normalizeAppView(view)
     const message = t('multimodal.openedView', { view: appViewLabel(t, nextView) })
+    const leaveThread = nextView === 'home' && Boolean(activeThread)
+    if (leaveThread) onSelectProject(activeProject.id)
     onNavigateView(nextView)
-    return { status: activeViewId === nextView ? 'unchanged' : 'changed', reason: message, message }
+    return { status: activeViewId === nextView && !leaveThread ? 'unchanged' : 'changed', reason: message, message }
   })
 
   useActionExecutor(projectSwitchAction, ({ projectId }, context) => {
-    const targetProjectId = projectId || context.target.entity?.id
+    const targetProjectId = context.target.entity?.id ?? projectId
     if (!targetProjectId || !projectIds.has(targetProjectId)) {
       return { status: 'rejected', reason: t('multimodal.projectNotFound'), code: 'project_not_found' }
     }
@@ -113,7 +121,7 @@ export function AgentOsMultimodalRuntime({
   })
 
   useActionExecutor(projectPinAction, (params, context) => {
-    const targetProjectId = resolveProjectTarget(params, context.target.entity?.id, activeProject.id)
+    const targetProjectId = context.target.entity?.id ?? params.projectId ?? activeProject.id
     const project = projects.find((item) => item.id === targetProjectId)
     if (!project) return { status: 'rejected', reason: t('multimodal.projectNotFound'), code: 'project_not_found' }
     const alreadyPinned = Boolean(project.pinnedAt)
@@ -124,7 +132,7 @@ export function AgentOsMultimodalRuntime({
   })
 
   useActionExecutor(threadSwitchAction, ({ threadId }, context) => {
-    const targetThreadId = threadId || context.target.entity?.id
+    const targetThreadId = context.target.entity?.id ?? threadId
     if (!targetThreadId || !threadIds.has(targetThreadId)) {
       return { status: 'rejected', reason: t('multimodal.threadNotFound'), code: 'thread_not_found' }
     }
@@ -135,8 +143,8 @@ export function AgentOsMultimodalRuntime({
   })
 
   useActionExecutor(threadPinAction, (params, context) => {
-    const targetThreadId = resolveThreadTarget(params, context.target.entity?.id, activeThread?.id)
-    const thread = threads.find((item) => item.id === targetThreadId)
+    const targetThreadId = context.target.entity?.id ?? params.threadId ?? activeThread?.id
+    const thread = threads.find((item) => item.id === targetThreadId && !item.archivedAt)
     if (!thread) return { status: 'rejected', reason: t('multimodal.threadNotFound'), code: 'thread_not_found' }
     const alreadyPinned = Boolean(thread.pinnedAt)
     const message = t(params.pinned ? 'multimodal.threadPinned' : 'multimodal.threadUnpinned', { title: thread.title })
@@ -158,11 +166,32 @@ export function AgentOsMultimodalRuntime({
     return { status: 'changed', message: t('multimodal.settingsOpened', { category: settingsCategoryLabel(t, nextCategory) }) }
   })
 
-  useActionExecutor(settingsDescribeAction, (params) => describeSettingsSnapshot(api.getSnapshot(), activeViewId, settingsCategory, params, t))
+  useActionExecutor(settingsDescribeAction, async (params) => {
+    if (params.topic !== 'models' || !window.claudeChat?.getSettings) {
+      return describeSettingsSnapshot(api.getSnapshot(), activeViewId, settingsCategory, params, t)
+    }
+    // This question is also valid outside the settings page. Read the effective
+    // thread pick instead of assuming the global default is the current model.
+    const { settings } = await window.claudeChat.getSettings()
+    const pick = resolveEffectiveModelPick(settings, chatRef.current?.currentModelPick() ?? activeThread?.chatState.modelPick)
+    const providers = settings.providers
+    const provider = providers.find((item) => item.id === pick?.providerId)
+    const snapshot = api.getSnapshot()
+    const summary = {
+      id: 'agentos.settings.models.summary', type: 'container' as const, role: 'group',
+      state: {
+        providerNames: providers.map((item) => item.name || item.id),
+        providerCount: providers.length,
+        configuredProviderCount: providers.filter(providerHasCredential).length,
+        activeProviderName: provider?.name, activeModel: pick?.anthropicModel,
+      },
+    }
+    return describeSettingsSnapshot({ ...snapshot, visibleObjects: [summary, ...snapshot.visibleObjects] }, activeViewId, settingsCategory, params, t)
+  })
 
-  useActionExecutor(searchOpenAction, ({ scope }) => {
+  useActionExecutor(searchOpenAction, ({ scope, query }) => {
     const nextScope = normalizeSearchScope(scope)
-    window.dispatchEvent(new CustomEvent('agentos:open-search', { detail: { scope: nextScope } }))
+    window.dispatchEvent(new CustomEvent('agentos:open-search', { detail: { scope: nextScope, query } }))
     return { status: 'changed', message: t('multimodal.searchOpened', { scope: searchScopeLabel(t, nextScope) }) }
   })
 
@@ -186,29 +215,34 @@ export function AgentOsMultimodalRuntime({
   })
 
   useActionExecutor(composerSetTextAction, ({ text }) => {
-    chatRef.current?.setComposerText(text)
+    if (!chatRef.current) return { status: 'rejected', reason: t('multimodal.chatBridgeUnavailable'), code: 'chat_unavailable' }
+    chatRef.current.setComposerText(text)
     return { status: 'changed', message: t('multimodal.composerTextSet') }
   })
 
   useActionExecutor(composerSendAction, async ({ text }) => {
-    if (text) chatRef.current?.setComposerText(text)
-    const submitted = await chatRef.current?.submitComposerDraft()
+    const submitted = text ? await submitChat(text) : await chatRef.current?.submitComposerDraft()
     return submitted
       ? { status: 'changed', message: t('multimodal.composerSent') }
-      : { status: 'rejected', reason: t('multimodal.composerEmpty'), code: 'composer_empty' }
+      : { status: 'rejected', reason: t('multimodal.chatSubmitFailed'), code: 'submit_rejected' }
   })
 
-  useActionExecutor(taskCardRefreshAction, ({ taskCardId }, context) => {
-    window.dispatchEvent(new CustomEvent('project-home:refresh'))
-    const cardLabel = context.target.role === 'page' ? '' : context.target.label || taskCardId || ''
-    return { status: 'changed', message: cardLabel ? t('multimodal.taskCardRefreshedNamed', { label: cardLabel }) : t('multimodal.taskCardsRefreshed') }
-  })
+  const cardAction = async (action: 'open' | 'refresh', taskCardId?: string): Promise<ActionExecutionResult> => {
+    if (activeViewId !== 'home' || !await requestTaskCard(activeProject.id, action, taskCardId)) {
+      return { status: 'rejected', reason: t('multimodal.taskCardUnavailable'), code: 'card_unavailable' }
+    }
+    return { status: 'changed', message: t(action === 'open' ? 'multimodal.taskCardOpened' : 'multimodal.taskCardsRefreshed') }
+  }
+  useActionExecutor(taskCardOpenAction, ({ taskCardId }) => cardAction('open', taskCardId))
+  useActionExecutor(taskCardRefreshAction, ({ taskCardId }) => cardAction('refresh', taskCardId))
 
-  useActionExecutor(skillRunAction, ({ skillName }) => {
-    const skill = findProjectSkill(projectSkills, { skillName })
-    if (!skill) return { status: 'rejected', reason: t('multimodal.skillNotFound', { name: skillName }), code: 'skill_not_found' }
-    onRunProjectSkill(activeProject.id, skill)
-    return { status: 'changed', message: t('multimodal.skillRun', { title: skill.title }) }
+  useActionExecutor(skillRunAction, async (_, context) => {
+    const target = bound(context.command?.commandId)
+    if (target?.type !== 'skill') return stale()
+    const submitted = await onRunProjectSkill(activeProject.id, target.skill, true)
+    return submitted
+      ? { status: 'changed', message: t('multimodal.skillRun', { title: target.skill.title }) }
+      : { status: 'rejected', reason: t('multimodal.chatSubmitFailed'), code: 'submit_rejected' }
   })
 
   useActionExecutor(systemOpenAppAction, async ({ appName }) => {
@@ -220,7 +254,7 @@ export function AgentOsMultimodalRuntime({
   })
 
   useActionExecutor(systemOpenUrlAction, async ({ url }) => {
-    const target = normalizeExternalUrl(url, t)
+    const target = normalizeExternalUrl(url)
     if (!target) return { status: 'rejected', reason: t('multimodal.invalidUrl', { url }), code: 'invalid_url' }
     if (!window.desktop?.openExternal) return { status: 'unsupported', reason: t('multimodal.openUrlUnsupported') }
     try {
@@ -232,158 +266,55 @@ export function AgentOsMultimodalRuntime({
     }
   })
 
-  useActionExecutor(modelSwitchAction, async (params) => switchActiveModel(params, t))
+  useActionExecutor(modelSwitchAction, async (_, context) => {
+    const target = bound(context.command?.commandId)
+    if (target?.type !== 'model') return stale()
+    const changed = await chatRef.current?.selectModel(target.pick, activeProject.id, activeThread?.id)
+    return changed
+      ? { status: 'changed', message: t('multimodal.modelSwitched', { name: target.pick.anthropicModel }) }
+      : { status: 'rejected', reason: t('multimodal.modelBusy'), code: 'model_unavailable' }
+  })
 
-  useActionExecutor(mcpToggleAction, async (params) => toggleProjectMcp(activeProject, params, t))
-
-  useActionExecutor(threadArchiveAction, async ({ threadId }) => {
-    const targetThreadId = threadId || activeThread?.id
-    if (!targetThreadId || !threadIds.has(targetThreadId)) {
-      return { status: 'rejected', reason: t('multimodal.archiveThreadNotFound'), code: 'thread_not_found' }
+  useActionExecutor(mcpToggleAction, async (_, context) => {
+    const target = bound(context.command?.commandId)
+    if (target?.type !== 'mcp') return stale()
+    const { name, enabled, overrides } = target
+    const saved = await window.desktop?.saveAgentModeSettings?.(activeProject.path, {
+      mcpServerOverrides: { ...overrides, [name]: { enabled } },
+    })
+    if (!saved?.ok || saved.settings.mcpServerOverrides[name]?.enabled !== enabled) {
+      return { status: 'rejected', reason: t('multimodal.mcpBridgeUnavailable'), code: 'mcp_unavailable' }
     }
-    await onArchiveThread(targetThreadId)
+    window.dispatchEvent(new CustomEvent('agentos:project-agent-settings-changed', { detail: { projectPath: activeProject.path } }))
+    return { status: 'changed', message: t(enabled ? 'multimodal.mcpEnabled' : 'multimodal.mcpDisabled', { name }) }
+  })
+
+  useActionExecutor(threadArchiveAction, async ({ threadId }, context) => {
+    const target = bound(context.command?.commandId)
+    if (!threadId || target?.type !== 'archive' || target.threadId !== threadId || !threadIds.has(threadId)) return stale()
+    if (!await onArchiveThread(threadId)) return stale()
     return { status: 'changed', message: t('multimodal.threadArchived') }
   })
 
-  const clearPendingForRequest = useCallback((requestId: string) => {
-    if (pendingConfirmationRef.current?.requestId === requestId) pendingConfirmationRef.current = null
-    if (pendingClarificationRef.current?.requestId === requestId) pendingClarificationRef.current = null
+  const contextRef = useRef<VoiceContext | null>(null)
+  contextRef.current = {
+    api, t, projects, threads, submitChat,
+    preview: async (command) => {
+      const preview = await previewCommand(command, activeProject, threads, projects, projectSkills, api.getSnapshot(), t)
+      if ('target' in preview) binding.current = { commandId: command.commandId, target: preview.target }
+      return preview
+    },
+  }
+  useEffect(() => {
+    const session = new VoiceCommandSession(() => contextRef.current!)
+    const unsubscribe = window.desktop?.onVoiceCommandRequest?.((event) => void session.submit(event))
+    const unsubscribeResponse = window.desktop?.onVoiceCommandResponse?.((event) => void session.respond(event))
+    return () => {
+      unsubscribe?.()
+      unsubscribeResponse?.()
+      session.dispose()
+    }
   }, [])
-
-  const deliverVoiceResult = useCallback(
-    async (requestId: string, result: InteractionSubmitResult) => {
-      const mapped = mapSubmitResult(result, api.getSnapshot(), t)
-      if (result.pendingCommand) {
-        pendingConfirmationRef.current = { requestId, turnId: result.pendingCommand.turnId }
-        pendingClarificationRef.current = null
-      } else if (mapped.status === 'needs_clarification') {
-        pendingClarificationRef.current = { requestId }
-        pendingConfirmationRef.current = null
-      } else {
-        clearPendingForRequest(requestId)
-      }
-      await window.desktop?.sendVoiceCommandResult?.({ id: requestId, ...mapped })
-    },
-    [api, clearPendingForRequest, t],
-  )
-
-  const submitVoiceChat = useCallback(
-    async (text: string, voiceRequestId: string, route: VoiceAutoRoute | 'chat') => {
-      const chat = chatRef.current
-      if (!chat) {
-        await window.desktop?.sendVoiceCommandResult?.({ id: voiceRequestId, status: 'failed', message: t('multimodal.chatBridgeUnavailable') })
-        return
-      }
-
-      try {
-        const submitted = activeThread?.id
-          ? await chat.submitPromptInThread(activeProject.id, activeThread.id, text)
-          : await chat.submitPromptInNewThread(activeProject.id, text)
-
-        await window.desktop?.sendVoiceCommandResult?.({
-          id: voiceRequestId,
-          status: submitted ? 'success' : 'failed',
-          message: submitted
-            ? t(route === 'agent_task' ? 'multimodal.agentTaskSubmitted' : 'multimodal.chatSubmitted')
-            : t('multimodal.chatSubmitFailed'),
-        })
-      } catch {
-        await window.desktop?.sendVoiceCommandResult?.({ id: voiceRequestId, status: 'failed', message: t('multimodal.chatSubmitFailed') })
-      }
-    },
-    [activeProject.id, activeThread?.id, chatRef, t],
-  )
-
-  const submitCommand = useCallback(
-    async (text: string, voiceRequestId?: string, mode: 'auto' | 'command' | 'chat' = 'auto') => {
-      const normalized = text.trim()
-      if (!normalized) return
-      if (voiceRequestId) clearPendingForRequest(voiceRequestId)
-      if (voiceRequestId && mode === 'chat') {
-        await submitVoiceChat(normalized, voiceRequestId, 'chat')
-        return
-      }
-      if (voiceRequestId && mode === 'auto') {
-        const route = classifyVoiceAutoRoute(normalized)
-        if (route !== 'command') {
-          await submitVoiceChat(normalized, voiceRequestId, route)
-          return
-        }
-      }
-      try {
-        const result = await api.submitUtterance(normalized)
-        if (voiceRequestId) {
-          await deliverVoiceResult(voiceRequestId, result)
-        }
-      } catch (error) {
-        const message = error instanceof Error ? error.message : String(error)
-        if (voiceRequestId) {
-          clearPendingForRequest(voiceRequestId)
-          await window.desktop?.sendVoiceCommandResult?.({ id: voiceRequestId, status: 'failed', message })
-        }
-      }
-    },
-    [api, clearPendingForRequest, deliverVoiceResult, submitVoiceChat],
-  )
-
-  useEffect(() => {
-    const unsubscribe = window.desktop?.onVoiceCommandRequest?.((event) => {
-      void submitCommand(event.utterance, event.id, event.mode)
-    })
-    return () => unsubscribe?.()
-  }, [submitCommand])
-
-  const handleVoiceCommandResponse = useCallback(
-    async (event: VoiceCommandResponseRequest) => {
-      if (event.action === 'confirm' || event.action === 'cancel') {
-        const pending = pendingConfirmationRef.current
-        if (!pending || pending.requestId !== event.id) {
-          await window.desktop?.sendVoiceCommandResult?.({ id: event.id, status: 'failed', message: t('multimodal.noPendingConfirmation') })
-          return
-        }
-        pendingConfirmationRef.current = null
-        if (event.action === 'cancel') {
-          api.cancelTurn(pending.turnId, 'User cancelled AgentOS command confirmation from voice window.')
-          await window.desktop?.sendVoiceCommandResult?.({ id: event.id, status: 'failed', message: t('multimodal.cancelled') })
-          return
-        }
-        const result = await api.confirmTurn(pending.turnId)
-        await window.desktop?.sendVoiceCommandResult?.({
-          id: event.id,
-          status: result.ok ? 'success' : 'failed',
-          message: executionMessage(result.execution) ?? result.error?.message ?? t('multimodal.confirmationFailed'),
-        })
-        return
-      }
-
-      const pending = pendingClarificationRef.current
-      if (!pending || pending.requestId !== event.id || !event.candidateId) {
-        await window.desktop?.sendVoiceCommandResult?.({ id: event.id, status: 'failed', message: t('multimodal.noCandidate') })
-        return
-      }
-      const lastResolution = api.lastResolution
-      if (!lastResolution) {
-        await window.desktop?.sendVoiceCommandResult?.({ id: event.id, status: 'failed', message: t('multimodal.candidateExpired') })
-        return
-      }
-      pendingClarificationRef.current = null
-      const result = await api.dispatchResolution({
-        ...lastResolution,
-        status: 'resolved',
-        targetId: event.candidateId,
-        confidence: Math.max(lastResolution.confidence, 0.8),
-      })
-      await deliverVoiceResult(event.id, result)
-    },
-    [api, deliverVoiceResult, t],
-  )
-
-  useEffect(() => {
-    const unsubscribe = window.desktop?.onVoiceCommandResponse?.((event) => {
-      void handleVoiceCommandResponse(event)
-    })
-    return () => unsubscribe?.()
-  }, [handleVoiceCommandResponse])
 
   return null
 }
@@ -431,122 +362,4 @@ function settingsCategoryLabel(t: TranslateFn, category: SettingsCategoryId): st
 
 function searchScopeLabel(t: TranslateFn, scope: AppSearchScope): string {
   return t(`multimodal.searchScope.${scope}`)
-}
-
-function findProjectSkill(
-  projectSkills: ProjectSkillRunRequest[],
-  { skillName }: SkillRunParams,
-): ProjectSkillRunRequest | undefined {
-  const normalizedQuery = normalizeSkillLookup(skillName)
-  if (!normalizedQuery) return undefined
-  return projectSkills.find((skill) => {
-    const labels = [skill.title, skill.command, skill.relativePath, skill.path, skill.description]
-    return labels.some((label) => {
-      const normalizedLabel = normalizeSkillLookup(label)
-      if (!normalizedLabel) return false
-      return normalizedLabel === normalizedQuery || normalizedLabel.includes(normalizedQuery) || normalizedQuery.includes(normalizedLabel)
-    })
-  })
-}
-
-function resolveProjectTarget(params: ProjectPinParams, targetEntityId: string | undefined, activeProjectId: string): string {
-  return params.projectId || targetEntityId || activeProjectId
-}
-
-function resolveThreadTarget(params: ThreadPinParams, targetEntityId: string | undefined, activeThreadId: string | undefined): string | undefined {
-  return params.threadId || targetEntityId || activeThreadId
-}
-
-async function switchActiveModel({ modelName }: ModelSwitchParams, t: TranslateFn) {
-  if (!window.claudeChat?.getSettings || !window.claudeChat.setActiveChatPick) {
-    return { status: 'unsupported' as const, reason: t('multimodal.modelBridgeUnavailable') }
-  }
-  const snapshot = await window.claudeChat.getSettings()
-  const match = findModelPick(snapshot, modelName)
-  if (!match) return { status: 'rejected' as const, reason: t('multimodal.modelNotFound', { name: modelName }), code: 'model_not_found' }
-  const nextSnapshot = await window.claudeChat.setActiveChatPick(match)
-  window.dispatchEvent(new CustomEvent(CLAUDE_AGENT_SETTINGS_CHANGED_EVENT, { detail: nextSnapshot }))
-  return { status: 'changed' as const, message: t('multimodal.modelSwitched', { name: match.anthropicModel || t('multimodal.primaryModel') }) }
-}
-
-async function toggleProjectMcp(project: WorkspaceProject, { serverName, enabled }: McpToggleParams, t: TranslateFn) {
-  const getSettings = window.desktop?.getAgentModeSettings
-  const saveSettings = window.desktop?.saveAgentModeSettings
-  if (!getSettings || !saveSettings) return { status: 'unsupported' as const, reason: t('multimodal.mcpBridgeUnavailable') }
-  const result = await getSettings(project.path)
-  if (!result.ok) return { status: 'failed' as const, error: new Error(result.message), reason: result.message }
-  const server = findMcpServer(result.settings.mcpServers, serverName)
-  if (!server) return { status: 'rejected' as const, reason: t('multimodal.mcpNotFound', { name: serverName }), code: 'mcp_not_found' }
-  const saved = await saveSettings(project.path, {
-    mcpServerOverrides: {
-      ...result.settings.mcpServerOverrides,
-      [server.name]: { enabled },
-    },
-  })
-  if (!saved.ok) return { status: 'failed' as const, error: new Error(saved.message), reason: saved.message }
-  window.dispatchEvent(new CustomEvent('agentos:project-agent-settings-changed', { detail: { projectPath: project.path } }))
-  return { status: 'changed' as const, message: t(enabled ? 'multimodal.mcpEnabled' : 'multimodal.mcpDisabled', { name: server.name }) }
-}
-
-function findModelPick(snapshot: ClaudeAgentSettingsSnapshot, query: string) {
-  const normalizedQuery = normalizeSpeech(query)
-  for (const provider of snapshot.settings.providers) {
-    const modelIds = [
-      provider.model,
-      provider.defaultHaikuModel,
-      provider.defaultSonnetModel,
-      provider.defaultOpusModel,
-    ].filter(Boolean)
-    for (const model of modelIds) {
-      const labels = [provider.name, provider.presetId, model].map(normalizeSpeech)
-      if (labels.some((label) => label && (label.includes(normalizedQuery) || normalizedQuery.includes(label)))) {
-        return { providerId: provider.id, anthropicModel: model }
-      }
-    }
-  }
-  return null
-}
-
-function findMcpServer(servers: AgentMcpServerConfig[], query: string): AgentMcpServerConfig | undefined {
-  const normalizedQuery = normalizeSpeech(query)
-  return servers.find((server) => {
-    const name = normalizeSpeech(server.name)
-    return name === normalizedQuery || name.includes(normalizedQuery) || normalizedQuery.includes(name)
-  })
-}
-
-function normalizeSpeech(value: string): string {
-  return value.toLowerCase().replace(/[，。！？、,.!?:：；;\s"'“”‘’]/g, '')
-}
-
-function normalizeSkillLookup(value: string | undefined): string {
-  return normalizeSpeech(value ?? '').replace(/[\\/._-]/g, '')
-}
-
-function normalizeExternalUrl(rawUrl: string, t: TranslateFn): { href: string; label: string } | null {
-  const input = rawUrl.trim().replace(/\s+/g, ' ')
-  if (!input) return null
-  const stripped = input
-    .replace(/^(打开|访问|进入|open|visit|go to)\s*/i, '')
-    .replace(/(页面|网页|网站|page|website|site)$/i, '')
-    .trim()
-  const alias = findKnownWebsite(stripped, t)
-  if (alias) return alias
-
-  const candidate = /^https?:\/\//i.test(stripped) ? stripped : `https://${stripped}`
-  try {
-    const url = new URL(candidate)
-    if (url.protocol !== 'https:' && url.protocol !== 'http:') return null
-    if (!url.hostname.includes('.')) return null
-    const hostLabel = url.hostname.replace(/^www\./i, '')
-    return { href: url.toString(), label: hostLabel === 'google.com' ? t('multimodal.website.google') : hostLabel }
-  } catch {
-    return null
-  }
-}
-
-function findKnownWebsite(value: string, t: TranslateFn): { href: string; label: string } | null {
-  const key = normalizeSpeech(value)
-  if (key === 'google' || key === '谷歌') return { href: 'https://www.google.com/', label: t('multimodal.website.google') }
-  return null
 }

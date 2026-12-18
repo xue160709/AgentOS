@@ -1,7 +1,7 @@
 type JsonObject = Record<string, unknown>
 
 type AgentOsActionSpec = {
-  attachTo?: { role?: string }
+  attachTo?: { role?: string; entityType?: string }
   executeScope?: string
 }
 
@@ -59,7 +59,7 @@ function normalizePageActionHypothesis(source: JsonObject, snapshot: AgentOsInte
 
 function isPageTargetAction(snapshot: AgentOsIntentSnapshot, actionId: string): boolean {
   const action = snapshot.actionSpecs[actionId]
-  if (!action) return false
+  if (!action || action.executeScope === 'object' || action.attachTo?.entityType) return false
   return action.attachTo?.role === 'page' || action.executeScope === 'page' || action.executeScope === 'app' || action.executeScope === 'system'
 }
 

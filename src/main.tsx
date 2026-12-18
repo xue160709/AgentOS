@@ -7,12 +7,36 @@ import 'katex/dist/katex.min.css'
 import '@xue160709/omni-ui-react/styles.css'
 import './style.css'
 import { MultimodalProvider } from '@xue160709/omni-ui-react'
-import { StrictMode } from 'react'
+import { lazy, StrictMode, Suspense, useEffect, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { AppShell } from './components/AppShell'
 import { I18nProvider } from './i18n/i18n'
 import { agentOsLlmResolver, agentOsMultimodalConfig } from './multimodal/config'
 import { applySafeAreaToDocument, installWindowSafeAreaListeners } from './window-safe-area'
+
+const DevTools = import.meta.env.DEV
+  ? lazy(() => import('@xue160709/omni-ui-react/devtools').then(({ OmniDevTools }) => ({ default: OmniDevTools })))
+  : null
+
+function DevelopmentInspector() {
+  const [visible, setVisible] = useState(false)
+  useEffect(() => {
+    const toggle = (event: KeyboardEvent) => {
+      if ((event.ctrlKey || event.metaKey) && event.shiftKey && event.code === 'KeyO' && !event.repeat) {
+        event.preventDefault()
+        setVisible((previous) => !previous)
+      }
+    }
+    window.addEventListener('keydown', toggle)
+    return () => window.removeEventListener('keydown', toggle)
+  }, [])
+  return visible && DevTools ? (
+    <aside style={{ position: 'fixed', right: 16, bottom: 16, maxWidth: '42vw', maxHeight: '70vh', overflow: 'auto',
+      background: 'var(--color-token-input-background)', padding: 16, zIndex: 10000 }}>
+      <Suspense fallback={null}><DevTools /></Suspense>
+    </aside>
+  ) : null
+}
 
 const windowEffects = window.desktop?.windowEffects
 
@@ -38,6 +62,7 @@ createRoot(appRoot).render(
         device="desktop"
       >
         <AppShell />
+        {import.meta.env.DEV && <DevelopmentInspector />}
       </MultimodalProvider>
     </I18nProvider>
   </StrictMode>,

@@ -1,15 +1,16 @@
 {
-  "lastPrdSyncCommit": "27851a1fcbd8e8a85b0892d8a5d30db5a17acc5f",
-  "lastPrdSyncAt": "2026-06-24",
+  "lastPrdSyncCommit": "c7d45e176b592eae6ed5235f5124f02a66226543",
+  "lastPrdSyncAt": "2026-12-18",
   "module": "model-settings",
   "lastChangedFiles": [
+    "electron/claude-agent-runner/config.ts",
+    "electron/claude-agent-settings.test.mjs",
     "electron/claude-agent-settings.ts",
-    "electron/agent-mode-settings-store.ts",
     "src/claude-chat-types.ts",
-    "src/model-pick.ts",
     "src/components/setting/ClaudeAgentSettingsPage.tsx",
-    "src/components/chat/ProjectHomeSurface.tsx",
-    "prd/model-settings/acceptance.md"
+    "src/model-pick.ts"
   ],
-  "notes": "全量同步：model-settings acceptance 已通过；模型 Provider 与 MCP 边界、凭据脱敏、连接测试和 packaged 配置源完成验收状态同步，后续可补真实 Provider live smoke。"
+  "changeId": "chg-20261217-voice-reliability",
+  "verifyCommit": "d3fc34d1aa8e1da672c0c96af1a4d29f6d6159b7",
+  "notes": "包含未提交代码观察。仅同步模型凭据快照、保存、清除、连接测试和当前模型选择。"
 }

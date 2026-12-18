@@ -149,7 +149,7 @@ export function providerAcceptsAnthropicId(provider: ClaudeAgentModelProvider, m
 }
 
 export function providerHasCredential(provider: ClaudeAgentModelProvider): boolean {
-  return Boolean(provider.apiKey.trim() || provider.authToken.trim())
+  return Boolean(provider.hasStoredCredential || provider.apiKey.trim() || provider.authToken.trim())
 }
 
 export function providerSupportsImagesForModel(

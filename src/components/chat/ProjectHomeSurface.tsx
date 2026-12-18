@@ -3,6 +3,7 @@
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent, type KeyboardEvent as ReactKeyboardEvent, type RefObject } from 'react'
+import { listenForTaskCard } from '../../multimodal/task-card-bridge'
 import { MultimodalGroup, useInteractionObject } from '@xue160709/omni-ui-react'
 import { A2uiSurface, basicCatalog, MarkdownContext, type ReactComponentImplementation } from '@a2ui/react/v0_9'
 import { MessageProcessor, type A2uiClientAction, type A2uiMessage, type SurfaceModel } from '@a2ui/web_core/v0_9'
@@ -343,6 +344,7 @@ export function ProjectHomeSurface({
     setMcpSettingsOperation((operation) => (operation === 'testing' ? 'idle' : operation))
   }, [agentSettingsOpen, agentSettingsPanel])
 
+  const homeAreaRef = useRef<HTMLDivElement>(null)
   const loadHomePlugins = useCallback(async () => {
     const runHomePlugin = window.desktop?.runHomePlugin
     if (!runHomePlugin) return
@@ -371,6 +373,7 @@ export function ProjectHomeSurface({
       outputHashesRef.current = hashes
       pluginCache.set(cacheKey, { hashes, plugins: nextPlugins })
       setPlugins(nextPlugins)
+      return nextPlugins
     } catch (error) {
       setError(error instanceof Error ? error.message : String(error))
     }
@@ -701,6 +704,26 @@ export function ProjectHomeSurface({
     () => plugins.filter((item) => item.status !== 'empty' && hasRenderableMessages(item)),
     [plugins],
   )
+  useEffect(() => listenForTaskCard(project.id, async (action, slug) => {
+    if (slug && !visiblePlugins.some((item) => item.slug === slug)) return false
+    if (action === 'refresh') {
+      const [items] = await Promise.all([loadHomePlugins(), loadProjectSkills()])
+      return Boolean(items && (!slug || items.some((item) => item.slug === slug && item.status !== 'empty' && hasRenderableMessages(item))))
+    }
+    if (!slug) {
+      setAddMenuOpen(false)
+      setEditingTaskSlug(undefined)
+      setTaskDialogOpen(true)
+      return true
+    }
+    const card = Array.from(homeAreaRef.current?.querySelectorAll<HTMLElement>('[data-home-card-slug]') ?? [])
+      .find((node) => node.dataset.homeCardSlug === slug)
+    if (!card) return false
+    card.scrollIntoView({ block: 'center', behavior: 'smooth' })
+    card.focus({ preventScroll: true })
+    return document.activeElement === card
+  }), [project.id, visiblePlugins, loadHomePlugins, loadProjectSkills])
+
   const hiddenSkillPathKey = hiddenSkillPaths.join('\n')
   const hiddenSkillPathSet = useMemo(() => new Set(hiddenSkillPaths), [hiddenSkillPathKey])
   const visibleSkills = useMemo(
@@ -1000,7 +1023,7 @@ export function ProjectHomeSurface({
   }
 
   return (
-    <div className="project-home-area">
+    <div className="project-home-area" ref={homeAreaRef}>
       <div className="project-home-toolbar">
         <ProjectHomeProjectSelector
           project={project}
@@ -1279,6 +1302,8 @@ function HomePluginCard({
   return (
     <div
       ref={cardRef}
+      data-home-card-slug={item.slug}
+      tabIndex={-1}
       className={`project-home-card project-home-card--${size} project-home-card--${item.manifest.kind}`}
       style={{ '--home-card-span': sizeToColumnSpan(size) } as CSSProperties}
     >

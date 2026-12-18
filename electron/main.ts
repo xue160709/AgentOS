@@ -64,9 +64,13 @@ import { normalizeUiLocale } from './ui-locale'
 import { appUpdaterService, registerAppUpdaterIpc } from './app-updater'
 import { installAboutPanel } from './about-panel'
 import { installApplicationMenu } from './app-menu'
+import { VOICE_COMMAND_SHORTCUT } from '../src/voice-shortcuts'
+import { VoiceShortcutRegistration } from './voice-shortcut'
+import { VoiceCommandGate } from './voice-command-gate'
+import { bindSpeechOwner, hideSpeechWindow } from './speech-window'
 import { MacSpeechRecognitionService } from './speech-recognition'
 import { formatProjectPathError, resolveProjectPath, validateProjectPaths } from './project-path'
-import { buildSdkEnv, summarizeErrorForLog, summarizeSdkEnvForLog } from './claude-agent-runner/config'
+import { buildSdkEnv } from './claude-agent-runner/config'
 import { resolveClaudeCodeExecutablePath } from './claude-agent-runner/executable'
 import {
   configureProjectContentEvents,
@@ -139,7 +143,7 @@ let taskHomePluginManager: TaskHomePluginManager | null = null
 let speechRecognitionService: MacSpeechRecognitionService | null = null
 let chatWorkspaceOperationChain: Promise<void> = Promise.resolve()
 let claudeSettingsOperationChain: Promise<void> = Promise.resolve()
-let voiceShortcutRegistered = false
+const voiceShortcut = new VoiceShortcutRegistration(globalShortcut, toggleVoiceCommandWindow)
 
 const gotSingleInstanceLock = app.requestSingleInstanceLock()
 
@@ -155,7 +159,6 @@ const CHAT_ATTACHMENT_MAX_TOTAL_BYTES = 24 * 1024 * 1024
 const CLIPBOARD_PNG_MAX_DATA_URL_LENGTH = 25_000_000
 const CLIPBOARD_SVG_MAX_CHARS = 4_000_000
 const CLIPBOARD_SVG_MAX_DIMENSION = 4096
-const VOICE_COMMAND_SHORTCUT = 'Option+Space'
 const INTENT_RESOLVE_TIMEOUT_MS = 25_000
 const AGENT_PROJECT_DOCUMENT_NAMES = ['AGENTS.md', 'SOUL.md', 'GOAL.md'] as const
 const AGENT_PROJECT_DOCUMENT_MAX_CHARS = 512_000
@@ -278,6 +281,7 @@ function createWindow() {
     ...getMainWindowChromeOptions(process.platform, nativeTheme.shouldUseDarkColors),
   })
 
+  bindSpeechOwner(win, () => speechRecognitionService)
   attachExternalLinkHandlers(win.webContents)
 
   claudeAgentRunner = new ClaudeAgentRunner(
@@ -305,7 +309,7 @@ function createWindow() {
     const prefs = desktopPreferencesStore?.read() ?? { closeToTray: false, openAtLogin: false, locale: 'zh' }
     if (prefs.closeToTray) {
       event.preventDefault()
-      win?.hide()
+      if (win) hideSpeechWindow(win, speechRecognitionService)
     }
   })
 
@@ -359,9 +363,12 @@ function createVoiceCommandWindow(): BrowserWindow {
     },
   })
 
+  bindSpeechOwner(voiceCommandWindow, () => speechRecognitionService)
   attachExternalLinkHandlers(voiceCommandWindow.webContents)
 
+  voiceCommandWindow.on('hide', () => voiceGate.abandonDecision())
   voiceCommandWindow.on('closed', () => {
+    voiceGate.abandonDecision()
     voiceCommandWindow = null
   })
 
@@ -381,7 +388,8 @@ function createVoiceCommandWindow(): BrowserWindow {
 function toggleVoiceCommandWindow() {
   const target = createVoiceCommandWindow()
   if (target.isVisible()) {
-    target.hide()
+    voiceGate.abandonDecision()
+    hideSpeechWindow(target, speechRecognitionService)
     return
   }
   const anchor = win && !win.isDestroyed() ? win.getBounds() : undefined
@@ -394,25 +402,25 @@ function toggleVoiceCommandWindow() {
       height: bounds.height,
     })
   }
-  target.show()
+  target.showInactive()
 }
 
 function registerVoiceCommandShortcut() {
-  if (voiceShortcutRegistered) return
-  voiceShortcutRegistered = globalShortcut.register(VOICE_COMMAND_SHORTCUT, toggleVoiceCommandWindow)
-  if (!voiceShortcutRegistered) {
-    safeConsoleWarn('[voice-command] shortcut registration failed', { shortcut: VOICE_COMMAND_SHORTCUT })
+  const shortcut = getDesktopPreferencesStore().read().voiceShortcut ?? VOICE_COMMAND_SHORTCUT
+  if (!voiceShortcut.change(shortcut, () => {})) {
+    safeConsoleWarn('[voice-command] shortcut registration failed', { shortcut })
   }
 }
 
 function sendVoiceCommandWindowMeta() {
   if (!voiceCommandWindow || voiceCommandWindow.isDestroyed()) return
+  const shortcut = voiceShortcut.current ?? getDesktopPreferencesStore().read().voiceShortcut
   voiceCommandWindow.webContents.send(DESKTOP_EVENT_CHANNELS.onVoiceCommandResult, {
     id: 'voice-window-meta',
-    status: voiceShortcutRegistered ? 'success' : 'failed',
-    message: voiceShortcutRegistered
-      ? `快捷键 ${VOICE_COMMAND_SHORTCUT} 已启用`
-      : `快捷键 ${VOICE_COMMAND_SHORTCUT} 注册失败，可从托盘菜单打开`,
+    status: voiceShortcut.current ? 'success' : 'failed',
+    message: voiceShortcut.current
+      ? `快捷键 ${shortcut} 已启用`
+      : `快捷键 ${shortcut} 注册失败，可从托盘菜单打开`,
   } satisfies VoiceCommandExecutionResult)
 }
 
@@ -460,7 +468,7 @@ function getTaskHomePluginManager() {
 
 function getSpeechRecognitionService() {
   if (!speechRecognitionService) {
-    speechRecognitionService = new MacSpeechRecognitionService(() => win)
+    speechRecognitionService = new MacSpeechRecognitionService()
   }
   return speechRecognitionService
 }
@@ -636,8 +644,7 @@ function ensureTray() {
 function prepareForAppQuit() {
   isQuitting = true
   speechRecognitionService?.dispose()
-  globalShortcut.unregister(VOICE_COMMAND_SHORTCUT)
-  voiceShortcutRegistered = false
+  voiceShortcut.dispose()
   voiceCommandWindow?.destroy()
   voiceCommandWindow = null
   disposeProjectFileWatchers()
@@ -712,15 +719,21 @@ if (gotSingleInstanceLock) {
     registerAppUpdaterIpc(() => win, { beforeQuitAndInstall: prepareForAppQuit })
 
     ipcMain.handle(DESKTOP_INVOKE_CHANNELS.getDesktopPreferences, () => {
-      return getDesktopPreferencesStore().read()
+      return { ...getDesktopPreferencesStore().read(), voiceShortcutAvailable: Boolean(voiceShortcut.current) }
     })
     ipcMain.handle(DESKTOP_INVOKE_CHANNELS.setDesktopPreferences, (_event, partial: Partial<DesktopPreferences>) => {
-      const next = getDesktopPreferencesStore().save(partial)
+      const store = getDesktopPreferencesStore()
+      if (Object.prototype.hasOwnProperty.call(partial, 'voiceShortcut')) {
+        const changed = voiceShortcut.change(partial.voiceShortcut, () => { store.save(partial) })
+        if (!changed) throw new Error('Voice shortcut unavailable')
+        sendVoiceCommandWindowMeta()
+      }
+      const next = partial.voiceShortcut ? store.read() : store.save(partial)
       if (Object.prototype.hasOwnProperty.call(partial, 'openAtLogin')) {
         applyLoginItemSettingsFromPrefs(next)
       }
       ensureTray()
-      return next
+      return { ...next, voiceShortcutAvailable: Boolean(voiceShortcut.current) }
     })
     ipcMain.handle(DESKTOP_INVOKE_CHANNELS.syncTrayLocale, (_event, raw: unknown) => {
       if (raw === 'zh' || raw === 'en') {
@@ -747,8 +760,8 @@ if (gotSingleInstanceLock) {
       }
       return copySvgToClipboard(svg)
     })
-    ipcMain.handle(DESKTOP_INVOKE_CHANNELS.getSpeechRecognitionStatus, () => {
-      return getSpeechRecognitionService().getSnapshot()
+    ipcMain.handle(DESKTOP_INVOKE_CHANNELS.getSpeechRecognitionStatus, (event) => {
+      return getSpeechRecognitionService().getSnapshot(BrowserWindow.fromWebContents(event.sender))
     })
     ipcMain.handle(DESKTOP_INVOKE_CHANNELS.startSpeechRecognition, (event, rawOptions: unknown) => {
       const options = isRecord(rawOptions)
@@ -1043,15 +1056,22 @@ if (gotSingleInstanceLock) {
     ipcMain.handle(DESKTOP_INVOKE_CHANNELS.openApp, (_event, rawAppName: unknown) => {
       return openMacApplication(typeof rawAppName === 'string' ? rawAppName : '')
     })
-    ipcMain.handle(DESKTOP_INVOKE_CHANNELS.submitVoiceCommand, (_event, rawRequest: unknown) => {
+    ipcMain.handle(DESKTOP_INVOKE_CHANNELS.submitVoiceCommand, (event, rawRequest: unknown) => {
+      if (event.sender !== voiceCommandWindow?.webContents) return { ok: false, message: '命令窗口不可用。' }
       return submitVoiceCommand(normalizeVoiceCommandSubmitRequest(rawRequest))
     })
-    ipcMain.handle(DESKTOP_INVOKE_CHANNELS.respondVoiceCommand, (_event, rawResponse: unknown) => {
+    ipcMain.handle(DESKTOP_INVOKE_CHANNELS.respondVoiceCommand, (event, rawResponse: unknown) => {
+      if (event.sender !== voiceCommandWindow?.webContents) return { ok: false, message: '命令窗口不可用。' }
       return respondVoiceCommand(normalizeVoiceCommandResponse(rawResponse))
     })
-    ipcMain.handle(DESKTOP_INVOKE_CHANNELS.sendVoiceCommandResult, (_event, rawResult: unknown) => {
+    ipcMain.handle(DESKTOP_INVOKE_CHANNELS.sendVoiceCommandResult, (event, rawResult: unknown) => {
+      if (event.sender !== win?.webContents) return
       const result = normalizeVoiceCommandResult(rawResult)
-      if (result) sendVoiceCommandResult(result)
+      if (!result || !voiceGate.receive(result)) return
+      if ((!voiceCommandWindow || voiceCommandWindow.isDestroyed() || !voiceCommandWindow.isVisible()) &&
+          (result.status === 'needs_clarification' || result.status === 'needs_confirmation')) {
+        voiceGate.abandonDecision()
+      } else sendVoiceCommandResult(result)
     })
     registerVoiceCommandShortcut()
     createWindow()
@@ -1091,7 +1111,6 @@ async function resolveOmniIntent(utterance: string, prompt: string) {
     model: config.model,
     utteranceLength: normalizedUtterance.length,
     utteranceHash,
-    sdkEnv: summarizeSdkEnvForLog(sdkEnv),
   })
 
   try {
@@ -1152,14 +1171,14 @@ async function resolveOmniIntent(utterance: string, prompt: string) {
     return trimmed
       ? { ok: true as const, content: trimmed }
       : { ok: false as const, code: 'intent_failed' as const, message: '模型未返回可解析的意图。' }
-  } catch (error) {
+  } catch {
     safeConsoleWarn('[omni-intent] fail', {
       provider: config.configSource,
       model: config.model,
       utteranceLength: normalizedUtterance.length,
       utteranceHash,
       ms: Date.now() - startedAt,
-      error: summarizeErrorForLog(error),
+      resultStatus: abortController.signal.aborted ? 'timeout' : 'failed',
     })
     return { ok: false, code: 'intent_failed' as const, message: '无法识别，请稍后重试。' }
   } finally {
@@ -1202,16 +1221,27 @@ function openMacApplication(rawAppName: string): Promise<SystemOpenAppResult> {
   })
 }
 
+const voiceGate = new VoiceCommandGate((id, waiting) => {
+  if (win && !win.isDestroyed()) {
+    win.webContents.send(DESKTOP_EVENT_CHANNELS.onVoiceCommandResponse, { id, action: 'cancel' })
+  }
+  sendVoiceCommandResult({
+    id, status: 'failed',
+    message: waiting ? '选择已过期，未执行。请重新提交。' : '等待主窗口超时，结果未知。请先核对，避免重复执行。',
+  })
+})
+
 function submitVoiceCommand(request: VoiceCommandSubmitRequest | null) {
   const utterance = request?.utterance.trim() ?? ''
   if (!utterance) return { ok: false as const, message: '语音文本为空。' }
   if (!win || win.isDestroyed()) return { ok: false as const, message: '主窗口不可用。' }
   const event: VoiceCommandRequestEvent = {
-    id: randomUUID(),
+    id: request?.id ?? randomUUID(),
     utterance,
     mode: request?.mode ?? 'auto',
     source: 'voice-window',
   }
+  if (!voiceGate.begin(event.id)) return { ok: false as const, message: '上一条命令仍在处理或已经提交，请先核对结果。' }
   win.webContents.send(DESKTOP_EVENT_CHANNELS.onVoiceCommandRequest, event)
   return { ok: true as const, id: event.id }
 }
@@ -1222,6 +1252,7 @@ function normalizeVoiceCommandSubmitRequest(value: unknown): VoiceCommandSubmitR
   const utterance = typeof value.utterance === 'string' ? value.utterance : ''
   return {
     utterance,
+    id: typeof value.id === 'string' && /^[a-f0-9-]{36}$/i.test(value.id) ? value.id : undefined,
     mode: normalizeVoiceCommandMode(value.mode),
   }
 }
@@ -1229,6 +1260,7 @@ function normalizeVoiceCommandSubmitRequest(value: unknown): VoiceCommandSubmitR
 function respondVoiceCommand(response: VoiceCommandResponseRequest | null) {
   if (!response) return { ok: false as const, message: '语音命令响应无效。' }
   if (!win || win.isDestroyed()) return { ok: false as const, message: '主窗口不可用。' }
+  if (!voiceGate.respond(response)) return { ok: false as const, message: '该选择已失效或正在处理。' }
   win.webContents.send(DESKTOP_EVENT_CHANNELS.onVoiceCommandResponse, response)
   return { ok: true as const, id: response.id }
 }

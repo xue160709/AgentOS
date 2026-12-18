@@ -309,6 +309,8 @@ export type ClaudeAgentModelProvider = {
   name: string
   apiKeyUrl: string
   authMode: ClaudeAgentProviderAuthMode
+  /** 已保存密钥仅存在主进程，空输入时沿用；手动清除将此值设为 false。 */
+  hasStoredCredential?: boolean
   apiKey: string
   authToken: string
   baseUrl: string

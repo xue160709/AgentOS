@@ -28,6 +28,7 @@ export type SettingsDescribeParams = {
 
 export type SearchOpenParams = {
   scope?: string
+  query?: string
 }
 
 export type SidebarSetParams = {
@@ -116,7 +117,8 @@ const projectPinParamsSchema: RuntimeSchema<ProjectPinParams> = {
   safeParse(input) {
     if (!isRecord(input)) return { success: false, error: 'params must be an object' }
     const projectId = readString(input.projectId)
-    return { success: true, data: { ...(projectId ? { projectId } : {}), pinned: input.pinned !== false } }
+    if (typeof input.pinned !== 'boolean') return { success: false, error: 'pinned must be boolean' }
+    return { success: true, data: { ...(projectId ? { projectId } : {}), pinned: input.pinned } }
   },
 }
 
@@ -124,6 +126,9 @@ const settingsOpenParamsSchema: RuntimeSchema<SettingsOpenParams> = {
   safeParse(input) {
     if (!isRecord(input)) return { success: false, error: 'params must be an object' }
     const category = readString(input.category)
+    if (input.category !== undefined && !['general', 'search', 'mcp', 'skills', 'updates', 'agent', 'developer'].includes(category)) {
+      return { success: false, error: 'unknown settings category' }
+    }
     return { success: true, data: category ? { category } : {} }
   },
 }
@@ -144,20 +149,28 @@ const searchOpenParamsSchema: RuntimeSchema<SearchOpenParams> = {
   safeParse(input) {
     if (!isRecord(input)) return { success: false, error: 'params must be an object' }
     const scope = readString(input.scope)
-    return { success: true, data: scope ? { scope } : {} }
+    if (input.scope !== undefined && !['all', 'chats', 'files', 'memory', 'messages', 'skills', 'tasks'].includes(scope)) {
+      return { success: false, error: 'unknown search scope' }
+    }
+    const query = readString(input.query)
+    if (input.query !== undefined && (!query || query.length > 512)) return { success: false, error: 'invalid search query' }
+    return { success: true, data: { ...(scope ? { scope } : {}), ...(query ? { query } : {}) } }
   },
 }
 
 const sidebarSetParamsSchema: RuntimeSchema<SidebarSetParams> = {
   safeParse(input) {
     if (!isRecord(input)) return { success: false, error: 'params must be an object' }
-    return { success: true, data: { collapsed: input.collapsed === true } }
+    if (typeof input.collapsed !== 'boolean') return { success: false, error: 'collapsed must be boolean' }
+    return { success: true, data: { collapsed: input.collapsed } }
   },
 }
 
 const sidePanelOpenParamsSchema: RuntimeSchema<SidePanelOpenParams> = {
   safeParse(input) {
     if (!isRecord(input)) return { success: false, error: 'params must be an object' }
+    if (input.open !== undefined && typeof input.open !== 'boolean') return { success: false, error: 'open must be boolean' }
+    if (input.panel !== undefined && input.panel !== 'files') return { success: false, error: 'unknown panel' }
     const panel = readString(input.panel)
     return { success: true, data: { panel: panel || 'files', open: input.open !== false } }
   },
@@ -166,6 +179,7 @@ const sidePanelOpenParamsSchema: RuntimeSchema<SidePanelOpenParams> = {
 const agentStatusOpenParamsSchema: RuntimeSchema<AgentStatusOpenParams> = {
   safeParse(input) {
     if (!isRecord(input)) return { success: false, error: 'params must be an object' }
+    if (input.refresh !== undefined && typeof input.refresh !== 'boolean') return { success: false, error: 'refresh must be boolean' }
     return { success: true, data: { refresh: input.refresh === true } }
   },
 }
@@ -194,6 +208,7 @@ const optionalComposerTextParamsSchema: RuntimeSchema<OptionalComposerTextParams
   safeParse(input) {
     if (!isRecord(input)) return { success: false, error: 'params must be an object' }
     const text = readString(input.text)
+    if (input.text !== undefined && !text) return { success: false, error: 'text must be a non-empty string' }
     return { success: true, data: text ? { text } : {} }
   },
 }
@@ -232,8 +247,9 @@ const mcpToggleParamsSchema: RuntimeSchema<McpToggleParams> = {
   safeParse(input) {
     if (!isRecord(input)) return { success: false, error: 'params must be an object' }
     const serverName = readString(input.serverName)
+    if (typeof input.enabled !== 'boolean') return { success: false, error: 'enabled must be boolean' }
     return serverName
-      ? { success: true, data: { serverName, enabled: input.enabled !== false } }
+      ? { success: true, data: { serverName, enabled: input.enabled } }
       : { success: false, error: 'serverName must be a non-empty string' }
   },
 }
@@ -250,7 +266,8 @@ const threadPinParamsSchema: RuntimeSchema<ThreadPinParams> = {
   safeParse(input) {
     if (!isRecord(input)) return { success: false, error: 'params must be an object' }
     const threadId = readString(input.threadId)
-    return { success: true, data: { ...(threadId ? { threadId } : {}), pinned: input.pinned !== false } }
+    if (typeof input.pinned !== 'boolean') return { success: false, error: 'pinned must be boolean' }
+    return { success: true, data: { ...(threadId ? { threadId } : {}), pinned: input.pinned } }
   },
 }
 
@@ -401,6 +418,7 @@ export const skillRunAction = defineAction<SkillRunParams>({
   modelCallable: true,
   voiceCallable: true,
   confirmation: { required: true, expiresInMs: 30_000 },
+  stalePolicy: { mode: 'revalidate', stateKeys: ['activeProjectId', 'activeThreadId', 'activeViewId', 'settingsCategory'] },
   paramsSchema: skillRunParamsSchema,
 })
 
@@ -419,13 +437,26 @@ export const composerSetTextAction = defineAction<ComposerTextParams>({
 export const composerSendAction = defineAction<OptionalComposerTextParams>({
   id: 'composer.send',
   title: '发送输入框',
-  description: '发送当前 Composer 文本，或先写入指定文本再发送。',
+  description: '发送当前输入框内容，或独立发送指定文本并保留草稿和附件。',
   attachTo: { role: 'page' },
   executeScope: 'page',
   risk: 'low',
   modelCallable: true,
   voiceCallable: true,
   paramsSchema: optionalComposerTextParamsSchema,
+})
+
+export const taskCardOpenAction = defineAction<TaskCardRefreshParams>({
+  id: 'task-card.open',
+  title: '打开任务卡',
+  description: '在项目首页查看指定卡片。未指定时打开新建任务卡窗口，不保存也不执行。',
+  attachTo: { role: 'page', entityType: 'task-card' },
+  executeScope: 'object',
+  risk: 'low',
+  modelCallable: true,
+  voiceCallable: true,
+  paramsSchema: taskCardRefreshParamsSchema,
+  paramsFrom: ({ target }) => target.entity ? { taskCardId: target.entity.id } : {},
 })
 
 export const taskCardRefreshAction = defineAction<TaskCardRefreshParams>({
@@ -438,19 +469,20 @@ export const taskCardRefreshAction = defineAction<TaskCardRefreshParams>({
   modelCallable: true,
   voiceCallable: true,
   paramsSchema: taskCardRefreshParamsSchema,
-  paramsFrom: ({ target }) => ({ taskCardId: target.entity?.id }),
+  paramsFrom: ({ target }) => target.entity ? { taskCardId: target.entity.id } : {},
 })
 
 export const modelSwitchAction = defineAction<ModelSwitchParams>({
   id: 'model.switch',
   title: '切换模型',
-  description: '切换当前激活模型。',
+  description: '切换当前对话或项目首页下一次请求使用的模型。',
   attachTo: { role: 'page' },
   executeScope: 'app',
   risk: 'medium',
   modelCallable: true,
   voiceCallable: true,
   confirmation: { required: true, expiresInMs: 30_000 },
+  stalePolicy: { mode: 'revalidate', stateKeys: ['activeProjectId', 'activeThreadId', 'activeViewId', 'settingsCategory'] },
   paramsSchema: modelSwitchParamsSchema,
 })
 
@@ -464,6 +496,7 @@ export const mcpToggleAction = defineAction<McpToggleParams>({
   modelCallable: true,
   voiceCallable: true,
   confirmation: { required: true, expiresInMs: 30_000 },
+  stalePolicy: { mode: 'revalidate', stateKeys: ['activeProjectId', 'activeThreadId', 'activeViewId', 'settingsCategory'] },
   paramsSchema: mcpToggleParamsSchema,
 })
 
@@ -477,8 +510,11 @@ export const threadArchiveAction = defineAction<ThreadArchiveParams>({
   modelCallable: true,
   voiceCallable: true,
   confirmation: { required: true, expiresInMs: 30_000 },
+  stalePolicy: { mode: 'revalidate', stateKeys: ['activeThreadId', 'projectId', 'archived', 'running'] },
   paramsSchema: threadArchiveParamsSchema,
-  paramsFrom: ({ target }) => ({ threadId: target.entity?.id }),
+  paramsFrom: ({ target, snapshot, candidate }) => ({
+    threadId: target.entity?.id ?? candidate?.params?.threadId ?? snapshot.page?.state?.activeThreadId,
+  }),
 })
 
 export const threadPinAction = defineAction<ThreadPinParams>({

@@ -65,147 +65,189 @@ export class MacSpeechRecognitionService {
   private activeConsumerWindowId: number | null = null
   private activeConsumer: SpeechRecognitionConsumer | null = null
 
-  constructor(private readonly getDefaultWindow: () => BrowserWindow | null) {}
+  private launching?: Promise<HelperSession>
+  private disposed = false
+  private captureStarted = false
+  private stopTimer?: ReturnType<typeof setTimeout>
+  private cancellation?: { done: (result: SpeechRecognitionCommandResult) => void; promise: Promise<SpeechRecognitionCommandResult> }
 
-  getSnapshot(): SpeechRecognitionSnapshot {
+  getSnapshot(targetWindow?: BrowserWindow | null): SpeechRecognitionSnapshot {
     return {
       supported: process.platform === 'darwin',
-      status: this.status,
+      status: this.activeConsumerWindowId && targetWindow?.id !== this.activeConsumerWindowId ? 'idle' : this.status,
       generation: this.generation,
     }
   }
 
-  async start(targetWindow: BrowserWindow | null, options: SpeechStartOptions = {}): Promise<SpeechRecognitionCommandResult> {
+  async start(target: BrowserWindow | null, options: SpeechStartOptions = {}): Promise<SpeechRecognitionCommandResult> {
     if (process.platform !== 'darwin') {
       return { ok: false, status: 'unsupported', message: 'Apple Speech recognition is only available on macOS.' }
     }
-    const target = targetWindow && !targetWindow.isDestroyed() ? targetWindow : this.getDefaultWindow()
-    if (!target || target.isDestroyed()) {
-      return { ok: false, status: this.status, message: 'Speech recognition target window is unavailable.' }
+    if (this.disposed || !target || target.isDestroyed() || !target.isVisible()) {
+      return { ok: false, status: 'idle', message: '语音输入窗口不可用。' }
     }
-    if (this.activeConsumerWindowId && this.activeConsumerWindowId !== target.id && isActiveSpeechStatus(this.status)) {
+    if (this.activeConsumerWindowId !== null) {
       return {
         ok: false,
-        status: this.status,
-        message: this.activeConsumer === 'voice-command'
-          ? '语音命令窗口正在录音，请先停止后再使用 Composer 语音输入。'
-          : 'Composer 语音输入正在录音，请先停止后再使用语音命令窗口。',
+        status: this.getSnapshot(target).status,
+        message: this.activeConsumer === 'voice-command' ? '请先结束命令窗口的录音。' : '请先结束主窗口的录音。',
         generation: this.generation,
       }
     }
 
+    // 先占用窗口和代次，再等待原生助手；期间关窗或取消必须使启动失效。
+    this.activeConsumerWindowId = target.id
+    this.activeConsumer = options.consumer ?? 'composer'
+    const generation = ++this.generation
+    this.emitStatus('starting')
     try {
       const helper = await this.ensureChild()
-      this.activeConsumerWindowId = target.id
-      this.activeConsumer = options.consumer ?? 'composer'
-      this.emitStatus('starting')
+      if (generation !== this.generation || this.activeConsumerWindowId !== target.id || this.disposed ||
+          target.isDestroyed() || !target.isVisible()) {
+        if (generation === this.generation) this.emitStatus('idle')
+        return { ok: false, status: 'idle', message: '录音已取消。', generation }
+      }
+      this.captureStarted = true
       this.writeCommand(helper, {
-        command: 'start',
+        command: 'start', generation,
         locale: typeof options.locale === 'string' ? options.locale : undefined,
         requiresOnDevice: options.requiresOnDevice !== false,
       })
-      return { ok: true, status: this.status, generation: this.generation }
-    } catch (error) {
-      const message = error instanceof Error ? error.message : 'Failed to start Apple Speech recognition.'
-      this.emitError('helper_start_failed', message)
-      return { ok: false, status: this.status, message, generation: this.generation }
+      return { ok: true, status: this.status, generation }
+    } catch {
+      const message = '无法启动语音识别助手，请重试。'
+      if (generation === this.generation) this.failSession('helper_start_failed', message)
+      return { ok: false, status: 'error', message, generation }
     }
   }
 
   async stop(targetWindow: BrowserWindow | null): Promise<SpeechRecognitionCommandResult> {
-    if (process.platform !== 'darwin') {
-      return { ok: false, status: 'unsupported', message: 'Apple Speech recognition is only available on macOS.' }
+    if (!this.isAuthorizedConsumer(targetWindow)) return this.notOwner()
+    if (this.cancellation) return this.cancellation.promise
+    if (!this.captureStarted || this.status === 'requesting_permission' || this.status === 'starting') {
+      return this.cancelOwned()
     }
-    if (!this.isAuthorizedConsumer(targetWindow)) {
-      return { ok: false, status: this.status, message: 'Speech recognition is owned by another window.', generation: this.generation }
+    if (this.helper && this.status === 'listening') {
+      this.emitStatus('transcribing')
+      this.armTimeout(12_000)
+      try {
+        this.writeCommand(this.helper, { command: 'stop' })
+      } catch {
+        return this.failSession('helper_stop_failed', '无法停止语音识别，请重试。')
+      }
     }
-    if (!this.helper) {
+    return { ok: true, status: this.status, generation: this.generation }
+  }
+
+  async cancel(targetWindow: BrowserWindow | null): Promise<SpeechRecognitionCommandResult> {
+    if (this.activeConsumerWindowId === null) return { ok: true, status: this.status, generation: this.generation }
+    if (!this.isAuthorizedConsumer(targetWindow)) return this.notOwner()
+    return this.cancelOwned()
+  }
+
+  releaseWindow(id: number) {
+    if (this.activeConsumerWindowId === id) return this.cancelOwned()
+  }
+
+  private notOwner(): SpeechRecognitionCommandResult {
+    return { ok: false, status: 'idle', message: '此窗口未在录音。', generation: this.generation }
+  }
+
+  private async cancelOwned(): Promise<SpeechRecognitionCommandResult> {
+    if (this.cancellation) return this.cancellation.promise
+    // Swift 取消时先推进代次，只有这个 idle 才能释放占用，旧 final 不投递。
+    ++this.generation
+    if (!this.captureStarted || !this.helper) {
       this.emitStatus('idle')
       return { ok: true, status: this.status, generation: this.generation }
     }
-
-    this.emitStatus('transcribing')
-    this.writeCommand(this.helper, { command: 'stop' })
-    return { ok: true, status: this.status, generation: this.generation }
+    let finish!: (result: SpeechRecognitionCommandResult) => void
+    const promise = new Promise<SpeechRecognitionCommandResult>((done) => { finish = done })
+    this.cancellation = { done: finish, promise }
+    this.armTimeout(3000)
+    try {
+      this.writeCommand(this.helper, { command: 'cancel' })
+    } catch {
+      this.failSession('helper_cancel_failed', '录音连接中断，请检查麦克风状态。')
+    }
+    return promise
   }
 
-  async cancel(targetWindow?: BrowserWindow | null): Promise<SpeechRecognitionCommandResult> {
-    if (!this.isAuthorizedConsumer(targetWindow ?? null)) {
-      return { ok: false, status: this.status, message: 'Speech recognition is owned by another window.', generation: this.generation }
-    }
-    if (!this.helper) {
-      this.emitStatus(process.platform === 'darwin' ? 'idle' : 'unsupported')
-      return { ok: true, status: this.status, generation: this.generation }
-    }
-    this.writeCommand(this.helper, { command: 'cancel' })
-    return { ok: true, status: this.status, generation: this.generation }
+  private armTimeout(ms: number) {
+    clearTimeout(this.stopTimer)
+    this.stopTimer = setTimeout(() => this.failSession('helper_timeout', '未收到停录回执，请检查麦克风状态。'), ms)
+  }
+
+  private resetOwner() {
+    clearTimeout(this.stopTimer)
+    this.activeConsumerWindowId = null
+    this.activeConsumer = null
+    this.captureStarted = false
+    this.cancellation = undefined
+  }
+
+  private failSession(code: string, message: string): SpeechRecognitionCommandResult {
+    const result = { ok: false, status: 'error', message, generation: this.generation } as const
+    this.emitError(code, message)
+    this.cancellation?.done(result)
+    this.resetOwner()
+    this.disconnectHelper()
+    this.status = 'idle'
+    return result
   }
 
   dispose() {
-    if (!this.helper) return
+    this.disposed = true
+    ++this.generation
+    this.cancellation?.done(this.notOwner())
+    this.resetOwner()
+    this.disconnectHelper()
+  }
+
+  private disconnectHelper() {
     const helper = this.helper
-    try {
-      this.writeCommand(helper, { command: 'quit' })
-    } catch {
-      helper.process.kill()
-    }
+    if (!helper) return
+    this.helper = null
+    this.stdoutBuffer = ''
+    helper.closed = true
+    // 断开套接字也会触发原生助手 shutdown，open -W 本身不是录音进程。
+    if (helper.socket.writable) helper.socket.end('{"command":"quit"}\n')
     helper.socket.destroy()
     helper.server.close()
     this.cleanupSocketPath(helper.socketPath)
-    this.helper = null
-    this.stdoutBuffer = ''
-    this.activeConsumerWindowId = null
-    this.activeConsumer = null
   }
 
   private async ensureChild(): Promise<HelperSession> {
     if (this.helper && !this.helper.socket.destroyed) return this.helper
+    if (!this.launching) this.launching = this.connectChild().finally(() => { this.launching = undefined })
+    return this.launching
+  }
 
-    const helperAppPath = await resolveHelperAppPath()
-    const helper = await launchHelperApp(helperAppPath)
+  private async connectChild(): Promise<HelperSession> {
+    const helper = await launchHelperApp(await resolveHelperAppPath())
+    this.attachHelper(helper)
+    return helper
+  }
+
+  private attachHelper(helper: HelperSession) {
     this.helper = helper
     this.stdoutBuffer = ''
-
-    helper.socket.setEncoding('utf8')
-    helper.socket.on('data', (chunk) => this.handleStdout(String(chunk)))
-    helper.socket.on('error', (error) => {
-      this.emitError('helper_socket_error', error.message)
-    })
-
-    helper.process.stderr?.setEncoding('utf8')
-    helper.process.stderr?.on('data', (chunk) => {
-      const message = String(chunk).trim()
-      if (message) console.warn(`[speech-cli] ${message}`)
-    })
-
-    const closeHelper = (reason?: string) => {
-      if (helper.closed) return
-      helper.closed = true
-      const wasActive = this.status !== 'idle' && this.status !== 'unsupported'
-      if (this.helper === helper) {
-        this.helper = null
-        this.stdoutBuffer = ''
-      }
-      helper.server.close()
-      this.cleanupSocketPath(helper.socketPath)
-      if (wasActive && reason) {
-        this.emitError('helper_exited', `Apple Speech helper exited with ${reason}.`)
-      }
-      this.emitStatus(process.platform === 'darwin' ? 'idle' : 'unsupported')
+    const closeHelper = () => {
+      if (this.helper !== helper || helper.closed) return
+      if (this.activeConsumerWindowId !== null) {
+        this.failSession('helper_exited', '语音识别助手已退出，请重新开始。')
+      } else this.disconnectHelper()
     }
-
-    helper.process.on('error', (error) => {
-      this.emitError('helper_process_error', error.message)
+    helper.socket.setEncoding('utf8')
+    helper.socket.on('data', (chunk) => {
+      if (this.helper === helper) this.handleStdout(String(chunk))
     })
-    helper.process.on('exit', (code, signal) => {
-      const reason = signal ? `signal ${signal}` : `code ${code ?? 'unknown'}`
-      closeHelper(reason)
-    })
-    helper.socket.on('close', () => {
-      closeHelper('closed IPC socket')
-    })
-
-    return helper
+    helper.socket.on('error', closeHelper)
+    helper.socket.on('close', closeHelper)
+    helper.process.stderr?.resume()
+    helper.process.on('error', closeHelper)
+    helper.process.on('exit', closeHelper)
+    if (this.disposed) this.disconnectHelper()
   }
 
   private handleStdout(chunk: string) {
@@ -223,15 +265,19 @@ export class MacSpeechRecognitionService {
     let payload: HelperEvent
     try {
       payload = JSON.parse(line) as HelperEvent
+      if (!payload || typeof payload !== 'object' || typeof payload.type !== 'string') throw new Error()
     } catch {
-      this.emitError('helper_bad_json', 'Apple Speech helper emitted an invalid event.')
+      this.failSession('helper_bad_json', '语音识别助手返回了无效数据，请重新开始。')
       return
     }
 
-    if (payload.type === 'ready') {
-      if (this.status === 'idle' || this.status === 'unsupported' || this.status === 'error') {
-        this.emitStatus('idle', payload)
-      }
+    if (payload.type === 'ready' || this.activeConsumerWindowId === null) return
+    if (normalizeGeneration(payload.generation) !== this.generation) return
+    if (this.cancellation && !(payload.type === 'status' && payload.status === 'idle')) return
+    if (this.status === 'error' && payload.type !== 'status') return
+    if (!this.cancellation && (payload.type === 'partial' || payload.type === 'final') &&
+        !this.resolveEventTarget()?.isVisible()) {
+      void this.cancelOwned()
       return
     }
 
@@ -260,8 +306,10 @@ export class MacSpeechRecognitionService {
       const code = typeof payload.code === 'string' ? payload.code : 'speech_error'
       const message = typeof payload.message === 'string' ? payload.message : 'Apple Speech recognition failed.'
       this.emitError(code, message, normalizeGeneration(payload.generation))
+      // A healthy helper sends idle immediately after an error. If it goes
+      // silent, release the owner instead of keeping the microphone locked.
+      this.armTimeout(3000)
     }
-
   }
 
   private writeCommand(helper: HelperSession, command: Record<string, unknown>) {
@@ -284,15 +332,15 @@ export class MacSpeechRecognitionService {
       generation: generation ?? this.generation,
     })
     if (status === 'idle' || status === 'unsupported') {
-      this.activeConsumerWindowId = null
-      this.activeConsumer = null
+      this.cancellation?.done({ ok: true, status, generation: this.generation })
+      this.resetOwner()
     }
   }
 
   private emitError(code: string, message: string, generation?: number) {
     if (generation !== undefined) this.generation = generation
     this.status = 'error'
-    console.warn(`[speech-recognition] ${code}: ${message}`)
+    console.warn('[speech-recognition]', { code, generation: this.generation })
     this.emit({ type: 'error', code, message, generation: generation ?? this.generation })
   }
 
@@ -307,11 +355,10 @@ export class MacSpeechRecognitionService {
       const target = BrowserWindow.fromId(this.activeConsumerWindowId)
       if (target && !target.isDestroyed()) return target
     }
-    return this.getDefaultWindow()
+    return null
   }
 
   private isAuthorizedConsumer(targetWindow: BrowserWindow | null): boolean {
-    if (!this.activeConsumerWindowId || !isActiveSpeechStatus(this.status)) return true
     return Boolean(targetWindow && !targetWindow.isDestroyed() && targetWindow.id === this.activeConsumerWindowId)
   }
 
@@ -434,8 +481,4 @@ function normalizeStatus(value: unknown): SpeechRecognitionStatus | null {
 
 function normalizeGeneration(value: unknown): number | undefined {
   return typeof value === 'number' && Number.isInteger(value) && value >= 0 ? value : undefined
-}
-
-function isActiveSpeechStatus(status: SpeechRecognitionStatus): boolean {
-  return status === 'starting' || status === 'requesting_permission' || status === 'listening' || status === 'transcribing'
 }

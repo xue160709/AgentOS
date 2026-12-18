@@ -793,7 +793,17 @@ export function ClaudeAgentSettingsPage() {
                                 <IconInline name="key" />
                                 {t('settings.models.fieldApiKey')}
                               </label>
-                              {/* <p className="settings-field-row__hint">{t('settings.models.fieldApiKeyHint')}</p> */}
+                              {provider.hasStoredCredential && !provider.apiKey ? (
+                                <button
+                                  type="button"
+                                  className="settings-api-key-link"
+                                  data-mm-label={t('settings.models.clearStoredKey')}
+                                  data-mm-sensitive="true"
+                                  onClick={() => updateProvider(pid, 'hasStoredCredential', false)}
+                                >
+                                  {t('settings.models.clearStoredKey')}
+                                </button>
+                              ) : null}
                               {provider.apiKeyUrl ? (
                                 <a
                                   className="settings-api-key-link"
@@ -817,7 +827,7 @@ export function ClaudeAgentSettingsPage() {
                               data-mm-sensitive="true"
                               autoComplete="off"
                               spellCheck={false}
-                              placeholder="sk-ant-..."
+                              placeholder={provider.hasStoredCredential ? t('settings.models.storedKeyHint') : 'sk-ant-...'}
                               value={provider.apiKey}
                               onChange={(event) => updateProvider(pid, 'apiKey', event.target.value)}
                             />
@@ -2448,7 +2458,7 @@ function activeProviderModel(provider: ClaudeAgentModelProvider, overlay: string
 }
 
 function providerHasConfiguredCredential(provider: ClaudeAgentModelProvider): boolean {
-  return Boolean(provider.apiKey.trim() || provider.authToken.trim())
+  return Boolean(provider.hasStoredCredential || provider.apiKey.trim() || provider.authToken.trim())
 }
 
 function providerSupportsAnyImages(provider: ClaudeAgentModelProvider): boolean {
@@ -2470,7 +2480,7 @@ function providerMeta(
     primaryModel,
     provider.baseUrl,
     providerImageSupportSummary(provider, t),
-    provider.apiKey ? t('settings.models.apiKeySet') : '',
+    providerHasConfiguredCredential(provider) ? t('settings.models.apiKeySet') : '',
   ].filter(Boolean)
 
   return parts.length ? parts.join(' · ') : t('settings.models.metaNoCredentials')

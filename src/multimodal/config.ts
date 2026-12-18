@@ -2,7 +2,9 @@ import {
   createLlmResolver,
   defineMultimodalConfig,
   type IntentResolver,
+  type ResolvedInteraction,
 } from '@xue160709/omni-ui-react'
+import { normalizeLlmHypotheses, normalizeLlmOutput, rankInteractionCandidates } from '@xue160709/omni-ui-core/advanced'
 import type { LlmResolverInput } from '@xue160709/omni-ui-core'
 
 import {
@@ -21,6 +23,7 @@ import {
   sidePanelOpenAction,
   skillRunAction,
   systemOpenUrlAction,
+  taskCardOpenAction,
   taskCardRefreshAction,
   threadArchiveAction,
   threadNewAction,
@@ -371,7 +374,7 @@ export const agentOsMultimodalConfig = defineMultimodalConfig({
     },
     {
       id: 'composer.send.text',
-      patterns: ['发送{text}', '发送消息{text}', 'send {text}', 'send message {text}'],
+      patterns: ['发送消息{text}', '发送{text}', 'send message {text}', 'send {text}'],
       target: 'page.current',
       actionId: composerSendAction.id,
       params: { text: '$text' },
@@ -415,6 +418,18 @@ export const agentOsMultimodalConfig = defineMultimodalConfig({
       target: { kind: 'entity', entityType: 'thread', slot: 'thread', by: 'labelOrIndex' },
       actionId: threadPinAction.id,
       params: { pinned: false },
+    },
+    {
+      id: 'task-card.open.current',
+      patterns: ['打开任务卡', '打开任务卡片', '新建任务卡', '新增任务卡', 'open task card', 'new task card'],
+      target: 'page.current',
+      actionId: taskCardOpenAction.id,
+    },
+    {
+      id: 'task-card.open.by-label',
+      patterns: ['打开{card}任务卡', '打开{card}卡片', '查看{card}任务卡', 'open {card} task card', 'open {card} card'],
+      target: { kind: 'entity', entityType: 'task-card', slot: 'card', by: 'labelOrIndex' },
+      actionId: taskCardOpenAction.id,
     },
     {
       id: 'task-card.refresh.current',
@@ -478,6 +493,7 @@ export const agentOsMultimodalConfig = defineMultimodalConfig({
         'agent-status.open',
         'composer.setText',
         'composer.send',
+        'task-card.open',
         'task-card.refresh',
         'skill.run',
       ],
@@ -502,6 +518,7 @@ export const agentOsMultimodalConfig = defineMultimodalConfig({
         'agent-status.open',
         'composer.setText',
         'composer.send',
+        'task-card.open',
         'task-card.refresh',
         'skill.run',
         'model.switch',
@@ -515,38 +532,117 @@ export const agentOsMultimodalConfig = defineMultimodalConfig({
   },
 })
 
-export const agentOsLlmResolver: IntentResolver = createLlmResolver({
-  id: 'agentos-claude-sdk',
-  async complete(input) {
-    const resolveIntent = window.desktop?.resolveOmniIntent
-    if (!resolveIntent) throw new Error('intent resolver bridge unavailable')
+const modelResolverId = 'agentos-claude-sdk'
 
-    const result = await resolveIntent({
-      utterance: input.utterance,
-      prompt: createAgentOsIntentPrompt(input),
+// Fusion boosts visible targets. Apply the raw model threshold before that
+// boost, and reject conflicting IDs before an action can remap its params.
+function checkModelProposal(input: LlmResolverInput, action: string | undefined, targetId: string | undefined,
+  params: Record<string, unknown> | undefined, confidence: number) {
+  const policy = agentOsMultimodalConfig.llm?.modelActionPolicy
+  const spec = action ? input.snapshot.actionSpecs[action] : undefined
+  if (!action || !spec?.modelCallable || !policy?.actionIds?.includes(action) ||
+      !Number.isFinite(confidence) || confidence < (policy.minConfidence ?? 0.7)) throw new Error('invalid_proposal')
+  const type = spec.attachTo?.entityType
+  if (!type) return
+  const key = type === 'project' ? 'projectId' : type === 'thread' ? 'threadId' : 'taskCardId'
+  const target = input.snapshot.visibleObjects.find((item) => item.id === targetId)
+  if (target?.entity && params?.[key] !== undefined && params[key] !== target.entity.id) throw new Error('conflicting_target')
+}
+
+// omni-ui's legacy needs_clarification format contains target IDs only. Keep
+// each ranked candidate's own action and slots through the legacy adapter.
+function modelChoices(output: unknown, input: LlmResolverInput): ResolvedInteraction[] | undefined {
+  const hypotheses = normalizeLlmHypotheses(output, input.utterance, modelResolverId)
+  if (!hypotheses.length) {
+    const candidate = normalizeLlmOutput(output, input.utterance, modelResolverId)
+    if (candidate.status === 'resolved' || candidate.status === 'needs_clarification') {
+      const options = candidate.targetCandidates ?? [{ id: candidate.targetId, confidence: candidate.confidence }]
+      for (const item of options) checkModelProposal(input, candidate.actionId, item.id, candidate.params, item.confidence)
+    }
+    return
+  }
+  for (const item of hypotheses) {
+    if (item.missingSlots?.length) throw new Error('missing_slots')
+    const targetId = item.targetReference.kind === 'explicit_id' ? item.targetReference.objectId : undefined
+    checkModelProposal(input, item.actionHint, targetId, item.slots, item.confidence)
+  }
+  const ranked = rankInteractionCandidates(input.snapshot, hypotheses)
+  if (ranked.status !== 'needs_clarification') return
+  return ranked.candidates.filter((item) => !item.rejected && !!item.actionId && !item.primitiveAction)
+    .map((item, index) => ({
+      status: 'resolved' as const, utterance: input.utterance, resolverId: modelResolverId + ':' + index,
+      confidence: hypotheses.find((hypothesis) => hypothesis.id === item.hypothesisId)?.confidence ?? 0,
+      targetId: item.targetId, actionId: item.actionId, params: item.params,
+    }))
+}
+
+// Fusion can collapse provider failures into the same not-found result as a bad
+// target. Keep only the failure category for this turn, never the prompt/error.
+const failures = new Map<string, 'provider_unconfigured' | 'intent_failed'>()
+
+export const agentOsLlmResolver: IntentResolver = {
+  id: modelResolverId,
+  kind: 'model',
+  async resolve(context) {
+    let choices: ResolvedInteraction[] | undefined
+    const bridge = createLlmResolver({
+      id: modelResolverId,
+      async complete(input) {
+        const resolveIntent = window.desktop?.resolveOmniIntent
+        if (!resolveIntent) throw new Error('provider_unconfigured')
+        const result = await resolveIntent({ utterance: input.utterance, prompt: createAgentOsIntentPrompt(input) })
+        if (!result.ok) throw new Error(result.code)
+        const output = normalizeAgentOsIntentOutputForPageActions(result.content, input.snapshot)
+        choices = modelChoices(output, input)
+        return output
+      },
     })
-    if (!result.ok) throw new Error(result.message)
-    return normalizeAgentOsIntentOutputForPageActions(result.content, input.snapshot)
+    const result = await bridge.resolve(context)
+    if (choices && !Array.isArray(result) && result.status === 'needs_clarification') return choices
+    if (context.turnId && !context.signal?.aborted && !Array.isArray(result) && result.status === 'unsupported' &&
+        (result.reason === 'provider_unconfigured' || result.reason === 'intent_failed')) {
+      failures.set(context.turnId, result.reason)
+      if (failures.size > 16) failures.delete(failures.keys().next().value!)
+    }
+    return result
   },
-})
+}
 
-function createAgentOsIntentPrompt(input: LlmResolverInput): string {
+export function takeIntentFailure(turnId?: string) {
+  if (!turnId) return
+  const failure = failures.get(turnId)
+  failures.delete(turnId)
+  return failure
+}
+
+// Only semantic, voice-addressable metadata leaves the renderer. Never forward input
+// values, path aliases, raw DOM state, credentials, or the local settings object.
+const intentStateKeys = ['index', 'active', 'disabled', 'enabled', 'archived', 'running', 'projectId',
+  'activeProjectId', 'activeThreadId', 'activeViewId', 'settingsCategory', 'providerCount', 'configuredProviderCount']
+
+function intentObject(object: LlmResolverInput['snapshot']['visibleObjects'][number]) {
+  return {
+    id: object.id,
+    role: object.role,
+    label: object.label,
+    entity: object.entity && { type: object.entity.type, id: object.entity.id },
+    state: Object.fromEntries(Object.entries(object.state ?? {}).filter(([key, value]) =>
+      intentStateKeys.includes(key) && ['boolean', 'number', 'string'].includes(typeof value))),
+    actions: object.actions,
+  }
+}
+
+export function createAgentOsIntentPrompt(input: LlmResolverInput): string {
   const pageActionTargetId = input.snapshot.page?.id
   return JSON.stringify(
     {
       utterance: input.utterance,
       pageActionTargetId,
       snapshot: {
-        page: input.snapshot.page,
-        visibleObjects: input.snapshot.visibleObjects.map((object) => ({
-          id: object.id,
-          role: object.role,
-          label: object.label,
-          aliases: object.aliases,
-          entity: object.entity,
-          state: object.state,
-          actions: object.actions,
-        })),
+        page: input.snapshot.page && intentObject(input.snapshot.page),
+        visibleObjects: input.snapshot.visibleObjects
+          .filter((object) => object.state?.sensitive !== true && (object.entity || object.actions?.length))
+          .map(intentObject),
         actionSpecs: Object.fromEntries(
           Object.entries(input.snapshot.actionSpecs).map(([id, action]) => [
             id,
@@ -566,7 +662,7 @@ function createAgentOsIntentPrompt(input: LlmResolverInput): string {
       guidance: [
         'Return one JSON object only.',
         'Use actionId values exactly as listed in actionSpecs.',
-        'For actions with executeScope page, app, system, or attachTo.role page, use pageActionTargetId as targetId.',
+        'Use pageActionTargetId only for page-only actions. For a named project, thread or task card always use its visible object id. Never substitute the active object for a missing or ambiguous name.',
         'If you return hypotheses for those page actions, set targetReference to {"kind":"explicit_id","objectId":pageActionTargetId}.',
         'Do not use website names or application names as targetReference; put them only in params.',
         'For system.openApp, infer app-launch requests and put only the app name in params.appName.',
@@ -574,7 +670,7 @@ function createAgentOsIntentPrompt(input: LlmResolverInput): string {
         'For app.navigate, put params.view as home or docs.',
         'For settings.open, put params.category as general, search, mcp, skills, updates, agent, or developer.',
         'For settings.describe, use topic models when the user asks how many model providers, what model providers exist, or to summarize model settings; use topic controls when the user asks how many controls are missing omni or asks about multimodal control coverage; use topic current for generic page summary questions.',
-        'For search.open, put params.scope as all, files, chats, messages, memory, skills, or tasks.',
+        'For search.open, put params.scope as all, files, chats, messages, memory, skills, or tasks. If specified, preserve the exact search text in params.query.',
         'For sidebar.set, put params.collapsed as true or false.',
         'For project.pin or thread.pin, put params.pinned as true to pin and false to unpin.',
         'For skill.run, put the visible skill title, command, or relative path in params.skillName.',

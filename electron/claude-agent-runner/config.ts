@@ -49,10 +49,7 @@ export function summarizeConfigForLog(config: ClaudeAgentResolvedConfig): Record
   return {
     configSource: config.configSource,
     hasApiKey: Boolean(config.apiKey),
-    apiKey: redactSecret(config.apiKey),
     hasAuthToken: Boolean(config.authToken),
-    authToken: redactSecret(config.authToken),
-    baseUrl: config.baseUrl,
     model: config.model,
     supportsImages: config.supportsImages,
     defaultHaikuModel: config.defaultHaikuModel,
@@ -64,15 +61,12 @@ export function summarizeConfigForLog(config: ClaudeAgentResolvedConfig): Record
 /** SDK 子进程环境快照（脱敏）/ Redacted snapshot of env passed to SDK */
 export function summarizeSdkEnvForLog(env: Record<string, string | undefined>): Record<string, unknown> {
   return {
-    ANTHROPIC_BASE_URL: env.ANTHROPIC_BASE_URL,
     ANTHROPIC_MODEL: env.ANTHROPIC_MODEL,
     ANTHROPIC_DEFAULT_HAIKU_MODEL: env.ANTHROPIC_DEFAULT_HAIKU_MODEL,
     ANTHROPIC_DEFAULT_SONNET_MODEL: env.ANTHROPIC_DEFAULT_SONNET_MODEL,
     ANTHROPIC_DEFAULT_OPUS_MODEL: env.ANTHROPIC_DEFAULT_OPUS_MODEL,
     hasAnthropicApiKey: Boolean(env.ANTHROPIC_API_KEY),
-    ANTHROPIC_API_KEY: redactSecret(env.ANTHROPIC_API_KEY ?? ''),
     hasAnthropicAuthToken: Boolean(env.ANTHROPIC_AUTH_TOKEN),
-    ANTHROPIC_AUTH_TOKEN: redactSecret(env.ANTHROPIC_AUTH_TOKEN ?? ''),
   }
 }
 
@@ -88,11 +82,4 @@ export function summarizeErrorForLog(error: unknown): Record<string, unknown> {
     }
   }
   return { value: String(error) }
-}
-
-function redactSecret(value: string): string {
-  const trimmed = value.trim()
-  if (!trimmed) return ''
-  if (trimmed.length <= 8) return `***(${trimmed.length})`
-  return `${trimmed.slice(0, 4)}...${trimmed.slice(-4)}(${trimmed.length})`
 }
