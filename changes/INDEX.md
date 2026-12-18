@@ -2,6 +2,7 @@
 
 | Change ID | 标题 | 状态 | 路径 |
 |---|---|---|---|
+| `chg-20261218-omni-sdk` | AgentOS 接入 OmniUI SDK 0.2.0 | 已归档（verified · revision 1 · 10/10） | [汇报页](archive/2026/chg-20261218-omni-sdk/view.html) · [验收记录](archive/2026/chg-20261218-omni-sdk/verification.md) |
 | `chg-20261212-harness-interaction-fixes` | 多后端对话与审批修复 | 已归档（verified · revision 1 · 19/19） | [汇报页](archive/2026/chg-20261212-harness-interaction-fixes/view.html) · [产品说明](archive/2026/chg-20261212-harness-interaction-fixes/product.md) |
 | `chg-20261211-settings-auto-save` | 设置页全量自动保存与即时生效优化 | active（Revision 1 implementing · aligned 2026-12-11 · verify_policy=blocking · 2026-12-12 修复已实现 · 自检 98 项测试与 9 组隔离窗口交互通过 · 待正式验收） | [汇报页](active/chg-20261211-settings-auto-save/view.html) · [验证记录](active/chg-20261211-settings-auto-save/TODO.md) |
 | `chg-20261210-agent-backend-decoupling` | 多 Agent 后端解耦与四后端接入（Claude Code / Codex / Antigravity / DeepSeek Harness） | active（Revision 1 ready · aligned 2026-12-10 · verify_policy=blocking · 18 条正式验收契约，待开发） | `active/chg-20261210-agent-backend-decoupling/` |

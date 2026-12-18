@@ -5,6 +5,12 @@
 验证类别：正式验收（project-verify）
 验证范围：正式验收快照覆盖 `prd/*/acceptance.md` 全部 11 个模块、124 个场景；`multimodal-voice-control` 命令窗口混合入口与 BDD 路由审计已纳入本清单
 
+## 2026-12-18 · OmniUI SDK 0.2.0
+
+`chg-20261218-omni-sdk` 第 1 版在隔离提交 `9019e01bbbfc18b9284b6af7c624cae4fa7da954` 上完成独立正式验收。10 项通过，失败、跳过和阻塞均为 0。生产与开发两组 Electron 双窗口各 23 项，另有 Project Chat 1 条跨窗路径与 4 组连续操作。全套 589 项自动化测试通过，540 句与原有预期相符（含 35 句已知能力缺口）。
+
+Apple Speech 助手已编译。转写、模型回复、对话接收端和外部打开使用受控输入，未登记真实麦克风、系统快捷键、在线模型或系统应用启动成功。沿用下方人工核验清单和原历史统计。[本次场景](changes/archive/2026/chg-20261218-omni-sdk/ExampleMapping.md) · [命令、证据和复验方法](changes/archive/2026/chg-20261218-omni-sdk/verification.md)
+
 ## 2026-12-12 · 多后端对话与审批修复
 
 `chg-20261212-harness-interaction-fixes` · revision 1 · `b0c3592fe55f2db1cfd70f3b8da0323fd4b6210b`。本次增量验收为 AC-HARNESS-001 至 019，19 项通过，0 项待补验。129 项定向测试和类型检查通过。离线 Electron 多窗、安装版 CLI 握手与真实 dsh 两轮分开记录。见[执行记录](changes/archive/2026/chg-20261212-harness-interaction-fixes/test-results/verification-summary.md)及[任务清单](changes/archive/2026/chg-20261212-harness-interaction-fixes/TODO.md)。以下历史范围的统计保持原样。

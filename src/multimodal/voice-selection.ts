@@ -8,6 +8,23 @@ export type VoiceSelection =
   | { kind: 'choose'; options: ResolvedInteraction[] }
   | { kind: 'blocked'; reason: 'targetMissing' | 'invalidUrl' | 'emptyText' | 'ambiguousTarget' }
 
+// Normalization moves some verbs in front of the name. Match complete
+// visible titles before treating “我写” or “的” as optional qualifiers.
+export function namedThreadCommand(text: string, snapshot: InteractionSnapshot) {
+  const suffix = /^把(.+?)那(?:一)?条(?:对话)?(放到最前面|放到最上面)$/.exec(text)
+  const prefix = /^(收起来|归档|置顶|取消置顶)(.+?)那(?:一)?条(?:对话)?$/.exec(text)
+  const phrase = suffix?.[1] ?? prefix?.[2]
+  if (!phrase) return
+  const matches = snapshot.visibleObjects.filter(({ entity, label, state }) =>
+    entity?.type === 'thread' && label && !state?.archived &&
+    ['', '我写', '我写的'].some((lead) => phrase === lead + label || phrase === lead + label + '的'))
+  if (!matches.length) return
+  if (matches.length > 1) return { kind: 'ambiguous' as const }
+  const [target] = matches
+  const name = '「' + target.label + '」对话'
+  return { kind: 'named' as const, id: target.id, text: suffix ? '把' + name + suffix[2] : prefix![1] + name }
+}
+
 export function explicitVoiceSelection(
   text: string,
   snapshot: InteractionSnapshot,
@@ -54,7 +71,13 @@ export function explicitVoiceSelection(
   // Use the same patterns as omni-ui. Resolve all equally strong matches before
   // its first-match fallback can silently select one of two identical labels.
   const lower = text.toLowerCase()
-  if (rules.some((rule) => rule.target === 'page.current' && rule.patterns.some((p) => p.toLowerCase() === lower))) return
+  // An exact, parameter-free pattern already determines the page action.
+  // A similarly named raw button must not turn it into an extra choice.
+  const pageRule = rules.find((rule) => rule.target === 'page.current' &&
+    rule.patterns.some((p) => !p.includes('{') && p.toLowerCase() === lower))
+  if (pageRule?.actionId) {
+    return { kind: 'resolved', resolution: resolve(pageRule.actionId, page.id, pageRule.params) }
+  }
   const typeFirst = text.match(/^(打开|切换到|进入|置顶|取消置顶|归档|关闭)(项目|对话|会话|聊天)\s*[:：]?\s*(.+)$/)
   const entityText = typeFirst && !/(项目|对话|会话|聊天)$/.test(text)
     ? typeFirst[1] + typeFirst[3] + (typeFirst[2] === '项目' ? '项目' : '对话')

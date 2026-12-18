@@ -17,7 +17,7 @@ function load(file, mocks = {}) {
 }
 
 const state = load('../src/voice-state.ts')
-const { normalizeAgentOsIntentOutputForPageActions } = load('../src/multimodal/intent-normalizer.ts')
+const { actionMatchesObject } = await import('@xue160709/omni-ui-core')
 const actions = load('../src/multimodal/actions.ts', {
   '@xue160709/omni-ui-react': await import('@xue160709/omni-ui-react'),
 })
@@ -66,16 +66,25 @@ test('AC-VOICE-003: shortcut messages neither complete requests nor replace resu
   }
 })
 
-test('AC-VOICE-004: mixed-scope actions keep the selected object', () => {
-  for (const a of [actions.threadArchiveAction, actions.projectPinAction, actions.threadPinAction]) {
-    const snap = { page: { id: 'page' }, actionSpecs: { [a.id]: a } }
-    const command = { actionId: a.id, targetId: 'B' }
-    assert.equal(normalizeAgentOsIntentOutputForPageActions(command, snap).targetId, 'B')
-    const proposal = { actionHint: a.id, targetReference: { kind: 'explicit_id', objectId: 'B' } }
-    assert.deepEqual(
-      normalizeAgentOsIntentOutputForPageActions({ hypotheses: [proposal] }, snap).hypotheses[0],
-      proposal,
-    )
+test('AC-VOICE-004: row actions bind only their target and current commands bind the initial page', () => {
+  const page = { role: 'page', id: 'page', state: { activeThreadId: 'A', activeProjectId: 'A' } }
+  for (const [rowAction, pageAction, type, field] of [
+    [actions.threadArchiveAction, actions.currentThreadArchiveAction, 'thread', 'threadId'],
+    [actions.threadPinAction, actions.currentThreadPinAction, 'thread', 'threadId'],
+    [actions.projectPinAction, actions.currentProjectPinAction, 'project', 'projectId'],
+    [actions.taskCardOpenAction, actions.taskCardCreateAction, 'task-card', 'taskCardId'],
+    [actions.taskCardRefreshAction, actions.taskCardRefreshAllAction, 'task-card', 'taskCardId'],
+  ]) {
+    const row = { role: 'list_item', id: 'row', entity: { type, id: 'B' } }
+    assert.equal(actionMatchesObject(rowAction, row), true)
+    assert.equal(actionMatchesObject(rowAction, page), false)
+    assert.equal(actionMatchesObject(pageAction, page), true)
+    assert.equal(actionMatchesObject(pageAction, row), false)
+    assert.deepEqual(rowAction.paramsFrom({ target: row, candidate: { params: { [field]: 'A' } } }), { [field]: 'B' })
+    if (type !== 'task-card') {
+      assert.deepEqual(pageAction.paramsFrom({ target: page }), { [field]: 'A' })
+      assert.equal(pageAction.modelCallable, false)
+    }
   }
 })
 
@@ -181,6 +190,27 @@ test('AC-VOICE-001: cancelled cold start never starts capture', { skip: process.
   ready()
   assert.equal((await pending).ok, false)
   assert.equal(writes.length, 0)
+})
+
+test('AC-OMNI-009: only a live request can query once, hiding cancels the query but not a started write', async () => {
+  const { VoiceCommandGate } = load('./voice-command-gate.ts')
+  const expired = []
+  const gate = new VoiceCommandGate((id) => expired.push(id))
+  assert.ok(gate.begin('old'))
+  let finish, signal
+  const late = gate.resolveIntent('old', (abort) => new Promise((resolve) => { finish = resolve; signal = abort.signal }))
+  assert.equal(await gate.resolveIntent('other', () => assert.fail('wrong request')), undefined)
+  assert.equal(await gate.resolveIntent('old', () => assert.fail('duplicate query')), undefined)
+  gate.abandonDecision()
+  assert.ok(signal.aborted)
+  assert.ok(gate.begin('new'))
+  finish('late answer')
+  assert.equal(await late, undefined)
+  assert.equal(await gate.resolveIntent('new', async () => 'proposal'), 'proposal')
+  gate.abandonDecision()
+  assert.deepEqual(expired, ['old'])
+  assert.equal(await gate.resolveIntent('new', () => assert.fail('second query')), undefined)
+  assert.ok(gate.receive({ id: 'new', status: 'success' }))
 })
 
 test('AC-VOICE-003: one request, one pending decision, bounded wait, no replay or late receipts', async () => {

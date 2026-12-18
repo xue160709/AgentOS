@@ -1,0 +1,12 @@
+HEAD 9019e01bbbfc18b9284b6af7c624cae4fa7da954 clean 2026-12-18T10:12:46.049Z
+/private/tmp/agentos-omni-sdk.GaBrBFUO/candidate v22.22.2 darwin arm64
+agentos 0.1.17 Electron 30.5.1 lockfileVersion 3
+@xue160709/omni-ui-core 0.2.0 https://registry.npmjs.org/@xue160709/omni-ui-core/-/omni-ui-core-0.2.0.tgz SHA-512 not linked
+@xue160709/omni-ui-react 0.2.0 https://registry.npmjs.org/@xue160709/omni-ui-react/-/omni-ui-react-0.2.0.tgz SHA-512 not linked
+@xue160709/omni-ui-shadcn 0.2.0 https://registry.npmjs.org/@xue160709/omni-ui-shadcn/-/omni-ui-shadcn-0.2.0.tgz SHA-512 not linked
+production {"passed":23,"commands":77,"receipts":95,"decisions":17,"intents":30,"screenshots":13,"errors":0}
+development {"passed":23,"commands":77,"receipts":95,"decisions":17,"intents":30,"screenshots":13,"errors":0}
+project-chat {"passed":1,"commands":3,"receipts":4,"decisions":1,"intents":3,"screenshots":5,"errors":0}
+sequence {"passed":4,"commands":5,"receipts":9,"decisions":3,"intents":2,"screenshots":10,"errors":0}
+Expected write targets, ordered decisions and production/development messages agree.
+exit=0

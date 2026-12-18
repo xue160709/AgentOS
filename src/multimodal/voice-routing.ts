@@ -171,7 +171,7 @@ function normalizeNavigation(text: string) {
     .replace(/^(?:我|我们)?(?:配过|配置过|配置了)(?:多少个?|几个)模型厂商$/, '模型厂商数量')
     .replace(/^(?:现在|当前|目前)?(?:是(?:哪个|什么)模型|用的模型叫什么(?:名字)?)$/, '现在用的是哪个模型')
     .replace(/^(?:显示|查看)(?:当前|现在使用的)(?:请求)?模型$/, '现在用的是哪个模型')
-    .replace(/^这个页面有什么$/, '当前页面有什么')
+    .replace(/^(?:这个页面|当前页面|这里)有什么$|^what is on this page$/i, '描述当前页面')
 }
 
 function normalizeObjects(text: string) {

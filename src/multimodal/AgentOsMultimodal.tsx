@@ -1,9 +1,12 @@
+import { useAiBridge } from '@xue160709/omni-ui-react/ai-bridge'
+import type { ActionContext } from '@xue160709/omni-ui-core'
 import {
   useActionExecutor,
   useInteractionApi,
   type ActionExecutionResult,
+  type ResolvedInteraction,
 } from '@xue160709/omni-ui-react'
-import { useEffect, useMemo, useRef, type RefObject } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, type RefObject } from 'react'
 
 import { OPEN_AGENT_STATUS_EVENT } from '../app-events'
 import type { AppSearchScope, AppViewId, ProjectSkillRunRequest, SettingsCategoryId, WorkspaceProject, ThreadMetadata } from '../components/types'
@@ -15,6 +18,11 @@ import {
   appNavigateAction,
   composerSendAction,
   composerSetTextAction,
+  currentProjectPinAction,
+  currentThreadPinAction,
+  currentThreadArchiveAction,
+  taskCardCreateAction,
+  taskCardRefreshAllAction,
   mcpToggleAction,
   modelSwitchAction,
   projectPinAction,
@@ -34,9 +42,13 @@ import {
   threadPinAction,
   threadSwitchAction,
   type AppNavigateParams,
+  type ProjectPinParams,
+  type ThreadPinParams,
+  type ThreadArchiveParams,
 } from './actions'
 import { describeSettingsSnapshot, type TranslateFn } from './settings-describe'
 import { normalizeExternalUrl } from './voice-targets'
+import { bridgeOptions } from './ai-bridge'
 import { VoiceCommandSession, type VoiceContext } from './voice-session'
 import { previewCommand, type BoundTarget } from './voice-preview'
 import { requestTaskCard } from './task-card-bridge'
@@ -86,6 +98,7 @@ export function AgentOsMultimodalRuntime({
 }: AgentOsMultimodalRuntimeProps) {
   const { t } = useI18n()
   const api = useInteractionApi()
+  const bridge = useAiBridge(bridgeOptions)
   const binding = useRef<{ commandId: string; target: BoundTarget } | null>(null)
   const bound = (id?: string) => binding.current?.commandId === id ? binding.current?.target : undefined
   const stale = () => ({ status: 'rejected' as const, reason: t('multimodal.candidateExpired'), code: 'target_changed' })
@@ -120,16 +133,17 @@ export function AgentOsMultimodalRuntime({
     return { status: 'changed', message: t('multimodal.projectOpened', { name: project?.name ?? t('multimodal.targetProject') }) }
   })
 
-  useActionExecutor(projectPinAction, async (params, context) => {
-    const targetProjectId = context.target.entity?.id ?? params.projectId ?? activeProject.id
-    const project = projects.find((item) => item.id === targetProjectId)
+  const pinProject = async (params: ProjectPinParams): Promise<ActionExecutionResult> => {
+    const project = projects.find((item) => item.id === params.projectId)
     if (!project) return { status: 'rejected', reason: t('multimodal.projectNotFound'), code: 'project_not_found' }
     const alreadyPinned = Boolean(project.pinnedAt)
     const message = t(params.pinned ? 'multimodal.projectPinned' : 'multimodal.projectUnpinned', { name: project.name })
     if (alreadyPinned === params.pinned) return { status: 'unchanged', reason: message }
     if (!await onToggleProjectPinned(project.id, params.pinned)) return stale()
     return { status: 'changed', message }
-  })
+  }
+  useActionExecutor(projectPinAction, pinProject)
+  useActionExecutor(currentProjectPinAction, pinProject)
 
   useActionExecutor(threadSwitchAction, ({ threadId }, context) => {
     const targetThreadId = context.target.entity?.id ?? threadId
@@ -142,16 +156,17 @@ export function AgentOsMultimodalRuntime({
     return { status: activeThread?.id === targetThreadId ? 'unchanged' : 'changed', reason: message, message }
   })
 
-  useActionExecutor(threadPinAction, async (params, context) => {
-    const targetThreadId = context.target.entity?.id ?? params.threadId ?? activeThread?.id
-    const thread = threads.find((item) => item.id === targetThreadId && !item.archivedAt)
+  const pinThread = async (params: ThreadPinParams): Promise<ActionExecutionResult> => {
+    const thread = threads.find((item) => item.id === params.threadId && !item.archivedAt)
     if (!thread) return { status: 'rejected', reason: t('multimodal.threadNotFound'), code: 'thread_not_found' }
     const alreadyPinned = Boolean(thread.pinnedAt)
     const message = t(params.pinned ? 'multimodal.threadPinned' : 'multimodal.threadUnpinned', { title: thread.title })
     if (alreadyPinned === params.pinned) return { status: 'unchanged', reason: message }
     if (!await onToggleThreadPinned(thread.id, params.pinned)) return stale()
     return { status: 'changed', message }
-  })
+  }
+  useActionExecutor(threadPinAction, pinThread)
+  useActionExecutor(currentThreadPinAction, pinThread)
 
   useActionExecutor(threadNewAction, async () => {
     const threadId = await onNewThread(activeProject.id)
@@ -236,8 +251,10 @@ export function AgentOsMultimodalRuntime({
     }
     return { status: 'changed', message: t(action === 'open' ? 'multimodal.taskCardOpened' : 'multimodal.taskCardsRefreshed') }
   }
-  useActionExecutor(taskCardOpenAction, ({ taskCardId }) => cardAction('open', taskCardId))
-  useActionExecutor(taskCardRefreshAction, ({ taskCardId }) => cardAction('refresh', taskCardId))
+  useActionExecutor(taskCardCreateAction, () => cardAction('open'))
+  useActionExecutor(taskCardRefreshAllAction, () => cardAction('refresh'))
+  useActionExecutor(taskCardOpenAction, ({ taskCardId }) => taskCardId ? cardAction('open', taskCardId) : stale())
+  useActionExecutor(taskCardRefreshAction, ({ taskCardId }) => taskCardId ? cardAction('refresh', taskCardId) : stale())
 
   useActionExecutor(skillRunAction, async (_, context) => {
     const target = bound(context.command?.commandId)
@@ -292,16 +309,26 @@ export function AgentOsMultimodalRuntime({
     return { status: 'changed', message: t(enabled ? 'multimodal.mcpEnabled' : 'multimodal.mcpDisabled', { name }) }
   })
 
-  useActionExecutor(threadArchiveAction, async ({ threadId }, context) => {
+  const archiveThread = async ({ threadId }: ThreadArchiveParams, context: ActionContext): Promise<ActionExecutionResult> => {
     const target = bound(context.command?.commandId)
     if (!threadId || target?.type !== 'archive' || target.threadId !== threadId || !threadIds.has(threadId)) return stale()
     if (!await onArchiveThread(threadId)) return stale()
     return { status: 'changed', message: t('multimodal.threadArchived') }
-  })
+  }
+  useActionExecutor(threadArchiveAction, archiveThread)
+  useActionExecutor(currentThreadArchiveAction, archiveThread)
 
+  const onResolved = useRef<((last?: ResolvedInteraction) => void) | null>(null)
+  useLayoutEffect(() => {
+    onResolved.current?.(api.lastResolution)
+    onResolved.current = null
+  }, [api.lastResolution])
   const contextRef = useRef<VoiceContext | null>(null)
   contextRef.current = {
-    api, t, projects, threads, submitChat,
+    api, bridge, t, projects, threads, submitChat,
+    afterResolution: (resolution) => api.lastResolution === resolution
+      ? Promise.resolve(true)
+      : new Promise((resolve) => { onResolved.current = (last) => resolve(last === resolution) }),
     preview: async (command) => {
       const preview = await previewCommand(command, activeProject, threads, projects, projectSkills, api.getSnapshot(), t)
       if ('target' in preview) binding.current = { commandId: command.commandId, target: preview.target }
@@ -315,6 +342,8 @@ export function AgentOsMultimodalRuntime({
     return () => {
       unsubscribe?.()
       unsubscribeResponse?.()
+      onResolved.current?.()
+      onResolved.current = null
       session.dispose()
     }
   }, [])

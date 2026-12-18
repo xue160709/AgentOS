@@ -14,11 +14,6 @@ import { createTranslator, importTranspiledTsProject, readJson } from './omni-au
 import { auditVoiceCommandBdd } from './voice-command-bdd-audit.mjs'
 import { everydayPhrases, bddActions } from './voice-phrases.mjs'
 
-// Use the installed SDK's React adapter, the same conversion as resolveText.
-// A change to its public layout should fail here rather than silently use a fake resolver.
-const { turnFromResolutionBundle, legacyResolutionFromTurnBundle } =
-  await import(new URL('./runtime-resolution.js', import.meta.resolve('@xue160709/omni-ui-react')))
-
 const projects = [{ id: 'p1', name: '项目甲', path: '/fixture/a' }, { id: 'p2', name: '星河', path: '/fixture/b' }]
 const threads = ['早会', '日报', '周报', '周报', '销售周报'].map((title, index) => ({
   title, projectId: 'p1', id: 't' + (index + 1),
@@ -41,10 +36,10 @@ function entity(type, id, label, index, projectId) {
 async function fixture(root) {
   const load = (entry, deps = []) => importTranspiledTsProject(root, 'src/multimodal/' + entry + '.ts',
     deps.map((dep) => 'src/multimodal/' + dep + '.ts'))
-  const { VoiceCommandSession } = await load('voice-session', ['config', 'intent-normalizer', 'voice-selection',
+  const { VoiceCommandSession } = await load('voice-session', ['config', 'ai-bridge', 'voice-selection',
     'voice-routing', 'voice-targets', 'actions', 'voice-result', '../model-pick', '../claude-chat-types'])
   const { previewCommand } = await load('voice-preview', ['voice-targets', '../model-pick', '../claude-chat-types'])
-  const { agentOsMultimodalConfig: config } = await load('config', ['actions', 'intent-normalizer'])
+  const { agentOsMultimodalConfig: config } = await load('config', ['actions'])
   const actions = await load('actions')
   const t = createTranslator(readJson(root, 'src/locales/zh.json'))
   const resolvers = [createConfiguredRuleResolver({ rules: config.rules }), ruleResolver].map(adaptLegacyIntentResolver)
@@ -75,8 +70,15 @@ async function fixture(root) {
           id, source: 'text', input: { kind: 'text', text, receivedAt: Date.now() }, anchor: createSnapshotAnchor(snapshot),
         }), { type: 'resolution.started', status: 'resolving' })
         const bundle = await resolveInteractionTurn({ turn, snapshot, contextEpoch: snapshot.contextEpoch, resolvers, mode: 'rule-first' })
-        turn = turnFromResolutionBundle(turn, bundle, snapshot)
-        return { snapshot, resolution: legacyResolutionFromTurnBundle(turn, bundle) }
+        // Replay against the public Core fusion result. Electron covers React's real provider.
+        const { fusion, turnId, anchor, resolverIds, completedAt } = bundle
+        const provenance = { turnId, anchor, resolvedAt: completedAt, source: { modality: 'text', resolverIds, modelGenerated: false } }
+        if (fusion.status === 'needs_clarification') turn = { ...turn, clarification: { candidates: fusion.candidates } }
+        const decision = fusion.status === 'ready' ? fusion.decision : undefined
+        return { snapshot, resolution: {
+          status: decision ? 'resolved' : fusion.status, utterance: text, provenance, confidence: decision?.score ?? 0,
+          targetId: decision?.targetId, actionId: decision?.actionId, primitiveAction: decision?.primitiveAction, params: decision?.params,
+        } }
       },
       async dispatchResolution(resolution) {
         const { actionId, targetId, provenance } = resolution
@@ -134,14 +136,21 @@ async function fixture(root) {
 }
 
 function describeCommand(command, snapshot, bound) {
-  const { actionId, targetId, params: p } = command
+  const { targetId, params: p } = command
+  // The corpus describes user-visible effects. Check the separate page/row bindings first.
+  const pageActions = {
+    'thread.archive.current': 'thread.archive', 'thread.pin.current': 'thread.pin', 'project.pin.current': 'project.pin',
+    'task-card.create': 'task-card.open', 'task-card.refreshAll': 'task-card.refresh',
+  }
+  const actionId = pageActions[command.actionId] ?? command.actionId
+  if (pageActions[command.actionId] && targetId !== snapshot.page.id) throw new Error('Wrong page target')
+  if (Object.values(pageActions).includes(command.actionId) && targetId === snapshot.page.id) throw new Error('Missing row target')
   const target = snapshot.visibleObjects.find((item) => item.id === targetId)?.entity?.id
-  const state = snapshot.page.state
   const detail = {
     'app.navigate': p.view, 'thread.new': '', 'settings.open': p.category, 'settings.describe': p.topic,
     'project.switch': p.projectId, 'thread.switch': p.threadId, 'thread.archive': bound?.threadId,
-    'project.pin': [target ?? p.projectId ?? state.activeProjectId, p.pinned].join(' '),
-    'thread.pin': [target ?? p.threadId ?? state.activeThreadId, p.pinned].join(' '),
+    'project.pin': [target ?? p.projectId, p.pinned].join(' '),
+    'thread.pin': [target ?? p.threadId, p.pinned].join(' '),
     'search.open': [p.scope, p.query].filter(Boolean).join(' '), 'sidebar.set': p.collapsed,
     'side-panel.open': [p.panel, p.open].join(' '), 'agent-status.open': p.refresh,
     'task-card.open': p.taskCardId ?? 'new', 'task-card.refresh': p.taskCardId ?? 'all',

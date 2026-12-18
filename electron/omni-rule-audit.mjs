@@ -6,7 +6,6 @@ import { importTranspiledTsProject } from './omni-audit-utils.mjs'
 const CONFIG_ENTRY = 'src/multimodal/config.ts'
 const CONFIG_DEPENDENCIES = [
   'src/multimodal/actions.ts',
-  'src/multimodal/intent-normalizer.ts',
 ]
 
 export const OMNI_RULE_AUDIT_CASES = [

@@ -102,22 +102,17 @@ test('system.openApp uses argument-vector open without shell interpolation', () 
 test('system open commands keep safe local fallbacks and SDK-resolved open-ended actions', () => {
   const actions = read('src/multimodal/actions.ts')
   const config = read('src/multimodal/config.ts')
-  const normalizer = read('src/multimodal/intent-normalizer.ts')
+  const adapter = read('src/multimodal/ai-bridge.ts')
   const runtime = read('src/multimodal/AgentOsMultimodal.tsx')
   const main = read('electron/main.ts')
   const rulesStart = config.indexOf('rules: [')
-  const llmStart = config.indexOf('  llm: {')
   assert.notEqual(rulesStart, -1)
-  assert.notEqual(llmStart, -1)
   const settingsDescribeModelsIndex = config.indexOf("id: 'settings.describe.models'")
   const settingsOpenGeneralIndex = config.indexOf("id: 'settings.open.general'")
   assert.notEqual(settingsDescribeModelsIndex, -1)
   assert.notEqual(settingsOpenGeneralIndex, -1)
   assert.ok(settingsDescribeModelsIndex < settingsOpenGeneralIndex)
-  const rulesSource = config.slice(rulesStart, llmStart)
-  const localFastPathSource = config.slice(config.indexOf('localFastPath:'), config.indexOf('modelActionPolicy:'))
-  const modelPolicySource = config.slice(config.indexOf('modelActionPolicy:'))
-
+  const rulesSource = config.slice(rulesStart)
   assert.match(actions, /id:\s*'system\.openUrl'/)
   assert.match(actions, /id:\s*'system\.openApp'/)
   assert.match(rulesSource, /id:\s*'system\.openUrl\.google'/)
@@ -125,16 +120,11 @@ test('system open commands keep safe local fallbacks and SDK-resolved open-ended
   assert.match(rulesSource, /params:\s*\{\s*url:\s*'https:\/\/www\.google\.com\/'\s*\}/)
   assert.doesNotMatch(rulesSource, /system\.openApp/)
   assert.doesNotMatch(rulesSource, /打开\{appName\}|打开 Safari|打开Safari|open Safari|open \{appName\}/)
-  assert.doesNotMatch(localFastPathSource, /'system\.openUrl'/)
-  assert.doesNotMatch(localFastPathSource, /'system\.openApp'/)
-  assert.match(modelPolicySource, /'system\.openUrl'/)
-  assert.match(modelPolicySource, /'system\.openApp'/)
-  assert.match(config, /normalizeAgentOsIntentOutputForPageActions\(result\.content,\s*input\.snapshot\)/)
-  assert.match(config, /pageActionTargetId/)
-  assert.match(config, /Do not use website names or application names as targetReference/)
-  assert.match(normalizer, /targetReference:\s*\{\s*kind:\s*'explicit_id',\s*objectId:\s*pageId\s*\}/)
-  assert.match(config, /For system\.openUrl/)
-  assert.match(config, /For system\.openApp/)
+  assert.match(adapter, /'system\.openUrl'/)
+  assert.match(adapter, /'system\.openApp'/)
+  assert.match(runtime, /import \{ useAiBridge \} from '@xue160709\/omni-ui-react\/ai-bridge'/)
+  assert.doesNotMatch(config, /createLlmResolver|modelActionPolicy/)
+  assert.match(main, /resolveOmniIntent, async \(event, rawPayload[\s\S]{0,60}event\.sender !== win\?\.webContents/)
   assert.match(runtime, /useActionExecutor\(systemOpenUrlAction/)
   assert.match(runtime, /useActionExecutor\(systemOpenAppAction/)
   assert.match(runtime, /window\.desktop\.openExternal/)
@@ -150,49 +140,22 @@ test('system open commands keep safe local fallbacks and SDK-resolved open-ended
   assert.match(main, /typeof rawUrl !== 'string' \|\| !isExternalHttpUrl\(rawUrl\)\) return/)
 })
 
-test('AgentOS LLM normalizer binds SDK system actions to current page target', async () => {
-  const { normalizeAgentOsIntentOutputForPageActions } = await importTranspiledTs('src/multimodal/intent-normalizer.ts')
-  const snapshot = {
-    page: { id: 'agentos.page.current' },
-    actionSpecs: {
-      'system.openUrl': { attachTo: { role: 'page' }, executeScope: 'system' },
-      'system.openApp': { attachTo: { role: 'page' }, executeScope: 'system' },
-      'project.switch': { attachTo: { role: 'object' }, executeScope: 'object' },
-    },
+test('AgentOS consumes one published OmniUI SDK and only its public Bridge entry', async () => {
+  const { useAiBridge } = await import('@xue160709/omni-ui-react/ai-bridge')
+  assert.equal(typeof useAiBridge, 'function')
+  const manifest = JSON.parse(read('package.json'))
+  const { packages } = JSON.parse(read('package-lock.json'))
+  for (const name of ['core', 'react', 'shadcn']) {
+    const id = '@xue160709/omni-ui-' + name
+    assert.equal(manifest.dependencies[id], '0.2.0')
+    assert.equal(packages[''].dependencies[id], '0.2.0')
+    const builds = Object.entries(packages).filter(([key]) => key.endsWith('node_modules/' + id))
+    assert.equal(builds.length, 1)
+    const pkg = builds[0][1]
+    assert.equal(pkg.version, '0.2.0')
+    assert.equal(pkg.resolved, 'https://registry.npmjs.org/' + id + '/-/omni-ui-' + name + '-0.2.0.tgz')
+    assert.match(pkg.integrity, /^sha512-/)
   }
-
-  const openUrl = normalizeAgentOsIntentOutputForPageActions({
-    actionId: 'system.openUrl',
-    params: { url: 'Google' },
-    targetReference: { kind: 'label', label: 'Google' },
-  }, snapshot)
-
-  assert.equal(openUrl.actionHint, 'system.openUrl')
-  assert.equal(openUrl.targetId, 'agentos.page.current')
-  assert.equal(openUrl.modelTargetIdHint, 'agentos.page.current')
-  assert.deepEqual(openUrl.targetReference, { kind: 'explicit_id', objectId: 'agentos.page.current' })
-  assert.deepEqual(openUrl.params, { url: 'Google' })
-
-  const normalizedText = normalizeAgentOsIntentOutputForPageActions(JSON.stringify({
-    hypotheses: [
-      {
-        actionHint: 'system.openApp',
-        params: { appName: 'Safari' },
-        targetReference: { kind: 'label', label: 'Safari' },
-      },
-      {
-        actionId: 'project.switch',
-        params: { projectId: 'project-2' },
-        targetReference: { kind: 'label', label: '第二个项目' },
-      },
-    ],
-  }), snapshot)
-  const normalized = JSON.parse(normalizedText)
-
-  assert.equal(normalized.hypotheses[0].targetId, 'agentos.page.current')
-  assert.deepEqual(normalized.hypotheses[0].targetReference, { kind: 'explicit_id', objectId: 'agentos.page.current' })
-  assert.deepEqual(normalized.hypotheses[0].params, { appName: 'Safari' })
-  assert.deepEqual(normalized.hypotheses[1].targetReference, { kind: 'label', label: '第二个项目' })
 })
 
 test('AgentOS voice and text commands cover visible pages and shell modules', () => {
@@ -220,13 +183,13 @@ test('AgentOS voice and text commands cover visible pages and shell modules', ()
     'skill.run',
   ]) {
     assert.match(actions, new RegExp(`id:\\s*'${actionId.replace('.', '\\.')}'`))
-    assert.match(config, new RegExp(`'${actionId.replace('.', '\\.')}'`))
+    assert.match(read('src/multimodal/ai-bridge.ts'), new RegExp(`'${actionId.replace('.', '\\.')}'`))
   }
 
   assert.match(actions, /export const settingsOpenAction[\s\S]*attachTo:\s*\{\s*role:\s*'page'\s*\}[\s\S]*executeScope:\s*'app'/)
   assert.match(actions, /export const systemOpenUrlAction[\s\S]*attachTo:\s*\{\s*role:\s*'page'\s*\}[\s\S]*executeScope:\s*'system'/)
   assert.match(actions, /export const systemOpenAppAction[\s\S]*attachTo:\s*\{\s*role:\s*'page'\s*\}[\s\S]*executeScope:\s*'system'/)
-  assert.match(actions, /export const threadArchiveAction[\s\S]*attachTo:\s*\{\s*role:\s*'page',\s*entityType:\s*'thread'\s*\}/)
+  assert.match(actions, /export const threadArchiveAction[\s\S]*attachTo:\s*\{\s*entityType:\s*'thread'\s*\}/)
 
   for (const phrase of [
     '打开文档页',
@@ -430,7 +393,7 @@ function createSubmitResultWithExecution(execution, utterance) {
       targetId: 'agentos.page.current',
       confidence: 0.92,
     },
-    dispatch: { execution },
+    dispatch: { ok: true, status: execution.status === 'changed' ? 'committed' : 'noop', execution },
   }
 }
 

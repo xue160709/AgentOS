@@ -12,15 +12,17 @@
 
 ## §2 多模态开发任务
 
+- [x] AgentOS 已接入 OmniUI SDK 0.2.0，模型只提议，主窗口核对目标并执行。独立验收 10 项通过，540 句回放符合原预期，含 35 句已知能力缺口。[升级说明](changes/archive/2026/chg-20261218-omni-sdk/view.html) · [独立验收](changes/archive/2026/chg-20261218-omni-sdk/verification.md)
+
 ### 2.1 P0｜omni-ui 多模态融合与语音控制主窗口
 
 > 验收契约 → `prd/multimodal-voice-control/acceptance.md`
-> 融合设计与工作量评估 → `docs/omni-ui-integration.md`
-> 依赖方式：安装 npm 包 `@xue160709/omni-ui-core` / `@xue160709/omni-ui-react` / `@xue160709/omni-ui-shadcn`（当前均为 `0.1.0`），**不在本仓库重写运行时**。
+> 现行接入与核验 → [多模态技术说明](prd/multimodal-voice-control/technical.md)
+> 依赖方式：安装 npm 包 `@xue160709/omni-ui-core` / `@xue160709/omni-ui-react` / `@xue160709/omni-ui-shadcn`（锁定 `0.2.0`），**不在本仓库重写运行时**。
 
 **阶段 A｜omni-ui 运行时接入主窗口（约 2–3 天）**
 
-- [x] 安装依赖：`npm install @xue160709/omni-ui-core@0.1.0 @xue160709/omni-ui-react@0.1.0 @xue160709/omni-ui-shadcn@0.1.0`；入口引入 `@xue160709/omni-ui-react/styles.css`（shadcn 包为 registry 源码，运行时可选，按用户要求一并安装）。
+- [x] 安装依赖：`npm install --save-exact @xue160709/omni-ui-core@0.2.0 @xue160709/omni-ui-react@0.2.0 @xue160709/omni-ui-shadcn@0.2.0`；入口引入 `@xue160709/omni-ui-react/styles.css`（shadcn 包为 registry 源码，运行时可选，按用户要求一并安装）。
 - [x] 在 `src/main.tsx` / `AppShell` 外层挂 `MultimodalProvider`，配置 `defineMultimodalConfig`（本地规则 resolver 先行）。
 - [x] 用 `MultimodalPage` 标注主要页面：项目首页、Chat 会话页、全局设置页。
 - [x] 用 `MultimodalGroup` 标注首批实体：侧栏项目列表项（entity `project`）、会话列表项（entity `thread`）、项目首页任务卡（entity `task-card`）。
@@ -31,11 +33,11 @@
 
 **阶段 B｜LLM 意图识别（走 Claude Agent SDK，约 1–1.5 天）**
 
-- [x] 主进程通过 Desktop Seam 处理 `intent:resolve`。意图只使用精简的语义快照，回传的模型设置不含已存密钥。表单可保留、替换或清除密钥。
+- [x] 主进程通过 `desktop:omni-intent:resolve` 只接受主窗口当前请求的一次查询。模型接收本轮允许的界面信息，已存密钥留在主进程。
 - [x] 意图识别 query 隔离：不挂 MCP server、文件、Bash 等任何业务工具，最大 turn 数为 1，模型只能返回意图 JSON，无副作用。
-- [x] renderer 侧用 `createLlmResolver({ complete: ipc 代理 })` 注册 model resolver，与规则 resolver 融合（`rule-first` 模式）。
+- [x] 主窗口本地规则优先。未命中的命令通过 `useAiBridge` 接收模型提议，业务核对对象、参数和确认后执行。
 - [x] 意图识别只记录来源、模型、输入长度和摘要、耗时、结果类别。凭据、原话和服务端原始错误不进入意图日志。
-- [x] Provider 未配置或调用失败时的降级：返回 `unsupported`，UI 提示「无法识别，请在设置中配置模型」或回退纯规则解析。
+- [x] 模型未配置或请求失败时提示原因，用户可重试。本地规则可单独使用，失败的请求不会自动重发。
 
 **阶段 C｜语音输入悬浮窗（约 3–4 天，难点）**
 

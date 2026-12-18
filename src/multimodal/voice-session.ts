@@ -1,26 +1,31 @@
+import { isNegativeOrQuestion } from '@xue160709/omni-ui-core/advanced'
+import type { AiBridgeApi, AiBridgeProposal, AiBridgeTurn } from '@xue160709/omni-ui-react/ai-bridge'
+import { createAssistantRequest } from './ai-bridge'
 import { flushSync } from 'react-dom'
 import type {
   CommandEnvelope, InteractionApi, InteractionSnapshot, ResolvedInteraction,
 } from '@xue160709/omni-ui-react'
 import type { VoiceCommandExecutionResult, VoiceCommandRequestEvent, VoiceCommandResponseRequest } from '../desktop-types'
 import type { WorkspaceProject, ThreadMetadata } from '../components/types'
-import { providerHasCredential } from '../model-pick'
-import { agentOsMultimodalConfig, takeIntentFailure } from './config'
-import { explicitVoiceSelection } from './voice-selection'
+import { agentOsMultimodalConfig } from './config'
+import { explicitVoiceSelection, namedThreadCommand } from './voice-selection'
 import { classifyVoiceAutoRoute, isComposerQuestion, normalizeVoiceCommand, voiceSafetyBlock } from './voice-routing'
-import { executionMessage, mapSubmitResult, type TranslateFn } from './voice-result'
+import { mapBridgeReceipt, mapConfirmation, mapSubmitResult, type TranslateFn } from './voice-result'
 
 type Result = Omit<VoiceCommandExecutionResult, 'id'>
 export type CommandPreview = { message: string; key: string } | { error: string }
 export type VoiceContext = {
   api: InteractionApi
+  bridge: AiBridgeApi
+  afterResolution: (resolution: ResolvedInteraction) => Promise<boolean>
   t: TranslateFn
   projects: WorkspaceProject[]
   threads: ThreadMetadata[]
   preview: (command: CommandEnvelope) => Promise<CommandPreview>
   submitChat: (text: string) => Promise<boolean>
 }
-type Choice = { id: string; label: string; resolution: ResolvedInteraction; ordinal?: number }
+type Option = ResolvedInteraction & { ordinal?: number; proposal?: AiBridgeProposal }
+type Choice = { id: string; label: string; resolution: Option }
 type Pending = {
   requestId: string
   turnId?: string
@@ -49,37 +54,26 @@ function targetLabel(ctx: VoiceContext, snapshot: InteractionSnapshot, resolutio
 function scopeOf(snapshot: InteractionSnapshot, targets: (string | undefined)[] = []) {
   const state = snapshot.page?.state
   return JSON.stringify([
-    snapshot.page?.id, state?.activeViewId, state?.settingsCategory, state?.activeProjectId, state?.activeThreadId,
+    snapshot.page?.id, snapshot.contextEpoch, snapshot.focusRevision, state?.activeViewId, state?.settingsCategory, state?.activeProjectId, state?.activeThreadId,
     targets.map((id) => {
       const target = snapshot.visibleObjects.find((item) => item.id === id)
       return target && [id, target.label, target.entity?.type, target.entity?.id, target.state?.projectId,
-        target.state?.archived, target.state?.disabled, target.state?.running, target.state?.index]
+        target.state?.archived, target.state?.disabled, target.state?.sensitive, target.state?.running, target.state?.index]
     }),
   ])
 }
 
 function allowed(resolution: ResolvedInteraction, snapshot: InteractionSnapshot): boolean {
-  const { actionId, targetId, confidence, primitiveAction } = resolution
-  const policy = agentOsMultimodalConfig.llm?.modelActionPolicy
-  if (!actionId || !targetId || primitiveAction || !policy?.actionIds?.includes(actionId)) return false
+  const { actionId, targetId, primitiveAction } = resolution
+  if (!actionId || !targetId || primitiveAction || resolution.provenance?.source.modelGenerated) return false
   const spec = snapshot.actionSpecs[actionId]
   const target = snapshot.visibleObjects.find((item) => item.id === targetId)
   if (!spec?.voiceCallable || !target?.actions?.includes(actionId)) return false
-  if (resolution.provenance?.source.modelGenerated && (!spec.modelCallable || confidence < (policy.minConfidence ?? 0.7))) return false
   const type = spec.attachTo?.entityType
-  if (!type) return true
+  if (!type) return target.id === snapshot.page?.id
   const key = type === 'thread' ? 'threadId' : type === 'project' ? 'projectId' : 'taskCardId'
   const id = resolution.params?.[key]
-  if (id !== undefined && (typeof id !== 'string' || !id.trim())) return false
-  if (target.entity) return target.entity.type === type && (!id || id === target.entity.id)
-  if (target.role !== 'page') return false
-  const visible = id && snapshot.visibleObjects.some((item) => item.entity?.type === type && item.entity.id === id)
-  if (type === 'task-card') return !id || !!visible
-  const current = snapshot.page?.state?.[type === 'thread' ? 'activeThreadId' : 'activeProjectId']
-  // paramsFrom can fill the active id even when a proposed named target is
-  // absent. Only a genuine current-object request may rely on that fallback.
-  if (id && id !== current) return !!visible
-  return !!current && /当前|这个|本项目|current|this/i.test(resolution.utterance)
+  return target.entity?.type === type && (id === undefined || id === target.entity.id)
 }
 
 // The main process serializes voice requests. Keep the chosen turn, its command
@@ -88,6 +82,7 @@ export class VoiceCommandSession {
   private active?: string
   private pending?: Pending
   private resolvingTurn?: string
+  private assistant?: AiBridgeTurn
 
   constructor(private readonly context: () => VoiceContext) {}
 
@@ -99,7 +94,9 @@ export class VoiceCommandSession {
   private cancelTurn() {
     const { api } = this.context()
     const turnId = this.pending?.turnId ?? this.resolvingTurn
-    if (turnId && api.getTurn(turnId)) api.cancelTurn(turnId, 'Voice request cancelled or expired.')
+    if (this.assistant) this.assistant.cancel()
+    else if (turnId && api.getTurn(turnId)) api.cancelTurn(turnId, 'Voice request cancelled or expired.')
+    this.assistant = undefined
     this.pending = undefined
     this.resolvingTurn = undefined
   }
@@ -108,6 +105,7 @@ export class VoiceCommandSession {
     if (this.active !== id) return
     if (result.status !== 'needs_confirmation' && result.status !== 'needs_clarification') {
       this.active = undefined
+      this.assistant = undefined
       this.pending = undefined
       this.resolvingTurn = undefined
     }
@@ -143,7 +141,8 @@ export class VoiceCommandSession {
       flushSync(() => api.recordEvent({ modality: 'voice', type: 'voice.asr.final', timestamp: Date.now() }))
       const snapshot = api.getSnapshot()
       const { rules } = agentOsMultimodalConfig
-      const selection = explicitVoiceSelection(text, snapshot, Array.isArray(rules) ? rules : rules?.rules ?? [], id)
+      const ruleList = Array.isArray(rules) ? rules : rules?.rules ?? []
+      const selection = explicitVoiceSelection(text, snapshot, ruleList, id)
       if (selection?.kind === 'blocked') return this.fail(id, t(`multimodal.${selection.reason}`, { url: '' }), 'unsupported')
       if (selection?.kind === 'choose') return this.ask(id, snapshot, selection.options)
       if (selection?.kind === 'resolved') return await this.dispatch(id, selection.resolution, snapshot)
@@ -153,8 +152,6 @@ export class VoiceCommandSession {
       const { resolution, snapshot: original } = await resolving
       if (this.active !== id) return
       const turnId = resolution.provenance?.turnId
-      const issue = takeIntentFailure(turnId ?? this.resolvingTurn)
-      if (issue) return this.fail(id, t(issue === 'provider_unconfigured' ? 'multimodal.intentUnavailable' : 'multimodal.intentFailed'), 'unsupported')
       if (scopeOf(original) !== scopeOf(api.getSnapshot())) return this.fail(id, t('multimodal.candidateExpired'))
       if (resolution.status === 'needs_clarification' && turnId) {
         const turn = api.getTurn(turnId)
@@ -167,9 +164,22 @@ export class VoiceCommandSession {
         if (choices.length) return this.ask(id, original, choices, turnId)
       }
       if (resolution.status !== 'resolved' || !allowed(resolution, original)) {
-        const settings = await window.claudeChat?.getSettings?.().catch(() => undefined)
-        const configured = settings?.settings.providers.some(providerHasCredential) || settings?.env.hasApiKey || settings?.env.hasAuthToken
-        return this.fail(id, t(configured ? 'multimodal.unrecognized' : 'multimodal.intentUnavailable'), 'unsupported')
+        if (resolution.status === 'unsupported' || isNegativeOrQuestion(text) || !window.desktop?.resolveOmniIntent) {
+          return this.fail(id, t('multimodal.unrecognized'), 'unsupported')
+        }
+        // The provider publishes the local resolution before React commits it.
+        // A bridge turn begun earlier would mistake that update for another user input.
+        if (!await this.context().afterResolution(resolution) || this.active !== id ||
+            scopeOf(original) !== scopeOf(api.getSnapshot())) {
+          return this.fail(id, t('multimodal.candidateExpired'))
+        }
+        if (turnId && resolution.status === 'needs_clarification') {
+          api.cancelTurn(turnId, 'No voice-callable local candidate.')
+        }
+        this.resolvingTurn = undefined
+        const named = namedThreadCommand(text, original)
+        if (named?.kind === 'ambiguous') return this.fail(id, t('multimodal.ambiguousTarget'), 'unsupported')
+        return await this.askAssistant(id, named?.text ?? text, original, named?.id)
       }
       await this.dispatch(id, resolution, original)
     } catch {
@@ -177,7 +187,51 @@ export class VoiceCommandSession {
     }
   }
 
-  private ask(id: string, snapshot: InteractionSnapshot, options: (ResolvedInteraction & { ordinal?: number })[], turnId?: string) {
+  private async askAssistant(id: string, text: string, snapshot: InteractionSnapshot, namedTarget?: string) {
+    const { api, bridge, t } = this.context()
+    const turn = this.assistant = bridge.begin({ text })
+    const request = createAssistantRequest(turn.context)
+    const response = await window.desktop?.resolveOmniIntent?.({ requestId: id, utterance: request.utterance, prompt: request.prompt })
+      .catch(() => undefined)
+    if (this.active !== id || this.assistant !== turn) return
+    if (!response?.ok) {
+      const reason = response?.code === 'provider_unconfigured' ? 'multimodal.intentUnavailable' : 'multimodal.intentFailed'
+      return this.fail(id, t(reason), 'unsupported')
+    }
+    const proposals = request.parse(response.content)
+    if (!proposals.length) return this.fail(id, t('multimodal.unrecognized'), 'unsupported')
+    if (namedTarget && proposals.some((item) => item.target !== namedTarget)) {
+      return this.fail(id, t('multimodal.ambiguousTarget'), 'unsupported')
+    }
+    const ids = proposals.map(({ target }) => target)
+    const current = api.getSnapshot()
+    if (scopeOf(snapshot, ids) !== scopeOf(current, ids)) {
+      return this.fail(id, t('multimodal.candidateExpired'))
+    }
+    if (proposals.length === 1) return this.propose(id, turn, proposals[0], snapshot)
+    // Nothing has been proposed yet. Only a trusted choice can start the next turn.
+    turn.cancel()
+    this.assistant = undefined
+    this.ask(id, snapshot, proposals.map((proposal) => ({
+      status: 'needs_clarification', utterance: text, confidence: 1, actionId: proposal.action,
+      targetId: proposal.target, params: proposal.params, proposal,
+    })))
+  }
+
+  private async propose(id: string, turn: AiBridgeTurn, proposal: AiBridgeProposal, snapshot: InteractionSnapshot) {
+    const { api, t } = this.context()
+    const receipt = await turn.propose(proposal)
+    if (this.active !== id || this.assistant !== turn) return
+    if (receipt.turnId !== turn.turnId) return this.fail(id, t('multimodal.candidateExpired'))
+    if (receipt.status !== 'needs_confirmation') return this.reply(id, mapBridgeReceipt(receipt, t))
+    const command = api.getTurn(turn.turnId)?.pendingCommand
+    if (!command || command.kind !== 'domain' || command.actionId !== proposal.action || command.targetId !== proposal.target) {
+      return this.fail(id, t('multimodal.candidateExpired'))
+    }
+    await this.stageConfirmation(id, command, snapshot, receipt.expiresAt)
+  }
+
+  private ask(id: string, snapshot: InteractionSnapshot, options: Option[], turnId?: string) {
     const ctx = this.context()
     const choices = options.map((resolution, index) => {
       const { actionId, params } = resolution
@@ -185,7 +239,7 @@ export class VoiceCommandSession {
         ? ctx.t(actionId === 'thread.pin' ? 'multimodal.unpinThread' : 'multimodal.unpinProject')
         : snapshot.actionSpecs[actionId ?? '']?.title
       const label = targetLabel(ctx, snapshot, resolution)
-      return { id: id + '-' + index, label: [action, label].filter(Boolean).join(' · '), resolution, ordinal: resolution.ordinal }
+      return { id: id + '-' + index, label: [action, label].filter(Boolean).join(' · '), resolution }
     })
     this.pending = {
       kind: 'choose', requestId: id, turnId, choices, expires: Date.now() + 30_000,
@@ -199,6 +253,9 @@ export class VoiceCommandSession {
     const { api, t } = this.context()
     const targets = [resolution.targetId]
     if (id !== this.active) return
+    if (resolution.actionId?.startsWith('task-card.') && snapshot.page?.state?.activeViewId !== 'home') {
+      return this.fail(id, t('multimodal.taskCardUnavailable'))
+    }
     if (!allowed(resolution, snapshot) || scopeOf(snapshot, targets) !== scopeOf(api.getSnapshot(), targets)) {
       return this.fail(id, t('multimodal.candidateExpired'))
     }
@@ -211,13 +268,20 @@ export class VoiceCommandSession {
     }
     if (!command) return this.reply(id, mapSubmitResult(result, api.getSnapshot(), t))
 
+    await this.stageConfirmation(id, command, snapshot)
+  }
+
+  private async stageConfirmation(id: string, command: CommandEnvelope, snapshot: InteractionSnapshot, deadline?: number) {
+    const { api, t } = this.context()
+    const targets = [command.targetId]
+    const expires = Math.min(command.createdAt + 30_000, deadline ?? Infinity)
     const preview = await this.context().preview(command)
     if (id !== this.active) return
     if ('error' in preview) return this.fail(id, preview.error)
-    if (scopeOf(snapshot, targets) !== scopeOf(api.getSnapshot(), targets)) return this.fail(id, t('multimodal.candidateExpired'))
+    if (Date.now() >= expires || scopeOf(snapshot, targets) !== scopeOf(api.getSnapshot(), targets)) return this.fail(id, t('multimodal.candidateExpired'))
     this.pending = {
       kind: 'confirm', requestId: id, turnId: command.turnId, command, key: preview.key,
-      scope: scopeOf(snapshot, targets), expires: command.createdAt + 30_000,
+      scope: scopeOf(snapshot, targets), expires,
     }
     this.reply(id, { status: 'needs_confirmation', message: preview.message })
   }
@@ -236,27 +300,31 @@ export class VoiceCommandSession {
       if (!valid()) return this.fail(id, t('multimodal.candidateExpired'))
       if (pending.kind === 'confirm' && action === 'confirm') {
         const { command } = pending
-        const turn = api.getTurn(command.turnId)
         const preview = await this.context().preview(command)
-        if (!valid() || turn?.pendingCommand?.commandId !== command.commandId || 'error' in preview || preview.key !== pending.key) {
+        if (!valid() || api.getTurn(command.turnId)?.pendingCommand?.commandId !== command.commandId || 'error' in preview || preview.key !== pending.key) {
           return this.fail(id, t('multimodal.candidateExpired'))
         }
-        const result = await api.confirmTurn(command.turnId)
-        const invalid = result.validation && !result.validation.ok ? result.validation.code : undefined
-        const changed = invalid && ['context_changed', 'state_changed', 'focus_changed', 'target_missing', 'confirmation_expired'].includes(invalid)
-        if (import.meta.env?.DEV && !result.ok) console.debug('[voice-confirm]', invalid ?? result.error?.code)
-        return this.reply(id, {
-          status: result.ok ? 'success' : 'failed',
-          message: executionMessage(result.execution) ?? t(result.ok ? 'multimodal.executed' : changed ? 'multimodal.candidateExpired' : 'multimodal.confirmationFailed'),
-        })
+        if (this.assistant) {
+          if (this.assistant.turnId !== command.turnId) return this.fail(id, t('multimodal.candidateExpired'))
+          const receipt = await this.context().bridge.confirm(command.turnId)
+          return this.reply(id, mapBridgeReceipt(receipt, t))
+        }
+        return this.reply(id, mapConfirmation(await api.confirmTurn(command.turnId), t))
       }
       if (pending.kind !== 'choose' || action !== 'choose') return this.fail(id, t('multimodal.noCandidate'))
       const choice = pending.choices.find((item) => item.id === candidateId)
       if (!choice) return this.fail(id, t('multimodal.noCandidate'))
       let selected = choice.resolution
-      if (choice.ordinal) {
+      if (selected.proposal) {
+        const snapshot = api.getSnapshot()
+        const target = snapshot.visibleObjects.find((item) => item.id === selected.targetId)
+        if (!target?.label) return this.fail(id, t('multimodal.candidateExpired'))
+        const turn = this.assistant = this.context().bridge.begin({ text: target.label })
+        return await this.propose(id, turn, selected.proposal, snapshot)
+      }
+      if (selected.ordinal) {
         // Resume omni-ui's original clarification turn, including its action, params and anchor.
-        const { resolution } = await api.resolveText('第' + choice.ordinal + '个')
+        const { resolution } = await api.resolveText('第' + selected.ordinal + '个')
         if (!valid() || resolution.status !== 'resolved' || resolution.provenance?.turnId !== pending.turnId ||
             resolution.actionId !== selected.actionId || resolution.targetId !== selected.targetId ||
             Object.entries(selected.params ?? {}).some(([key, value]) => resolution.params?.[key] !== value)) {

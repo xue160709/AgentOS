@@ -46,7 +46,10 @@ export const OMNI_MANUAL_READINESS_SCENARIOS = [
       { file: 'electron/main.ts', pattern: /\[omni-intent\] start/ },
       { file: 'electron/main.ts', pattern: /\[omni-intent\] done/ },
       { file: 'electron/main.ts', pattern: /allowedTools:\s*\[\]/ },
-      { file: 'src/multimodal/config.ts', pattern: /createLlmResolver/ },
+      { file: 'src/multimodal/AgentOsMultimodal.tsx', pattern: /useAiBridge\(bridgeOptions\)/ },
+      { file: 'src/multimodal/voice-session.ts', pattern: /resolveOmniIntent/ },
+      { file: 'src/multimodal/voice-session.ts', pattern: /turn\.propose\(/ },
+      { file: 'src/multimodal/voice-session.ts', pattern: /bridge\.confirm\(/ },
     ],
   },
   {

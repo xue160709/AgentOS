@@ -1,0 +1,91 @@
+{
+  "exitCode": 0,
+  "passed": [
+    "AC-OMNI-002 click, final transcript, edit, one local submit, no assistant or archive",
+    "AC-OMNI-008 same request text recovers after invalid provider output without leaking it",
+    "AC-OMNI-006/007 trusted confirmation archives only the selected noncurrent assistant candidate once",
+    "AC-OMNI-009 expired confirmation is rejected while a later decision is active, no write or stale receipt"
+  ],
+  "failures": [],
+  "brokerWrites": [],
+  "commands": [
+    {
+      "utterance": "这里有什么？",
+      "mode": "command"
+    },
+    {
+      "utterance": "把之前写报告的那一条收起来",
+      "mode": "command"
+    },
+    {
+      "utterance": "把之前写报告的那一条收起来",
+      "mode": "command"
+    },
+    {
+      "utterance": "归档当前对话",
+      "mode": "command"
+    },
+    {
+      "utterance": "归档当前对话",
+      "mode": "command"
+    }
+  ],
+  "results": [
+    {
+      "status": "success",
+      "message": "项目首页 当前有 49 个可交互对象。可见项目包括：项目甲、早会、日报、周报、周报、项目乙、新对话、全局搜索。"
+    },
+    {
+      "status": "unsupported",
+      "message": "未能确定要做的操作。请指定一个操作和目标，或切换到聊天模式。"
+    },
+    {
+      "status": "needs_clarification",
+      "message": "需要选择目标。",
+      "candidates": [
+        {
+          "id": "7b2aa161-98eb-4bff-8587-792d9e65d34d-0",
+          "label": "归档对话 · 早会 · 项目甲 · #1"
+        },
+        {
+          "id": "7b2aa161-98eb-4bff-8587-792d9e65d34d-1",
+          "label": "归档对话 · 日报 · 项目甲 · #2"
+        }
+      ]
+    },
+    {
+      "status": "needs_confirmation",
+      "message": "归档「项目甲」中的对话「日报」？它将从对话列表移除，关联的任务或技能可能停止。"
+    },
+    {
+      "status": "success",
+      "message": "已归档对话。"
+    },
+    {
+      "status": "needs_confirmation",
+      "message": "归档「项目甲」中的对话「早会」？它将从对话列表移除，关联的任务或技能可能停止。"
+    },
+    {
+      "status": "failed",
+      "message": "选择已过期"
+    },
+    {
+      "status": "needs_confirmation",
+      "message": "归档「项目甲」中的对话「早会」？它将从对话列表移除，关联的任务或技能可能停止。"
+    },
+    {
+      "status": "failed",
+      "message": "已取消。"
+    }
+  ],
+  "decisions": [
+    "choose",
+    "confirm",
+    "cancel"
+  ],
+  "urls": [],
+  "applications": [],
+  "chat": [],
+  "changes": [],
+  "intentCount": 2
+}

@@ -1,5 +1,9 @@
 # omni-ui 多模态融合与语音控制技术说明
 
+## 依赖和职责
+
+Core、React、shadcn 三个 `@xue160709/omni-ui-*` 包均锁定 npm 官方 0.2.0。主窗口从 `@xue160709/omni-ui-react/ai-bridge` 引入 `useAiBridge`。SDK 提供本地解析、界面对象、提议和确认。AgentOS 选择模型并发起请求，业务执行器完成操作。自动化回放也使用公开入口。
+
 ## 从录音到回执
 
 1. `electron/main.ts` 创建独立的 `voice.html` 窗口，用 `showInactive` 唤起。快捷键由 `electron/voice-shortcut.ts` 管理。先注册新按键再保存偏好，保存失败时撤销新注册，旧按键仍可用。
@@ -11,9 +15,11 @@
 
 ## 解析和授权
 
-- `voice-routing.ts` 处理口语、否定、改口、复合命令、正文和路由。`voice-selection.ts` 先保留自由文本、检索范围与明确网址，按规则提取可见实体。同名列候选，位置按可见顺序匹配。其它命令交给 omni-ui 规则和模型解析。
-- `config.ts` 只传入原话和白名单语义数据，包含可执行节点的名称和标识。敏感控件、输入框内容、路径别名和原始状态不作为快照发送。主进程 Claude Agent SDK 意图请求最多一轮，关闭工具、MCP、技能和外部设置来源。聊天任务沿用现有聊天权限。
-- `intent-normalizer.ts` 只把纯页面动作重新绑定到当前页面。保留模型给出的实体、动作和参数。模型建议在融合前校验原始置信度、允许的动作、目标和参数，拒绝低于 0.7 的建议、原始控件操作、无效对象和非法布尔值。业务执行前再由 omni-ui 做校验。
+- `voice-routing.ts` 处理口语、否定、改口、复合命令、正文和路由。`voice-selection.ts` 先保留自由文本、检索范围与明确网址，按规则提取可见实体。同名列候选，位置按可见顺序匹配。“当前对话”和具名实体使用不同动作。完整标题和口语限定词同时能匹配不同对象时暂停处理。其余命令先交给 SDK 本地规则。
+- `actions.ts` 区分页面和实体动作，按目标补入业务 ID。只有明确声明 `voiceCallable`、`modelCallable`、风险、参数校验和允许字段的动作才向模型提供。任务卡允许无关状态更新，仍复核项目、卡片、位置和可用状态。
+- `ai-bridge.ts` 从本轮 `turn.context` 提取原话、临时目标编号、可用动作、显示名称、必要焦点和状态，省去路径别名、草稿、附件及完整快照。主进程只为主窗口正在处理的请求启动一次 Claude Agent SDK 查询，最多一轮，关闭工具、MCP、技能和外部设置来源。窗口取消或超时会中止查询。聊天任务沿用原有权限。
+- 模型必须返回属于同一目标的动作和参数，置信度是 0.7 到 1 之间的有限数值。拒绝原始控件操作、伪造身份和确认、无效对象及多余字段。发送正文必须来自用户原话，模型无法借用草稿。单一提议交给 `turn.propose`，多个候选由用户选定后再提议，无需再次查询模型。
+- `voice-session.ts` 等待本地解析写入主窗口后再开始模型轮次。确认时复核命令编号、作用范围、有效期与最新预览，再按原轮次调用 `bridge.confirm`。仅 `committed` 和 `noop` 表示成功。状态未核实时提示先检查实际结果。
 - `voice-targets.ts` 优先精确匹配模型、技能和 MCP 服务，简称必须唯一。`voice-preview.ts` 为归档、模型、技能和服务生成确认文案与对象标识。确认前重新读取目标，目标变更时停止。切换模型使用当前对话的模型选择路径。
 - `system.openApp` 通过主进程参数化的 `/usr/bin/open -a` 运行，不拼接 shell。明确网址和 Google 等已知网页在本地处理，拒绝非 HTTP(S) 协议、用户名密码或无效主机，保留路径、查询和片段。只由业务执行器调用外部桥。
 - 模型设置快照只暴露 `hasStoredCredential`，已存凭据在主进程按厂商 ID、地址、鉴权方式匹配。意图日志记录来源、型号、原话长度及摘要、耗时和结果类别，不输出原话、凭据片段或服务端原始错误。
@@ -28,4 +34,4 @@
 
 - `npm run typecheck` 与 `npm run test:electron` 检查类型、录音所有权、窗口状态、凭据和已有功能。原生助手在 macOS 上通过 `npm run build:speech-cli` 单独编译。
 - `npm run audit:voice-command-bdd` 检查原始路由。`npm run audit:voice-phrases -- --write-report` 在 `test-results/voice-reliability/` 生成逐句预期与实际结果。使用固定快照和模拟动作终点，不能证明外部程序已经执行。
-- `node_modules/.bin/vite build` 生成主进程、预加载及渲染包，再运行 `node_modules/.bin/electron scripts/verify-voice-window.cjs`。开发入口另运行 `node scripts/build-voice-dev-fixture.mjs`，并为前述 Electron 命令添加 `--dev-fixture`。测试隔离用户目录，使用真实窗口和预加载，主进程 IPC 使用测试适配器，语音、模型及外部系统使用替身。
+- `node_modules/.bin/vite build` 生成主进程、预加载及渲染包，再运行 `node_modules/.bin/electron scripts/verify-voice-window.cjs`。开发入口另运行 `node scripts/build-voice-dev-fixture.mjs`，并为前述 Electron 命令添加 `--dev-fixture`。测试隔离用户目录，使用真实窗口和预加载，主进程 IPC 使用测试适配器，语音、模型及外部系统使用替身。单独运行 `node_modules/.bin/electron scripts/verify-voice-window.cjs --project-chat` 核对 Project Chat 写入和侧栏同步。设置 `VOICE_TEST_OUTPUT` 可为每组保存单独的截图与回执。

@@ -30,6 +30,7 @@ export async function previewCommand(
     target, message, key: JSON.stringify([project.id, project.path, message, ...identity]),
   })
   switch (command.actionId) {
+    case 'thread.archive.current':
     case 'thread.archive': {
       const thread = threads.find((item) => !item.archivedAt && item.id === params.threadId)
       if (!thread) return unavailable

@@ -2,7 +2,12 @@ import type { VoiceCommandExecutionResult, VoiceCommandResponseRequest } from '.
 
 // 命令窗一次只能等待一个操作。先登记再转发，避免同步回执、快捷键和窗口重开造成重复投递。
 export class VoiceCommandGate {
-  private active?: { id: string; decision?: VoiceCommandExecutionResult }
+  private active?: {
+    id: string
+    decision?: VoiceCommandExecutionResult
+    intentStarted?: boolean
+    intent?: AbortController
+  }
   private timeout?: ReturnType<typeof setTimeout>
   private readonly seen = new Set<string>()
 
@@ -21,13 +26,27 @@ export class VoiceCommandGate {
     return true
   }
 
+  async resolveIntent<T>(id: string, query: (abort: AbortController) => Promise<T>): Promise<T | undefined> {
+    const active = this.active
+    if (!active || active.id !== id || active.decision || active.intentStarted) return
+    active.intentStarted = true
+    const controller = active.intent = new AbortController()
+    try {
+      const result = await query(controller)
+      if (this.active === active && !controller.signal.aborted) return result
+    } finally {
+      active.intent = undefined
+    }
+  }
+
   respond({ id, action, candidateId }: VoiceCommandResponseRequest) {
-    const decision = this.active?.decision
-    if (!decision || decision.id !== id || !['confirm', 'choose', 'cancel'].includes(action)) return false
+    const active = this.active
+    const decision = active?.decision
+    if (!active || !decision || decision.id !== id || !['confirm', 'choose', 'cancel'].includes(action)) return false
     if (action === 'confirm' && decision.status !== 'needs_confirmation') return false
     if (action === 'choose' && (decision.status !== 'needs_clarification' ||
       !decision.candidates?.some((item) => item.id === candidateId))) return false
-    this.active = { id }
+    active.decision = undefined
     this.arm()
     return true
   }
@@ -42,7 +61,9 @@ export class VoiceCommandGate {
   }
 
   abandonDecision() {
-    if (this.active?.decision) this.expireCurrent()
+    // A pending query has not dispatched an action. Never claim an in-flight
+    // business operation was cancelled just because the window was hidden.
+    if (this.active?.decision || this.active?.intent) this.expireCurrent(true)
   }
 
   private arm() {
@@ -50,13 +71,14 @@ export class VoiceCommandGate {
     this.timeout = setTimeout(() => this.expireCurrent(), this.active?.decision ? this.decisionMs : this.executionMs)
   }
 
-  private expireCurrent() {
+  private expireCurrent(dismissed = false) {
     const active = this.active
     this.clear()
-    if (active) this.expire(active.id, Boolean(active.decision))
+    if (active) this.expire(active.id, dismissed || Boolean(active.decision))
   }
 
   private clear() {
+    this.active?.intent?.abort()
     clearTimeout(this.timeout)
     this.active = undefined
   }

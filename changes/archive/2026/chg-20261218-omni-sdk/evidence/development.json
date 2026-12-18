@@ -1,0 +1,843 @@
+{
+  "exitCode": 0,
+  "passed": [
+    "AC-OMNI-002 the edited transcript alone executes a read-only local command",
+    "AC-VOICE-001/002/003 two windows, late event, refusal guidance and retry without auto-submit",
+    "AC-VOICE-001/002/003 main composer refuses failed transcription and restores the draft",
+    "AC-VOICE-003/007 double submit, preserved URL, blocked unsafe schemes and negatives",
+    "AC-VOICE-007/011 exact spoken search query and scope, no accidental send or provider invocation",
+    "AC-VOICE-004/005 duplicate names, invalid choice, cancel, stale response, chosen non-current archive",
+    "AC-VOICE-006/008 exact service and actual submitted model, failed and busy chat, untouched text and attachment",
+    "AC-VOICE-004 context switch invalidates confirmation, safe relative navigation and boundary",
+    "AC-OMNI-003/008 non-current pin, noop, cancellation, unavailable and failed providers, minimal prompt",
+    "AC-OMNI-006 selection requires a separate trusted confirmation and no second assistant request",
+    "AC-OMNI-004 invalid proposals never invoke a second request or substitute the current object",
+    "AC-VOICE-006 ambiguous model/service, changed target and save failure do not modify settings",
+    "AC-OMNI-004/010 explicit page proposals preserve URL checks, app target and the untouched draft",
+    "AC-OMNI-002/003 a click identifies the parent thread for a pointer, explicit current commands stay local",
+    "AC-OMNI-005 switching before the reply expires the turn, unavailable and mismatched names never fall back",
+    "AC-OMNI-009 hiding the command window abandons a pending model query and rejects its late proposal",
+    "AC-OMNI-007 assistant confirmation rechecks the bound service, applies exact params once and rejects replay",
+    "AC-VOICE-006/008 project skill rechecked after removal, similar names and separate draft",
+    "AC-VOICE-009 renderer gets empty key with saved hint, sensitive values do not enter intent prompts",
+    "AC-VOICE-010 shortcut UI persistence and failed registration, dev inspector visible",
+    "AC-VOICE-010 actual task dialog, named card focus and confirmed plugin reload, absent listener",
+    "AC-VOICE-003/004 expired selection and late model result cannot affect a later request",
+    "AC-VOICE-007/008 positive task and question handoff reports only submission and preserves wording"
+  ],
+  "failures": [],
+  "brokerWrites": [],
+  "commands": [
+    {
+      "utterance": "这里有什么？",
+      "mode": "command"
+    },
+    {
+      "utterance": "打开 Google 页面",
+      "mode": "auto"
+    },
+    {
+      "utterance": "打开 https://openai.com/help/page?q=VaLue&x=2#part",
+      "mode": "auto"
+    },
+    {
+      "utterance": "打开 javascript:alert(1)",
+      "mode": "auto"
+    },
+    {
+      "utterance": "不要发送",
+      "mode": "auto"
+    },
+    {
+      "utterance": "打开 file:///etc/passwd",
+      "mode": "auto"
+    },
+    {
+      "utterance": "搜记忆「A/B  C++」",
+      "mode": "auto"
+    },
+    {
+      "utterance": "在对话里搜索“周报”",
+      "mode": "auto"
+    },
+    {
+      "utterance": "发送给小王：明天见",
+      "mode": "auto"
+    },
+    {
+      "utterance": "发送吧，算了别发了",
+      "mode": "auto"
+    },
+    {
+      "utterance": "打开微信，不，别打开",
+      "mode": "auto"
+    },
+    {
+      "utterance": "打开设置并搜索文件",
+      "mode": "auto"
+    },
+    {
+      "utterance": "归档周报对话",
+      "mode": "auto"
+    },
+    {
+      "utterance": "归档周报对话",
+      "mode": "auto"
+    },
+    {
+      "utterance": "关闭这个项目的repo",
+      "mode": "auto"
+    },
+    {
+      "utterance": "切换到 MiniMax-M3",
+      "mode": "auto"
+    },
+    {
+      "utterance": "现在用的是哪个模型",
+      "mode": "auto"
+    },
+    {
+      "utterance": "普通问题",
+      "mode": "chat"
+    },
+    {
+      "utterance": "发送消息「正文  A，B!」",
+      "mode": "auto"
+    },
+    {
+      "utterance": "打开蓝牙设置",
+      "mode": "auto"
+    },
+    {
+      "utterance": "归档早会对话",
+      "mode": "auto"
+    },
+    {
+      "utterance": "打开上一个对话",
+      "mode": "auto"
+    },
+    {
+      "utterance": "打开上一个对话",
+      "mode": "auto"
+    },
+    {
+      "utterance": "打开下一个对话",
+      "mode": "auto"
+    },
+    {
+      "utterance": "请把我写周报的那条放到最前面",
+      "mode": "command"
+    },
+    {
+      "utterance": "请把我写周报的那条放到最前面",
+      "mode": "command"
+    },
+    {
+      "utterance": "请把周报那条收起来",
+      "mode": "command"
+    },
+    {
+      "utterance": "调整仓库服务的开关",
+      "mode": "command"
+    },
+    {
+      "utterance": "胡萝卜信号蓝色",
+      "mode": "command"
+    },
+    {
+      "utterance": "胡萝卜信号紫色",
+      "mode": "command"
+    },
+    {
+      "utterance": "把之前写报告的那一条收起来",
+      "mode": "command"
+    },
+    {
+      "utterance": "试试处理一下那一条记录",
+      "mode": "command"
+    },
+    {
+      "utterance": "试试处理一下那一条记录",
+      "mode": "command"
+    },
+    {
+      "utterance": "试试处理一下那一条记录",
+      "mode": "command"
+    },
+    {
+      "utterance": "试试处理一下那一条记录",
+      "mode": "command"
+    },
+    {
+      "utterance": "试试处理一下那一条记录",
+      "mode": "command"
+    },
+    {
+      "utterance": "试试处理一下那一条记录",
+      "mode": "command"
+    },
+    {
+      "utterance": "试试处理一下那一条记录",
+      "mode": "command"
+    },
+    {
+      "utterance": "试试处理一下那一条记录",
+      "mode": "command"
+    },
+    {
+      "utterance": "试试处理一下那一条记录",
+      "mode": "command"
+    },
+    {
+      "utterance": "试试处理一下那一条记录",
+      "mode": "command"
+    },
+    {
+      "utterance": "试试处理一下那一条记录",
+      "mode": "command"
+    },
+    {
+      "utterance": "试试处理一下那一条记录",
+      "mode": "command"
+    },
+    {
+      "utterance": "切换到M3",
+      "mode": "auto"
+    },
+    {
+      "utterance": "启用这个项目的rep",
+      "mode": "auto"
+    },
+    {
+      "utterance": "启用这个项目的repo",
+      "mode": "auto"
+    },
+    {
+      "utterance": "启用这个项目的repo",
+      "mode": "auto"
+    },
+    {
+      "utterance": "调出帮助中心网页",
+      "mode": "command"
+    },
+    {
+      "utterance": "调出帮助中心网页",
+      "mode": "command"
+    },
+    {
+      "utterance": "唤起 Safari 浏览器",
+      "mode": "command"
+    },
+    {
+      "utterance": "请把日报放到最前面",
+      "mode": "command"
+    },
+    {
+      "utterance": "置顶不存在的对话",
+      "mode": "command"
+    },
+    {
+      "utterance": "请把周报那条放到最前面",
+      "mode": "command"
+    },
+    {
+      "utterance": "把这个放到最前面",
+      "mode": "command"
+    },
+    {
+      "utterance": "取消置顶当前对话",
+      "mode": "auto"
+    },
+    {
+      "utterance": "归档当前对话",
+      "mode": "auto"
+    },
+    {
+      "utterance": "请把日报排到第一位",
+      "mode": "command"
+    },
+    {
+      "utterance": "帮我把 repo 服务恢复运转",
+      "mode": "command"
+    },
+    {
+      "utterance": "帮我把 repo 服务恢复运转",
+      "mode": "command"
+    },
+    {
+      "utterance": "运行日报技能",
+      "mode": "auto"
+    },
+    {
+      "utterance": "运行日报技能",
+      "mode": "auto"
+    },
+    {
+      "utterance": "打开模型设置",
+      "mode": "auto"
+    },
+    {
+      "utterance": "草莓信号紫色",
+      "mode": "command"
+    },
+    {
+      "utterance": "打开技能设置",
+      "mode": "auto"
+    },
+    {
+      "utterance": "刷新任务卡",
+      "mode": "auto"
+    },
+    {
+      "utterance": "回到项目首页",
+      "mode": "auto"
+    },
+    {
+      "utterance": "打开进度卡片",
+      "mode": "auto"
+    },
+    {
+      "utterance": "刷新进度卡片",
+      "mode": "auto"
+    },
+    {
+      "utterance": "刷新任务卡",
+      "mode": "auto"
+    },
+    {
+      "utterance": "打开任务卡",
+      "mode": "auto"
+    },
+    {
+      "utterance": "切换到 MiniMax-M3",
+      "mode": "auto"
+    },
+    {
+      "utterance": "草莓信号稍后解读",
+      "mode": "command"
+    },
+    {
+      "utterance": "展开侧栏",
+      "mode": "auto"
+    },
+    {
+      "utterance": "新建对话",
+      "mode": "auto"
+    },
+    {
+      "utterance": "帮我截个图",
+      "mode": "auto"
+    },
+    {
+      "utterance": "新建对话",
+      "mode": "auto"
+    },
+    {
+      "utterance": "发送是什么意思",
+      "mode": "auto"
+    }
+  ],
+  "results": [
+    {
+      "status": "success",
+      "message": "项目首页 当前有 49 个可交互对象。可见项目包括：项目甲、早会、日报、周报、周报、项目乙、新对话、全局搜索。"
+    },
+    {
+      "status": "success",
+      "message": "已打开 google.com。"
+    },
+    {
+      "status": "success",
+      "message": "已打开 openai.com。"
+    },
+    {
+      "status": "unsupported",
+      "message": "网址无效，请使用完整的 HTTP 或 HTTPS 地址。"
+    },
+    {
+      "status": "unsupported",
+      "message": "已停止，没有执行这条指令。"
+    },
+    {
+      "status": "unsupported",
+      "message": "网址无效，请使用完整的 HTTP 或 HTTPS 地址。"
+    },
+    {
+      "status": "success",
+      "message": "已打开记忆搜索。"
+    },
+    {
+      "status": "success",
+      "message": "已打开对话搜索。"
+    },
+    {
+      "status": "unsupported",
+      "message": "命令窗口只能发送文字到当前对话。请到目标应用选择收件人或附件。"
+    },
+    {
+      "status": "unsupported",
+      "message": "已停止，没有执行这条指令。"
+    },
+    {
+      "status": "unsupported",
+      "message": "已停止，没有执行这条指令。"
+    },
+    {
+      "status": "unsupported",
+      "message": "这句话有多个操作，请一次提交一个。"
+    },
+    {
+      "status": "needs_clarification",
+      "message": "需要选择目标。",
+      "candidates": [
+        {
+          "id": "02509f67-3fc2-40c3-b112-b658a349235a-0",
+          "label": "归档对话 · 周报 · 项目甲 · #3"
+        },
+        {
+          "id": "02509f67-3fc2-40c3-b112-b658a349235a-1",
+          "label": "归档对话 · 周报 · 项目甲 · #4"
+        }
+      ]
+    },
+    {
+      "status": "needs_confirmation",
+      "message": "归档「项目甲」中的对话「周报 · #4」？它将从对话列表移除，关联的任务或技能可能停止。"
+    },
+    {
+      "status": "failed",
+      "message": "已取消。"
+    },
+    {
+      "status": "needs_clarification",
+      "message": "需要选择目标。",
+      "candidates": [
+        {
+          "id": "5ded65d9-fc96-4805-be46-31fb5d4fe50d-0",
+          "label": "归档对话 · 周报 · 项目甲 · #3"
+        },
+        {
+          "id": "5ded65d9-fc96-4805-be46-31fb5d4fe50d-1",
+          "label": "归档对话 · 周报 · 项目甲 · #4"
+        }
+      ]
+    },
+    {
+      "status": "needs_confirmation",
+      "message": "归档「项目甲」中的对话「周报 · #4」？它将从对话列表移除，关联的任务或技能可能停止。"
+    },
+    {
+      "status": "success",
+      "message": "已归档对话。"
+    },
+    {
+      "status": "needs_confirmation",
+      "message": "为项目「项目甲」停用 MCP 服务「repo」？"
+    },
+    {
+      "status": "success",
+      "message": "已关闭 repo。"
+    },
+    {
+      "status": "needs_confirmation",
+      "message": "将下一次请求的模型切换为「MiniMax / MiniMax-M3」？"
+    },
+    {
+      "status": "success",
+      "message": "已切换到 MiniMax-M3。"
+    },
+    {
+      "status": "success",
+      "message": "模型设置页当前有 1 个模型厂商：MiniMax。当前请求模型：MiniMax / MiniMax-M3；API Key 已设置 1 个；当前展开：无。"
+    },
+    {
+      "status": "failed",
+      "message": "未能提交。请检查对话是否忙碌、内容是否为空以及项目路径是否可用。"
+    },
+    {
+      "status": "success",
+      "message": "已发送。"
+    },
+    {
+      "status": "failed",
+      "message": "未能提交。请检查对话是否忙碌、内容是否为空以及项目路径是否可用。"
+    },
+    {
+      "status": "needs_confirmation",
+      "message": "归档「项目甲」中的对话「早会」？它将从对话列表移除，关联的任务或技能可能停止。"
+    },
+    {
+      "status": "failed",
+      "message": "目标已变化或选择已过期，请重新提交。"
+    },
+    {
+      "status": "success",
+      "message": "已打开 日报。"
+    },
+    {
+      "status": "unsupported",
+      "message": "在当前页面没有找到这个目标，请核对名称或序号。"
+    },
+    {
+      "status": "success",
+      "message": "已打开 早会。"
+    },
+    {
+      "status": "success",
+      "message": "已置顶 周报。"
+    },
+    {
+      "status": "success",
+      "message": "已是目标状态，无需更改。"
+    },
+    {
+      "status": "needs_confirmation",
+      "message": "归档「项目甲」中的对话「周报」？它将从对话列表移除，关联的任务或技能可能停止。"
+    },
+    {
+      "status": "failed",
+      "message": "已取消。"
+    },
+    {
+      "status": "unsupported",
+      "message": "未能确定要做的操作。请指定一个操作和目标，或切换到聊天模式。"
+    },
+    {
+      "status": "unsupported",
+      "message": "没有匹配的本地命令。可换个说法，或在模型设置中配置可用模型。"
+    },
+    {
+      "status": "unsupported",
+      "message": "模型暂时无法解析这条命令。请检查服务或稍后重试。"
+    },
+    {
+      "status": "needs_clarification",
+      "message": "需要选择目标。",
+      "candidates": [
+        {
+          "id": "7a01b7bd-c062-4e3c-839f-737da9c5181f-0",
+          "label": "归档对话 · 日报 · 项目甲 · #2"
+        },
+        {
+          "id": "7a01b7bd-c062-4e3c-839f-737da9c5181f-1",
+          "label": "归档对话 · 周报 · 项目甲 · #1"
+        }
+      ]
+    },
+    {
+      "status": "needs_confirmation",
+      "message": "归档「项目甲」中的对话「周报」？它将从对话列表移除，关联的任务或技能可能停止。"
+    },
+    {
+      "status": "failed",
+      "message": "已取消。"
+    },
+    {
+      "status": "unsupported",
+      "message": "未能确定要做的操作。请指定一个操作和目标，或切换到聊天模式。"
+    },
+    {
+      "status": "unsupported",
+      "message": "未能确定要做的操作。请指定一个操作和目标，或切换到聊天模式。"
+    },
+    {
+      "status": "unsupported",
+      "message": "未能确定要做的操作。请指定一个操作和目标，或切换到聊天模式。"
+    },
+    {
+      "status": "unsupported",
+      "message": "未能确定要做的操作。请指定一个操作和目标，或切换到聊天模式。"
+    },
+    {
+      "status": "unsupported",
+      "message": "未能确定要做的操作。请指定一个操作和目标，或切换到聊天模式。"
+    },
+    {
+      "status": "unsupported",
+      "message": "未能确定要做的操作。请指定一个操作和目标，或切换到聊天模式。"
+    },
+    {
+      "status": "unsupported",
+      "message": "未能确定要做的操作。请指定一个操作和目标，或切换到聊天模式。"
+    },
+    {
+      "status": "unsupported",
+      "message": "未能确定要做的操作。请指定一个操作和目标，或切换到聊天模式。"
+    },
+    {
+      "status": "unsupported",
+      "message": "未能确定要做的操作。请指定一个操作和目标，或切换到聊天模式。"
+    },
+    {
+      "status": "unsupported",
+      "message": "未能确定要做的操作。请指定一个操作和目标，或切换到聊天模式。"
+    },
+    {
+      "status": "unsupported",
+      "message": "未能确定要做的操作。请指定一个操作和目标，或切换到聊天模式。"
+    },
+    {
+      "status": "unsupported",
+      "message": "未能确定要做的操作。请指定一个操作和目标，或切换到聊天模式。"
+    },
+    {
+      "status": "failed",
+      "message": "有多个相似结果，请说出完整名称。"
+    },
+    {
+      "status": "failed",
+      "message": "有多个相似结果，请说出完整名称。"
+    },
+    {
+      "status": "needs_confirmation",
+      "message": "为项目「项目甲」启用 MCP 服务「repo」？"
+    },
+    {
+      "status": "failed",
+      "message": "MCP 设置桥不可用。"
+    },
+    {
+      "status": "needs_confirmation",
+      "message": "为项目「项目甲」启用 MCP 服务「repo」？"
+    },
+    {
+      "status": "failed",
+      "message": "目标已变化或选择已过期，请重新提交。"
+    },
+    {
+      "status": "failed",
+      "message": "执行失败。"
+    },
+    {
+      "status": "success",
+      "message": "已打开 example.org。"
+    },
+    {
+      "status": "success",
+      "message": "已打开 Safari"
+    },
+    {
+      "status": "failed",
+      "message": "目标已变化或选择已过期，请重新提交。"
+    },
+    {
+      "status": "unsupported",
+      "message": "在当前页面没有找到这个目标，请核对名称或序号。"
+    },
+    {
+      "status": "unsupported",
+      "message": "有多个相似结果，请说出完整名称。"
+    },
+    {
+      "status": "success",
+      "message": "已置顶 日报。"
+    },
+    {
+      "status": "success",
+      "message": "已取消置顶 日报。"
+    },
+    {
+      "status": "needs_confirmation",
+      "message": "归档「项目甲」中的对话「日报」？它将从对话列表移除，关联的任务或技能可能停止。"
+    },
+    {
+      "status": "failed",
+      "message": "已取消。"
+    },
+    {
+      "status": "failed",
+      "message": "选择已过期"
+    },
+    {
+      "status": "needs_confirmation",
+      "message": "为项目「项目甲」启用 MCP 服务「repo」？"
+    },
+    {
+      "status": "failed",
+      "message": "目标已变化或选择已过期，请重新提交。"
+    },
+    {
+      "status": "needs_confirmation",
+      "message": "为项目「项目甲」启用 MCP 服务「repo」？"
+    },
+    {
+      "status": "success",
+      "message": "已启用 repo。"
+    },
+    {
+      "status": "needs_confirmation",
+      "message": "在「项目甲」中新建对话并运行技能「日报」？"
+    },
+    {
+      "status": "failed",
+      "message": "目标已变化或选择已过期，请重新提交。"
+    },
+    {
+      "status": "needs_confirmation",
+      "message": "在「项目甲」中新建对话并运行技能「日报」？"
+    },
+    {
+      "status": "success",
+      "message": "已提交技能「日报」，请在对话中查看进度。"
+    },
+    {
+      "status": "success",
+      "message": "已打开模型设置。"
+    },
+    {
+      "status": "unsupported",
+      "message": "没有匹配的本地命令。可换个说法，或在模型设置中配置可用模型。"
+    },
+    {
+      "status": "success",
+      "message": "已打开技能设置。"
+    },
+    {
+      "status": "failed",
+      "message": "请回到项目首页，确认卡片存在并能正常加载。"
+    },
+    {
+      "status": "success",
+      "message": "已打开项目首页。"
+    },
+    {
+      "status": "success",
+      "message": "已打开任务卡。"
+    },
+    {
+      "status": "success",
+      "message": "已刷新项目首页任务卡。"
+    },
+    {
+      "status": "failed",
+      "message": "请回到项目首页，确认卡片存在并能正常加载。"
+    },
+    {
+      "status": "success",
+      "message": "已打开任务卡。"
+    },
+    {
+      "status": "needs_confirmation",
+      "message": "将下一次请求的模型切换为「MiniMax / MiniMax-M3」？"
+    },
+    {
+      "status": "failed",
+      "message": "选择已过期"
+    },
+    {
+      "status": "failed",
+      "message": "结果未知"
+    },
+    {
+      "status": "success",
+      "message": "已展开侧栏。"
+    },
+    {
+      "status": "success",
+      "message": "已新建对话。"
+    },
+    {
+      "status": "success",
+      "message": "已提交给当前对话，请在主窗口查看授权请求和执行结果。"
+    },
+    {
+      "status": "success",
+      "message": "已新建对话。"
+    },
+    {
+      "status": "success",
+      "message": "已提交到当前对话，请在主窗口查看回复。"
+    }
+  ],
+  "decisions": [
+    "choose",
+    "cancel",
+    "choose",
+    "confirm",
+    "confirm",
+    "confirm",
+    "confirm",
+    "cancel",
+    "choose",
+    "cancel",
+    "confirm",
+    "confirm",
+    "cancel",
+    "confirm",
+    "confirm",
+    "confirm",
+    "confirm"
+  ],
+  "urls": [
+    "https://www.google.com/",
+    "https://openai.com/help/page?q=VaLue&x=2#part",
+    "https://example.org/help?q=Case"
+  ],
+  "applications": [
+    "Safari"
+  ],
+  "chat": [
+    {
+      "threadId": "thread-a",
+      "text": "普通问题",
+      "modelPick": {
+        "providerId": "provider-a",
+        "anthropicModel": "MiniMax-M3"
+      },
+      "attachmentCount": 0
+    },
+    {
+      "threadId": "thread-a",
+      "text": "正文  A，B!",
+      "modelPick": {
+        "providerId": "provider-a",
+        "anthropicModel": "MiniMax-M3"
+      },
+      "attachmentCount": 0
+    },
+    {
+      "threadId": "thread-mxstv3ao-wptcjv",
+      "text": "/report1",
+      "modelPick": {
+        "providerId": "provider-a",
+        "anthropicModel": "MiniMax-M2"
+      },
+      "attachmentCount": 0
+    },
+    {
+      "threadId": "thread-mxstv7n6-7afokc",
+      "text": "帮我截个图",
+      "modelPick": {
+        "providerId": "provider-a",
+        "anthropicModel": "MiniMax-M2"
+      },
+      "attachmentCount": 0
+    },
+    {
+      "threadId": "thread-mxstv7ps-jo2wib",
+      "text": "发送是什么意思",
+      "modelPick": {
+        "providerId": "provider-a",
+        "anthropicModel": "MiniMax-M2"
+      },
+      "attachmentCount": 0
+    }
+  ],
+  "changes": [
+    {
+      "mcpServerOverrides": {
+        "repo": {
+          "enabled": false
+        }
+      }
+    },
+    {
+      "mcpServerOverrides": {
+        "repo": {
+          "enabled": true
+        }
+      }
+    }
+  ],
+  "intentCount": 30
+}

@@ -304,6 +304,7 @@ export const projectSwitchAction = defineAction<ProjectSwitchParams>({
   title: '切换项目',
   description: '切换到目标项目首页。',
   attachTo: { entityType: 'project' },
+  availableWhen: ({ target }) => !target.state?.sensitive,
   executeScope: 'object',
   risk: 'low',
   modelCallable: true,
@@ -315,13 +316,15 @@ export const projectSwitchAction = defineAction<ProjectSwitchParams>({
 export const projectPinAction = defineAction<ProjectPinParams>({
   id: 'project.pin',
   title: '置顶项目',
-  description: '置顶或取消置顶当前/指定项目。',
-  attachTo: { role: 'page', entityType: 'project' },
+  description: '置顶或取消置顶指定项目。',
+  attachTo: { entityType: 'project' },
+  availableWhen: ({ target }) => !target.state?.sensitive,
   executeScope: 'object',
   risk: 'low',
   modelCallable: true,
   voiceCallable: true,
   paramsSchema: projectPinParamsSchema,
+  paramsFrom: ({ target }) => ({ projectId: target.entity?.id }),
 })
 
 export const threadNewAction = defineAction<EmptyParams>({
@@ -449,27 +452,33 @@ export const composerSendAction = defineAction<OptionalComposerTextParams>({
 export const taskCardOpenAction = defineAction<TaskCardRefreshParams>({
   id: 'task-card.open',
   title: '打开任务卡',
-  description: '在项目首页查看指定卡片。未指定时打开新建任务卡窗口，不保存也不执行。',
-  attachTo: { role: 'page', entityType: 'task-card' },
+  description: '在项目首页查看指定卡片。',
+  attachTo: { entityType: 'task-card' },
+  availableWhen: ({ snapshot, target }) => snapshot.page?.state?.activeViewId === 'home' &&
+    target.state?.projectId === snapshot.page.state.activeProjectId && !target.state?.sensitive && !target.state?.disabled,
+  stalePolicy: { mode: 'revalidate', stateKeys: ['projectId', 'slug', 'kind', 'index', 'disabled', 'sensitive'] },
   executeScope: 'object',
   risk: 'low',
   modelCallable: true,
   voiceCallable: true,
   paramsSchema: taskCardRefreshParamsSchema,
-  paramsFrom: ({ target }) => target.entity ? { taskCardId: target.entity.id } : {},
+  paramsFrom: ({ target }) => ({ taskCardId: target.entity?.id }),
 })
 
 export const taskCardRefreshAction = defineAction<TaskCardRefreshParams>({
   id: 'task-card.refresh',
   title: '刷新任务卡',
-  description: '刷新项目首页任务卡。',
-  attachTo: { role: 'page', entityType: 'task-card' },
+  description: '刷新项目首页指定的任务卡。',
+  attachTo: { entityType: 'task-card' },
+  availableWhen: ({ snapshot, target }) => snapshot.page?.state?.activeViewId === 'home' &&
+    target.state?.projectId === snapshot.page.state.activeProjectId && !target.state?.sensitive && !target.state?.disabled,
+  stalePolicy: { mode: 'revalidate', stateKeys: ['projectId', 'slug', 'kind', 'index', 'disabled', 'sensitive'] },
   executeScope: 'object',
   risk: 'low',
   modelCallable: true,
   voiceCallable: true,
   paramsSchema: taskCardRefreshParamsSchema,
-  paramsFrom: ({ target }) => target.entity ? { taskCardId: target.entity.id } : {},
+  paramsFrom: ({ target }) => ({ taskCardId: target.entity?.id }),
 })
 
 export const modelSwitchAction = defineAction<ModelSwitchParams>({
@@ -503,8 +512,9 @@ export const mcpToggleAction = defineAction<McpToggleParams>({
 export const threadArchiveAction = defineAction<ThreadArchiveParams>({
   id: 'thread.archive',
   title: '归档对话',
-  description: '归档当前或指定对话。',
-  attachTo: { role: 'page', entityType: 'thread' },
+  description: '归档指定对话。',
+  attachTo: { entityType: 'thread' },
+  availableWhen: ({ target }) => !target.state?.archived && !target.state?.sensitive,
   executeScope: 'object',
   risk: 'medium',
   modelCallable: true,
@@ -512,21 +522,21 @@ export const threadArchiveAction = defineAction<ThreadArchiveParams>({
   confirmation: { required: true, expiresInMs: 30_000 },
   stalePolicy: { mode: 'revalidate', stateKeys: ['activeThreadId', 'projectId', 'archived', 'running'] },
   paramsSchema: threadArchiveParamsSchema,
-  paramsFrom: ({ target, snapshot, candidate }) => ({
-    threadId: target.entity?.id ?? candidate?.params?.threadId ?? snapshot.page?.state?.activeThreadId,
-  }),
+  paramsFrom: ({ target }) => ({ threadId: target.entity?.id }),
 })
 
 export const threadPinAction = defineAction<ThreadPinParams>({
   id: 'thread.pin',
   title: '置顶对话',
-  description: '置顶或取消置顶当前/指定对话。',
-  attachTo: { role: 'page', entityType: 'thread' },
+  description: '置顶或取消置顶指定对话。',
+  attachTo: { entityType: 'thread' },
+  availableWhen: ({ target }) => !target.state?.archived && !target.state?.sensitive,
   executeScope: 'object',
   risk: 'low',
   modelCallable: true,
   voiceCallable: true,
   paramsSchema: threadPinParamsSchema,
+  paramsFrom: ({ target }) => ({ threadId: target.entity?.id }),
 })
 
 export const threadSwitchAction = defineAction<ThreadSwitchParams>({
@@ -534,12 +544,68 @@ export const threadSwitchAction = defineAction<ThreadSwitchParams>({
   title: '切换对话',
   description: '切换到指定对话。',
   attachTo: { entityType: 'thread' },
+  availableWhen: ({ target }) => !target.state?.archived && !target.state?.sensitive,
   executeScope: 'object',
   risk: 'low',
   modelCallable: true,
   voiceCallable: true,
   paramsSchema: threadSwitchParamsSchema,
   paramsFrom: ({ target }) => ({ threadId: target.entity?.id }),
+})
+
+// “当前”只由本地明确的口令绑定。命令生成时保存 ID，执行时不再查找替代对象。
+export const currentProjectPinAction = defineAction<ProjectPinParams>({
+  ...projectPinAction,
+  id: 'project.pin.current',
+  title: '置顶当前项目',
+  attachTo: { role: 'page' },
+  executeScope: 'page',
+  modelCallable: false,
+  availableWhen: ({ target }) => Boolean(target.state?.activeProjectId),
+  paramsFrom: ({ target }) => ({ projectId: target.state?.activeProjectId }),
+})
+
+export const currentThreadPinAction = defineAction<ThreadPinParams>({
+  ...threadPinAction,
+  id: 'thread.pin.current',
+  title: '置顶当前对话',
+  attachTo: { role: 'page' },
+  executeScope: 'page',
+  modelCallable: false,
+  availableWhen: ({ target }) => Boolean(target.state?.activeThreadId),
+  paramsFrom: ({ target }) => ({ threadId: target.state?.activeThreadId }),
+})
+
+export const currentThreadArchiveAction = defineAction<ThreadArchiveParams>({
+  ...threadArchiveAction,
+  id: 'thread.archive.current',
+  title: '归档当前对话',
+  attachTo: { role: 'page' },
+  executeScope: 'page',
+  modelCallable: false,
+  availableWhen: ({ target }) => Boolean(target.state?.activeThreadId),
+  paramsFrom: ({ target }) => ({ threadId: target.state?.activeThreadId }),
+  stalePolicy: { mode: 'revalidate', stateKeys: ['activeProjectId', 'activeThreadId', 'activeViewId'] },
+})
+
+export const taskCardCreateAction = defineAction<EmptyParams>({
+  id: 'task-card.create',
+  title: '打开新建任务卡窗口',
+  description: '在项目首页打开新建窗口，不保存也不执行。',
+  attachTo: { role: 'page' },
+  executeScope: 'page',
+  risk: 'low',
+  modelCallable: true,
+  voiceCallable: true,
+  availableWhen: ({ target }) => target.state?.activeViewId === 'home',
+  paramsSchema: emptyParamsSchema,
+})
+
+export const taskCardRefreshAllAction = defineAction<EmptyParams>({
+  ...taskCardCreateAction,
+  id: 'task-card.refreshAll',
+  title: '刷新全部任务卡',
+  description: '刷新当前项目首页的全部任务卡。',
 })
 
 export const systemOpenAppAction = defineAction<SystemOpenAppParams>({

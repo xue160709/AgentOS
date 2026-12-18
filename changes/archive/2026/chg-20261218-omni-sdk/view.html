@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="change-status" content="verified">
+<meta name="change-revision" content="1">
+<meta name="change-stage" content="完成">
+<title>AgentOS 命令窗口 · OmniUI SDK 0.2.0</title>
+<style>
+:root{color-scheme:light;--paper:#f7f8f5;--ink:#172620;--quiet:#53625b;--line:#d5ded6;--green:#126047;--mint:#e0f1e8}
+*{box-sizing:border-box}
+body{margin:0;background:var(--paper);color:var(--ink);font:16px/1.75 system-ui,-apple-system,"PingFang SC","Microsoft YaHei",sans-serif}
+main,footer{max-width:1060px;margin:auto;padding:0 clamp(20px,5vw,64px)}
+header{display:flex;justify-content:space-between;align-items:baseline;gap:12px;margin-top:38px;padding-bottom:16px;border-bottom:1px solid var(--ink);font-size:14px}
+header b{font-weight:680}time,figcaption,footer,.note{color:var(--quiet);font-size:14px}
+h1,h2,h3,p,figure,dl,dd{margin:0}
+h1{font-size:clamp(30px,4.7vw,49px);letter-spacing:-.035em;line-height:1.2;margin:36px 0 14px}
+h2{font-size:21px;line-height:1.4;letter-spacing:-.02em;margin-bottom:12px}
+h2 small{font:500 13px/1.5 ui-monospace,monospace;color:var(--green);letter-spacing:.04em;margin-right:14px}
+section{padding:31px 0;border-bottom:1px solid var(--line)}
+section:first-of-type{padding-top:12px}
+section:first-of-type h2{font-size:16px;color:var(--green);margin:0 0 4px}
+section:first-of-type p:not(.note){font-size:18px}
+a{color:var(--green);text-decoration-thickness:1px;text-underline-offset:4px}a:hover{color:#062f22}
+.stats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:1px;background:#c7dfd2;border-radius:13px;overflow:hidden;margin:23px 0 9px}
+.stats div{background:var(--mint);padding:18px 25px;display:flex;flex-direction:column-reverse}
+.stats dt{color:#385549;font-size:14px}
+.stats dd{font:640 clamp(26px,4vw,37px)/1.24 system-ui,sans-serif;color:var(--green);letter-spacing:-.04em;font-variant-numeric:tabular-nums}
+.shots{display:grid;grid-template-columns:1fr 1fr;gap:18px;margin:19px 0 12px}
+img{display:block;width:100%;height:auto;border-radius:14px;background:#161616}
+figcaption{margin-top:9px}figcaption b{color:var(--ink);margin-right:.6em}
+.rows{display:grid;margin-top:16px}.rows div{display:grid;grid-template-columns:minmax(115px,23%) 1fr;gap:12px;padding:12px 0;border-top:1px solid var(--line)}
+.rows dt{font-weight:650;color:var(--green)}
+.rows div:last-child{padding-bottom:0}
+footer{padding-top:24px;padding-bottom:44px;overflow-wrap:anywhere}
+nav{display:flex;flex-wrap:wrap;gap:7px 22px;margin-bottom:8px}
+@media(max-width:650px){header{margin-top:22px;font-size:12px}time{font-size:12px}section{padding:25px 0}.stats div{padding:12px}.stats dt{font-size:12px}.stats dd{font-size:24px}.shots{grid-template-columns:1fr}.rows div{grid-template-columns:1fr;gap:2px}figcaption{margin-top:5px}}
+@media(max-width:400px){.stats div{padding:11px 8px}.stats dd{font-size:21px}.stats dt{font-size:11px}}
+@media screen and (prefers-color-scheme:dark){
+:root{color-scheme:dark;--paper:#121a16;--ink:#edf5ef;--quiet:#b4c6ba;--line:#3c4b41;--green:#9de4bf;--mint:#1d392c}
+.stats{background:#42624f}.stats dt{color:#c0d9c9}a:hover{color:white}img{outline:1px solid var(--line)}
+}
+@media print{body{background:white;font-size:11pt}main,footer{max-width:none;padding:0}header,section{margin-top:0;padding:12px 0}h1{font-size:25pt;margin-top:18px}figure,.rows div{break-inside:avoid}a{color:inherit}}
+</style>
+</head>
+<body>
+<main>
+<header><b>AgentOS　/　命令窗口</b><time datetime="2026-12-18">2026 年 12 月 18 日</time></header>
+<h1>OmniUI SDK 0.2.0 已接入</h1>
+<section>
+<h2>需要你决定什么</h2>
+<p>没有待定项。独立验收全部通过，已按约定归档。</p>
+<dl class="stats">
+<div><dt>独立验收通过</dt><dd>10 / 10</dd></div>
+<div><dt>自动化测试通过</dt><dd>589</dd></div>
+<div><dt>口语符合预期</dt><dd>540</dd></div>
+</dl>
+<p class="note">口语回放包括 35 句已知不支持的请求。其余结果涵盖本地动作、候选、确认、转交和安全拒绝。</p>
+</section>
+<section>
+<h2><small>01</small>要解决什么问题</h2>
+<p>假设你正在看「早会」，却想把另一条「周报」收起来。命令窗需要认准你指的是哪一条，保留主窗口里的草稿，并在归档前给你一次核对的机会。</p>
+</section>
+<section>
+<h2><small>02</small>怎样处理一条命令</h2>
+<p>常用命令先在本地处理。需要模型帮助时，AgentOS 只让它在本轮可用对象中提议。主窗口会再核对目标和参数。</p>
+<div class="shots">
+<figure><img src="evidence/02-choose.png" width="960" height="744" alt="命令窗口显示项目甲的两条周报候选，序号为 3 和 4"><figcaption><b>先选对话</b> 两条周报同名，按项目和位置区分。</figcaption></figure>
+<figure><img src="evidence/03-confirm.png" width="960" height="744" alt="选中第 4 条周报后，命令窗口显示归档影响与确认、取消按钮"><figcaption><b>再确认归档</b> 选中第 4 条后，仍可取消。</figcaption></figure>
+</div>
+<p class="note">以上为独立验收的生产版窗口，使用隔离测试项目。<a href="evidence/04d-bridge-confirm.png">查看模型给出候选后的确认画面</a></p>
+</section>
+<section>
+<h2><small>03</small>实际改了哪些地方</h2>
+<dl class="rows">
+<div><dt>依赖</dt><dd>Core、React 和 shadcn 都锁定官方 npm 的 0.2.0，移除了旧版意图解析适配。</dd></div>
+<div><dt>语音与文字</dt><dd>修复 43 句升级后偏离预期的说法。完整标题会优先参与匹配，出现歧义时停下来核对。</dd></div>
+<div><dt>跨窗口操作</dt><dd>旧回复和重复确认无法启动新操作。生产版和开发版各通过 23 组检查，另核对了 Project Chat 的写入和 4 组连续操作。</dd></div>
+</dl>
+</section>
+<section>
+<h2><small>04</small>代价和风险</h2>
+<p>等待模型时切换到其他对话，原请求可能需要重新提交。结果尚未核实时，先检查实际状态，避免重复执行。</p>
+<p class="note" style="margin-top:12px"><strong>未实测</strong>　真实麦克风与系统授权、全局快捷键、在线模型、系统应用和浏览器启动。相关接口使用了受控输入。</p>
+</section>
+</main>
+<footer>
+<nav aria-label="原始材料"><a href="verification.md">验收记录</a><a href="product.md">升级范围</a><a href="design.md">执行流程</a><a href="ExampleMapping.md">完整场景</a></nav>
+chg-20261218-omni-sdk　·　revision 1　·　完成　·　已对齐
+</footer>
+</body>
+</html>

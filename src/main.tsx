@@ -12,7 +12,7 @@ import { AppShell } from './components/AppShell'
 import { ProjectChatWindowPage } from './components/chat/ProjectChatWindowPage'
 import { RuntimeDevelopmentWindowPage } from './components/chat/RuntimeDevelopmentWindowPage'
 import { I18nProvider } from './i18n/i18n'
-import { agentOsLlmResolver, agentOsMultimodalConfig } from './multimodal/config'
+import { agentOsMultimodalConfig } from './multimodal/config'
 import { applySafeAreaToDocument, installWindowSafeAreaListeners } from './window-safe-area'
 
 const DevTools = import.meta.env.DEV
@@ -60,7 +60,6 @@ createRoot(appRoot).render(
     <I18nProvider>
       <MultimodalProvider
         config={agentOsMultimodalConfig}
-        resolvers={[agentOsLlmResolver]}
         resolverMode="rule-first"
         language="zh-CN"
         device="desktop"

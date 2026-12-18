@@ -416,6 +416,8 @@
     "externalRecipient": "This window only sends text to the current chat. Select the recipient or attachment in the destination app.",
     "negative": "No action taken.",
     "multiple": "Several actions detected. Submit one at a time.",
+    "checkOutcome": "The result is not verified yet. Check the current state before submitting again.",
+    "noChange": "Already in the requested state. No changes made.",
     "intentFailed": "The model could not interpret this command. Check its connection or try again later.",
     "intentUnavailable": "No local command matched. Try rephrasing or configure a model in Settings.",
     "unpinProject": "Unpin project",

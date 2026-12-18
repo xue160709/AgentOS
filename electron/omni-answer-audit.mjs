@@ -6,7 +6,6 @@ import { createTranslator, importTranspiledTsProject, readJson } from './omni-au
 const CONFIG_ENTRY = 'src/multimodal/config.ts'
 const CONFIG_DEPENDENCIES = [
   'src/multimodal/actions.ts',
-  'src/multimodal/intent-normalizer.ts',
 ]
 
 export const OMNI_ANSWER_AUDIT_CASES = [
@@ -65,6 +64,7 @@ export async function auditOmniAnswers(root = resolve(import.meta.dirname, '..')
     importTranspiledTsProject(root, 'src/multimodal/voice-result.ts'),
   ])
 
+  const { normalizeVoiceCommand } = await importTranspiledTsProject(root, 'src/multimodal/voice-routing.ts')
   const resolver = createConfiguredRuleResolver({
     id: 'agentos-answer-audit',
     rules: agentOsMultimodalConfig.rules,
@@ -73,7 +73,7 @@ export async function auditOmniAnswers(root = resolve(import.meta.dirname, '..')
   const results = []
 
   for (const auditCase of OMNI_ANSWER_AUDIT_CASES) {
-    const resolution = await resolver.resolve({ utterance: auditCase.utterance, snapshot: auditCase.snapshot })
+    const resolution = await resolver.resolve({ utterance: normalizeVoiceCommand(auditCase.utterance), snapshot: auditCase.snapshot })
     const execution = resolution.status === 'resolved' && resolution.actionId === 'settings.describe'
       ? describeSettingsSnapshot(auditCase.snapshot, auditCase.activeViewId, auditCase.settingsCategory, resolution.params ?? {}, t)
       : undefined
@@ -112,7 +112,7 @@ function createSubmitResultWithExecution(execution, resolution) {
     ok: true,
     snapshot: { visibleObjects: [] },
     resolution,
-    dispatch: { execution },
+    dispatch: { ok: true, status: execution.status === 'changed' ? 'committed' : 'noop', execution },
   }
 }
 

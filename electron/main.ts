@@ -3028,10 +3028,14 @@ if (gotSingleInstanceLock) {
       if (typeof rawUrl !== 'string' || !isExternalHttpUrl(rawUrl)) return
       await shell.openExternal(rawUrl)
     })
-    ipcMain.handle(DESKTOP_INVOKE_CHANNELS.resolveOmniIntent, async (_event, rawPayload: unknown) => {
+    ipcMain.handle(DESKTOP_INVOKE_CHANNELS.resolveOmniIntent, async (event, rawPayload: unknown) => {
+      if (event.sender !== win?.webContents) return { ok: false, code: 'intent_failed', message: '命令来源不可用。' }
       const utterance = isRecord(rawPayload) && typeof rawPayload.utterance === 'string' ? rawPayload.utterance : ''
       const prompt = isRecord(rawPayload) && typeof rawPayload.prompt === 'string' ? rawPayload.prompt : ''
-      return resolveOmniIntent(utterance, prompt)
+      const id = isRecord(rawPayload) && typeof rawPayload.requestId === 'string' ? rawPayload.requestId : ''
+      const inactive = { ok: false, code: 'intent_failed', message: '命令已失效。' }
+      if (!voiceCommandWindow?.isVisible()) return inactive
+      return await voiceGate.resolveIntent(id, (controller) => resolveOmniIntent(utterance, prompt, controller)) ?? inactive
     })
     ipcMain.handle(DESKTOP_INVOKE_CHANNELS.openApp, (_event, rawAppName: unknown) => {
       return openMacApplication(typeof rawAppName === 'string' ? rawAppName : '')
@@ -3063,14 +3067,14 @@ if (gotSingleInstanceLock) {
   app.quit()
 }
 
-async function resolveOmniIntent(utterance: string, prompt: string) {
+async function resolveOmniIntent(utterance: string, prompt: string, abortController: AbortController) {
   const normalizedUtterance = utterance.trim()
   const normalizedPrompt = prompt.trim()
   const startedAt = Date.now()
   const utteranceHash = hashForLog(normalizedUtterance)
   const config = getClaudeAgentSettingsStore().resolve()
 
-  if (!normalizedUtterance || !normalizedPrompt) {
+  if (!normalizedUtterance || !normalizedPrompt || normalizedUtterance.length > 8192 || normalizedPrompt.length > 65_536) {
     return { ok: false, code: 'intent_failed' as const, message: '缺少可解析的命令内容。' }
   }
   if (!config.apiKey && !config.authToken) {
@@ -3083,7 +3087,6 @@ async function resolveOmniIntent(utterance: string, prompt: string) {
     return { ok: false, code: 'provider_unconfigured' as const, message: '无法识别，请在设置中配置模型。' }
   }
 
-  const abortController = new AbortController()
   const timeout = setTimeout(() => abortController.abort(), INTENT_RESOLVE_TIMEOUT_MS)
   const sdkEnv = buildSdkEnv(config)
 
@@ -3208,7 +3211,7 @@ const voiceGate = new VoiceCommandGate((id, waiting) => {
   }
   sendVoiceCommandResult({
     id, status: 'failed',
-    message: waiting ? '选择已过期，未执行。请重新提交。' : '等待主窗口超时，结果未知。请先核对，避免重复执行。',
+    message: waiting ? '命令已取消或过期，未执行。请重新提交。' : '等待主窗口超时，结果未知。请先核对，避免重复执行。',
   })
 })
 
