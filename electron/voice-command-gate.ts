@@ -4,6 +4,7 @@ import type { VoiceCommandExecutionResult, VoiceCommandResponseRequest } from '.
 export class VoiceCommandGate {
   private active?: {
     id: string
+    step: number
     decision?: VoiceCommandExecutionResult
     intentStarted?: boolean
     intent?: AbortController
@@ -21,7 +22,7 @@ export class VoiceCommandGate {
     if (this.active || this.seen.has(id)) return false
     this.seen.add(id)
     if (this.seen.size > 256) this.seen.delete(this.seen.values().next().value!)
-    this.active = { id }
+    this.active = { id, step: 0 }
     this.arm()
     return true
   }
@@ -39,20 +40,22 @@ export class VoiceCommandGate {
     }
   }
 
-  respond({ id, action, candidateId }: VoiceCommandResponseRequest) {
+  respond({ id, action, candidateId, step = 0 }: VoiceCommandResponseRequest) {
     const active = this.active
     const decision = active?.decision
-    if (!active || !decision || decision.id !== id || !['confirm', 'choose', 'cancel'].includes(action)) return false
+    if (!active || !decision || decision.id !== id || active.step !== step || !['confirm', 'choose', 'cancel'].includes(action)) return false
     if (action === 'confirm' && decision.status !== 'needs_confirmation') return false
     if (action === 'choose' && (decision.status !== 'needs_clarification' ||
       !decision.candidates?.some((item) => item.id === candidateId))) return false
+    // 选择和批准沿用同一请求号。新一步不再接纳上一步的回执或重复批准。
+    active.step++
     active.decision = undefined
     this.arm()
     return true
   }
 
   receive(result: VoiceCommandExecutionResult) {
-    if (!this.active || result.id !== this.active.id || this.active.decision) return false
+    if (!this.active || result.id !== this.active.id || (result.step ?? 0) !== this.active.step || this.active.decision) return false
     if (result.status === 'needs_confirmation' || result.status === 'needs_clarification') {
       this.active.decision = result
       this.arm()

@@ -124,6 +124,7 @@ export const DESKTOP_INVOKE_CHANNELS = {
   startSpeechRecognition: 'desktop:speech-recognition:start',
   stopSpeechRecognition: 'desktop:speech-recognition:stop',
   cancelSpeechRecognition: 'desktop:speech-recognition:cancel',
+  acknowledgeVoiceCapture: 'desktop:voice-command:capture-ready',
   submitVoiceCommand: 'desktop:voice-command:submit',
   respondVoiceCommand: 'desktop:voice-command:respond',
   sendVoiceCommandResult: 'desktop:voice-command:result',
@@ -140,6 +141,7 @@ export const DESKTOP_INVOKE_CHANNELS = {
 export const DESKTOP_EVENT_CHANNELS = {
   onProjectFilesChanged: 'desktop:project-files-changed',
   onSpeechRecognitionEvent: 'desktop:speech-recognition-event',
+  onVoiceCapture: 'desktop:voice-command-capture',
   onVoiceCommandRequest: 'desktop:voice-command-request',
   onVoiceCommandResponse: 'desktop:voice-command-response',
   onVoiceCommandResult: 'desktop:voice-command-result',

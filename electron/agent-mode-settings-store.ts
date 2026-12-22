@@ -3,6 +3,7 @@
  * Persist Agent Mode per-project toggles with USER/IDENTITY.md fallbacks.
  */
 
+import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import fs from 'node:fs/promises'
 import os from 'node:os'
@@ -23,6 +24,7 @@ import type {
   AgentWebSearchSettingsResult,
   AgentModeProjectSettings,
   AgentModeSettingsResult,
+  AgentModeSettingsPatch,
 } from '../src/desktop-types'
 
 type StoredAgentModeSettings = {
@@ -57,11 +59,8 @@ export class AgentModeSettingsStore {
   async getResult(rootPath: string): Promise<AgentModeSettingsResult> {
     const root = resolveWorkspacePath(rootPath)
     try {
-      return {
-        ok: true,
-        rootPath: root,
-        settings: await this.resolve(root),
-      }
+      const settings = await this.resolve(root)
+      return { ok: true, rootPath: root, settings, mcpServerVersions: buildAgentMcpApprovalVersions(root, settings) }
     } catch (error) {
       return {
         ok: false,
@@ -82,7 +81,6 @@ export class AgentModeSettingsStore {
     const stored = file.projects[root] ?? {}
     const globalServers = resolveGlobalMcpServers(file)
     const globalProbeCache = resolveGlobalMcpProbeCache(file, globalServers)
-    const overrides = normalizeMcpServerOverrides(stored.mcpServerOverrides ?? projectOverridesFromLegacyServers(stored.mcpServers))
     return {
       enabled: stored.enabled === true,
       todoEnabled: stored.todoEnabled === true,
@@ -91,9 +89,7 @@ export class AgentModeSettingsStore {
         typeof stored.identity === 'string' ? stored.identity : await readOptionalText(path.join(root, 'IDENTITY.md')),
       projectModelPick: stored.projectModelPick,
       skillModelOverrides: stored.skillModelOverrides ?? {},
-      mcpServers: applyProjectMcpOverrides(globalServers, overrides),
-      mcpServerOverrides: overrides,
-      mcpToolPolicies: stored.mcpToolPolicies ?? {},
+      ...projectMcpSettings(globalServers, stored),
       mcpServerProbeCache: globalProbeCache,
     }
   }
@@ -198,19 +194,11 @@ export class AgentModeSettingsStore {
 
   async saveSettings(
     rootPath: string,
-    payload: Partial<
-      Pick<
-        AgentModeProjectSettings,
-        | 'user'
-        | 'identity'
-        | 'projectModelPick'
-        | 'skillModelOverrides'
-        | 'mcpServers'
-        | 'mcpServerOverrides'
-        | 'mcpToolPolicies'
-      >
-    >,
+    payload: AgentModeSettingsPatch,
   ): Promise<AgentModeSettingsResult> {
+    if (Object.prototype.hasOwnProperty.call(payload, 'expectedMcpVersion')) {
+      return this.save(rootPath, {}, payload)
+    }
     return this.save(rootPath, {
       ...(typeof payload.user === 'string' ? { user: payload.user } : {}),
       ...(typeof payload.identity === 'string' ? { identity: payload.identity } : {}),
@@ -231,11 +219,22 @@ export class AgentModeSettingsStore {
     return this.save(rootPath, payload)
   }
 
-  private async save(rootPath: string, partial: StoredAgentModeSettings): Promise<AgentModeSettingsResult> {
+  private async save(
+    rootPath: string,
+    partial: StoredAgentModeSettings,
+    approvedSwitch?: AgentModeSettingsPatch,
+  ): Promise<AgentModeSettingsResult> {
     const root = resolveWorkspacePath(rootPath)
     try {
       const file = this.readFile()
       const current = file.projects[root] ?? {}
+      // Compare and merge against the same read, without yielding before writeFileSync.
+      if (approvedSwitch) {
+        const settings = projectMcpSettings(resolveGlobalMcpServers(file), current)
+        const overrides = applyApprovedMcpSwitch(root, settings, approvedSwitch)
+        if (!overrides) return { ok: false, rootPath: root, code: 'mcp_changed', message: '服务配置已变化，请重新核对。' }
+        partial = { mcpServerOverrides: overrides }
+      }
       const next: StoredAgentModeSettings = {
         ...current,
         ...partial,
@@ -288,6 +287,38 @@ export class AgentModeSettingsStore {
 
 export function normalizeAgentMcpServers(value: unknown): AgentMcpServerConfig[] {
   return normalizeMcpServers(value)
+}
+
+type ProjectMcpSettings = Pick<AgentModeProjectSettings, 'mcpServers' | 'mcpServerOverrides' | 'mcpToolPolicies'>
+
+function projectMcpSettings(globalServers: AgentMcpServerConfig[], stored: StoredAgentModeSettings): ProjectMcpSettings {
+  const overrides = normalizeMcpServerOverrides(stored.mcpServerOverrides ?? projectOverridesFromLegacyServers(stored.mcpServers))
+  return {
+    mcpServers: applyProjectMcpOverrides(globalServers, overrides),
+    mcpServerOverrides: overrides,
+    mcpToolPolicies: stored.mcpToolPolicies ?? {},
+  }
+}
+
+// Do not copy private command arguments, environment variables or headers into a voice confirmation.
+export function buildAgentMcpApprovalVersions(root: string, settings: ProjectMcpSettings): Record<string, string> {
+  const policies = Object.entries(settings.mcpToolPolicies)
+  return Object.fromEntries(settings.mcpServers.map((server) => {
+    const version = createHash('sha256').update(JSON.stringify([
+      root, server.name, server.enabled, server.alwaysLoad, buildAgentMcpServerConfigSignature(server),
+      settings.mcpServerOverrides[server.name]?.enabled,
+      policies.filter(([key]) => key.startsWith(`mcp__${server.name}__`)).sort(),
+    ])).digest('hex')
+    return [server.name, version]
+  }))
+}
+
+export function applyApprovedMcpSwitch(root: string, settings: ProjectMcpSettings, patch: AgentModeSettingsPatch) {
+  const entries = Object.entries(patch.mcpServerOverrides ?? {})
+  if (entries.length !== 1 || !patch.expectedMcpVersion) return
+  const [[name, change]] = entries
+  if (typeof change?.enabled !== 'boolean' || buildAgentMcpApprovalVersions(root, settings)[name] !== patch.expectedMcpVersion) return
+  return { ...settings.mcpServerOverrides, [name]: { enabled: change.enabled } }
 }
 
 export function buildAgentMcpServerConfigSignature(server: AgentMcpServerConfig): string {

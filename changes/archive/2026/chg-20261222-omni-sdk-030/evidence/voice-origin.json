@@ -1,0 +1,133 @@
+{
+  "exitCode": 0,
+  "passed": [
+    "AC-OMNI3-002/004 only the originating window and first stopped final can submit once after editing",
+    "AC-OMNI3-003 a changed thread rejects a late local command and a chat handoff",
+    "AC-OMNI3-003 a focus change alone invalidates speech for the same thread",
+    "AC-OMNI3-003 background reorder with no click and no intermediate speech cannot retarget an ordinal",
+    "AC-OMNI3-004 hiding after idle revokes the capture, cancellation and late finals spare a new recording",
+    "AC-OMNI3-005 a recorded local approval cannot move to a different active conversation",
+    "AC-OMNI3-003 a new page rejects the prior capture before calling a model and accepts a typed retry",
+    "AC-OMNI3-004 main document reload revokes its recording, a new document can own the next one",
+    "AC-OMNI3-004 a delayed hide while both windows remain visible spares the current capture",
+    "AC-OMNI3-004 actual macOS app hide and unhide invalidate an idle final without executing it"
+  ],
+  "failures": [],
+  "brokerWrites": [],
+  "commands": [
+    {
+      "utterance": "这里有什么？",
+      "mode": "command"
+    },
+    {
+      "utterance": "置顶当前对话",
+      "mode": "command"
+    },
+    {
+      "utterance": "帮我了解一下进度",
+      "mode": "chat"
+    },
+    {
+      "utterance": "置顶当前对话",
+      "mode": "command"
+    },
+    {
+      "utterance": "置顶第一个对话",
+      "mode": "command"
+    },
+    {
+      "utterance": "这里有什么？",
+      "mode": "command"
+    },
+    {
+      "utterance": "归档当前对话",
+      "mode": "command"
+    },
+    {
+      "utterance": "请把我写周报的那条放到最前面",
+      "mode": "command"
+    },
+    {
+      "utterance": "这里有什么？",
+      "mode": "command"
+    },
+    {
+      "utterance": "这里有什么？",
+      "mode": "command"
+    },
+    {
+      "utterance": "这里有什么？",
+      "mode": "command"
+    }
+  ],
+  "results": [
+    {
+      "status": "success",
+      "message": "聊天 当前有 49 个可交互对象。可见项目包括：项目甲、早会、日报、周报、周报、项目乙、新对话、全局搜索。",
+      "step": 0
+    },
+    {
+      "status": "failed",
+      "message": "录音后界面或目标已变化。请重新录音或输入命令。",
+      "step": 0
+    },
+    {
+      "status": "failed",
+      "message": "录音后界面或目标已变化。请重新录音或输入命令。",
+      "step": 0
+    },
+    {
+      "status": "failed",
+      "message": "录音后界面或目标已变化。请重新录音或输入命令。",
+      "step": 0
+    },
+    {
+      "status": "failed",
+      "message": "录音后界面或目标已变化。请重新录音或输入命令。",
+      "step": 0
+    },
+    {
+      "status": "success",
+      "message": "聊天 当前有 49 个可交互对象。可见项目包括：项目甲、周报、早会、日报、周报、项目乙、新对话、全局搜索。",
+      "step": 0
+    },
+    {
+      "status": "needs_confirmation",
+      "message": "归档「项目甲」中的对话「早会」？它将从对话列表移除，关联的任务或技能可能停止。",
+      "step": 0
+    },
+    {
+      "status": "failed",
+      "message": "目标已变化或选择已过期，请重新提交。",
+      "step": 1
+    },
+    {
+      "status": "failed",
+      "message": "录音后界面或目标已变化。请重新录音或输入命令。",
+      "step": 0
+    },
+    {
+      "status": "success",
+      "message": "模型设置页当前没有可见的模型厂商数据。请先打开设置 · 模型，或等待设置加载完成。",
+      "step": 0
+    },
+    {
+      "status": "success",
+      "message": "模型设置页当前有 1 个模型厂商：MiniMax。当前请求模型：MiniMax / MiniMax-M2；API Key 已设置 1 个；当前展开：MiniMax。",
+      "step": 0
+    },
+    {
+      "status": "success",
+      "message": "模型设置页当前有 1 个模型厂商：MiniMax。当前请求模型：MiniMax / MiniMax-M2；API Key 已设置 1 个；当前展开：MiniMax。",
+      "step": 0
+    }
+  ],
+  "decisions": [
+    "confirm"
+  ],
+  "urls": [],
+  "applications": [],
+  "chat": [],
+  "changes": [],
+  "intentCount": 0
+}

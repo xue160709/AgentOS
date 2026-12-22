@@ -111,6 +111,7 @@ export type SpeechRecognitionEvent =
     }
   | {
       type: 'final'
+      captureId?: string
       text: string
       generation?: number
     }
@@ -147,12 +148,14 @@ export type SystemOpenAppResult =
 export type VoiceCommandMode = 'auto' | 'command' | 'chat'
 
 export type VoiceCommandSubmitRequest = {
+  captureId?: string
   id?: string
   utterance: string
   mode?: VoiceCommandMode
 }
 
 export type VoiceCommandRequestEvent = {
+  captureId?: string
   id: string
   utterance: string
   mode: VoiceCommandMode
@@ -162,6 +165,7 @@ export type VoiceCommandRequestEvent = {
 export type VoiceCommandResponseAction = 'confirm' | 'cancel' | 'choose'
 
 export type VoiceCommandResponseRequest = {
+  step?: number
   id: string
   action: VoiceCommandResponseAction
   candidateId?: string
@@ -185,6 +189,7 @@ export type VoiceCommandExecutionStatus =
   | 'needs_clarification'
 
 export type VoiceCommandExecutionResult = {
+  step?: number
   id: string
   status: VoiceCommandExecutionStatus
   message: string
@@ -376,16 +381,22 @@ export type AgentModeStatusResult =
     }
 
 /** Agent Mode 设置读写结果 / Agent Mode settings read/write result */
+export type AgentModeSettingsPatch = Partial<Pick<AgentModeProjectSettings,
+  'user' | 'identity' | 'projectModelPick' | 'skillModelOverrides' | 'mcpServers' | 'mcpServerOverrides' | 'mcpToolPolicies'
+>> & { expectedMcpVersion?: string }
+
 export type AgentModeSettingsResult =
   | {
       ok: true
       rootPath: string
       settings: AgentModeProjectSettings
+      mcpServerVersions?: Record<string, string>
     }
   | {
       ok: false
       rootPath: string
       message: string
+      code?: 'mcp_changed'
     }
 
 export type AgentProjectDocumentName = 'AGENTS.md' | 'SOUL.md' | 'GOAL.md'

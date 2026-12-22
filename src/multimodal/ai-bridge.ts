@@ -43,6 +43,7 @@ export const bridgeOptions: AiBridgeOptions = {
   stateKeys: ['index', 'active', 'running'],
   pageStateKeys: ['activeViewId', 'settingsCategory'],
   paramHints: hints,
+  confirmationKeys: actions.confirmationKeys,
   confirmationTtlMs: 30_000,
 }
 

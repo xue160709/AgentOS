@@ -211,3 +211,57 @@ test('AC-SAVE-003: a scoped catalog reads only the current project default and o
     assert.equal(store.getProjectModelPick(root), undefined)
   })
 })
+
+test('a voice approval cannot switch a changed MCP config, target or project at the write boundary', async () => {
+  await withStore(async (store, root, dir) => {
+    const server = { name: 'repo', command: 'runner', env: { WORKSPACE: 'alpha' }, alwaysLoad: false }
+    const saveGlobal = async (fields) => {
+      assert.equal((await store.saveGlobalMcpSettings({ mcpServers: [{ ...server, ...fields }, { name: 'other' }] })).ok, true)
+    }
+    const readVersion = async () => (await store.getResult(root)).mcpServerVersions.repo
+    await saveGlobal()
+    const original = await readVersion()
+    assert.match(original, /^[a-f0-9]{64}$/)
+    const write = (target = root, overrides = { repo: { enabled: false } }) =>
+      store.saveSettings(target, { expectedMcpVersion: original, mcpServerOverrides: overrides })
+    const file = join(dir, 'agent-mode-settings.json')
+    const reject = async (...args) => {
+      const before = readFileSync(file, 'utf8')
+      const result = await write(...args)
+      assert.equal(result.ok, false)
+      assert.equal(result.code, 'mcp_changed')
+      assert.equal(readFileSync(file, 'utf8'), before)
+    }
+    await reject(join(dir, 'different-project'))
+    await reject(root, { other: { enabled: false } })
+    await reject(root, { repo: { enabled: false }, other: { enabled: false } })
+    for (const difference of [
+      { env: { WORKSPACE: 'beta' } }, { headers: { 'X-Workspace': 'beta' } }, { alwaysLoad: true },
+      { command: 'other-command' }, { enabled: false },
+    ]) {
+      await saveGlobal(difference)
+      assert.notEqual(await readVersion(), original)
+      await reject()
+    }
+    await saveGlobal()
+    await store.saveSettings(root, { mcpToolPolicies: { mcp__repo__read: 'allow' } })
+    await reject()
+    await store.saveSettings(root, { mcpToolPolicies: {}, mcpServerOverrides: { repo: { enabled: true } } })
+    await reject()
+  })
+})
+
+test('a guarded MCP write merges the latest unrelated project switches without storing approval metadata', async () => {
+  await withStore(async (store, root, dir) => {
+    await store.saveGlobalMcpSettings({ mcpServers: [{ name: 'repo' }, { name: 'other' }] })
+    const expectedMcpVersion = (await store.getResult(root)).mcpServerVersions.repo
+    await store.saveSettings(root, { mcpServerOverrides: { other: { enabled: false } }, mcpToolPolicies: { mcp__other__read: 'ask' } })
+    const patch = { expectedMcpVersion, mcpServerOverrides: { repo: { enabled: false } } }
+    const saved = await store.saveSettings(root, patch)
+    assert.equal(saved.ok, true)
+    assert.deepEqual(saved.settings.mcpServerOverrides, { other: { enabled: false }, repo: { enabled: false } })
+    assert.deepEqual(saved.settings.mcpToolPolicies, { mcp__other__read: 'ask' })
+    assert.equal((await store.saveSettings(root, patch)).ok, false)
+    assert.doesNotMatch(readFileSync(join(dir, 'agent-mode-settings.json'), 'utf8'), /expectedMcpVersion|mcpServerVersions/)
+  })
+})

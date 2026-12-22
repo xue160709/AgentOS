@@ -1,0 +1,186 @@
+{
+  "verifyCommit": "be7edab98d7dc48d1f4fa85c4ecefecf1daa1f48",
+  "baseCommit": "5daef553240e787c61f8557819be3b93c73d8f1b",
+  "contractSHA256": "1c8054e8cc7307180fed89b0d9f9e7e2e903777dfb88f5c48678958423d038c5",
+  "verifierReportSHA256": "c8dbf2e4932f70bb4ae8600e313c796df8ebeeda8f02699e8e61bf62738d29f9",
+  "firstReportSHA256": "a176596a1284f5efdc65fc31af0650a51e1ac33d5515087c37a0213b4f8994ea",
+  "steps": [
+    [
+      "node",
+      0
+    ],
+    [
+      "npm",
+      0
+    ],
+    [
+      "os",
+      0
+    ],
+    [
+      "clean",
+      0
+    ],
+    [
+      "install",
+      0
+    ],
+    [
+      "fixture",
+      0
+    ],
+    [
+      "deps",
+      0
+    ],
+    [
+      "public",
+      0
+    ],
+    [
+      "typecheck",
+      0
+    ],
+    [
+      "sdk-typecheck",
+      0
+    ],
+    [
+      "speech",
+      0
+    ],
+    [
+      "production",
+      0
+    ],
+    [
+      "dev",
+      0
+    ],
+    [
+      "omni-controls",
+      0
+    ],
+    [
+      "omni-rules",
+      0
+    ],
+    [
+      "omni-answers",
+      0
+    ],
+    [
+      "omni-manual-readiness",
+      0
+    ],
+    [
+      "voice-command-bdd",
+      0
+    ],
+    [
+      "voice-phrases",
+      0
+    ],
+    [
+      "all-tests",
+      0
+    ],
+    [
+      "patch",
+      0
+    ],
+    [
+      "final",
+      0
+    ]
+  ],
+  "units": [
+    "# tests 601",
+    "# suites 0",
+    "# pass 601",
+    "# fail 0",
+    "# cancelled 0",
+    "# skipped 0",
+    "# todo 0",
+    "# duration_ms 42789.315584"
+  ],
+  "controls": {
+    "omni-controls": {
+      "tsxFileCount": 52,
+      "nativeControls": {
+        "total": 259,
+        "covered": 259,
+        "missing": 0,
+        "gaps": []
+      },
+      "customInteractiveControls": {
+        "total": 52,
+        "covered": 52,
+        "missing": 0,
+        "gaps": []
+      }
+    },
+    "omni-rules": {
+      "caseCount": 8,
+      "passed": 8,
+      "failed": 0,
+      "failures": []
+    },
+    "omni-answers": {
+      "caseCount": 3,
+      "passed": 3,
+      "failed": 0,
+      "failures": []
+    },
+    "omni-manual-readiness": {
+      "scenarioCount": 9,
+      "passed": 9,
+      "failed": 0,
+      "failures": []
+    },
+    "voice-command-bdd": {
+      "bddPath": "prd/multimodal-voice-control/voice-command-bdd.md",
+      "caseCount": 50,
+      "passed": 50,
+      "failed": 0,
+      "idErrors": [],
+      "failures": [],
+      "routeSummary": {
+        "agent_task": 30,
+        "command": 18,
+        "answer": 2
+      }
+    },
+    "voice-phrases": {
+      "total": 540,
+      "original": 50,
+      "expanded": 490,
+      "totals": {
+        "任务转交": 58,
+        "本地动作": 267,
+        "需要确认": 46,
+        "问答转交": 35,
+        "候选选择": 6,
+        "安全拒绝": 93,
+        "未实现": 35
+      },
+      "failed": 0,
+      "failures": []
+    }
+  },
+  "independentChecks": {
+    "production": 23,
+    "development": 23,
+    "project-chat": 1,
+    "sequence": 8,
+    "voice-origin": 10,
+    "sdk": 11,
+    "config-recheck": 8,
+    "target-explicit": 6
+  },
+  "packagedRetests": {
+    "production": 23,
+    "voice-origin": 10
+  },
+  "extraProbeExcluded": "target-recheck exited 1 on ambiguous target. See ambiguous-input.json. Explicitly named targets were checked separately."
+}

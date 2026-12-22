@@ -1,0 +1,66 @@
+{
+  "exitCode": 0,
+  "passed": [
+    "AC-OMNI-003/007/008 Project Chat pin, noop and confirmed archive reach Main once and update the sidebar"
+  ],
+  "failures": [],
+  "brokerWrites": [
+    {
+      "action": "setThreadPinned",
+      "projectId": "p1",
+      "threadId": "thread-news",
+      "pinned": true,
+      "routeGeneration": 17
+    },
+    {
+      "action": "archiveThread",
+      "projectId": "p1",
+      "threadId": "thread-news",
+      "routeGeneration": 17
+    }
+  ],
+  "commands": [
+    {
+      "utterance": "请把早会放到最前面",
+      "mode": "command"
+    },
+    {
+      "utterance": "请把早会放到最前面",
+      "mode": "command"
+    },
+    {
+      "utterance": "请把早会那条收起来",
+      "mode": "command"
+    }
+  ],
+  "results": [
+    {
+      "status": "success",
+      "message": "已置顶 早会。",
+      "step": 0
+    },
+    {
+      "status": "success",
+      "message": "已是目标状态，无需更改。",
+      "step": 0
+    },
+    {
+      "status": "needs_confirmation",
+      "message": "归档「项目甲」中的对话「早会」？它将从对话列表移除，关联的任务或技能可能停止。",
+      "step": 0
+    },
+    {
+      "status": "success",
+      "message": "已归档对话。",
+      "step": 1
+    }
+  ],
+  "decisions": [
+    "confirm"
+  ],
+  "urls": [],
+  "applications": [],
+  "chat": [],
+  "changes": [],
+  "intentCount": 3
+}

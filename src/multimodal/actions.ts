@@ -3,6 +3,13 @@ import {
   type RuntimeSchema,
 } from '@xue160709/omni-ui-react'
 
+// 仅这些公开字段可出现在 Bridge 的确认摘要中。归档的 threadId 由当前对象绑定。
+export const confirmationKeys = {
+  'model.switch': ['modelName'],
+  'skill.run': ['skillName'],
+  'mcp.toggle': ['serverName', 'enabled'],
+} as const
+
 type EmptyParams = Record<string, never>
 
 export type AppNavigateParams = {

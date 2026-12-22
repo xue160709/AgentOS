@@ -458,6 +458,14 @@ const desktopAdapter = {
     ipcRenderer.on(DESKTOP_EVENT_CHANNELS.onSpeechRecognitionEvent, listener)
     return () => ipcRenderer.off(DESKTOP_EVENT_CHANNELS.onSpeechRecognitionEvent, listener)
   },
+  onVoiceCapture(handler: (captureId: string) => void) {
+    const listener = (_event: IpcRendererEvent, captureId: string) => handler(captureId)
+    ipcRenderer.on(DESKTOP_EVENT_CHANNELS.onVoiceCapture, listener)
+    return () => ipcRenderer.off(DESKTOP_EVENT_CHANNELS.onVoiceCapture, listener)
+  },
+  acknowledgeVoiceCapture(captureId: string, ready: boolean) {
+    return ipcRenderer.invoke(DESKTOP_INVOKE_CHANNELS.acknowledgeVoiceCapture, captureId, ready) as Promise<boolean>
+  },
   submitVoiceCommand(request: VoiceCommandSubmitRequest | string) {
     return ipcRenderer.invoke(DESKTOP_INVOKE_CHANNELS.submitVoiceCommand, request) as Promise<VoiceCommandSubmitResult>
   },

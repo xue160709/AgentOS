@@ -12,17 +12,19 @@
 
 ## §2 多模态开发任务
 
+- [x] AgentOS 已接入 OmniUI SDK 0.3.0。录音开始时绑定界面，换页或重排后不沿用旧目标。确认复核模型、技能及服务配置，旧回执不覆盖新操作。独立正式复验 10 项通过，540 句无新增退化。[升级说明](changes/archive/2026/chg-20261222-omni-sdk-030/view.html) · [验收记录](changes/archive/2026/chg-20261222-omni-sdk-030/verification.md)
+
 - [x] AgentOS 已接入 OmniUI SDK 0.2.0，模型只提议，主窗口核对目标并执行。独立验收 10 项通过，540 句回放符合原预期，含 35 句已知能力缺口。[升级说明](changes/archive/2026/chg-20261218-omni-sdk/view.html) · [独立验收](changes/archive/2026/chg-20261218-omni-sdk/verification.md)
 
 ### 2.1 P0｜omni-ui 多模态融合与语音控制主窗口
 
 > 验收契约 → `prd/multimodal-voice-control/acceptance.md`
 > 现行接入与核验 → [多模态技术说明](prd/multimodal-voice-control/technical.md)
-> 依赖方式：安装 npm 包 `@xue160709/omni-ui-core` / `@xue160709/omni-ui-react` / `@xue160709/omni-ui-shadcn`（锁定 `0.2.0`），**不在本仓库重写运行时**。
+> 依赖方式：安装 npm 包 `@xue160709/omni-ui-core` / `@xue160709/omni-ui-react` / `@xue160709/omni-ui-shadcn`（锁定 `0.3.0`），**不在本仓库重写运行时**。
 
 **阶段 A｜omni-ui 运行时接入主窗口（约 2–3 天）**
 
-- [x] 安装依赖：`npm install --save-exact @xue160709/omni-ui-core@0.2.0 @xue160709/omni-ui-react@0.2.0 @xue160709/omni-ui-shadcn@0.2.0`；入口引入 `@xue160709/omni-ui-react/styles.css`（shadcn 包为 registry 源码，运行时可选，按用户要求一并安装）。
+- [x] 安装依赖：`npm install --save-exact @xue160709/omni-ui-core@0.3.0 @xue160709/omni-ui-react@0.3.0 @xue160709/omni-ui-shadcn@0.3.0`；入口引入 `@xue160709/omni-ui-react/styles.css`（shadcn 包为 registry 源码，运行时可选，按用户要求一并安装）。
 - [x] 在 `src/main.tsx` / `AppShell` 外层挂 `MultimodalProvider`，配置 `defineMultimodalConfig`（本地规则 resolver 先行）。
 - [x] 用 `MultimodalPage` 标注主要页面：项目首页、Chat 会话页、全局设置页。
 - [x] 用 `MultimodalGroup` 标注首批实体：侧栏项目列表项（entity `project`）、会话列表项（entity `thread`）、项目首页任务卡（entity `task-card`）。

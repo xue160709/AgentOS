@@ -1,0 +1,46 @@
+[
+  {
+    "route": "local",
+    "target": "model",
+    "changedField": "baseUrl",
+    "preview": "将「项目甲」下一次请求的模型切换为「MiniMax / MiniMax-M3」？",
+    "decision": "failed",
+    "message": "目标已变化或选择已过期，请重新提交。",
+    "modelRequests": 0,
+    "chatAttempts": 0,
+    "threadCountDelta": 0
+  },
+  {
+    "route": "local",
+    "target": "skill",
+    "changedField": "command",
+    "preview": "在「项目甲」中新建对话并运行技能「日报」？",
+    "decision": "failed",
+    "message": "目标已变化或选择已过期，请重新提交。",
+    "modelRequests": 0,
+    "chatAttempts": 0,
+    "threadCountDelta": 0
+  },
+  {
+    "route": "bridge",
+    "target": "model",
+    "changedField": "baseUrl",
+    "preview": "将「项目甲」下一次请求的模型切换为「MiniMax / MiniMax-M3」？",
+    "decision": "failed",
+    "message": "目标已变化或选择已过期，请重新提交。",
+    "modelRequests": 1,
+    "chatAttempts": 0,
+    "threadCountDelta": 0
+  },
+  {
+    "route": "bridge",
+    "target": "skill",
+    "changedField": "command",
+    "preview": "在「项目甲」中新建对话并运行技能「日报」？",
+    "decision": "failed",
+    "message": "目标已变化或选择已过期，请重新提交。",
+    "modelRequests": 1,
+    "chatAttempts": 0,
+    "threadCountDelta": 0
+  }
+]

@@ -424,7 +424,7 @@
     "unpinThread": "Unpin chat",
     "invalidParams": "Some details are missing or invalid. Please rephrase your command.",
     "confirmArchive": "Archive “{{title}}” in “{{project}}”? It will leave the list. Linked tasks or skills may stop.",
-    "confirmModel": "Use “{{name}}” for the next request?",
+    "confirmModel": "Use “{{name}}” for the next request in “{{project}}”?",
     "confirmSkill": "Start a new chat in “{{project}}” and run “{{name}}”?",
     "confirmEnable": "Enable MCP server “{{name}}” for “{{project}}”?",
     "confirmDisable": "Disable MCP server “{{name}}” for “{{project}}”?",
@@ -441,6 +441,7 @@
     "cancelled": "Cancelled.",
     "confirmationFailed": "Confirmation failed.",
     "noCandidate": "There is no selectable candidate.",
+    "voiceOriginExpired": "The view or target changed after recording began. Record again or type a new command.",
     "candidateExpired": "The candidate context has expired."
   },
   "search": {

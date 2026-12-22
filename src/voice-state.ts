@@ -12,6 +12,9 @@ export type VoiceUiState = {
   error: string
   permissionHint: string
   submittingId: string | null
+  generation?: number
+  captureId?: string
+  transcriptSubmitted?: boolean
 }
 
 export const ACTIVE_SPEECH_STATUSES = new Set<SpeechRecognitionStatus>([
@@ -37,24 +40,37 @@ export function isSpeechRecordingStatus(status: SpeechRecognitionStatus): boolea
   return ACTIVE_SPEECH_STATUSES.has(status)
 }
 
-export function selectVoiceCommandText(state: Pick<VoiceUiState, 'finalText' | 'status'>): string {
-  return isSpeechRecordingStatus(state.status) ? '' : state.finalText.trim()
+export function selectVoiceCommandText(state: Pick<VoiceUiState, 'finalText' | 'status' | 'transcriptSubmitted'>): string {
+  return isSpeechRecordingStatus(state.status) || state.transcriptSubmitted ? '' : state.finalText.trim()
 }
 
 export function reduceSpeechEvent(state: VoiceUiState, event: SpeechRecognitionEvent): VoiceUiState {
+  if (event.type === 'status' && event.status === 'starting') {
+    if (event.generation !== undefined && state.generation !== undefined && event.generation <= state.generation) return state
+    return { ...state, status: 'starting', generation: event.generation, captureId: undefined, transcriptSubmitted: false,
+      finalText: '', partialText: '', error: '', permissionHint: '', result: null }
+  }
+  // 取消会推进原生代次并送来新的 idle，除此之外只接收本次尚未结束的录音。
+  if (event.generation !== state.generation) {
+    if (event.type !== 'status' || event.status !== 'idle' || event.generation === undefined ||
+        state.generation === undefined || event.generation <= state.generation) return state
+    return { ...state, generation: event.generation, status: 'idle', partialText: '', finalText: '', captureId: undefined }
+  }
   if (event.type === 'status') {
-    if (event.status === 'starting') {
-      return { ...state, status: 'starting', finalText: '', partialText: '', error: '', permissionHint: '', result: null }
-    }
+    if (state.captureId && event.status !== 'idle') return state
     // 原生拒绝和助手退出后可能紧跟 idle，保留恢复指引直到重试。
     if (event.status === 'idle' && state.status === 'error') return state
     return { ...state, status: event.status, partialText: event.status === 'idle' ? '' : state.partialText }
+  }
+  if (event.type === 'partial' || event.type === 'final') {
+    if (!isSpeechRecordingStatus(state.status) || state.captureId) return state
   }
   if (event.type === 'partial') {
     return { ...state, partialText: event.text, error: '' }
   }
   if (event.type === 'final') {
-    return { ...state, finalText: event.text, partialText: '', status: 'idle', error: '' }
+    if (!event.captureId) return { ...state, status: 'error', partialText: '', error: '无法核对录音来源，请重新录音。' }
+    return { ...state, captureId: event.captureId, finalText: event.text, partialText: '', status: 'idle', error: '' }
   }
   const microphone = event.code === 'microphone_denied'
   const denied = event.code === 'speech_denied' || event.message.includes('语音识别权限')
@@ -82,7 +98,7 @@ export function reduceVoiceCommandResult(
     return { ...state, result, error: result.status === 'failed' ? result.message : '' }
   }
   const pending = state.result?.status === 'needs_confirmation' || state.result?.status === 'needs_clarification'
-  if (result.id !== state.submittingId && !(pending && state.result?.id === result.id && result.status === 'failed')) return state
+  if (result.id !== state.submittingId && !(pending && state.result?.id === result.id && result.status === 'failed' && result.step === undefined)) return state
   return { ...state, result, submittingId: null, error: result.status === 'failed' ? result.message : '' }
 }
 

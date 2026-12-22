@@ -1,8 +1,8 @@
 # omni-ui 多模态融合与语音控制 验收契约
 
-> 以下保留首版验收场景与当时的执行状态。SDK 升级的增量场景见[独立验收合同](../../changes/archive/2026/chg-20261218-omni-sdk/ExampleMapping.md)。
+> 以下保留首版验收场景与当时的执行状态。增量场景见 [SDK 0.3.0 验收合同](../../changes/archive/2026/chg-20261222-omni-sdk-030/ExampleMapping.md) 和 [SDK 0.2.0 验收合同](../../changes/archive/2026/chg-20261218-omni-sdk/ExampleMapping.md)。
 > 对应 TODO §2.1 omni-ui 多模态融合与语音控制主窗口、§2.2 命令窗口命令 + 聊天混合入口。
-> 依赖：npm 包 `@xue160709/omni-ui-core` / `@xue160709/omni-ui-react` / `@xue160709/omni-ui-shadcn`（当前锁定 0.2.0）。
+> 依赖：npm 包 `@xue160709/omni-ui-core` / `@xue160709/omni-ui-react` / `@xue160709/omni-ui-shadcn`（当前锁定 0.3.0）。
 
 ## 验收契约
 

@@ -3308,18 +3308,25 @@ export function AppShell() {
   }
 
   // --- Primary layout once a project exists: sidebar rail + workspace stack / 存在项目后的主布局：侧栏轨道 + 工作区堆叠 ---
+  // 首页、对话和本地应用共用路由，但在语音上下文里是不同的操作范围。
+  const homeScope = activeRuntimeDefinition ? 'runtime' : activeThread ? 'chat' : 'home'
   const multimodalPageId =
     activeViewId === 'settings'
       ? `agentos.page.settings.${settingsCategory}`
       : activeViewId === 'docs'
         ? 'agentos.page.docs'
-        : 'agentos.page.home'
+        : `agentos.page.${homeScope}`
+  const homeTitle = {
+    home: t('multimodal.view.home'),
+    chat: t('nav.home'),
+    runtime: t('localApp.section'),
+  }
   const multimodalPageTitle =
     activeViewId === 'settings'
       ? t(settingsWorkspaceTitleKey(settingsCategory))
       : activeViewId === 'docs'
         ? t(VIEW_HEADING_KEYS.docs)
-        : '项目首页'
+        : homeTitle[homeScope]
   const multimodalPageRoute =
     activeViewId === 'settings'
       ? `#settings/${settingsCategory}`
@@ -3339,6 +3346,7 @@ export function AppShell() {
         settingsCategory,
         activeProjectId: activeProject.id,
         activeThreadId: activeThread?.id,
+        activeTabId: activeWorkspaceTab?.id,
       }}
     >
       <div

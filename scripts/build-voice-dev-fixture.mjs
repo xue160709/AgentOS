@@ -7,7 +7,7 @@ import { build } from 'esbuild'
 const dir = 'test-results/voice-reliability/dev'
 fs.mkdirSync(dir, { recursive: true })
 await build({
-  entryPoints: { main: 'src/main.tsx', voice: 'src/voice-main.tsx' },
+  entryPoints: { main: 'src/main.tsx', voice: 'src/voice-main.tsx', sdk: 'scripts/omni-sdk-fixture.tsx' },
   platform: 'browser',
   target: 'chrome120',
   bundle: true,
@@ -22,15 +22,15 @@ await build({
   logLevel: 'warning',
 })
 
-for (const id of ['main', 'voice']) {
+for (const id of ['main', 'voice', 'sdk']) {
   const html = `<!doctype html>
 <html lang="zh-CN">
 <head>
   <meta charset="utf-8">
-  <link rel="stylesheet" href="./${id}.css">
+  ${id === 'sdk' ? '' : '<link rel="stylesheet" href="./' + id + '.css">'}
   <script src="./${id}.js" type="module"></script>
 </head>
-<body><div id="${id === 'main' ? 'app' : 'voice-app'}"></div></body>
+<body><div id="${id === 'voice' ? 'voice-app' : 'app'}"></div></body>
 </html>`
-  fs.writeFileSync(path.join(dir, id === 'main' ? 'index.html' : 'voice.html'), html)
+  fs.writeFileSync(path.join(dir, id === 'main' ? 'index.html' : id + '.html'), html)
 }

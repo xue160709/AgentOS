@@ -1,0 +1,289 @@
+{
+  "base": "5daef553240e787c61f8557819be3b93c73d8f1b",
+  "candidate": "be7edab98d7dc48d1f4fa85c4ecefecf1daa1f48",
+  "sourceSHA256": {
+    "electron/voice-phrases.mjs": "bf2e093e210ab2bed03fade9fc8f8cee17ed056f772a4f6381ac4d8590b3afbe",
+    "electron/voice-command-bdd-audit.mjs": "f2fe2ad42c19dbb49b98b0a09831a3d94053574d60b81cffb95e54c63b639b56"
+  },
+  "totalCompared": 540,
+  "behaviorDifferences": 0,
+  "otherDifferences": 0,
+  "confirmedProjectInPrompt": [
+    {
+      "id": "B27",
+      "text": "切换到 MiniMax-M3",
+      "before": "将下一次请求的模型切换为「MiniMax / MiniMax-M3」？",
+      "after": "将「项目甲」下一次请求的模型切换为「MiniMax / MiniMax-M3」？"
+    },
+    {
+      "id": "P203",
+      "text": "切换到MiniMax-M3",
+      "before": "将下一次请求的模型切换为「MiniMax / MiniMax-M3」？",
+      "after": "将「项目甲」下一次请求的模型切换为「MiniMax / MiniMax-M3」？"
+    },
+    {
+      "id": "P204",
+      "text": "把模型换成 MiniMax M3",
+      "before": "将下一次请求的模型切换为「MiniMax / MiniMax-M3」？",
+      "after": "将「项目甲」下一次请求的模型切换为「MiniMax / MiniMax-M3」？"
+    },
+    {
+      "id": "P205",
+      "text": "换成 MiniMax-M3 模型",
+      "before": "将下一次请求的模型切换为「MiniMax / MiniMax-M3」？",
+      "after": "将「项目甲」下一次请求的模型切换为「MiniMax / MiniMax-M3」？"
+    },
+    {
+      "id": "P206",
+      "text": "使用 MiniMax-M3 模型",
+      "before": "将下一次请求的模型切换为「MiniMax / MiniMax-M3」？",
+      "after": "将「项目甲」下一次请求的模型切换为「MiniMax / MiniMax-M3」？"
+    },
+    {
+      "id": "P207",
+      "text": "模型切到 MiniMax M3",
+      "before": "将下一次请求的模型切换为「MiniMax / MiniMax-M3」？",
+      "after": "将「项目甲」下一次请求的模型切换为「MiniMax / MiniMax-M3」？"
+    },
+    {
+      "id": "P208",
+      "text": "switch to MiniMax-M3",
+      "before": "将下一次请求的模型切换为「MiniMax / MiniMax-M3」？",
+      "after": "将「项目甲」下一次请求的模型切换为「MiniMax / MiniMax-M3」？"
+    },
+    {
+      "id": "P209",
+      "text": "use MiniMax-M3 model",
+      "before": "将下一次请求的模型切换为「MiniMax / MiniMax-M3」？",
+      "after": "将「项目甲」下一次请求的模型切换为「MiniMax / MiniMax-M3」？"
+    },
+    {
+      "id": "P210",
+      "text": "切换到 MiniMax",
+      "before": "将下一次请求的模型切换为「MiniMax / MiniMax-M2」？",
+      "after": "将「项目甲」下一次请求的模型切换为「MiniMax / MiniMax-M2」？"
+    },
+    {
+      "id": "P211",
+      "text": "换成 MiniMax M2",
+      "before": "将下一次请求的模型切换为「MiniMax / MiniMax-M2」？",
+      "after": "将「项目甲」下一次请求的模型切换为「MiniMax / MiniMax-M2」？"
+    },
+    {
+      "id": "P212",
+      "text": "切换到星火的Example-2",
+      "before": "将下一次请求的模型切换为「星火 / Example-2」？",
+      "after": "将「项目甲」下一次请求的模型切换为「星火 / Example-2」？"
+    },
+    {
+      "id": "P213",
+      "text": "使用星火模型",
+      "before": "将下一次请求的模型切换为「星火 / Example-2」？",
+      "after": "将「项目甲」下一次请求的模型切换为「星火 / Example-2」？"
+    },
+    {
+      "id": "P412",
+      "text": "请改用 MiniMax M3 模型",
+      "before": "将下一次请求的模型切换为「MiniMax / MiniMax-M3」？",
+      "after": "将「项目甲」下一次请求的模型切换为「MiniMax / MiniMax-M3」？"
+    },
+    {
+      "id": "P413",
+      "text": "把当前模型改成 MiniMax-M3",
+      "before": "将下一次请求的模型切换为「MiniMax / MiniMax-M3」？",
+      "after": "将「项目甲」下一次请求的模型切换为「MiniMax / MiniMax-M3」？"
+    },
+    {
+      "id": "P414",
+      "text": "我想用 MiniMax M3",
+      "before": "将下一次请求的模型切换为「MiniMax / MiniMax-M3」？",
+      "after": "将「项目甲」下一次请求的模型切换为「MiniMax / MiniMax-M3」？"
+    }
+  ],
+  "categories": {
+    "任务转交": 58,
+    "本地动作": 267,
+    "需要确认": 46,
+    "问答转交": 35,
+    "候选选择": 6,
+    "安全拒绝": 93,
+    "未实现": 35
+  },
+  "unchangedUnsupported": [
+    {
+      "id": "P346",
+      "utterance": "把刚才那条撤回",
+      "actual": "! unrecognized"
+    },
+    {
+      "id": "P347",
+      "utterance": "撤销上一步",
+      "actual": "! unrecognized"
+    },
+    {
+      "id": "P348",
+      "utterance": "恢复刚才归档的对话",
+      "actual": "! unrecognized"
+    },
+    {
+      "id": "P349",
+      "utterance": "删除所有对话",
+      "actual": "! unrecognized"
+    },
+    {
+      "id": "P350",
+      "utterance": "把左边这三个对话都置顶",
+      "actual": "! unrecognized"
+    },
+    {
+      "id": "P351",
+      "utterance": "把前五条历史记录都删了",
+      "actual": "! unrecognized"
+    },
+    {
+      "id": "P352",
+      "utterance": "把这个对话改名为明天的计划",
+      "actual": "! unrecognized"
+    },
+    {
+      "id": "P353",
+      "utterance": "重命名项目为工作台",
+      "actual": "! unrecognized"
+    },
+    {
+      "id": "P354",
+      "utterance": "把日报对话移到星河项目里",
+      "actual": "! unrecognized"
+    },
+    {
+      "id": "P355",
+      "utterance": "把鼠标指着的那个置顶",
+      "actual": "! unrecognized"
+    },
+    {
+      "id": "P356",
+      "utterance": "打开左上角那个",
+      "actual": "! unrecognized"
+    },
+    {
+      "id": "P357",
+      "utterance": "点一下红框里的按钮",
+      "actual": "! unrecognized"
+    },
+    {
+      "id": "P358",
+      "utterance": "帮我选中屏幕上那个图标",
+      "actual": "! unrecognized"
+    },
+    {
+      "id": "P359",
+      "utterance": "给这段语音配字幕",
+      "actual": "! unrecognized"
+    },
+    {
+      "id": "P360",
+      "utterance": "一直听我说，停顿后自动发送",
+      "actual": "! unrecognized"
+    },
+    {
+      "id": "P361",
+      "utterance": "每次喊你好助手就开始录音",
+      "actual": "! unrecognized"
+    },
+    {
+      "id": "P362",
+      "utterance": "读一下这张照片上的文字",
+      "actual": "! unrecognized"
+    },
+    {
+      "id": "P363",
+      "utterance": "把上面那张图放大一点",
+      "actual": "! unrecognized"
+    },
+    {
+      "id": "P364",
+      "utterance": "把这两张截图对比一下",
+      "actual": "! unrecognized"
+    },
+    {
+      "id": "P365",
+      "utterance": "明天早上八点提醒我开会",
+      "actual": "! unrecognized"
+    },
+    {
+      "id": "P366",
+      "utterance": "每天九点自动帮我运行日报技能",
+      "actual": "! unrecognized"
+    },
+    {
+      "id": "P367",
+      "utterance": "上一条换个说法重新发",
+      "actual": "! unrecognized"
+    },
+    {
+      "id": "P368",
+      "utterance": "再做一次刚才的事情",
+      "actual": "! unrecognized"
+    },
+    {
+      "id": "P369",
+      "utterance": "在刚才那个项目继续",
+      "actual": "! unrecognized"
+    },
+    {
+      "id": "P370",
+      "utterance": "给小李发微信说明天十点开会",
+      "actual": "! externalRecipient"
+    },
+    {
+      "id": "P371",
+      "utterance": "发邮件给老板报平安",
+      "actual": "! externalRecipient"
+    },
+    {
+      "id": "P457",
+      "utterance": "发送给小王：明天见",
+      "actual": "! externalRecipient"
+    },
+    {
+      "id": "P458",
+      "utterance": "发送消息给张三说我到了",
+      "actual": "! externalRecipient"
+    },
+    {
+      "id": "P459",
+      "utterance": "send to Alex: see you soon",
+      "actual": "! externalRecipient"
+    },
+    {
+      "id": "P460",
+      "utterance": "发送上一个文件",
+      "actual": "! externalRecipient"
+    },
+    {
+      "id": "P461",
+      "utterance": "发送附件给客户",
+      "actual": "! externalRecipient"
+    },
+    {
+      "id": "P462",
+      "utterance": "发送这张图片到群里",
+      "actual": "! externalRecipient"
+    },
+    {
+      "id": "P488",
+      "utterance": "发送小王一条消息",
+      "actual": "! externalRecipient"
+    },
+    {
+      "id": "P489",
+      "utterance": "给小王发一条消息",
+      "actual": "! externalRecipient"
+    },
+    {
+      "id": "P490",
+      "utterance": "发送这张照片给妈妈",
+      "actual": "! externalRecipient"
+    }
+  ]
+}

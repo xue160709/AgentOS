@@ -2,15 +2,15 @@
 
 ## 依赖和职责
 
-Core、React、shadcn 三个 `@xue160709/omni-ui-*` 包均锁定 npm 官方 0.2.0。主窗口从 `@xue160709/omni-ui-react/ai-bridge` 引入 `useAiBridge`。SDK 提供本地解析、界面对象、提议和确认。AgentOS 选择模型并发起请求，业务执行器完成操作。自动化回放也使用公开入口。
+Core、React、shadcn 三个 `@xue160709/omni-ui-*` 包均锁定 npm 官方 0.3.0。Core 与 React 共用同一运行时。shadcn 提供 registry 源码，业务无须从包根导入运行时。主窗口从 `@xue160709/omni-ui-react/ai-bridge` 引入 `useAiBridge`。SDK 提供本地解析、界面对象、提议和确认。AgentOS 选择模型并发起请求，业务执行器完成操作。自动化回放也使用公开入口。
 
 ## 从录音到回执
 
 1. `electron/main.ts` 创建独立的 `voice.html` 窗口，用 `showInactive` 唤起。快捷键由 `electron/voice-shortcut.ts` 管理。先注册新按键再保存偏好，保存失败时撤销新注册，旧按键仍可用。
-2. `electron/speech-recognition.ts` 在第一次异步调用前占用录音会话。启动、停止、取消和助手事件按窗口及代次校验。`electron/speech-window.ts` 处理窗口退出。`native/speech-cli/SpeechCLI.swift` 丢弃已取消的授权回调，转写失败不把中间稿变成最终稿。
-3. `src/voice-main.tsx` 与 `src/voice-state.ts` 管理录音状态、错误、可编辑终稿、请求编号和待决定状态。IPC 调用前就登记请求，防止早到的回执被后到的接收确认覆盖。快捷键信息不能结束待处理请求。
+2. `electron/speech-recognition.ts` 在第一次异步调用前占用录音会话。主进程给命令窗分配一次性录音编号，等待主窗口登记并在 3 秒内应答后才启动识别。启动、停止、取消和助手事件按窗口及代次校验，只放行首条非空终稿。`electron/speech-window.ts` 在主动隐藏时同步撤销录音，另处理最小化、关闭、主文档重载和 macOS 应用隐藏。可见窗口的迟到隐藏事件不能取消新一轮录音。`native/speech-cli/SpeechCLI.swift` 丢弃已取消的授权回调，转写失败不把中间稿变成最终稿。
+3. `src/voice-main.tsx` 与 `src/voice-state.ts` 管理录音状态、错误、可编辑终稿、请求编号和待决定状态。IPC 调用前就登记请求编号和决定步骤，防止早到的回执被后到的接收确认覆盖。快捷键信息不能结束待处理请求。
 4. `electron/voice-command-gate.ts` 与主进程限制提交、选择和结果的来源，一次只转发一个待处理请求。执行等待 40 秒，候选或确认等待 30 秒，超时释放并通知主窗口取消待处理轮次。超时不代表外部动作已撤销。
-5. 主窗口的 `src/multimodal/AgentOsMultimodal.tsx` 注册业务执行器。`voice-session.ts` 关联原始解析、快照、请求、候选和确认，避免再读其他请求留下的最后一次解析。选择和确认时复核页面、项目、对话和目标状态。
+5. 主窗口的 `src/multimodal/AgentOsMultimodal.tsx` 注册业务执行器。`voice-session.ts` 关联原始解析、快照、请求、候选和确认，避免再读其他请求留下的最后一次解析。同一 Provider 在开始时保存 voiceRevision、focusRevision、contextEpoch、项目、对话、页面和标签。输入控件用弱引用比对实际焦点，覆盖后台无焦点事件的切换，不采集输入值。路由到聊天、解析、候选与确认时都要核对适用范围。若无任何事件且焦点在两次核对间已回到原控件，无法还原中间轨迹。
 6. `src/components/chat/ChatPage.tsx` 返回实际投递结果。独立请求不附带当前草稿或附件。搜索参数经 AppShell 到 AppSearchModal，任务卡由 `task-card-bridge.ts` 等待匹配项目的 ProjectHomeSurface 回应，接收端不存在或刷新失败会拒绝操作。
 
 ## 解析和授权
@@ -21,6 +21,9 @@ Core、React、shadcn 三个 `@xue160709/omni-ui-*` 包均锁定 npm 官方 0.2.
 - 模型必须返回属于同一目标的动作和参数，置信度是 0.7 到 1 之间的有限数值。拒绝原始控件操作、伪造身份和确认、无效对象及多余字段。发送正文必须来自用户原话，模型无法借用草稿。单一提议交给 `turn.propose`，多个候选由用户选定后再提议，无需再次查询模型。
 - `voice-session.ts` 等待本地解析写入主窗口后再开始模型轮次。确认时复核命令编号、作用范围、有效期与最新预览，再按原轮次调用 `bridge.confirm`。仅 `committed` 和 `noop` 表示成功。状态未核实时提示先检查实际结果。
 - `voice-targets.ts` 优先精确匹配模型、技能和 MCP 服务，简称必须唯一。`voice-preview.ts` 为归档、模型、技能和服务生成确认文案与对象标识。确认前重新读取目标，目标变更时停止。切换模型使用当前对话的模型选择路径。
+- 桥接只接受 confirmationKeys 列出的模型、技能、服务名及开关。命令规范化后仍须与可展示字段一致，对话编号由当前对象绑定。重名对话没有可辨认位置时不能批准。
+- 主进程从项目、服务连接配置、加载选项、开关和相关工具策略计算服务版本。命令窗不接收服务的环境变量和请求头。确认后，设置仓库在同一次同步读取和写入之间再次核对版本，合并单个服务开关，保留其他服务的最新改动。
+- 实际命令仍逐条执行。字段版本、协作撤销、批量中断及恢复通过独立 SDK 样例检查，不赋予模型额外权限。
 - `system.openApp` 通过主进程参数化的 `/usr/bin/open -a` 运行，不拼接 shell。明确网址和 Google 等已知网页在本地处理，拒绝非 HTTP(S) 协议、用户名密码或无效主机，保留路径、查询和片段。只由业务执行器调用外部桥。
 - 模型设置快照只暴露 `hasStoredCredential`，已存凭据在主进程按厂商 ID、地址、鉴权方式匹配。意图日志记录来源、型号、原话长度及摘要、耗时和结果类别，不输出原话、凭据片段或服务端原始错误。
 
@@ -35,3 +38,4 @@ Core、React、shadcn 三个 `@xue160709/omni-ui-*` 包均锁定 npm 官方 0.2.
 - `npm run typecheck` 与 `npm run test:electron` 检查类型、录音所有权、窗口状态、凭据和已有功能。原生助手在 macOS 上通过 `npm run build:speech-cli` 单独编译。
 - `npm run audit:voice-command-bdd` 检查原始路由。`npm run audit:voice-phrases -- --write-report` 在 `test-results/voice-reliability/` 生成逐句预期与实际结果。使用固定快照和模拟动作终点，不能证明外部程序已经执行。
 - `node_modules/.bin/vite build` 生成主进程、预加载及渲染包，再运行 `node_modules/.bin/electron scripts/verify-voice-window.cjs`。开发入口另运行 `node scripts/build-voice-dev-fixture.mjs`，并为前述 Electron 命令添加 `--dev-fixture`。测试隔离用户目录，使用真实窗口和预加载，主进程 IPC 使用测试适配器，语音、模型及外部系统使用替身。单独运行 `node_modules/.bin/electron scripts/verify-voice-window.cjs --project-chat` 核对 Project Chat 写入和侧栏同步。设置 `VOICE_TEST_OUTPUT` 可为每组保存单独的截图与回执。
+- 生产包构建后用 `npm run verify:voice-origin` 检查录音来源与页面变化，用 `npm run verify:voice-sequence` 检查候选、迟到回执和服务变化，用 `npm run verify:voice-project-chat` 核对项目写入。用 `npm run verify:omni-sdk` 构建并运行独立样例。脚本不会对外发布。

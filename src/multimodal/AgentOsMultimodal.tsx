@@ -298,10 +298,12 @@ export function AgentOsMultimodalRuntime({
   useActionExecutor(mcpToggleAction, async (_, context) => {
     const target = bound(context.command?.commandId)
     if (target?.type !== 'mcp') return stale()
-    const { name, enabled, overrides } = target
+    const { name, enabled, version } = target
     const saved = await window.desktop?.saveAgentModeSettings?.(activeProject.path, {
-      mcpServerOverrides: { ...overrides, [name]: { enabled } },
+      mcpServerOverrides: { [name]: { enabled } },
+      expectedMcpVersion: version,
     })
+    if (saved?.ok === false && saved.code === 'mcp_changed') return stale()
     if (!saved?.ok || saved.settings.mcpServerOverrides[name]?.enabled !== enabled) {
       return { status: 'rejected', reason: t('multimodal.mcpBridgeUnavailable'), code: 'mcp_unavailable' }
     }
@@ -337,10 +339,15 @@ export function AgentOsMultimodalRuntime({
   }
   useEffect(() => {
     const session = new VoiceCommandSession(() => contextRef.current!)
+    const unsubscribeCapture = window.desktop?.onVoiceCapture?.((id) => {
+      const ready = session.capture(id)
+      void window.desktop?.acknowledgeVoiceCapture?.(id, ready).catch(() => { /* 未收到确认时主进程不启动录音。 */ })
+    })
     const unsubscribe = window.desktop?.onVoiceCommandRequest?.((event) => void session.submit(event))
     const unsubscribeResponse = window.desktop?.onVoiceCommandResponse?.((event) => void session.respond(event))
     return () => {
       unsubscribe?.()
+      unsubscribeCapture?.()
       unsubscribeResponse?.()
       onResolved.current?.()
       onResolved.current = null

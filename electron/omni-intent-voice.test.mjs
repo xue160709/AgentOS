@@ -147,14 +147,26 @@ test('AgentOS consumes one published OmniUI SDK and only its public Bridge entry
   const { packages } = JSON.parse(read('package-lock.json'))
   for (const name of ['core', 'react', 'shadcn']) {
     const id = '@xue160709/omni-ui-' + name
-    assert.equal(manifest.dependencies[id], '0.2.0')
-    assert.equal(packages[''].dependencies[id], '0.2.0')
+    assert.equal(manifest.dependencies[id], '0.3.0')
+    assert.equal(packages[''].dependencies[id], '0.3.0')
     const builds = Object.entries(packages).filter(([key]) => key.endsWith('node_modules/' + id))
     assert.equal(builds.length, 1)
     const pkg = builds[0][1]
-    assert.equal(pkg.version, '0.2.0')
-    assert.equal(pkg.resolved, 'https://registry.npmjs.org/' + id + '/-/omni-ui-' + name + '-0.2.0.tgz')
+    assert.equal(pkg.version, '0.3.0')
+    assert.equal(pkg.resolved, 'https://registry.npmjs.org/' + id + '/-/omni-ui-' + name + '-0.3.0.tgz')
     assert.match(pkg.integrity, /^sha512-/)
+    const installed = JSON.parse(read('node_modules/' + id + '/package.json'))
+    assert.equal(installed.version, pkg.version)
+    if (name === 'react') assert.equal(installed.dependencies['@xue160709/omni-ui-core'], '0.3.0')
+    if (name === 'shadcn') {
+      assert.equal(installed.peerDependencies['@xue160709/omni-ui-react'], '^0.3.0')
+      // shadcn 发布的是 registry 源文件，不提供 JS 根入口。
+      const registry = JSON.parse(read('node_modules/' + id + '/registry/registry.json'))
+      assert.ok(registry.items.some((item) => item.name === 'multimodal-provider'))
+      for (const item of registry.items) {
+        for (const file of item.files) assert.ok(read('node_modules/' + id + '/' + file.path).trim())
+      }
+    }
   }
 })
 
@@ -656,7 +668,7 @@ test('Voice command window has isolated route, shortcut, and request/result IPC'
   assert.match(voiceRenderer, /mode:\s*'auto'/)
   assert.match(voiceRenderer, /mode:\s*'command'/)
   assert.match(voiceRenderer, /mode:\s*'chat'/)
-  assert.match(voiceRenderer, /submitVoiceCommand\?\.\(\{\s*id,\s*utterance: commandText,\s*mode\s*\}\)/)
+  assert.match(voiceRenderer, /submitVoiceCommand\?\.\(\{\s*id,\s*utterance: commandText,\s*mode,\s*captureId: state\.captureId\s*\}\)/)
   assert.match(voiceRenderer, /data-testid="voice-window-confirm-card"/)
   assert.match(voiceRenderer, /data-testid="voice-window-clarify-list"/)
   assert.match(voiceRenderer, /selectVoiceCommandText\(state\)/)
@@ -720,7 +732,10 @@ test('Voice command window state handles final edits and recoverable speech fail
   assert.equal(state.partialText, '打开 Go')
   assert.equal(selectVoiceCommandText(state), '', 'partial speech must never be submitted')
 
-  state = reduceSpeechEvent(state, { type: 'final', text: '打开 Google 页面' })
+  const unbound = reduceSpeechEvent(state, { type: 'final', text: '打开 Google 页面' })
+  assert.equal(unbound.status, 'error')
+  assert.equal(selectVoiceCommandText(unbound), '')
+  state = reduceSpeechEvent(state, { type: 'final', text: '打开 Google 页面', captureId: 'active' })
   assert.equal(state.status, 'idle')
   assert.equal(state.partialText, '')
   assert.equal(selectVoiceCommandText(state), '打开 Google 页面')
@@ -787,4 +802,29 @@ test('Speech recognition routes events to the active consumer window only', () =
   assert.match(speechRecognition, /targetWindow\.id === this\.activeConsumerWindowId/)
   assert.match(speechRecognition, /this\.activeConsumer = options\.consumer \?\? 'composer'/)
   assert.match(speechRecognition, /this\.activeConsumerWindowId = null/)
+})
+
+test('AC-OMNI3-003: the SDK ignores a late blur, late focus and old page events without losing the next generation', async () => {
+  const { createUnifiedFocus, reduceFocusEvent, createInteractionSnapshot } = await import('@xue160709/omni-ui-core/advanced')
+  let focus = createUnifiedFocus()
+  const visibleObjects = ['draft', 'search'].map(id => ({ id, type: 'raw', role: 'textbox' }))
+  let epoch = 2
+  const send = (target, timestamp, sequence, contextEpoch = epoch) => {
+    const snap = createInteractionSnapshot({ contextEpoch: epoch, visibleObjects, stateVersion: 12 })
+    focus = reduceFocusEvent(focus, {
+      type: target ? 'gui.focus.changed' : 'gui.focus.cleared', modality: 'gui',
+      contextEpoch, target, timestamp, sequence, id: epoch + '-' + sequence,
+      baseStateVersion: snap.stateVersion, snapshotId: snap.snapshotId,
+    }, snap)
+    return focus.inputFocus?.objectId
+  }
+  assert.equal(send('draft', 100, 1), 'draft')
+  assert.equal(send('search', 200, 3), 'search')
+  assert.equal(send(undefined, 190, 2), 'search')
+  assert.equal(send('draft', 200, 2), 'search')
+  assert.equal(send(undefined, 300, 5), undefined)
+  assert.equal(send('draft', 250, 4), undefined)
+  epoch++
+  assert.equal(send('draft', 1, 1), 'draft')
+  assert.equal(send('search', 400, 6, 2), 'draft')
 })

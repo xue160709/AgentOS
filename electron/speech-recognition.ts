@@ -68,8 +68,63 @@ export class MacSpeechRecognitionService {
   private launching?: Promise<HelperSession>
   private disposed = false
   private captureStarted = false
+  private finalReceived = false
   private stopTimer?: ReturnType<typeof setTimeout>
   private cancellation?: { done: (result: SpeechRecognitionCommandResult) => void; promise: Promise<SpeechRecognitionCommandResult> }
+  private commandCapture?: {
+    id: string
+    owner: number
+    generation: number
+    ready?: (accepted: boolean) => void
+    finalized: boolean
+  }
+
+  constructor(private readonly notifyMain?: (captureId: string) => boolean) {}
+
+  // 只让主窗口的 Provider 记录界面版本。命令窗与原生助手都不提供目标或版本。
+  private prepareVoiceCapture(owner: number, generation: number) {
+    this.invalidateVoiceCapture()
+    const id = randomUUID()
+    return new Promise<boolean>((resolve) => {
+      const timer = setTimeout(() => this.acknowledgeVoiceCapture(id, false), 3000)
+      const ready = (accepted: boolean) => {
+        clearTimeout(timer)
+        resolve(accepted)
+      }
+      this.commandCapture = { id, owner, generation, ready, finalized: false }
+      if (!this.notifyMain?.(id)) this.acknowledgeVoiceCapture(id, false)
+    })
+  }
+
+  acknowledgeVoiceCapture(id: string, accepted: boolean) {
+    const capture = this.commandCapture
+    if (!capture?.ready || capture.id !== id) return false
+    capture.ready(accepted)
+    capture.ready = undefined
+    if (!accepted) this.commandCapture = undefined
+    return true
+  }
+
+  revokeCommandContext() {
+    if (!this.commandCapture) return
+    this.invalidateVoiceCapture()
+    if (this.activeConsumer !== 'voice-command') return
+    this.emitError('voice_context_lost', '主窗口已隐藏或重载，请重新录音。')
+    void this.cancelOwned()
+  }
+
+  private invalidateVoiceCapture() {
+    this.commandCapture?.ready?.(false)
+    this.commandCapture = undefined
+  }
+
+  // 终稿可以编辑，归属只消费一次。即使录音已回到 idle，关窗仍会吊销它。
+  consumeVoiceCapture(owner: number, id: string) {
+    const capture = this.commandCapture
+    if (!capture?.finalized || capture.owner !== owner || capture.id !== id) return false
+    this.commandCapture = undefined
+    return true
+  }
 
   getSnapshot(targetWindow?: BrowserWindow | null): SpeechRecognitionSnapshot {
     return {
@@ -99,12 +154,24 @@ export class MacSpeechRecognitionService {
     this.activeConsumerWindowId = target.id
     this.activeConsumer = options.consumer ?? 'composer'
     const generation = ++this.generation
+    this.finalReceived = false
     this.emitStatus('starting')
     try {
+      if (this.activeConsumer === 'voice-command') {
+        const accepted = await this.prepareVoiceCapture(target.id, generation)
+        if (!accepted || this.commandCapture?.generation !== generation || generation !== this.generation) {
+          if (generation === this.generation) this.emitStatus('idle')
+          return { ok: false, status: 'idle', message: '主窗口尚未就绪或录音已取消，请重试。', generation }
+        }
+      }
       const helper = await this.ensureChild()
       if (generation !== this.generation || this.activeConsumerWindowId !== target.id || this.disposed ||
+          (this.activeConsumer === 'voice-command' && this.commandCapture?.generation !== generation) ||
           target.isDestroyed() || !target.isVisible()) {
-        if (generation === this.generation) this.emitStatus('idle')
+        if (generation === this.generation) {
+          if (this.commandCapture?.generation === generation) this.invalidateVoiceCapture()
+          this.emitStatus('idle')
+        }
         return { ok: false, status: 'idle', message: '录音已取消。', generation }
       }
       this.captureStarted = true
@@ -140,12 +207,18 @@ export class MacSpeechRecognitionService {
   }
 
   async cancel(targetWindow: BrowserWindow | null): Promise<SpeechRecognitionCommandResult> {
+    if (targetWindow && this.commandCapture?.owner === targetWindow.id) {
+      this.invalidateVoiceCapture()
+      // 终稿可在空闲后清空。另一窗口此时可能已开始普通听写。
+      if (this.activeConsumerWindowId !== targetWindow.id) return { ok: true, status: 'idle', generation: this.generation }
+    }
     if (this.activeConsumerWindowId === null) return { ok: true, status: this.status, generation: this.generation }
     if (!this.isAuthorizedConsumer(targetWindow)) return this.notOwner()
     return this.cancelOwned()
   }
 
   releaseWindow(id: number) {
+    if (this.commandCapture?.owner === id) this.invalidateVoiceCapture()
     if (this.activeConsumerWindowId === id) return this.cancelOwned()
   }
 
@@ -155,6 +228,7 @@ export class MacSpeechRecognitionService {
 
   private async cancelOwned(): Promise<SpeechRecognitionCommandResult> {
     if (this.cancellation) return this.cancellation.promise
+    if (this.activeConsumer === 'voice-command') this.invalidateVoiceCapture()
     // Swift 取消时先推进代次，只有这个 idle 才能释放占用，旧 final 不投递。
     ++this.generation
     if (!this.captureStarted || !this.helper) {
@@ -197,6 +271,7 @@ export class MacSpeechRecognitionService {
   }
 
   dispose() {
+    this.invalidateVoiceCapture()
     this.disposed = true
     ++this.generation
     this.cancellation?.done(this.notOwner())
@@ -288,6 +363,8 @@ export class MacSpeechRecognitionService {
       return
     }
 
+    // 一个录音代次只交付首个终稿，重复回调不能把用户的编辑改回去。
+    if ((payload.type === 'partial' || payload.type === 'final') && (this.finalReceived || !this.captureStarted)) return
     if (payload.type === 'partial' && typeof payload.text === 'string') {
       const generation = normalizeGeneration(payload.generation)
       if (generation !== undefined) this.generation = generation
@@ -295,10 +372,14 @@ export class MacSpeechRecognitionService {
       return
     }
 
-    if (payload.type === 'final' && typeof payload.text === 'string') {
+    if (payload.type === 'final' && typeof payload.text === 'string' && payload.text.trim()) {
       const generation = normalizeGeneration(payload.generation)
       if (generation !== undefined) this.generation = generation
-      this.emit({ type: 'final', text: payload.text, generation })
+      this.finalReceived = true
+      const capture = this.activeConsumer === 'voice-command' ? this.commandCapture : undefined
+      if (this.activeConsumer === 'voice-command' && (!capture || capture.generation !== generation)) return
+      if (capture) capture.finalized = true
+      this.emit({ type: 'final', text: payload.text, generation, captureId: capture?.id })
       return
     }
 
@@ -332,12 +413,14 @@ export class MacSpeechRecognitionService {
       generation: generation ?? this.generation,
     })
     if (status === 'idle' || status === 'unsupported') {
+      if (this.commandCapture?.generation === this.generation && !this.commandCapture.finalized) this.invalidateVoiceCapture()
       this.cancellation?.done({ ok: true, status, generation: this.generation })
       this.resetOwner()
     }
   }
 
   private emitError(code: string, message: string, generation?: number) {
+    if (this.activeConsumer === 'voice-command') this.invalidateVoiceCapture()
     if (generation !== undefined) this.generation = generation
     this.status = 'error'
     console.warn('[speech-recognition]', { code, generation: this.generation })

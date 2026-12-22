@@ -1,13 +1,13 @@
 {
-  "lastPrdSyncCommit": "30c2d3715a2fc12d19ef0dbcf3a17fd82a945147",
-  "lastPrdSyncAt": "2026-12-18",
+  "lastPrdSyncCommit": "5daef553240e787c61f8557819be3b93c73d8f1b",
+  "lastPrdSyncAt": "2026-12-22",
   "workflow": "incremental",
   "modulesUpdated": [
     "multimodal-voice-control"
   ],
-  "changeId": "chg-20261218-omni-sdk",
-  "verifyCommit": "9019e01bbbfc18b9284b6af7c624cae4fa7da954",
-  "notes": "单模块增量同步 OmniUI SDK 0.2.0、主窗口提议与确认、跨窗口回执及请求取消。lastPrdSyncCommit 是当前主分支基线，verifyCommit 是隔离验收副本提交。保留旧版模块同步基线。",
+  "changeId": "chg-20261222-omni-sdk-030",
+  "verifyCommit": "be7edab98d7dc48d1f4fa85c4ecefecf1daa1f48",
+  "notes": "增量同步多模态语音控制。lastPrdSyncCommit 对应主工作区基线，verifyCommit 对应隔离验收提交。保留其他模块既有同步记录。",
   "mergedBranchSync": {
     "lastPrdSyncCommit": "b0c3592fe55f2db1cfd70f3b8da0323fd4b6210b",
     "lastPrdSyncAt": "2026-12-12",

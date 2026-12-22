@@ -34,11 +34,13 @@ function entity(type, id, label, index, projectId) {
 }
 
 async function fixture(root) {
+  const { buildAgentMcpApprovalVersions, normalizeAgentMcpServers } = await importTranspiledTsProject(root, 'electron/agent-mode-settings-store.ts')
+  const settings = { mcpServers: normalizeAgentMcpServers(mcpServers), mcpServerOverrides: {}, mcpToolPolicies: {} }
   const load = (entry, deps = []) => importTranspiledTsProject(root, 'src/multimodal/' + entry + '.ts',
     deps.map((dep) => 'src/multimodal/' + dep + '.ts'))
   const { VoiceCommandSession } = await load('voice-session', ['config', 'ai-bridge', 'voice-selection',
     'voice-routing', 'voice-targets', 'actions', 'voice-result', '../model-pick', '../claude-chat-types'])
-  const { previewCommand } = await load('voice-preview', ['voice-targets', '../model-pick', '../claude-chat-types'])
+  const { previewCommand } = await load('voice-preview', ['actions', 'voice-targets', '../model-pick', '../claude-chat-types'])
   const { agentOsMultimodalConfig: config } = await load('config', ['actions'])
   const actions = await load('actions')
   const t = createTranslator(readJson(root, 'src/locales/zh.json'))
@@ -95,7 +97,7 @@ async function fixture(root) {
     globalThis.window = {
       desktop: {
         async sendVoiceCommandResult(result) { receipt = result },
-        async getAgentModeSettings() { return { ok: true, settings: { mcpServers, mcpServerOverrides: {} } } },
+        async getAgentModeSettings(dir) { return { ok: true, settings, mcpServerVersions: buildAgentMcpApprovalVersions(dir, settings) } },
         async listAgentContext() { return { ok: true, skills } },
         async saveAgentModeSettings() { throw new Error('No real business writes during replay') },
       },

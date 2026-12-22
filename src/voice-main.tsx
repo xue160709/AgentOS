@@ -33,8 +33,8 @@ function VoiceCommandWindow() {
   const commandText = selectVoiceCommandText(state)
   const awaitingDecision = state.result?.status === 'needs_confirmation' || state.result?.status === 'needs_clarification'
   const locked = Boolean(state.submittingId) || awaitingDecision
-  const activeRequest = useRef<string | null>(null)
-  const micBusy = useRef(false)
+  const activeRequest = useRef<{ id: string; step: number } | null>(null)
+  const micBusy = useRef<symbol | null>(null)
   const resultRef = useRef<HTMLDivElement>(null)
   useEffect(() => {
     if (state.result || state.error) resultRef.current?.scrollIntoView({ block: 'nearest' })
@@ -55,7 +55,11 @@ function VoiceCommandWindow() {
       setState((current) => reduceSpeechEvent(current, event))
     })
     const unsubscribeResult = window.desktop?.onVoiceCommandResult?.((result) => {
-      if (result.id === activeRequest.current) activeRequest.current = null
+      const pending = activeRequest.current
+      if (result.id === pending?.id) {
+        if (result.step !== undefined && result.step !== pending.step) return
+        activeRequest.current = null
+      }
       setState((current) => reduceVoiceCommandResult(current, result))
     })
 
@@ -80,40 +84,52 @@ function VoiceCommandWindow() {
 
   const toggleRecording = async () => {
     if (locked || activeRequest.current || micBusy.current) return
-    micBusy.current = true
+    const invocation = micBusy.current = Symbol('microphone')
     setState((current) => ({ ...current, result: null, error: '', permissionHint: '' }))
     try {
       const result = recording
         ? await window.desktop?.stopSpeechRecognition?.()
         : await window.desktop?.startSpeechRecognition?.({ requiresOnDevice: true, consumer: 'voice-command' })
-      if (!result?.ok) {
-        setState((current) => ({ ...current, status: result?.status ?? 'unsupported', error: result?.message ?? '当前环境不支持语音命令。' }))
+      if (!result?.ok && micBusy.current === invocation) {
+        setState((current) => {
+          if (result?.generation !== undefined && current.generation !== undefined && result.generation < current.generation) return current
+          return { ...current, status: result?.status ?? 'unsupported', error: result?.message ?? '当前环境不支持语音命令。' }
+        })
       }
     } catch {
-      setState((current) => ({ ...current, status: 'error', error: '无法连接语音识别助手，请重试。' }))
+      if (micBusy.current === invocation) setState((current) => ({ ...current, status: 'error', error: '无法连接语音识别助手，请重试。' }))
     } finally {
-      micBusy.current = false
+      if (micBusy.current === invocation) micBusy.current = null
     }
   }
 
   const cancelRecording = async () => {
     if (locked || activeRequest.current) return
+    const release = recording || micBusy.current || (state.captureId && !state.transcriptSubmitted)
+    const invocation = micBusy.current = Symbol('cancel')
     try {
-      if (recording || micBusy.current) {
-        const result = await window.desktop?.cancelSpeechRecognition?.()
-        if (!result?.ok) throw new Error()
+      const result = release ? await window.desktop?.cancelSpeechRecognition?.() : undefined
+      if (release && !result?.ok) throw new Error()
+      if (micBusy.current === invocation) {
+        setState((current) => ({ ...createInitialVoiceUiState(), generation: result?.generation ?? current.generation }))
       }
-      setState(createInitialVoiceUiState())
     } catch {
-      setState((current) => ({ ...current, error: '未能确认录音已停止，请检查麦克风状态。' }))
+      if (micBusy.current === invocation) {
+        setState((current) => ({ ...current, error: '未能确认录音已停止，请检查麦克风状态。' }))
+      }
+    } finally {
+      if (micBusy.current === invocation) micBusy.current = null
     }
   }
 
   // 先占用请求 ID 再发 IPC。即使执行结果早于 invoke 返回，也不能被“执行中”覆盖。
-  const send = async (id: string, invoke: () => Promise<import('./desktop-types').VoiceCommandSubmitResult> | undefined) => {
+  const send = async (id: string, step: number, invoke: () => Promise<import('./desktop-types').VoiceCommandSubmitResult> | undefined) => {
     if (activeRequest.current || state.submittingId) return
-    activeRequest.current = id
-    setState((current) => ({ ...current, submittingId: id, result: null, error: '' }))
+    // 同一个请求号可能先选候选，再点确认。迟到的旧 invoke 应答不能改写下一步。
+    const invocation = { id, step }
+    activeRequest.current = invocation
+    setState((current) => ({ ...current, submittingId: id, result: null, error: '',
+      transcriptSubmitted: Boolean(current.captureId) }))
     let message = '未收到主窗口回复，请核对操作结果。'
     try {
       const ack = await invoke()
@@ -122,7 +138,7 @@ function VoiceCommandWindow() {
     } catch {
       // IPC 中断不代表命令未生效，不能自动重发。
     }
-    if (activeRequest.current === id) {
+    if (activeRequest.current === invocation) {
       activeRequest.current = null
       setState((current) => reduceVoiceCommandResult(current, { id, status: 'failed', message }))
     }
@@ -131,13 +147,14 @@ function VoiceCommandWindow() {
   const submitCommand = async () => {
     if (locked || micBusy.current || recording || !commandText) return
     const id = crypto.randomUUID()
-    await send(id, () => window.desktop?.submitVoiceCommand?.({ id, utterance: commandText, mode }))
+    await send(id, 0, () => window.desktop?.submitVoiceCommand?.({ id, utterance: commandText, mode, captureId: state.captureId }))
   }
 
   const respondToCommand = async (action: 'confirm' | 'cancel' | 'choose', candidateId?: string) => {
     const id = state.result?.id
     if (!id || !awaitingDecision) return
-    await send(id, () => window.desktop?.respondVoiceCommand?.({ id, action, candidateId }))
+    const step = state.result?.step ?? 0
+    await send(id, step + 1, () => window.desktop?.respondVoiceCommand?.({ id, step, action, candidateId }))
   }
 
   return (
@@ -195,7 +212,13 @@ function VoiceCommandWindow() {
             data-mm-label="语音命令输入框"
             data-mm-aliases="命令输入|编辑命令|输入语音命令"
             data-mm-exposure="value"
-            onChange={(event) => setState((current) => ({ ...current, finalText: event.target.value, error: '', result: null }))}
+            onChange={(event) => {
+              const finalText = event.target.value
+              setState((current) => ({
+                ...current, finalText, error: '', result: null, transcriptSubmitted: false,
+                captureId: current.transcriptSubmitted || !finalText.trim() ? undefined : current.captureId,
+              }))
+            }}
           />
           <div className="voice-window__partial" data-testid="voice-window-partial">
             {state.partialText || '等待语音输入'}

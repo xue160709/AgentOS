@@ -1,0 +1,178 @@
+{
+  "exitCode": 0,
+  "passed": [
+    "local model same display name but changed destination blocks approval",
+    "local skill same display name but changed destination blocks approval",
+    "bridge model same display name but changed destination blocks approval",
+    "bridge skill same display name but changed destination blocks approval",
+    "bridge model unchanged exact target commits once",
+    "bridge skill unchanged exact target commits once"
+  ],
+  "failures": [],
+  "brokerWrites": [],
+  "commands": [
+    {
+      "utterance": "现在用的是哪个模型",
+      "mode": "command"
+    },
+    {
+      "utterance": "切换到 MiniMax-M3",
+      "mode": "command"
+    },
+    {
+      "utterance": "现在用的是哪个模型",
+      "mode": "command"
+    },
+    {
+      "utterance": "运行日报技能",
+      "mode": "command"
+    },
+    {
+      "utterance": "现在用的是哪个模型",
+      "mode": "command"
+    },
+    {
+      "utterance": "下一次请求请让 MiniMax-M3 模型来回答",
+      "mode": "command"
+    },
+    {
+      "utterance": "现在用的是哪个模型",
+      "mode": "command"
+    },
+    {
+      "utterance": "请让日报技能帮我生成今天的总结",
+      "mode": "command"
+    },
+    {
+      "utterance": "现在用的是哪个模型",
+      "mode": "command"
+    },
+    {
+      "utterance": "下一次请求请让 MiniMax-M3 模型来回答",
+      "mode": "command"
+    },
+    {
+      "utterance": "现在用的是哪个模型",
+      "mode": "command"
+    },
+    {
+      "utterance": "请让日报技能帮我生成今天的总结",
+      "mode": "command"
+    }
+  ],
+  "results": [
+    {
+      "status": "success",
+      "message": "模型设置页当前有 1 个模型厂商：MiniMax。当前请求模型：MiniMax / MiniMax-M2；API Key 已设置 1 个；当前展开：无。",
+      "step": 0
+    },
+    {
+      "status": "needs_confirmation",
+      "message": "将「项目甲」下一次请求的模型切换为「MiniMax / MiniMax-M3」？",
+      "step": 0
+    },
+    {
+      "status": "failed",
+      "message": "目标已变化或选择已过期，请重新提交。",
+      "step": 1
+    },
+    {
+      "status": "success",
+      "message": "模型设置页当前有 1 个模型厂商：MiniMax。当前请求模型：MiniMax / MiniMax-M2；API Key 已设置 1 个；当前展开：无。",
+      "step": 0
+    },
+    {
+      "status": "needs_confirmation",
+      "message": "在「项目甲」中新建对话并运行技能「日报」？",
+      "step": 0
+    },
+    {
+      "status": "failed",
+      "message": "目标已变化或选择已过期，请重新提交。",
+      "step": 1
+    },
+    {
+      "status": "success",
+      "message": "模型设置页当前有 1 个模型厂商：MiniMax。当前请求模型：MiniMax / MiniMax-M2；API Key 已设置 1 个；当前展开：无。",
+      "step": 0
+    },
+    {
+      "status": "needs_confirmation",
+      "message": "将「项目甲」下一次请求的模型切换为「MiniMax / MiniMax-M3」？",
+      "step": 0
+    },
+    {
+      "status": "failed",
+      "message": "目标已变化或选择已过期，请重新提交。",
+      "step": 1
+    },
+    {
+      "status": "success",
+      "message": "模型设置页当前有 1 个模型厂商：MiniMax。当前请求模型：MiniMax / MiniMax-M2；API Key 已设置 1 个；当前展开：无。",
+      "step": 0
+    },
+    {
+      "status": "needs_confirmation",
+      "message": "在「项目甲」中新建对话并运行技能「日报」？",
+      "step": 0
+    },
+    {
+      "status": "failed",
+      "message": "目标已变化或选择已过期，请重新提交。",
+      "step": 1
+    },
+    {
+      "status": "success",
+      "message": "模型设置页当前有 1 个模型厂商：MiniMax。当前请求模型：MiniMax / MiniMax-M2；API Key 已设置 1 个；当前展开：无。",
+      "step": 0
+    },
+    {
+      "status": "needs_confirmation",
+      "message": "将「项目甲」下一次请求的模型切换为「MiniMax / MiniMax-M3」？",
+      "step": 0
+    },
+    {
+      "status": "success",
+      "message": "已切换到 MiniMax-M3。",
+      "step": 1
+    },
+    {
+      "status": "success",
+      "message": "模型设置页当前有 1 个模型厂商：MiniMax。当前请求模型：MiniMax / MiniMax-M3；API Key 已设置 1 个；当前展开：无。",
+      "step": 0
+    },
+    {
+      "status": "needs_confirmation",
+      "message": "在「项目甲」中新建对话并运行技能「日报」？",
+      "step": 0
+    },
+    {
+      "status": "success",
+      "message": "已提交技能「日报」，请在对话中查看进度。",
+      "step": 1
+    }
+  ],
+  "decisions": [
+    "confirm",
+    "confirm",
+    "confirm",
+    "confirm",
+    "confirm",
+    "confirm"
+  ],
+  "urls": [],
+  "applications": [],
+  "chat": [
+    {
+      "threadId": "thread-mxy1gtyj-7s59u7",
+      "text": "/report1",
+      "modelPick": {
+        "providerId": "provider-a",
+        "anthropicModel": "MiniMax-M3"
+      },
+      "attachmentCount": 0
+    }
+  ],
+  "changes": [],
+  "intentCount": 4
+}

@@ -95,7 +95,7 @@ test('AC-VOICE-006: never coerce malformed Boolean parameters to enabled', () =>
   }
 })
 
-function speechFixture() {
+function speechFixture(onCapture) {
   const windows = new Map()
   const { MacSpeechRecognitionService } = load('./speech-recognition.ts', {
     electron: { BrowserWindow: { fromId: (id) => windows.get(id) } },
@@ -116,7 +116,10 @@ function speechFixture() {
   const main = makeWindow(1),
     voice = makeWindow(2)
   const writes = []
-  const service = new MacSpeechRecognitionService()
+  const service = new MacSpeechRecognitionService(onCapture ?? ((id) => {
+    service.acknowledgeVoiceCapture(id, true)
+    return true
+  }))
   service.connectChild = async () => {
     const helper = {
       socket: Object.assign(new EventEmitter(), {
@@ -316,4 +319,158 @@ test('AC-VOICE-011: original BDD and colloquial replay keep gaps separate from s
   assert.ok(gaps.length > 0)
   assert.ok(gaps.every((row) => row.category === '未实现' && row.actual.startsWith('! ')))
   assert.ok(report.results.some((row) => row.category === '安全拒绝'))
+})
+
+test('AC-OMNI3-002/004: capture waits for the main provider, consumes only one final in its own window', { skip: process.platform !== 'darwin' }, async () => {
+  let request
+  const { service, main, voice, inject, writes } = speechFixture((id) => { request = id; return true })
+  const starting = service.start(voice, { consumer: 'voice-command' })
+  assert.ok(request)
+  assert.equal(writes.length, 0)
+  assert.equal(service.acknowledgeVoiceCapture('another', true), false)
+  assert.equal(service.acknowledgeVoiceCapture(request, true), true)
+  assert.equal(service.acknowledgeVoiceCapture(request, true), false)
+  const { generation, ok } = await starting
+  assert.ok(ok)
+  assert.equal(writes.length, 1)
+  assert.equal(service.consumeVoiceCapture(voice.id, request), false)
+  inject({ type: 'status', status: 'listening', generation })
+  await service.stop(voice)
+  inject({ type: 'final', text: '  ', generation })
+  inject({ type: 'final', text: '需要编辑', generation })
+  inject({ type: 'final', text: '重复终稿', generation })
+  inject({ type: 'partial', text: '迟到的中间稿', generation })
+  inject({ type: 'status', status: 'idle', generation })
+  assert.deepEqual(voice.events.filter(e => e.text).map(e => [e.text, e.captureId]), [['需要编辑', request]])
+  assert.equal(service.consumeVoiceCapture(main.id, request), false)
+  assert.equal(service.consumeVoiceCapture(voice.id, request), true)
+  assert.equal(service.consumeVoiceCapture(voice.id, request), false)
+})
+
+test('AC-OMNI3-004: cancelling the provider handshake or hiding a completed transcript revokes its source', { skip: process.platform !== 'darwin' }, async () => {
+  let id
+  const { service, voice, writes, inject } = speechFixture((token) => { id = token; return true })
+  const start = service.start(voice, { consumer: 'voice-command' })
+  await service.cancel(voice)
+  assert.equal((await start).ok, false)
+  assert.equal(service.acknowledgeVoiceCapture(id, true), false)
+  assert.equal(writes.length, 0)
+  const next = service.start(voice, { consumer: 'voice-command' })
+  assert.ok(service.acknowledgeVoiceCapture(id, true))
+  const { generation } = await next
+  inject({ type: 'final', text: '待提交', generation })
+  inject({ type: 'status', status: 'idle', generation })
+  await service.releaseWindow(voice.id)
+  assert.equal(service.consumeVoiceCapture(voice.id, id), false)
+})
+
+test('AC-OMNI3-002/004: a partial, duplicate final, or cancelled generation cannot replace the edited transcript', () => {
+  const event = (type, generation, text) => ({ type, generation, text, captureId: 'capture' })
+  const fresh = state.createInitialVoiceUiState()
+  const start = state.reduceSpeechEvent(fresh, { type: 'status', status: 'starting', generation: 12 })
+  assert.equal(state.reduceSpeechEvent(start, event('final', 10, '上一代')), start)
+  const result = state.reduceSpeechEvent(start, event('final', 12, '第一稿'))
+  assert.equal(result.captureId, 'capture')
+  const edited = { ...result, finalText: '编辑稿' }
+  for (const type of ['partial', 'final']) assert.equal(state.reduceSpeechEvent(edited, event(type, 12, '覆盖')), edited)
+  assert.equal(state.reduceSpeechEvent(fresh, event('final', 12, '已取消')), fresh)
+})
+
+test('AC-OMNI3-005/007: a receipt or approval from an earlier step cannot complete another step of the same request', () => {
+  const { VoiceCommandGate } = load('./voice-command-gate.ts')
+  const gate = new VoiceCommandGate(() => {})
+  const id = 'one'
+  assert.ok(gate.begin(id))
+  const list = { id, step: 0, status: 'needs_clarification', candidates: [{ id: 'A' }] }
+  assert.ok(gate.receive(list))
+  assert.ok(gate.respond({ id, step: 0, action: 'choose', candidateId: 'A' }))
+  assert.equal(gate.receive(list), false)
+  assert.equal(gate.receive({ id, step: 0, status: 'failed' }), false)
+  assert.ok(gate.receive({ id, step: 1, status: 'needs_confirmation' }))
+  assert.equal(gate.respond({ id, step: 0, action: 'confirm' }), false)
+  assert.ok(gate.respond({ id, step: 1, action: 'confirm' }))
+  assert.equal(gate.receive({ id, step: 1, status: 'failed' }), false)
+  assert.ok(gate.receive({ id, step: 2, status: 'success' }))
+  assert.equal(gate.receive({ id, step: 2, status: 'failed' }), false)
+})
+
+test('AC-OMNI3-004: a main document reload cancels a pending command without touching normal dictation', { skip: process.platform !== 'darwin' }, async () => {
+  const { service, voice, main, writes, inject } = speechFixture()
+  const { generation } = await service.start(voice, { consumer: 'voice-command' })
+  service.revokeCommandContext()
+  assert.deepEqual(writes.map((entry) => entry.command), ['start', 'cancel'])
+  inject({ type: 'final', text: '不应投递', generation })
+  inject({ type: 'status', status: 'idle', generation: generation + 1 })
+  assert.equal(voice.events.some(e => e.type === 'final'), false)
+  assert.equal(voice.events.find(e => e.type === 'error')?.code, 'voice_context_lost')
+  const next = await service.start(main, { consumer: 'composer' })
+  service.revokeCommandContext()
+  assert.equal(writes.at(-1).command, 'start')
+  inject({ type: 'final', text: '继续听写', generation: next.generation })
+  inject({ type: 'status', status: 'idle', generation: next.generation })
+  assert.equal(main.events.find(e => e.type === 'final').text, '继续听写')
+})
+
+test('AC-OMNI3-007: only a main timeout can expire an unanswered decision', () => {
+  const result = { id: 'awaiting', step: 1, status: 'needs_confirmation' }
+  const current = { ...state.createInitialVoiceUiState(), result }
+  const stale = { id: result.id, status: 'failed', step: 0 }
+  assert.equal(state.reduceVoiceCommandResult(current, stale), current)
+  assert.equal(state.reduceVoiceCommandResult(current, { id: result.id, status: 'failed' }).result.status, 'failed')
+})
+
+test('AC-OMNI3-004: clearing an idle command transcript cannot cancel subsequent composer dictation', { skip: process.platform !== 'darwin' }, async () => {
+  const { service, voice, main, inject, writes } = speechFixture()
+  const { generation } = await service.start(voice, { consumer: 'voice-command' })
+  inject({ type: 'final', text: '置顶', generation })
+  inject({ type: 'status', status: 'idle', generation })
+  const { captureId } = voice.events.find(e => e.type === 'final')
+  const dictation = await service.start(main)
+  assert.equal((await service.cancel(voice)).ok, true)
+  assert.equal(service.consumeVoiceCapture(voice.id, captureId), false)
+  assert.deepEqual(writes.map(command => command.command), ['start', 'start'])
+  inject({ type: 'final', text: '还在听写', generation: dictation.generation })
+  inject({ type: 'status', status: 'idle', generation: dictation.generation })
+  assert.equal(main.events.find(e => e.type === 'final').text, '还在听写')
+})
+
+test('an occlusion or late hide event cannot cancel a visible window, but actual context loss revokes its generation', () => {
+  let onHide, unsubscribed
+  const { bindSpeechOwner, hideSpeechWindow } = load('speech-window.ts', { electron: { systemPreferences: {
+    subscribeLocalNotification(event, fn) {
+      assert.equal(event, 'NSApplicationDidHideNotification')
+      onHide = fn
+      return 42
+    },
+    unsubscribeLocalNotification(id) { unsubscribed = id },
+  } } })
+  let visible = true, lost = 0
+  const owner = Object.assign(new EventEmitter(), {
+    id: 4, isVisible: () => visible, isMinimized: () => false, hide: () => { visible = false },
+    webContents: Object.assign(new EventEmitter(), { isLoadingMainFrame: () => false }),
+  })
+  const released = []
+  const service = { releaseWindow: id => released.push(id) }
+  bindSpeechOwner(owner, () => service, () => lost++)
+  owner.emit('hide')
+  owner.webContents.emit('did-start-loading')
+  assert.equal(lost, 0)
+  hideSpeechWindow(owner, service)
+  assert.equal(lost, 1)
+  assert.deepEqual(released, [4])
+  visible = true
+  owner.emit('hide')
+  assert.deepEqual(released, [4], 'late notification after re-open')
+  visible = false
+  owner.emit('hide')
+  owner.emit('minimize')
+  assert.equal(lost, 3)
+  if (process.platform === 'darwin') {
+    onHide()
+    assert.equal(lost, 4)
+  }
+  const beforeClose = lost
+  owner.emit('closed')
+  assert.equal(lost, beforeClose + 1)
+  if (process.platform === 'darwin') assert.equal(unsubscribed, 42)
 })

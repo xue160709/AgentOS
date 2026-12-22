@@ -138,3 +138,54 @@ test('AC-OMNI-008: pending, uncertain and failed execution never look successful
   }
   assert.equal(mapBridgeReceipt({ ok: false, status: 'committed' }, t).status, 'failed')
 })
+
+test('AC-OMNI3-006: only visible confirmation fields are allowed, and the actual bound target is verified privately', async (ctx) => {
+  const { previewCommand } = await importTranspiledTsProject(root, 'src/multimodal/voice-preview.ts', [
+    'src/multimodal/actions.ts', 'src/multimodal/voice-targets.ts', 'src/model-pick.ts', 'src/claude-chat-types.ts',
+  ])
+  const project = { id: 'private-project', name: '项目甲', path: '/private/fixture' }
+  const threads = ['private-first', 'private-second'].map(id => ({ id, projectId: project.id, title: '周报' }))
+  const snapshot = { visibleObjects: [{ id: 'first', entity: { type: 'thread', id: threads[0].id }, state: { index: 3 } }] }
+  const describe = (actionId, params, targetId = 'first') =>
+    previewCommand({ kind: 'domain', actionId, targetId, params }, project, threads, [project], [], snapshot,
+      (key, vars) => JSON.stringify([key, vars]))
+  const threadId = threads[0].id
+  const archive = await describe('thread.archive', { threadId })
+  assert.match(archive.message, /周报 · #3/)
+  assert.doesNotMatch(archive.message, /private|threadId/)
+  assert.ok((await describe('thread.archive', { threadId: threads[1].id })).error)
+  assert.ok((await describe('thread.archive', { threadId, notify: true })).error)
+  delete snapshot.visibleObjects[0].state.index
+  assert.ok((await describe('thread.archive', { threadId })).error)
+  const original = globalThis.window
+  ctx.after(() => { if (original === undefined) delete globalThis.window; else globalThis.window = original })
+  const { buildAgentMcpApprovalVersions } = await importTranspiledTsProject(root, 'electron/agent-mode-settings-store.ts')
+  const server = { name: 'repo-pro', command: '/private/repo', args: ['--fixed'], enabled: false, cwd: '', url: '',
+    env: { WORKSPACE: 'secret-env' }, headers: { Authorization: 'secret-header' } }
+  const settings = { mcpServers: [server], mcpServerOverrides: {}, mcpToolPolicies: {} }
+  let reads = 0
+  globalThis.window = { desktop: {
+    getAgentModeSettings: async (dir) => {
+      reads++
+      return { ok: true, settings, mcpServerVersions: buildAgentMcpApprovalVersions(dir, settings) }
+    },
+    saveAgentModeSettings: () => { throw new Error('preview must not write') },
+  } }
+  const params = { serverName: 'repo', enabled: true }
+  assert.ok((await describe('mcp.toggle', { ...params, privateFlag: true })).error)
+  assert.equal(reads, 0)
+  const start = await describe('mcp.toggle', params)
+  assert.match(start.message, /confirmEnable.*repo-pro.*项目甲/)
+  assert.doesNotMatch(start.message, /private|fixed|secret/)
+  assert.doesNotMatch(start.key, /private\/repo|fixed|secret-env|secret-header/)
+  assert.notEqual(start.key, (await describe('mcp.toggle', { ...params, serverName: 'repo-pro' })).key)
+  assert.notEqual(start.key, (await describe('mcp.toggle', params, 'another')).key)
+  server.args.push('--changed')
+  assert.notEqual(start.key, (await describe('mcp.toggle', params)).key)
+  assert.match((await describe('mcp.toggle', { ...params, enabled: false })).message, /confirmDisable.*repo-pro/)
+  globalThis.window.desktop.getAgentModeSettings = async () => ({ ok: true, settings })
+  assert.ok((await describe('mcp.toggle', params)).error)
+  assert.deepEqual(bridgeOptions.confirmationKeys, {
+    'model.switch': ['modelName'], 'skill.run': ['skillName'], 'mcp.toggle': ['serverName', 'enabled'],
+  })
+})

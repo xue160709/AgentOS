@@ -20,7 +20,7 @@ AgentOS 是面向本地项目与长期任务的 Electron 桌面 Agent 工作台�
 | Home Plugin 数据卡片 | 已实现，正式验收通过 | `home-plugin/README.md` | `home-plugin/technical.md` |
 | Task Home Plugin | 已实现，正式验收通过 | `task-home-plugin/README.md` | `task-home-plugin/technical.md` |
 | 桌面外壳、设置与发布 | 已实现，18/21 通过，3 项人工确认 | `desktop-shell-settings-release/README.md` | `desktop-shell-settings-release/technical.md` |
-| OmniUI 多模态融合与语音控制 | 本地命令与聊天、录音互斥、模型提议、目标选择、确认和回执 | [产品说明](multimodal-voice-control/README.md) · [交互](multimodal-voice-control/design.md) | [技术说明](multimodal-voice-control/technical.md) |
+| OmniUI 多模态融合与语音控制 | 按录音时的界面识别目标，核对模型提议、确认和回执 | [产品说明](multimodal-voice-control/README.md) · [交互](multimodal-voice-control/design.md) | [技术说明](multimodal-voice-control/technical.md) |
 | Workspace Runtime | Revision 2 已实现并通过 Development Check；尚待正式验收；Revision 1 历史正式验收 10/16 通过、6 项待补证据 | `local-app-runtime/README.md` | `local-app-runtime/technical.md` |
 
 ## 变更记录
@@ -32,7 +32,7 @@ AgentOS 是面向本地项目与长期任务的 Electron 桌面 Agent 工作台�
 - `chg-20260818-agent-command-channel` Revision 2 已完成产品、技术、网站协议、Acceptance 计划和 Terra work orders 冻结；业务实现尚未开始，下一步是串行完成 M0 Main-owned Chat broker 与独立项目 Chat 窗口。
 - `chg-20260825-local-app-tabs-runtime` 已按用户指示关闭并归档；关闭不等于正式验收，已知 GUI/Development Check 缺口保留在归档证据与根 TODO。
 - 根 `TODO.md` 当前以后续正式 Acceptance 与真实 Electron 证据为入口；既有模块的正式验收事实继续以各自 `acceptance.md` 为准。
-- 命令窗口接入 OmniUI SDK 0.2.0。主窗口按本轮可操作的对象核对模型提议，业务执行器返回实际结果。见[多模态技术说明](multimodal-voice-control/technical.md)。
+- 命令窗口接入 OmniUI SDK 0.3.0。主窗口在录音开始时记下目标范围，提交时核对页面、顺序和焦点，确认时复查对象及配置。见[多模态技术说明](multimodal-voice-control/technical.md)。
 - 2026-12-18 已同步命令窗口的语音和文本处理、对象核对、投递反馈、快捷键、任务卡与模型凭据处理。变更记录见 [索引](../changes/INDEX.md)。
 
 - 2026-07-05 完成 omni-ui 首版和命令窗口混合入口，支持自动、命令和聊天模式。原有场景见 [多模态模块验收清单](multimodal-voice-control/acceptance.md)。

@@ -424,7 +424,7 @@
     "unpinThread": "取消置顶对话",
     "invalidParams": "操作参数不完整或格式有误，请换个说法。",
     "confirmArchive": "归档「{{project}}」中的对话「{{title}}」？它将从对话列表移除，关联的任务或技能可能停止。",
-    "confirmModel": "将下一次请求的模型切换为「{{name}}」？",
+    "confirmModel": "将「{{project}}」下一次请求的模型切换为「{{name}}」？",
     "confirmSkill": "在「{{project}}」中新建对话并运行技能「{{name}}」？",
     "confirmEnable": "为项目「{{project}}」启用 MCP 服务「{{name}}」？",
     "confirmDisable": "为项目「{{project}}」停用 MCP 服务「{{name}}」？",
@@ -441,6 +441,7 @@
     "cancelled": "已取消。",
     "confirmationFailed": "确认执行失败。",
     "noCandidate": "没有可选择的候选。",
+    "voiceOriginExpired": "录音后界面或目标已变化。请重新录音或输入命令。",
     "candidateExpired": "目标已变化或选择已过期，请重新提交。"
   },
   "search": {

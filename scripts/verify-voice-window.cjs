@@ -11,15 +11,19 @@ const ts = require('typescript')
 const { createRequire } = require('node:module')
 
 const root = path.resolve(__dirname, '..')
-const dev = process.argv.includes('--dev-fixture')
-const broker = process.argv.includes('--project-chat')
+const sdkChecks = process.argv.includes('--sdk')
+const dev = sdkChecks || process.argv.includes('--dev-fixture')
+const sequenceChecks = process.argv.includes('--sequence')
+const originChecks = process.argv.includes('--voice-origin')
+const broker = originChecks || process.argv.includes('--project-chat')
+let rearrange
 const brokerWrites = [], applications = []
 const renderer = path.join(root, dev ? 'test-results/voice-reliability/dev' : 'dist')
 const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'agentos-voice-test-'))
 app.setPath('userData', profile)
 app.setPath('sessionData', profile)
 app.commandLine.appendSwitch('disable-background-networking')
-const out = path.resolve(process.env.VOICE_TEST_OUTPUT || path.join(root, 'test-results/voice-reliability', broker ? 'project-chat-windows' : dev ? 'dev-windows' : 'windows'))
+const out = path.resolve(process.env.VOICE_TEST_OUTPUT || path.join(root, 'test-results/voice-reliability', sdkChecks ? 'sdk' : sequenceChecks ? 'sequence' : originChecks ? 'voice-origin-windows' : broker ? 'project-chat-windows' : dev ? 'dev-windows' : 'windows'))
 fs.mkdirSync(out, { recursive: true })
 
 function load(file) {
@@ -39,6 +43,7 @@ function load(file) {
 const { DESKTOP_INVOKE_CHANNELS: invoke, DESKTOP_EVENT_CHANNELS: events } = load('src/desktop-seam.ts')
 const { VoiceCommandGate } = load('electron/voice-command-gate.ts')
 const { VoiceShortcutRegistration } = load('electron/voice-shortcut.ts')
+const { applyApprovedMcpSwitch, buildAgentMcpApprovalVersions } = load('electron/agent-mode-settings-store.ts')
 const { DesktopPreferencesStore } = load('electron/desktop-preferences-store.ts')
 const { ClaudeAgentSettingsStore } = load('electron/claude-agent-settings.ts')
 const { bindSpeechOwner, hideSpeechWindow } = load('electron/speech-window.ts')
@@ -111,10 +116,14 @@ const shortcuts = new VoiceShortcutRegistration({
   register: (shortcut) => shortcut !== 'CommandOrControl+Shift+L', unregister: () => {},
 }, () => {})
 shortcuts.change(preferences.read().voiceShortcut, () => {})
-let releaseIntent
+let releaseIntent, releaseOldAck, deliverChoice, deferOldAck = false
 let main, voice, failSubmit = false, failRefresh = false, resolveFixture, countRefresh = 0, failSave = false
 const results = [], lookups = [], commands = [], replies = [], chat = [], urls = [], operations = [], prompts = [], failures = [], passed = []
-const speech = new MacSpeechRecognitionService()
+const speech = new MacSpeechRecognitionService((id) => {
+  if (!main || main.isDestroyed() || main.webContents.isLoadingMainFrame()) return false
+  main.webContents.send(events.onVoiceCapture, id)
+  return true
+})
 const inject = (event) => speech.handleHelperLine(JSON.stringify(event))
 let generation = 0
 const fakeSpeech = {
@@ -144,11 +153,15 @@ function handlers() {
     listProjectFiles: () => ({ ok: true, files: [], nodes: [], entries: [] }),
     searchAgentKnowledge: (_, ...args) => { lookups.push(args); return { ok: true, items: [] } },
     getAgentModeStatus: (_, rootPath) => ({ ok: true, rootPath, enabled: true, todoEnabled: true, instructionFile: 'AGENTS.md', missingFiles: [] }),
-    getAgentModeSettings: () => ({ ok: true, settings: agentSettings }),
+    getAgentModeSettings: (_, dir) => ({ ok: true, settings: agentSettings, mcpServerVersions: buildAgentMcpApprovalVersions(dir, agentSettings) }),
     saveAgentModeSettings: (_, dir, patch) => {
       if (failSave) return { ok: false, message: 'test' }
+      if (patch.mcpServerOverrides) {
+        const overrides = applyApprovedMcpSwitch(dir, agentSettings, patch)
+        if (!overrides) return { ok: false, code: 'mcp_changed' }
+        agentSettings.mcpServerOverrides = overrides
+      } else Object.assign(agentSettings, patch)
       operations.push({ dir, patch })
-      Object.assign(agentSettings, patch)
       return { ok: true, settings: agentSettings }
     },
     getDesktopPreferences: () => ({ ...preferences.read(), voiceShortcutAvailable: !!shortcuts.current }),
@@ -163,21 +176,35 @@ function handlers() {
       { id: 'fixture', path: '/fixture/草稿.md', kind: 'text', name: '草稿.md', size: 10, text: 'private fixture', preview: 'private fixture', mimeType: 'text/plain' },
     ] }),
     getSpeechRecognitionStatus: (e) => speech.getSnapshot(BrowserWindow.fromWebContents(e.sender)),
-    startSpeechRecognition: (e, opts) => speech.start(BrowserWindow.fromWebContents(e.sender), opts),
+    startSpeechRecognition: (e, opts) => {
+      if ((e.sender === voice.webContents) !== (opts?.consumer === 'voice-command')) {
+        return { ok: false, status: 'idle', message: '录音来源与请求窗口不一致。' }
+      }
+      return speech.start(BrowserWindow.fromWebContents(e.sender), opts)
+    },
+    acknowledgeVoiceCapture: (e, id, ready) =>
+      e.sender === main.webContents && speech.acknowledgeVoiceCapture(id, ready === true),
     stopSpeechRecognition: (e) => speech.stop(BrowserWindow.fromWebContents(e.sender)),
     cancelSpeechRecognition: (e) => speech.cancel(BrowserWindow.fromWebContents(e.sender)),
     submitVoiceCommand: async (event, request) => {
       assert.equal(event.sender, voice.webContents)
+      if (!voice.isVisible() || (request.captureId !== undefined && !speech.consumeVoiceCapture(voice.id, request.captureId))) {
+        return { ok: false, message: '这段录音已失效，请重新录音或输入命令。' }
+      }
       if (!gate.begin(request.id)) return { ok: false, message: 'busy' }
       commands.push(request)
       main.webContents.send(events.onVoiceCommandRequest, { ...request, source: 'voice-window' })
+      if (deferOldAck) return new Promise((resolve) => { releaseOldAck = resolve })
       await wait(100) // A fast result can precede the invoke acknowledgement.
       return { ok: true, id: request.id }
     },
-    respondVoiceCommand: (_, response) => {
+    respondVoiceCommand: (event, response) => {
+      if (event.sender !== voice.webContents || !voice.isVisible()) return { ok: false, message: 'wrong window' }
       if (!gate.respond(response)) return { ok: false, message: 'stale' }
       replies.push(response)
-      main.webContents.send(events.onVoiceCommandResponse, response)
+      if (deferOldAck && response.action === 'choose') {
+        deliverChoice = () => main.webContents.send(events.onVoiceCommandResponse, response)
+      } else main.webContents.send(events.onVoiceCommandResponse, response)
       return { ok: true, id: response.id }
     },
     sendVoiceCommandResult: (event, result) => {
@@ -235,6 +262,13 @@ function handlers() {
       workspaceRevision: sequence, sequence, threads: workspace.threads,
       runs: [], pendingPrompts: [], permissionMode: 'default', unreadExternalTaskCount: 0,
     })
+    rearrange = () => {
+      workspace.threads.find(item => item.id === 'thread-c').pinnedAt = Date.now()
+      sequence++
+      main.webContents.send(outgoing.onEvent, {
+        type: 'snapshot', projectId: 'p1', routeGeneration, sequence, workspaceRevision: sequence, snapshot: snapshot(),
+      })
+    }
     ipcMain.handle(channel.getSnapshot, (_, id) => {
       assert.equal(id, 'p1')
       return { ok: true, value: snapshot() }
@@ -289,7 +323,10 @@ function createWindow(kind) {
       preload: path.join(root, 'dist-electron/preload.mjs'), backgroundThrottling: false, contextIsolation: true,
     },
   })
-  bindSpeechOwner(win, () => speech)
+  bindSpeechOwner(win, () => speech, () => {
+    if (kind === 'main') speech.revokeCommandContext()
+    gate.abandonDecision()
+  })
   win.webContents.on('console-message', (_, level, message) => {
     if (message.includes('[voice-confirm]')) console.log(message)
     if (level >= 3) failures.push(kind + ': ' + message.slice(0, 300))
@@ -343,6 +380,28 @@ const injected = (action, label, params = {}, extra = {}) => (context) => ({
   action, target: token(context, label), params, confidence: 0.98, ...extra,
 })
 
+async function startVoice(mode = 'command') {
+  await click(voice, '[data-testid="voice-window-mode-' + mode + '"]')
+  const previous = generation
+  await click(voice, mic)
+  await until(async () => generation > previous && (await body(voice)).includes('正在聆听'), 'capture after provider acknowledgement')
+  return generation
+}
+
+async function finishVoice(text) {
+  inject({ type: 'final', text, generation })
+  inject({ type: 'status', status: 'idle', generation })
+  await until(async () => await value(voice, input) === text, 'editable final')
+}
+
+async function submitFinal() {
+  const n = results.length
+  await click(voice, submit + ':enabled')
+  const result = await receipt(n, 'submit captured utterance')
+  assert.ok(commands.at(-1).captureId)
+  return result
+}
+
 async function verifyProjectChat() {
   const activeTitle = () => js(main, 'document.querySelector(".app-thread-row.is-active .app-thread-title")?.textContent')
   assert.equal(await activeTitle(), '日报')
@@ -357,7 +416,11 @@ async function verifyProjectChat() {
   assert.equal(brokerWrites.length, 1)
   await capture(main, '01-broker-pinned')
   resolveFixture = injected('thread.archive', '早会')
-  const preview = await sent('请把早会那条收起来', 'command')
+  const before = prompts.length
+  await startVoice()
+  await finishVoice('请把早会那条收起来')
+  const preview = await submitFinal()
+  assert.equal(prompts.length, before + 1)
   assert.equal(preview.status, 'needs_confirmation')
   assert.match(preview.message, /项目甲.*早会/)
   assert.equal(brokerWrites.length, 1)
@@ -367,6 +430,7 @@ async function verifyProjectChat() {
   await until(async () => !await js(main, '[...document.querySelectorAll(".app-thread-title")].some(row => row.textContent === "早会")'),
     'project chat archive broadcast')
   assert.equal(gate.respond({ id: preview.id, action: 'confirm' }), false)
+  assert.equal(prompts.length, before + 1)
   assert.equal(brokerWrites.length, 2)
   assert.equal(await activeTitle(), '日报')
   await capture(main, '03-broker-archived')
@@ -374,12 +438,322 @@ async function verifyProjectChat() {
   pass('AC-OMNI-003/007/008 Project Chat pin, noop and confirmed archive reach Main once and update the sidebar')
 }
 
+// 与上述使用相同的真实预加载和受控语音助手，但通过 Project Chat 广播模拟协作重排。
+async function verifyVoiceOrigin() {
+  const active = () => js(main, 'document.querySelector(".app-thread-row.is-active .app-thread-title")?.textContent')
+  const rows = () => js(main, 'Array.from(document.querySelectorAll(".app-thread-title"), el => el.textContent)')
+  const clickRow = async (title) => {
+    await js(main, 'Array.from(document.querySelectorAll(".app-thread-select")).find(b=>b.innerText.includes(' + JSON.stringify(title) + ')).click()')
+    await until(async () => await active() === title, 'active thread ' + title)
+  }
+  const stale = async () => {
+    const result = await submitFinal()
+    assert.equal(result.status, 'failed')
+    assert.match(result.message, /界面或目标已变化/)
+    assert.equal(prompts.length + chat.length + brokerWrites.length, 0)
+  }
+  assert.equal((await js(main, 'window.desktop.startSpeechRecognition({consumer:"voice-command"})')).ok, false)
+  assert.equal((await js(voice, 'window.desktop.startSpeechRecognition({consumer:"composer"})')).ok, false)
+  assert.equal(await js(voice, 'window.desktop.acknowledgeVoiceCapture("other",true)'), false)
+
+  await clickRow('早会')
+  await startVoice()
+  await click(voice, mic)
+  await until(async () => (await body(voice)).includes('正在转写'), 'stop accepts last final')
+  inject({ type: 'final', text: '归档当前对话', generation })
+  await until(async () => await value(voice, input) === '归档当前对话', 'unedited transcript')
+  await setValue(voice, input, '这里有什么？')
+  inject({ type: 'final', text: '新建对话', generation })
+  inject({ type: 'status', status: 'idle', generation })
+  assert.equal(await value(voice, input), '这里有什么？')
+  assert.equal(commands.length, 0)
+  const summary = await submitFinal()
+  assert.equal(summary.status, 'success')
+  assert.match(summary.message, /聊天 当前/)
+  assert.equal(prompts.length, 0)
+  assert.equal(await active(), '早会')
+  assert.equal(await count(voice, submit + ':enabled'), 0)
+  const used = commands.at(-1).captureId
+  const replay = await js(voice, 'window.desktop.submitVoiceCommand({id:crypto.randomUUID(),utterance:"置顶当前对话",captureId:' + JSON.stringify(used) + '})')
+  assert.equal(replay.ok, false)
+  assert.equal(commands.length, 1)
+  await capture(voice, '01-edited-once')
+  pass('AC-OMNI3-002/004 only the originating window and first stopped final can submit once after editing')
+
+  await startVoice()
+  await clickRow('日报')
+  await finishVoice('置顶当前对话')
+  await stale()
+  await capture(voice, '02-stale-thread')
+  await startVoice('chat')
+  await clickRow('早会')
+  await finishVoice('帮我了解一下进度')
+  await stale()
+  pass('AC-OMNI3-003 a changed thread rejects a late local command and a chat handoff')
+
+  await js(main, 'document.activeElement?.blur()')
+  await wait(80)
+  await startVoice()
+  await js(main, 'document.querySelector("textarea.chat-input").focus()')
+  await until(() => js(main, 'document.activeElement.matches("textarea.chat-input")'), 'composer received focus')
+  await wait(80)
+  await finishVoice('置顶当前对话')
+  await stale()
+  assert.equal(await active(), '早会')
+  pass('AC-OMNI3-003 a focus change alone invalidates speech for the same thread')
+
+  const before = await rows()
+  await startVoice()
+  rearrange()
+  await until(async () => JSON.stringify(await rows()) !== JSON.stringify(before), 'same-page remote reorder')
+  assert.equal(await active(), '早会')
+  await capture(main, '03-same-thread-new-order')
+  await finishVoice('置顶第一个对话')
+  await stale()
+  await capture(voice, '04-reorder-rejected')
+  pass('AC-OMNI3-003 background reorder with no click and no intermediate speech cannot retarget an ordinal')
+
+  await startVoice()
+  await finishVoice('置顶当前对话')
+  hideSpeechWindow(voice, speech)
+  voice.showInactive()
+  await click(voice, submit + ':enabled')
+  await until(async () => (await body(voice)).includes('这段录音已失效'), 'revocation after idle')
+  await startVoice()
+  await finishVoice('置顶当前对话')
+  const discarded = speech.commandCapture.id
+  await click(voice, '[aria-label="清空命令"]')
+  await until(async () => await value(voice, input) === '', 'discarded final')
+  assert.equal(speech.consumeVoiceCapture(voice.id, discarded), false)
+  const old = await startVoice()
+  await click(voice, '[aria-label="清空命令"]')
+  await until(() => count(voice, input + ':not([readonly])'), 'cancelled generation')
+  await startVoice()
+  inject({ type: 'final', text: '置顶当前对话', generation: old })
+  assert.equal(await value(voice, input), '')
+  await finishVoice('这里有什么？')
+  assert.equal((await submitFinal()).status, 'success')
+  pass('AC-OMNI3-004 hiding after idle revokes the capture, cancellation and late finals spare a new recording')
+
+  await startVoice()
+  await finishVoice('归档当前对话')
+  const draft = await submitFinal()
+  assert.equal(draft.status, 'needs_confirmation')
+  assert.match(draft.message, /项目甲.*早会/)
+  assert.equal(brokerWrites.length, 0)
+  await clickRow('日报')
+  assert.equal((await respond(confirm)).status, 'failed')
+  assert.equal(brokerWrites.length, 0)
+  pass('AC-OMNI3-005 a recorded local approval cannot move to a different active conversation')
+
+  await startVoice()
+  await click(main, '.app-sidebar-footer-settings')
+  await until(() => count(main, '.app-sidebar.is-settings-mode'), 'settings page changed')
+  await finishVoice('请把我写周报的那条放到最前面')
+  await stale()
+  assert.equal((await sent('这里有什么？', 'command')).status, 'success')
+  await capture(voice, '05-new-command')
+  pass('AC-OMNI3-003 a new page rejects the prior capture before calling a model and accepts a typed retry')
+
+  const interrupted = await startVoice()
+  main.webContents.reload()
+  await until(async () => (await body(voice)).includes('主窗口已隐藏或重载'), 'main reload cancelled voice')
+  inject({ type: 'final', text: '归档当前对话', generation: interrupted })
+  await until(() => count(main, '.app-sidebar'), 'new main document')
+  assert.equal(await value(voice, input), '')
+  await wait(250)
+  await startVoice()
+  await finishVoice('这里有什么？')
+  assert.equal((await submitFinal()).status, 'success')
+  assert.equal(prompts.length + chat.length + brokerWrites.length, 0)
+  assert.deepEqual(failures, [])
+  pass('AC-OMNI3-004 main document reload revokes its recording, a new document can own the next one')
+
+  await startVoice()
+  assert.ok(voice.isVisible() && main.isVisible())
+  voice.emit('hide')
+  main.emit('hide')
+  await finishVoice('这里有什么？')
+  assert.equal((await submitFinal()).status, 'success')
+  pass('AC-OMNI3-004 a delayed hide while both windows remain visible spares the current capture')
+  if (process.platform === 'darwin') {
+    await startVoice()
+    await finishVoice('归档当前对话')
+    const captureId = speech.commandCapture.id
+    app.hide()
+    await until(() => app.isHidden() && !speech.commandCapture, 'native app hide revokes the idle recording')
+    app.show()
+    await until(() => voice.isVisible() && main.isVisible(), 'app visible after unhide')
+    assert.equal(speech.consumeVoiceCapture(voice.id, captureId), false)
+    await click(voice, submit + ':enabled')
+    await until(async () => (await body(voice)).includes('这段录音已失效'), 'hidden app rejected the old submit')
+    assert.equal(prompts.length + chat.length + brokerWrites.length, 0)
+    assert.deepEqual(failures, [])
+    pass('AC-OMNI3-004 actual macOS app hide and unhide invalidate an idle final without executing it')
+  }
+}
+
+// 复跑 0.2.0 独立验收的连续操作，并把同请求的旧应答故意延迟到选择之后。
+async function verifyContinuousSteps() {
+  const activeTitle = () => js(main, 'document.querySelector(".app-thread-row.is-active .app-thread-title")?.textContent')
+  const archivedIds = () => workspace.threads.filter(t => t.archivedAt).map(t => t.id)
+  const staleConfirm = ({ id, step }) => js(voice, 'window.desktop.respondVoiceCommand(' + JSON.stringify({ id, step, action: 'confirm' }) + ')')
+  assert.equal(await activeTitle(), '日报')
+  await js(main, 'Array.from(document.querySelectorAll(".app-thread-select")).find(b => b.innerText.includes("早会")).click()')
+  await until(async () => workspace.activeThreadId === 'thread-news' && await activeTitle() === '早会', 'real click on early meeting')
+  await capture(main, '01-click-active')
+  await click(voice, mic)
+  await until(async () => (await body(voice)).includes('正在聆听'), 'synthetic speech started')
+  inject({ type: 'final', text: '归档当前对话', generation })
+  inject({ type: 'status', status: 'idle', generation })
+  await until(async () => await value(voice, input) === '归档当前对话', 'recognition visible')
+  await capture(voice, '02-unsubmitted-transcript')
+  assert.equal(commands.length, 0)
+  assert.equal((await sent('这里有什么？', 'command')).status, 'success')
+  assert.deepEqual(commands.map(c => c.utterance), ['这里有什么？'])
+  assert.equal(prompts.length, 0)
+  assert.equal(await activeTitle(), '早会')
+  assert.deepEqual(archivedIds(), [])
+  await capture(voice, '03-edited-local')
+  pass('AC-OMNI-002 click, final transcript, edit, one local submit, no assistant or archive')
+
+  const phrase = '把之前写报告的那一条收起来'
+  resolveFixture = 'unexpected-shaped-answer'
+  const bad = await sent(phrase, 'command')
+  assert.equal(bad.status, 'unsupported')
+  assert.doesNotMatch(bad.message, /unexpected-shaped-answer|fixture-secret/)
+  assert.deepEqual(archivedIds(), [])
+  await capture(voice, '04-rejected')
+  const proposals = context => ({
+    action: 'thread.archive', confidence: 0.96, targets: ['早会', '日报'].map(label => token(context, label))
+  })
+  resolveFixture = proposals
+  const before = prompts.length
+  deferOldAck = true
+  const optionsReceipt = await sent(phrase, 'command')
+  assert.equal(optionsReceipt.status, 'needs_clarification')
+  assert.equal(optionsReceipt.candidates.length, 2)
+  const daily = optionsReceipt.candidates.findIndex(row => row.label.includes('日报'))
+  assert.ok(daily >= 0)
+  assert.equal(prompts.length, before + 1)
+  assert.deepEqual(archivedIds(), [])
+  await capture(voice, '05-retry-candidates')
+  pass('AC-OMNI-008 same request text recovers after invalid provider output without leaking it')
+  const n = results.length
+  await click(voice, options + ':nth-of-type(' + (daily + 1) + ')')
+  await until(() => !!deliverChoice && !!releaseOldAck, 'held choice and submit')
+  // 同一个请求的旧 invoke 晚于新决定。旧回执也不能提前解锁或盖掉当前状态。
+  releaseOldAck({ ok: false, message: '过时的提交应答' })
+  const stale = { id: optionsReceipt.id, step: 0, status: 'failed', message: '过时的提交结果' }
+  assert.equal(gate.receive(stale), false)
+  voice.webContents.send(events.onVoiceCommandResult, stale)
+  await wait(150)
+  assert.doesNotMatch(await body(voice), /过时的提交/)
+  assert.equal(await count(voice, input + '[readonly]'), 1)
+  assert.equal(await count(voice, submit + ':enabled'), 0)
+  deferOldAck = false
+  deliverChoice()
+  const pending = await receipt(n, 'fresh choice')
+  assert.equal(pending.step, 1)
+  assert.equal(pending.id, optionsReceipt.id)
+  pass('AC-OMNI3-007 late negative acknowledgement and stale receipt cannot unlock a newer step on the same request')
+  assert.equal(pending.status, 'needs_confirmation')
+  assert.match(pending.message, /归档.*项目甲.*日报/)
+  assert.deepEqual(archivedIds(), [])
+  assert.equal(prompts.length, before + 1)
+  await capture(voice, '06-separate-confirm')
+  const committed = await respond(confirm)
+  assert.equal(committed.status, 'success')
+  assert.equal(committed.step, 2)
+  await until(() => archivedIds().length === 1, 'daily archived')
+  assert.deepEqual(archivedIds(), ['thread-a'])
+  assert.equal(await activeTitle(), '早会')
+  assert.equal(prompts.length, before + 1)
+  assert.equal((await staleConfirm(pending)).ok, false)
+  await capture(main, '07-only-daily-archived')
+  pass('AC-OMNI-006/007 trusted confirmation archives only the selected noncurrent assistant candidate once')
+
+  resolveFixture = undefined
+  gate.decisionMs = 850
+  const previous = await sent('归档当前对话', 'command')
+  assert.equal(previous.status, 'needs_confirmation')
+  const expired = await receipt(results.length, 'expired confirmation')
+  assert.equal(expired.id, previous.id)
+  assert.equal(expired.status, 'failed')
+  gate.decisionMs = 10000
+  const next = await sent('归档当前对话', 'command')
+  assert.equal(next.status, 'needs_confirmation')
+  assert.notEqual(next.id, previous.id)
+  const receiptCount = results.length
+  assert.equal((await staleConfirm(previous)).ok, false)
+  await wait(250)
+  assert.equal(results.length, receiptCount)
+  assert.ok((await body(voice)).includes(next.message))
+  assert.deepEqual(archivedIds(), ['thread-a'])
+  await capture(voice, '08-new-request-after-old-replay')
+  assert.match((await respond(cancel)).message, /已取消/)
+  assert.deepEqual(archivedIds(), ['thread-a'])
+  assert.equal(await activeTitle(), '早会')
+  assert.deepEqual(failures, [])
+  pass('AC-OMNI-009 expired confirmation is rejected while a later decision is active, no write or stale receipt')
+
+  for (const route of ['local', 'model']) {
+    const viaModel = route === 'model'
+    for (const http of [false, true]) {
+      const server = agentSettings.mcpServers[1] = {
+        name: 'repo', enabled: false, transport: http ? 'http' : 'stdio', command: http ? '' : 'runner',
+        args: [], cwd: '', url: http ? 'https://mcp.invalid/' : '', alwaysLoad: false,
+        env: http ? {} : { WORKSPACE: 'synthetic-alpha' }, headers: http ? { 'X-Workspace': 'synthetic-alpha' } : {},
+      }
+      agentSettings.mcpServerOverrides = { repo: { enabled: false } }
+      const writes = operations.length, requests = prompts.length
+      resolveFixture = viaModel ? injected('mcp.toggle', 'page', { serverName: 'repo', enabled: true }) : undefined
+      const pending = await sent(viaModel ? '帮我把 repo 服务恢复运转' : '启用这个项目的repo', 'command')
+      assert.equal(pending.status, 'needs_confirmation')
+      assert.match(pending.message, /项目甲.*启用.*repo/)
+      assert.doesNotMatch(pending.message, /synthetic-|mcp\.invalid/)
+      if (http) server.headers['X-Workspace'] = 'synthetic-beta'
+      else server.env.WORKSPACE = 'synthetic-beta'
+      assert.equal((await respond(confirm)).status, 'failed')
+      assert.equal(operations.length, writes)
+      assert.equal(agentSettings.mcpServerOverrides.repo.enabled, false)
+      assert.equal(prompts.length - requests, viaModel ? 1 : 0)
+    }
+    pass('AC-OMNI3-005/006 ' + route + ' approval rejects changed MCP environment and HTTP headers without writing')
+  }
+  resolveFixture = undefined
+  const beforeSwitch = prompts.length
+  await startVoice()
+  await js(main, 'Array.from(document.querySelectorAll(".app-project-select")).find(b => b.innerText.includes("项目乙")).click()')
+  await until(() => workspace.activeProjectId === 'p2', 'project switch during voice input')
+  await finishVoice('置顶当前项目')
+  const expiredProject = await submitFinal()
+  assert.equal(expiredProject.status, 'failed')
+  assert.match(expiredProject.message, /界面或目标已变化/)
+  assert.ok(workspace.projects.every(project => !project.pinnedAt))
+  assert.equal(beforeSwitch, prompts.length)
+  assert.deepEqual(archivedIds(), ['thread-a'])
+  assert.deepEqual(failures, [])
+  pass('AC-OMNI3-003 switching projects during an utterance cannot pin the new or the old project')
+}
+
 async function run() {
   session.defaultSession.webRequest.onBeforeRequest({ urls: ['http://*/*', 'https://*/*'] }, (_, done) => done({ cancel: true }))
+  if (sdkChecks) {
+    main = new BrowserWindow({ show: false, webPreferences: {
+      sandbox: true, contextIsolation: true, nodeIntegration: false, backgroundThrottling: false,
+    } })
+    await main.loadFile(path.join(renderer, 'sdk.html'))
+    const report = await js(main, 'window.runOmniSdkChecks()')
+    for (const name of report.passed) pass(name)
+    failures.push(...report.failures)
+    assert.deepEqual(failures, [])
+    assert.equal(passed.length, 11)
+    return
+  }
   handlers()
   main = createWindow('main')
   voice = createWindow('voice')
-  voice.on('hide', () => gate.abandonDecision())
   await Promise.all([main.loadFile(path.join(renderer, 'index.html')), voice.loadFile(path.join(renderer, 'voice.html'))])
   main.showInactive()
   voice.showInactive()
@@ -390,6 +764,8 @@ async function run() {
   await capture(voice, '00-ready')
   console.log('Ready:', (await body(main)).slice(0, 165))
 
+  if (originChecks) return verifyVoiceOrigin()
+  if (sequenceChecks) return verifyContinuousSteps()
   if (broker) return verifyProjectChat()
 
   if (process.platform === 'darwin') {
@@ -503,7 +879,11 @@ async function run() {
   assert.match(mcp.message, /项目甲.*停用.*repo/)
   assert.equal((await respond(confirm)).status, 'success')
   assert.deepEqual(operations[0].patch.mcpServerOverrides, { repo: { enabled: false } })
-  assert.equal((await sent('切换到 MiniMax-M3')).status, 'needs_confirmation')
+  const switchPreview = await sent('切换到 MiniMax-M3')
+  assert.equal(switchPreview.status, 'needs_confirmation')
+  assert.match(switchPreview.message, /项目甲.*MiniMax \/ MiniMax-M3/)
+  assert.doesNotMatch(switchPreview.message, /provider-a|fixture-secret|test\.invalid/)
+  await capture(voice, '03b-model-confirm')
   assert.equal((await respond(confirm)).status, 'success')
   await wait(150)
   assert.match((await sent('现在用的是哪个模型')).message, /MiniMax-M3/)
@@ -705,7 +1085,7 @@ async function run() {
   pass('AC-OMNI-005 switching before the reply expires the turn, unavailable and mismatched names never fall back')
 
   const hidden = await startDeferred('请把日报排到第一位')
-  voice.hide()
+  hideSpeechWindow(voice, speech)
   const abandoned = await hidden.pending
   assert.equal(abandoned.status, 'failed')
   assert.match(abandoned.message, /过期|取消/)
@@ -879,7 +1259,7 @@ function finish(exitCode) {
   clearTimeout(watchdog)
   fs.writeFileSync(path.join(out, 'results.json'), JSON.stringify({
     exitCode, passed, failures, brokerWrites, commands: commands.map(({ utterance, mode }) => ({ utterance, mode })),
-    results: results.map(({ status, message, candidates }) => ({ status, message, candidates })),
+    results: results.map(({ status, message, candidates, step }) => ({ status, message, candidates, step })),
     decisions: replies.map(({ action }) => action), urls, applications,
     chat: chat.map(({ threadId, text, modelPick, attachments }) => ({ threadId, text, modelPick, attachmentCount: attachments?.length })),
     changes: operations.map(({ patch }) => patch), intentCount: prompts.length,

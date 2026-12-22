@@ -31,6 +31,7 @@ import { DESKTOP_EVENT_CHANNELS, DESKTOP_INVOKE_CHANNELS } from '../src/desktop-
 import type {
   AgentProjectDocumentsResult,
   AgentModeProjectSettings,
+  AgentModeSettingsPatch,
   AgentMcpServerProbeResult,
   AppUiLocale,
   DesktopPreferences,
@@ -471,7 +472,10 @@ function createWindow() {
     ...getMainWindowChromeOptions(process.platform, nativeTheme.shouldUseDarkColors),
   })
 
-  bindSpeechOwner(win, () => speechRecognitionService)
+  bindSpeechOwner(win, () => speechRecognitionService, () => {
+    speechRecognitionService?.revokeCommandContext()
+    voiceGate.abandonDecision()
+  })
   const previewWindow = win
   localAppPreviewManager = new LocalAppPreviewManager({
     window: previewWindow,
@@ -606,12 +610,10 @@ function createVoiceCommandWindow(): BrowserWindow {
     },
   })
 
-  bindSpeechOwner(voiceCommandWindow, () => speechRecognitionService)
+  bindSpeechOwner(voiceCommandWindow, () => speechRecognitionService, () => voiceGate.abandonDecision())
   attachExternalLinkHandlers(voiceCommandWindow.webContents)
 
-  voiceCommandWindow.on('hide', () => voiceGate.abandonDecision())
   voiceCommandWindow.on('closed', () => {
-    voiceGate.abandonDecision()
     voiceCommandWindow = null
   })
 
@@ -631,7 +633,6 @@ function createVoiceCommandWindow(): BrowserWindow {
 function toggleVoiceCommandWindow() {
   const target = createVoiceCommandWindow()
   if (target.isVisible()) {
-    voiceGate.abandonDecision()
     hideSpeechWindow(target, speechRecognitionService)
     return
   }
@@ -755,7 +756,11 @@ function getTaskHomePluginManager() {
 
 function getSpeechRecognitionService() {
   if (!speechRecognitionService) {
-    speechRecognitionService = new MacSpeechRecognitionService()
+    speechRecognitionService = new MacSpeechRecognitionService((captureId) => {
+      if (!win || win.isDestroyed() || win.webContents.isLoadingMainFrame()) return false
+      win.webContents.send(DESKTOP_EVENT_CHANNELS.onVoiceCapture, captureId)
+      return true
+    })
   }
   return speechRecognitionService
 }
@@ -1847,6 +1852,10 @@ if (gotSingleInstanceLock) {
             consumer: rawOptions.consumer === 'voice-command' ? 'voice-command' as const : 'composer' as const,
           }
         : undefined
+      // 消费者由窗口身份核定。其他项目、预览窗不能把听写提升成命令输入。
+      if ((event.sender === voiceCommandWindow?.webContents) !== (options?.consumer === 'voice-command')) {
+        return { ok: false, status: 'idle', message: '录音来源与请求窗口不一致。' }
+      }
       return getSpeechRecognitionService().start(BrowserWindow.fromWebContents(event.sender), options)
     })
     ipcMain.handle(DESKTOP_INVOKE_CHANNELS.stopSpeechRecognition, (event) => {
@@ -2982,7 +2991,7 @@ if (gotSingleInstanceLock) {
         return testWebSearchProviderSettings(settings, process.env)
       },
     )
-    ipcMain.handle(DESKTOP_INVOKE_CHANNELS.saveAgentModeSettings, async (_event, rootPath: string, payload: Partial<AgentModeProjectSettings>) => {
+    ipcMain.handle(DESKTOP_INVOKE_CHANNELS.saveAgentModeSettings, async (_event, rootPath: string, payload: AgentModeSettingsPatch) => {
       const result = await getAgentModeSettingsStore().saveSettings(rootPath, payload)
       // 仅通知刷新。项目路径和配置不随广播发送，各窗口按原有授权范围读取。
       if (result.ok && Object.prototype.hasOwnProperty.call(payload, 'projectModelPick')) {
@@ -3040,12 +3049,16 @@ if (gotSingleInstanceLock) {
     ipcMain.handle(DESKTOP_INVOKE_CHANNELS.openApp, (_event, rawAppName: unknown) => {
       return openMacApplication(typeof rawAppName === 'string' ? rawAppName : '')
     })
+    ipcMain.handle(DESKTOP_INVOKE_CHANNELS.acknowledgeVoiceCapture, (event, id: unknown, ready: unknown) => {
+      if (event.sender !== win?.webContents || typeof id !== 'string') return false
+      return speechRecognitionService?.acknowledgeVoiceCapture(id, ready === true) ?? false
+    })
     ipcMain.handle(DESKTOP_INVOKE_CHANNELS.submitVoiceCommand, (event, rawRequest: unknown) => {
-      if (event.sender !== voiceCommandWindow?.webContents) return { ok: false, message: '命令窗口不可用。' }
+      if (event.sender !== voiceCommandWindow?.webContents || !voiceCommandWindow.isVisible()) return { ok: false, message: '命令窗口不可用。' }
       return submitVoiceCommand(normalizeVoiceCommandSubmitRequest(rawRequest))
     })
     ipcMain.handle(DESKTOP_INVOKE_CHANNELS.respondVoiceCommand, (event, rawResponse: unknown) => {
-      if (event.sender !== voiceCommandWindow?.webContents) return { ok: false, message: '命令窗口不可用。' }
+      if (event.sender !== voiceCommandWindow?.webContents || !voiceCommandWindow.isVisible()) return { ok: false, message: '命令窗口不可用。' }
       return respondVoiceCommand(normalizeVoiceCommandResponse(rawResponse))
     })
     ipcMain.handle(DESKTOP_INVOKE_CHANNELS.sendVoiceCommandResult, (event, rawResult: unknown) => {
@@ -3219,7 +3232,12 @@ function submitVoiceCommand(request: VoiceCommandSubmitRequest | null) {
   const utterance = request?.utterance.trim() ?? ''
   if (!utterance) return { ok: false as const, message: '语音文本为空。' }
   if (!win || win.isDestroyed()) return { ok: false as const, message: '主窗口不可用。' }
+  if (request?.captureId !== undefined &&
+      (!voiceCommandWindow || !speechRecognitionService?.consumeVoiceCapture(voiceCommandWindow.id, request.captureId))) {
+    return { ok: false as const, message: '这段录音已失效，请重新录音或输入命令。' }
+  }
   const event: VoiceCommandRequestEvent = {
+    captureId: request?.captureId,
     id: request?.id ?? randomUUID(),
     utterance,
     mode: request?.mode ?? 'auto',
@@ -3234,7 +3252,9 @@ function normalizeVoiceCommandSubmitRequest(value: unknown): VoiceCommandSubmitR
   if (typeof value === 'string') return { utterance: value, mode: 'auto' }
   if (!isRecord(value)) return null
   const utterance = typeof value.utterance === 'string' ? value.utterance : ''
+  if (value.captureId !== undefined && (typeof value.captureId !== 'string' || !value.captureId)) return null
   return {
+    captureId: value.captureId,
     utterance,
     id: typeof value.id === 'string' && /^[a-f0-9-]{36}$/i.test(value.id) ? value.id : undefined,
     mode: normalizeVoiceCommandMode(value.mode),
@@ -3261,7 +3281,8 @@ function normalizeVoiceCommandResponse(value: unknown): VoiceCommandResponseRequ
   const candidateId = typeof value.candidateId === 'string' ? value.candidateId.trim() : undefined
   if (!id || !action) return null
   if (action === 'choose' && !candidateId) return null
-  return { id, action, candidateId }
+  if (value.step !== undefined && !Number.isSafeInteger(value.step)) return null
+  return { id, action, candidateId, step: typeof value.step === 'number' ? value.step : 0 }
 }
 
 function normalizeVoiceCommandMode(value: unknown): VoiceCommandMode {
@@ -3281,7 +3302,8 @@ function normalizeVoiceCommandResult(value: unknown): VoiceCommandExecutionResul
         return candidateId ? [{ id: candidateId, label }] : []
       })
     : undefined
-  return id && message ? { id, status, message, candidates } : null
+  if (value.step !== undefined && !Number.isSafeInteger(value.step)) return null
+  return id && message ? { id, step: typeof value.step === 'number' ? value.step : 0, status, message, candidates } : null
 }
 
 function isVoiceCommandResponseAction(value: unknown): value is VoiceCommandResponseRequest['action'] {

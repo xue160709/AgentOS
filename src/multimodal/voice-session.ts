@@ -39,22 +39,24 @@ type Pending = {
 function targetLabel(ctx: VoiceContext, snapshot: InteractionSnapshot, resolution: ResolvedInteraction) {
   const target = snapshot.visibleObjects.find((item) => item.id === resolution.targetId)
   const id = target?.entity?.id
+  const index = target?.state?.index
+  const position = typeof index === 'number' && index > 0 ? '#' + index : undefined
   if (target?.entity?.type === 'thread') {
     const thread = ctx.threads.find((item) => item.id === id)
     const project = ctx.projects.find((item) => item.id === thread?.projectId)
-    return [target.label, project?.name, '#' + (target.state?.index ?? id)].filter(Boolean).join(' · ')
+    return [target.label, project?.name, position].filter(Boolean).join(' · ')
   }
   if (target?.entity?.type === 'project') {
-    return [target.label, ctx.projects.find((item) => item.id === id)?.path].filter(Boolean).join(' · ')
+    return [target.label, position].filter(Boolean).join(' · ')
   }
   const { modelName, serverName, skillName } = resolution.params ?? {}
-  return [target?.label, id, modelName ?? serverName ?? skillName].filter(Boolean).join(' · ')
+  return [target?.label, position, modelName ?? serverName ?? skillName].filter(Boolean).join(' · ')
 }
 
 function scopeOf(snapshot: InteractionSnapshot, targets: (string | undefined)[] = []) {
   const state = snapshot.page?.state
   return JSON.stringify([
-    snapshot.page?.id, snapshot.contextEpoch, snapshot.focusRevision, state?.activeViewId, state?.settingsCategory, state?.activeProjectId, state?.activeThreadId,
+    snapshot.page?.id, snapshot.contextEpoch, snapshot.focusRevision, state?.activeViewId, state?.settingsCategory, state?.activeProjectId, state?.activeThreadId, state?.activeTabId,
     targets.map((id) => {
       const target = snapshot.visibleObjects.find((item) => item.id === id)
       return target && [id, target.label, target.entity?.type, target.entity?.id, target.state?.projectId,
@@ -76,17 +78,52 @@ function allowed(resolution: ResolvedInteraction, snapshot: InteractionSnapshot)
   return target.entity?.type === type && (id === undefined || id === target.entity.id)
 }
 
+// Electron 的后台文档可能改变 activeElement 而不触发 focusin/out。
+// 只在此渲染进程比对对象身份，不读取输入值，避免让旧录音持有已卸载页面。
+const focusTokens = new WeakMap<Element, object>()
+function localFocus() {
+  const element = globalThis.document?.activeElement
+  if (!element) return
+  let token = focusTokens.get(element)
+  if (!token) {
+    token = {}
+    focusTokens.set(element, token)
+  }
+  return token
+}
+
+type VoiceOrigin = { id: string; revision: number; scope: string; focus?: object }
+
 // The main process serializes voice requests. Keep the chosen turn, its command
 // and its anchor together; lastResolution can already belong to another input.
 export class VoiceCommandSession {
   private active?: string
+  private step = 0
+  private recording?: VoiceOrigin
+  private origin?: VoiceOrigin
   private pending?: Pending
   private resolvingTurn?: string
   private assistant?: AiBridgeTurn
 
   constructor(private readonly context: () => VoiceContext) {}
 
+  // 录音按钮在另一个窗口。只在本 Provider 内记录和比较版本，不传递界面快照。
+  capture(id: string) {
+    const snapshot = this.context().api.getSnapshot()
+    this.recording = undefined
+    if (this.active || !snapshot.page || snapshot.voiceRevision === undefined) return false
+    this.recording = { id, revision: snapshot.voiceRevision, scope: scopeOf(snapshot), focus: localFocus() }
+    return true
+  }
+
+  private matchesOrigin(snapshot: InteractionSnapshot) {
+    const origin = this.origin
+    return !origin || (origin.revision === snapshot.voiceRevision && origin.focus === localFocus() && origin.scope === scopeOf(snapshot))
+  }
+
   dispose() {
+    this.recording = undefined
+    this.origin = undefined
     this.cancelTurn()
     this.active = undefined
   }
@@ -105,11 +142,12 @@ export class VoiceCommandSession {
     if (this.active !== id) return
     if (result.status !== 'needs_confirmation' && result.status !== 'needs_clarification') {
       this.active = undefined
+      this.origin = undefined
       this.assistant = undefined
       this.pending = undefined
       this.resolvingTurn = undefined
     }
-    void window.desktop?.sendVoiceCommandResult?.({ id, ...result }).catch(() => { /* Main owns timeout and retry policy. */ })
+    void window.desktop?.sendVoiceCommandResult?.({ id, ...result, step: this.step }).catch(() => { /* Main owns timeout and retry policy. */ })
   }
 
   private fail(id: string, message: string, status: 'failed' | 'unsupported' = 'failed') {
@@ -118,11 +156,18 @@ export class VoiceCommandSession {
     this.reply(id, { status, message })
   }
 
-  async submit({ id, utterance, mode }: VoiceCommandRequestEvent) {
+  async submit({ id, utterance, mode, captureId }: VoiceCommandRequestEvent) {
     if (this.active) return
     this.active = id
+    this.step = 0
     const { api, t, submitChat } = this.context()
+    this.origin = captureId === undefined ? undefined : this.recording
+    this.recording = undefined
     try {
+      // 语音可路由到聊天或任务，这两条路径也必须在首次副作用前核对原工作区。
+      if (this.origin?.id !== captureId || !this.matchesOrigin(api.getSnapshot())) {
+        return this.fail(id, t('multimodal.voiceOriginExpired'))
+      }
       const text = normalizeVoiceCommand(utterance)
       if ((mode === 'command' && isComposerQuestion(text)) || (mode !== 'chat' && !text)) return this.fail(id, t('multimodal.unrecognized'), 'unsupported')
       const block = mode !== 'chat' && voiceSafetyBlock(text)
@@ -140,6 +185,7 @@ export class VoiceCommandSession {
       // captured. Never re-anchor a command after the user sees its preview.
       flushSync(() => api.recordEvent({ modality: 'voice', type: 'voice.asr.final', timestamp: Date.now() }))
       const snapshot = api.getSnapshot()
+      if (!this.matchesOrigin(snapshot)) return this.fail(id, t('multimodal.voiceOriginExpired'))
       const { rules } = agentOsMultimodalConfig
       const ruleList = Array.isArray(rules) ? rules : rules?.rules ?? []
       const selection = explicitVoiceSelection(text, snapshot, ruleList, id)
@@ -152,7 +198,7 @@ export class VoiceCommandSession {
       const { resolution, snapshot: original } = await resolving
       if (this.active !== id) return
       const turnId = resolution.provenance?.turnId
-      if (scopeOf(original) !== scopeOf(api.getSnapshot())) return this.fail(id, t('multimodal.candidateExpired'))
+      if (!this.matchesOrigin(api.getSnapshot()) || scopeOf(original) !== scopeOf(api.getSnapshot())) return this.fail(id, t('multimodal.candidateExpired'))
       if (resolution.status === 'needs_clarification' && turnId) {
         const turn = api.getTurn(turnId)
         const candidates = turn?.clarification?.candidates ?? []
@@ -169,7 +215,7 @@ export class VoiceCommandSession {
         }
         // The provider publishes the local resolution before React commits it.
         // A bridge turn begun earlier would mistake that update for another user input.
-        if (!await this.context().afterResolution(resolution) || this.active !== id ||
+        if (!await this.context().afterResolution(resolution) || this.active !== id || !this.matchesOrigin(api.getSnapshot()) ||
             scopeOf(original) !== scopeOf(api.getSnapshot())) {
           return this.fail(id, t('multimodal.candidateExpired'))
         }
@@ -205,7 +251,7 @@ export class VoiceCommandSession {
     }
     const ids = proposals.map(({ target }) => target)
     const current = api.getSnapshot()
-    if (scopeOf(snapshot, ids) !== scopeOf(current, ids)) {
+    if (!this.matchesOrigin(current) || scopeOf(snapshot, ids) !== scopeOf(current, ids)) {
       return this.fail(id, t('multimodal.candidateExpired'))
     }
     if (proposals.length === 1) return this.propose(id, turn, proposals[0], snapshot)
@@ -241,6 +287,9 @@ export class VoiceCommandSession {
       const label = targetLabel(ctx, snapshot, resolution)
       return { id: id + '-' + index, label: [action, label].filter(Boolean).join(' · '), resolution }
     })
+    if (new Set(choices.map((choice) => choice.label)).size !== choices.length) {
+      return this.fail(id, ctx.t('multimodal.ambiguousTarget'))
+    }
     this.pending = {
       kind: 'choose', requestId: id, turnId, choices, expires: Date.now() + 30_000,
       scope: scopeOf(snapshot, choices.map((item) => item.resolution.targetId)),
@@ -256,7 +305,7 @@ export class VoiceCommandSession {
     if (resolution.actionId?.startsWith('task-card.') && snapshot.page?.state?.activeViewId !== 'home') {
       return this.fail(id, t('multimodal.taskCardUnavailable'))
     }
-    if (!allowed(resolution, snapshot) || scopeOf(snapshot, targets) !== scopeOf(api.getSnapshot(), targets)) {
+    if (!this.matchesOrigin(api.getSnapshot()) || !allowed(resolution, snapshot) || scopeOf(snapshot, targets) !== scopeOf(api.getSnapshot(), targets)) {
       return this.fail(id, t('multimodal.candidateExpired'))
     }
     this.resolvingTurn = resolution.provenance?.turnId
@@ -278,7 +327,7 @@ export class VoiceCommandSession {
     const preview = await this.context().preview(command)
     if (id !== this.active) return
     if ('error' in preview) return this.fail(id, preview.error)
-    if (Date.now() >= expires || scopeOf(snapshot, targets) !== scopeOf(api.getSnapshot(), targets)) return this.fail(id, t('multimodal.candidateExpired'))
+    if (Date.now() >= expires || !this.matchesOrigin(api.getSnapshot()) || scopeOf(snapshot, targets) !== scopeOf(api.getSnapshot(), targets)) return this.fail(id, t('multimodal.candidateExpired'))
     this.pending = {
       kind: 'confirm', requestId: id, turnId: command.turnId, command, key: preview.key,
       scope: scopeOf(snapshot, targets), expires,
@@ -286,15 +335,17 @@ export class VoiceCommandSession {
     this.reply(id, { status: 'needs_confirmation', message: preview.message })
   }
 
-  async respond({ id, action, candidateId }: VoiceCommandResponseRequest) {
-    if (id !== this.active) return
+  async respond({ id, action, candidateId, step }: VoiceCommandResponseRequest) {
+    if (id !== this.active || (step !== undefined && step !== this.step)) return
     const { api, t } = this.context()
     const pending = this.pending
+    if (!pending && action !== 'cancel') return
+    this.step++
     if (action === 'cancel') return this.fail(id, t('multimodal.cancelled'))
     if (!pending || pending.requestId !== id) return
     this.pending = undefined
     const ids = pending.kind === 'confirm' ? [pending.command.targetId] : pending.choices.map((item) => item.resolution.targetId)
-    const valid = () => this.active === id && Date.now() < pending.expires &&
+    const valid = () => this.active === id && Date.now() < pending.expires && this.matchesOrigin(api.getSnapshot()) &&
       pending.scope === scopeOf(api.getSnapshot(), ids) && (!pending.turnId || api.getActiveTurn()?.id === pending.turnId)
     try {
       if (!valid()) return this.fail(id, t('multimodal.candidateExpired'))

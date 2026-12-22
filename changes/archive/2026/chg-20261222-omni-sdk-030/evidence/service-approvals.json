@@ -1,0 +1,102 @@
+[
+  {
+    "route": "local",
+    "field": "unchanged",
+    "changed": false,
+    "promptCount": 0,
+    "preview": "为项目「项目甲」启用 MCP 服务「repo」？",
+    "result": "success",
+    "message": "已启用 repo。",
+    "writes": 1,
+    "actual": [
+      true
+    ],
+    "ok": true
+  },
+  {
+    "route": "local",
+    "field": "command",
+    "changed": true,
+    "promptCount": 0,
+    "preview": "为项目「项目甲」启用 MCP 服务「repo」？",
+    "result": "failed",
+    "message": "目标已变化或选择已过期，请重新提交。",
+    "writes": 0,
+    "actual": [],
+    "ok": true
+  },
+  {
+    "route": "local",
+    "field": "env",
+    "changed": true,
+    "promptCount": 0,
+    "preview": "为项目「项目甲」启用 MCP 服务「repo」？",
+    "result": "failed",
+    "message": "目标已变化或选择已过期，请重新提交。",
+    "writes": 0,
+    "actual": [],
+    "ok": true
+  },
+  {
+    "route": "local",
+    "field": "headers",
+    "changed": true,
+    "promptCount": 0,
+    "preview": "为项目「项目甲」启用 MCP 服务「repo」？",
+    "result": "failed",
+    "message": "目标已变化或选择已过期，请重新提交。",
+    "writes": 0,
+    "actual": [],
+    "ok": true
+  },
+  {
+    "route": "model",
+    "field": "unchanged",
+    "changed": false,
+    "promptCount": 1,
+    "preview": "为项目「项目甲」启用 MCP 服务「repo」？",
+    "result": "success",
+    "message": "已启用 repo。",
+    "writes": 1,
+    "actual": [
+      true
+    ],
+    "ok": true
+  },
+  {
+    "route": "model",
+    "field": "command",
+    "changed": true,
+    "promptCount": 1,
+    "preview": "为项目「项目甲」启用 MCP 服务「repo」？",
+    "result": "failed",
+    "message": "目标已变化或选择已过期，请重新提交。",
+    "writes": 0,
+    "actual": [],
+    "ok": true
+  },
+  {
+    "route": "model",
+    "field": "env",
+    "changed": true,
+    "promptCount": 1,
+    "preview": "为项目「项目甲」启用 MCP 服务「repo」？",
+    "result": "failed",
+    "message": "目标已变化或选择已过期，请重新提交。",
+    "writes": 0,
+    "actual": [],
+    "ok": true
+  },
+  {
+    "route": "model",
+    "field": "headers",
+    "changed": true,
+    "promptCount": 1,
+    "preview": "为项目「项目甲」启用 MCP 服务「repo」？",
+    "result": "failed",
+    "message": "目标已变化或选择已过期，请重新提交。",
+    "writes": 0,
+    "actual": [],
+    "ok": true
+  }
+]

@@ -40,6 +40,7 @@ import type {
   AgentWebSearchSettingsResult,
   AgentModeProjectSettings,
   AgentModeSettingsResult,
+  AgentModeSettingsPatch,
   AgentModeStatusResult,
   AgentProjectDocumentsResult,
   LocalAppInspectResult,
@@ -226,18 +227,7 @@ export type DesktopAPI = {
   testGlobalWebSearchProvider?: (settings: Partial<AgentWebSearchSettings>) => Promise<AgentWebSearchProviderTestResult>
   saveAgentModeSettings?: (
     rootPath: string,
-    payload: Partial<
-      Pick<
-        AgentModeProjectSettings,
-        | 'user'
-        | 'identity'
-        | 'projectModelPick'
-        | 'skillModelOverrides'
-        | 'mcpServers'
-        | 'mcpServerOverrides'
-        | 'mcpToolPolicies'
-      >
-    >,
+    payload: AgentModeSettingsPatch,
   ) => Promise<AgentModeSettingsResult>
   readAgentProjectDocuments?: (rootPath: string) => Promise<AgentProjectDocumentsResult>
   saveAgentProjectDocuments?: (
@@ -347,6 +337,8 @@ export type DesktopAPI = {
   stopSpeechRecognition?: () => Promise<SpeechRecognitionCommandResult>
   cancelSpeechRecognition?: () => Promise<SpeechRecognitionCommandResult>
   onSpeechRecognitionEvent?: (handler: (event: SpeechRecognitionEvent) => void) => () => void
+  onVoiceCapture?: (handler: (captureId: string) => void) => () => void
+  acknowledgeVoiceCapture?: (captureId: string, ready: boolean) => Promise<boolean>
   submitVoiceCommand?: (request: VoiceCommandSubmitRequest | string) => Promise<VoiceCommandSubmitResult>
   respondVoiceCommand?: (response: VoiceCommandResponseRequest) => Promise<VoiceCommandSubmitResult>
   sendVoiceCommandResult?: (result: VoiceCommandExecutionResult) => Promise<void>

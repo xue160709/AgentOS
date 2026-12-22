@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="change-status" content="verified">
+<meta name="change-revision" content="1">
+<meta name="change-stage" content="完成">
+<title>录音后换了对话，旧指令不会跟过去 · AgentOS</title>
+<style>
+:root{color-scheme:light dark;--paper:#f7f6f0;--ink:#202d2e;--dim:#51615f;--line:#c9d1c9;--accent:#14585d;--success:#246447;--soft:#e5eee8;--alert:#9c4029;--plain:#fffefa}
+@media(prefers-color-scheme:dark){:root{--paper:#131c1d;--ink:#e5eeea;--dim:#a0b6b4;--line:#354845;--accent:#85d1cd;--success:#93d2aa;--soft:#1c3532;--alert:#ffaf8c;--plain:#182627}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--paper);color:var(--ink);font:16px/1.75 -apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif;letter-spacing:.015em}
+main{max-width:1120px;margin:auto;padding:0 clamp(20px,5vw,64px)}
+.mast,footer,.key{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px}
+.mast{padding:30px 0 20px;border-bottom:2px solid var(--ink)}
+small,footer,.mast,.no{font:500 13px/1.75 ui-monospace,monospace;color:var(--dim)}
+.mast b{font-size:17px;letter-spacing:.12em;color:var(--ink)}
+section{padding:clamp(30px,5vw,64px) 0;border-bottom:1px solid var(--line)}
+h1,h2,h3,p,figure{margin:0}
+h1{font:650 clamp(34px,5.3vw,65px)/1.28 "Songti SC","STSong","Noto Serif CJK SC",serif;letter-spacing:-.025em;margin:20px 0;max-width:16em;text-wrap:balance}
+h2{font-size:clamp(22px,3vw,32px);letter-spacing:-.02em;line-height:1.45;margin-bottom:15px}
+h3{font-size:18px;margin:8px 0}
+p{max-width:45em;color:var(--dim)}
+a{color:var(--accent);text-decoration-thickness:1px;text-underline-offset:4px}
+.no{display:block;color:var(--accent);margin-bottom:14px;letter-spacing:.1em}
+.lead{font-size:clamp(17px,2vw,21px);color:var(--ink)}
+.decision{border-left:3px solid var(--accent);background:var(--soft);padding:18px 22px;margin-top:32px}
+.decision h2{font-size:17px;margin-bottom:5px}
+.decision p{color:var(--ink)}
+.flow,.pair,.stats{display:grid;gap:clamp(18px,3vw,35px);margin-top:26px}
+.flow,.stats{grid-template-columns:repeat(3,minmax(0,1fr))}
+.pair{grid-template-columns:repeat(2,minmax(0,1fr))}
+.flow article,.stats div{border-top:1px solid var(--line);padding-top:14px}
+.flow article:last-child,.warn{color:var(--alert)}
+.stats strong{display:block;font:500 clamp(29px,4vw,46px)/1.4 Georgia,serif;color:var(--success)}
+.stats span,figcaption,footer{font-size:14px;color:var(--dim)}
+figure img{display:block;width:100%;height:auto;border-radius:15px;background:var(--plain);border:1px solid var(--line)}
+figcaption{padding-top:10px}figcaption b{display:block;color:var(--ink);font-size:16px}
+dl{margin:22px 0 0}dl div{display:grid;grid-template-columns:minmax(112px,22%) 1fr;border-top:1px solid var(--line);padding:16px 0 8px;gap:20px}
+dt{font-weight:600}dd{margin:0;color:var(--dim)}
+footer{padding:25px 0 40px;overflow-wrap:anywhere}footer nav{display:flex;flex-wrap:wrap;gap:18px}
+@media(max-width:665px){.flow,.pair{grid-template-columns:1fr}.stats{gap:12px}.stats strong{font-size:26px}.stats span{font-size:13px}.decision{margin-top:22px}dl div{grid-template-columns:1fr;gap:3px}.mast{padding:16px 0}h1{font-size:clamp(27px,9vw,35px)}}
+@media(max-width:360px){.mast span{font-size:11px}.stats span{font-size:12px}}
+</style>
+</head>
+<body>
+<main>
+<header class="mast"><b>AgentOS</b><span>命令窗口　/　OmniUI 0.3.0　/　2026.12.22</span></header>
+<section>
+<span class="no">01　已通过独立验收</span>
+<h1>录音后换了对话，<br>旧指令不会跟过去。</h1>
+<p class="lead">录音时选中「早会」，转写回来时已经切到「日报」。这时提交“置顶当前对话”，两条对话都不会被置顶，原话会留在命令窗口。</p>
+<div class="decision"><h2>需要你决定什么</h2><p>无需追加决定。10 项场景和 5 项设计约束均已核对通过。改动保存在项目中，未安装或发布。</p></div>
+</section>
+<section>
+<span class="no">02　要解决什么问题</span>
+<h2>等转写回来时，第一条可能已经变了</h2>
+<div class="flow">
+<article><small>01 / 开始录音</small><h3>“置顶第一个对话”</h3><p>列表里「早会」排第一。主窗口记录此时的项目、排序和焦点。</p></article>
+<article><small>02 / 列表变化</small><h3>「周报」移到了最前面</h3><p>其他地方也能更新这份列表。即使你没点过鼠标，顺序也会改变。</p></article>
+<article><small>03 / 提交终稿</small><h3>不再追加置顶</h3><p>窗口保留转写，提示重新录音或输入命令。这段录音也不会再交给模型猜测。</p></article>
+</div>
+</section>
+<section>
+<span class="no">03　实际窗口</span>
+<h2>保留修改机会，执行前核对后果</h2>
+<p>点停止后，仍能编辑转写结果。选中候选后还要单独确认。即使前一步的失败通知晚到，也不会覆盖最新状态。</p>
+<div class="pair">
+<figure><img src="evidence/04-reorder-rejected.png" width="960" height="744" alt="命令窗口保留置顶第一个对话的转写，提示界面已变化并停止执行"><figcaption><b>排序变了，保留输入</b>“置顶第一个对话”没有执行。原命令仍可查看，重复提交已禁用。</figcaption></figure>
+<figure><img src="evidence/03b-model-confirm.png" width="960" height="744" alt="命令窗口请用户核对项目甲下一次请求的厂商和模型并确认或取消"><figcaption><b>切换模型，先看影响哪个项目</b>卡片列出项目、厂商和完整型号，点确认后才会更改下一次请求的模型。</figcaption></figure></div>
+</section>
+<section>
+<span class="no">04　本次改动</span>
+<h2>主窗口核对目标，命令窗口展示决定</h2>
+<dl>
+<div><dt>录音来源</dt><dd>主窗口先确认已就绪，命令窗才开始录音。每次只接收一份有效终稿，清空或实际隐藏后，旧结果失效。窗口仍可见时，迟到的隐藏通知不会中断新录音。</dd></div>
+<div><dt>原有业务</dt><dd>继续使用已有模型和操作入口。归档、切换模型、运行技能、开关服务都会复核项目、对象及实际参数。</dd></div>
+<div><dt>服务配置</dt><dd>首轮验收发现，名称相同的服务可能已改指其他工作区。现在确认和保存时都会重新核对。四个曾经误启用服务的用例复验时均未写入，配置没变的两次确认都只执行了一次。</dd></div>
+<div><dt>结果与恢复</dt><dd>按请求和步骤接收回执。遇到未核实的结果，先提示核对，不自动再执行一次。</dd></div>
+</dl>
+<div class="stats"><div><strong>601</strong><span>项自动化测试通过</span></div><div><strong>540</strong><span>句符合原有预期</span></div><div><strong>90</strong><span>项窗口与 SDK 独立检查通过</span></div></div>
+</section>
+<section>
+<span class="no">05　代价和风险</span>
+<h2>目标变了，需要重新输入或录音</h2>
+<p>焦点变化也会让旧录音失效。如果后台焦点没有产生任何事件，且在两次核对之间移动后回到原控件，无法还原中间经过。</p>
+<div class="pair"><article><h3>仅在隔离样例验证</h3><p>字段版本、协作撤销、批量中断和恢复属于 SDK 边界。命令窗仍按单次操作执行。</p></article>
+<article><h3 class="warn">未验证</h3><p>系统麦克风、真实快捷键、在线模型和外部应用启动仍待实机验证。540 句回放中，35 句属于已有能力缺口，仍单独记录。</p></article></div>
+</section>
+<footer><span>chg-20261222-omni-sdk-030　·　第 1 版　·　正式验收完成</span>
+<nav><a href="product.md">产品范围</a><a href="design.md">设计约束</a><a href="ExampleMapping.md">验收场景</a><a href="verification.md">验收证据</a></nav></footer>
+</main>
+</body>
+</html>

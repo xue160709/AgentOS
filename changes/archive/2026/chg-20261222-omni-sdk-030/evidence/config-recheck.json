@@ -1,0 +1,163 @@
+{
+  "exitCode": 0,
+  "passed": [
+    "local unchanged",
+    "local command",
+    "local env",
+    "local headers",
+    "model unchanged",
+    "model command",
+    "model env",
+    "model headers"
+  ],
+  "failures": [],
+  "brokerWrites": [],
+  "commands": [
+    {
+      "utterance": "启用这个项目的repo",
+      "mode": "command"
+    },
+    {
+      "utterance": "启用这个项目的repo",
+      "mode": "command"
+    },
+    {
+      "utterance": "启用这个项目的repo",
+      "mode": "command"
+    },
+    {
+      "utterance": "启用这个项目的repo",
+      "mode": "command"
+    },
+    {
+      "utterance": "帮我把 repo 服务恢复运转",
+      "mode": "command"
+    },
+    {
+      "utterance": "帮我把 repo 服务恢复运转",
+      "mode": "command"
+    },
+    {
+      "utterance": "帮我把 repo 服务恢复运转",
+      "mode": "command"
+    },
+    {
+      "utterance": "帮我把 repo 服务恢复运转",
+      "mode": "command"
+    }
+  ],
+  "results": [
+    {
+      "status": "needs_confirmation",
+      "message": "为项目「项目甲」启用 MCP 服务「repo」？",
+      "step": 0
+    },
+    {
+      "status": "success",
+      "message": "已启用 repo。",
+      "step": 1
+    },
+    {
+      "status": "needs_confirmation",
+      "message": "为项目「项目甲」启用 MCP 服务「repo」？",
+      "step": 0
+    },
+    {
+      "status": "failed",
+      "message": "目标已变化或选择已过期，请重新提交。",
+      "step": 1
+    },
+    {
+      "status": "needs_confirmation",
+      "message": "为项目「项目甲」启用 MCP 服务「repo」？",
+      "step": 0
+    },
+    {
+      "status": "failed",
+      "message": "目标已变化或选择已过期，请重新提交。",
+      "step": 1
+    },
+    {
+      "status": "needs_confirmation",
+      "message": "为项目「项目甲」启用 MCP 服务「repo」？",
+      "step": 0
+    },
+    {
+      "status": "failed",
+      "message": "目标已变化或选择已过期，请重新提交。",
+      "step": 1
+    },
+    {
+      "status": "needs_confirmation",
+      "message": "为项目「项目甲」启用 MCP 服务「repo」？",
+      "step": 0
+    },
+    {
+      "status": "success",
+      "message": "已启用 repo。",
+      "step": 1
+    },
+    {
+      "status": "needs_confirmation",
+      "message": "为项目「项目甲」启用 MCP 服务「repo」？",
+      "step": 0
+    },
+    {
+      "status": "failed",
+      "message": "目标已变化或选择已过期，请重新提交。",
+      "step": 1
+    },
+    {
+      "status": "needs_confirmation",
+      "message": "为项目「项目甲」启用 MCP 服务「repo」？",
+      "step": 0
+    },
+    {
+      "status": "failed",
+      "message": "目标已变化或选择已过期，请重新提交。",
+      "step": 1
+    },
+    {
+      "status": "needs_confirmation",
+      "message": "为项目「项目甲」启用 MCP 服务「repo」？",
+      "step": 0
+    },
+    {
+      "status": "failed",
+      "message": "目标已变化或选择已过期，请重新提交。",
+      "step": 1
+    }
+  ],
+  "decisions": [
+    "confirm",
+    "confirm",
+    "confirm",
+    "confirm",
+    "confirm",
+    "confirm",
+    "confirm",
+    "confirm"
+  ],
+  "urls": [],
+  "applications": [],
+  "chat": [],
+  "changes": [
+    {
+      "mcpServerOverrides": {
+        "repo": {
+          "enabled": true
+        }
+      },
+      "expectedMcpVersion": "fefcea7a9d9822569af61cae50858194c54f6b34b1e4ebd6809bf14f9c87eeba"
+    },
+    {
+      "mcpServerOverrides": {
+        "repo": {
+          "enabled": true
+        }
+      },
+      "expectedMcpVersion": "fefcea7a9d9822569af61cae50858194c54f6b34b1e4ebd6809bf14f9c87eeba"
+    }
+  ],
+  "intentCount": 4
+}

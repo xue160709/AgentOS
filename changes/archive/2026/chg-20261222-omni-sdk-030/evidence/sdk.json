@@ -1,0 +1,26 @@
+{
+  "exitCode": 0,
+  "passed": [
+    "AC-OMNI3-006 bridge rejects an unlisted default",
+    "AC-OMNI3-005/006 changed default invalidates the prior approval",
+    "AC-OMNI3-005/006 high risk exposes only public consequences and commits the approved values once",
+    "AC-OMNI3-008 pushed success survives an older failure, duplicate and late exception",
+    "AC-OMNI3-008 receipt version cannot substitute for a missing field version",
+    "AC-OMNI3-008 collaborator changed the value and changed it back",
+    "AC-OMNI3-008 undo is available with a matching field version",
+    "AC-OMNI3-009 prior workspace, off-page settlement, corrupt records, and reopening without a retry",
+    "AC-OMNI3-005/009 medium local action needs approval, a mixed batch makes no writes",
+    "AC-OMNI3-009 cancellation keeps only the first write and its receipt",
+    "AC-OMNI3-009 navigation keeps the partial receipt and clears feedback on reused rows"
+  ],
+  "failures": [],
+  "brokerWrites": [],
+  "commands": [],
+  "results": [],
+  "decisions": [],
+  "urls": [],
+  "applications": [],
+  "chat": [],
+  "changes": [],
+  "intentCount": 0
+}
