@@ -22,17 +22,17 @@ export type MeasuredSession = {
 export type MessageTotals = Map<string, Map<string, Tokens>>
 
 // 一次回复会出现多条快照。基线属于具体工具、原生会话和计数器，不随界面切换或重启而重置。
-export function summarizeReceipts(records: Receipt[]) {
+export function createReceiptLedger() {
   const sessions = new Map<string, MeasuredSession>()
   const messages: MessageTotals = new Map()
   const owners = new Map<string, string>()
   const counters = new Map<string, Tokens>()
   const seen = new Set<string>()
   const requests = new Set<string>()
-  for (const r of records) {
+  function append(r: Receipt) {
     const root = r.tool + ':' + r.session
     const requestKey = root + '/' + r.requestId
-    if (requests.has(requestKey)) continue
+    if (requests.has(requestKey)) return false
     requests.add(requestKey)
     owners.set(root, r.threadId)
     if (!sessions.has(root)) sessions.set(root, { tool: r.tool, project: r.project, time: r.time, daily: [] })
@@ -71,8 +71,15 @@ export function summarizeReceipts(records: Receipt[]) {
       thread.set(r.assistantId, sumTokens(thread.get(r.assistantId), counts))
       session.daily.push({ time: dayStart(r.time), model: sample.model || r.model, counts })
     }
+    return true
   }
-  return { sessions, messages, owners }
+  return { sessions, messages, owners, append }
+}
+
+export function summarizeReceipts(records: Receipt[]) {
+  const { append, ...result } = createReceiptLedger()
+  for (const record of records) append(record)
+  return result
 }
 
 export function combineSessions(ledger: Map<string, MeasuredSession>, native: Map<string, MeasuredSession>) {

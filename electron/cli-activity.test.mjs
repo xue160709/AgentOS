@@ -379,3 +379,92 @@ test('AC-REC-3 Codex database fallback keeps the parent total when only child to
   await catalog.measure()
   assert.equal(catalog.overview('all').tools.codex.total, records[1].total)
 })
+
+test('usage cache restores before discovery, reuses unchanged logs and replaces changed sessions', async (t) => {
+  const { catalog, home } = await catalogFor(t)
+  await catalog.measure()
+  const expected = catalog.overview('all').total.total
+  const reboot = new ActivityCatalog(activityHomes(home, {}), home)
+  await reboot.load(join(home, 'token-receipts.jsonl'))
+  const first = reboot.overview('week')
+  assert.equal(first.loading, true)
+  await reboot.measure()
+  assert.equal(first.total?.total, expected)
+  const fs = createRequire(import.meta.url)('node:fs/promises')
+  const open = t.mock.method(fs, 'open')
+  const write = t.mock.method(fs, 'writeFile')
+  const refresh = async () => {
+    const previous = reboot.overview('all', true)
+    await reboot.measure()
+    return previous.total.total
+  }
+  assert.equal(await refresh(), expected)
+  for (const p of ['all', 'week', 'today', 'month']) assert.equal(reboot.overview(p).total.total, expected)
+  assert.equal(open.mock.callCount(), 0)
+  assert.equal(write.mock.callCount(), 0)
+  const file = join(home, '.claude/projects/demo/main-0.jsonl')
+  appendFileSync(
+    file,
+    JSON.stringify({ type: 'assistant', message: { id: 'more', usage: { input_tokens: 7, output_tokens: 2 } } }) + '\n',
+  )
+  assert.equal(await refresh(), expected)
+  assert.deepEqual([...new Set(open.mock.calls.map((c) => c.arguments[0]))], [file])
+  assert.equal(await refresh(), expected + 9)
+  unlinkSync(file)
+  await refresh()
+  assert.equal(reboot.overview('all').tools['claude-code'], undefined)
+})
+
+test('usage index refresh skips unchanged SQLite indexes and notices a changed database', async (t) => {
+  const { catalog, home } = await catalogFor(t)
+  await catalog.measure()
+  const cp = createRequire(import.meta.url)('node:child_process')
+  const exec = t.mock.method(cp.ChildProcess.prototype, 'spawn')
+  await catalog.scan(true)
+  assert.equal(exec.mock.callCount(), 0)
+  cp.execFileSync('sqlite3', [
+    join(home, '.codex/state_5.sqlite'),
+    "UPDATE threads SET title='updated' WHERE id='main-1'",
+  ])
+  exec.mock.resetCalls()
+  await catalog.scan(true)
+  assert.equal(catalog.list({ tool: 'codex' }, []).rows[0].title, 'updated')
+  assert.ok(exec.mock.callCount() > 0)
+})
+
+test('corrupt cache rebuilds and a new session is counted once on concurrent refresh', async (t) => {
+  const { home } = await catalogFor(t)
+  fixture.write(join(home, 'local-activity-v2.json'), '{')
+  const catalog = new ActivityCatalog(activityHomes(home, {}), home)
+  await catalog.load(join(home, 'token-receipts.jsonl'))
+  await catalog.measure()
+  const before = catalog.overview('all').total.total
+  const file = join(home, '.claude/projects/demo/new.jsonl')
+  fixture.write(
+    file,
+    JSON.stringify({ type: 'assistant', message: { id: 'new', usage: { input_tokens: 8, output_tokens: 5 } } }) + '\n',
+  )
+  for (const period of ['week', 'month', 'all']) assert.equal(catalog.overview(period, true).total.total, before)
+  await catalog.measure()
+  assert.equal(catalog.overview('all').total.total, before + 13)
+  assert.equal(catalog.overview('week').total.total, before + 13)
+})
+
+test('legacy byte and millisecond cache upgrades without parsing unchanged transcripts', async (t) => {
+  const { catalog, home } = await catalogFor(t)
+  await catalog.measure()
+  const path = join(home, 'local-activity-v2.json')
+  const { zone, data } = JSON.parse(readFileSync(path, 'utf8'))
+  for (const [, entry] of data) {
+    const [size, time] = entry.stamp.split(':')
+    entry.stamp = size + ':' + Math.floor(Number(time))
+  }
+  fixture.write(path, JSON.stringify({ zone, data }))
+  const restart = new ActivityCatalog(activityHomes(home, {}), home)
+  await restart.scan()
+  const open = t.mock.method(createRequire(import.meta.url)('node:fs/promises'), 'open')
+  await restart.measure()
+  assert.equal(open.mock.callCount(), 0)
+  assert.equal(restart.overview('all').total.total, catalog.overview('all').total.total)
+  assert.ok(JSON.parse(readFileSync(path, 'utf8')).data.every(([, entry]) => entry.stamp.split(':').length === 4))
+})

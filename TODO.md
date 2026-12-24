@@ -20,6 +20,8 @@
 
 ## 模型与工具
 
+- [x] Token 用量复用本地缓存，刷新只解析新增或变化的会话。四工具样本和相邻回归 15 项通过，未做真实大库计时。[自检记录](electron/cli-activity.test.mjs)
+
 - [~] **Gemini Live** 已接入全局设置和命令窗口。密钥管理、实时通话和项目操作已完成开发自检，待真实 Google 账号和设备实拨。[任务](changes/active/chg-20261224-gemini-live/TODO.md) · [自检记录](changes/active/chg-20261224-gemini-live/verification.md)
 
 - [x] 项目列表下方的最近主对话、聊天内子代理与全局设置首页 Token 用量，以及四个 CLI 的思考强度选择与执行。[6 项验收与四工具实测](changes/archive/2026/chg-20261224-recent-usage/verification.md)

@@ -5,6 +5,8 @@ import { CLI_AGENT_BACKEND_IDS } from '../../src/claude-chat-types'
 import {
   dayStart,
   periodStart,
+  periods,
+  type UsageOverview,
   type ActivityPeriod,
   type RecentChat,
   type RecentPage,
@@ -13,9 +15,9 @@ import {
   type ToolId,
 } from '../../src/cli-activity'
 import { fileStamp } from './files'
-import { discover, each, type Homes } from './sources'
+import { discover, each, indexStamp, type Homes } from './sources'
 import { readNative, readSource, resolveRollout, sourceKey, type Source } from './transcript'
-import { combineSessions, summarizePeriod, summarizeReceipts, type MeasuredSession } from './summary'
+import { combineSessions, summarizePeriod, createReceiptLedger, type MeasuredSession } from './summary'
 import { sumTokens, type Receipt } from './usage'
 
 export type LocalThread = RecentChat & {
@@ -28,13 +30,47 @@ export type LocalThread = RecentChat & {
 type Cached = { stamp: string; forked?: boolean; daily: MeasuredSession['daily']; partial?: boolean }
 const empty = (): ThreadActivity => ({ messages: {} })
 
+// 缓存命中共享 daily 引用。仅目录总计和缺失文件的兜底值需要逐项比较。
+function sameMeasurement(old: MeasuredSession | undefined, current: MeasuredSession) {
+  if (
+    !old ||
+    old.time !== current.time ||
+    old.project !== current.project ||
+    old.parentKey !== current.parentKey ||
+    old.partial !== current.partial ||
+    old.undated !== current.undated
+  )
+    return false
+  if (old.daily === current.daily) return true
+  if (old.daily.length !== current.daily.length) return false
+  return old.daily.every((day, i) => {
+    const next = current.daily[i]
+    return day.time === next.time && day.model === next.model && day.counts.total === next.counts.total
+  })
+}
+
+// 旧版只有字节数和毫秒时间。首次命中后随下一次保存升级为精确标记。
+function matchesStamp(cached: Cached, stamp: string) {
+  if (cached.stamp === stamp) return true
+  if (!/^\d+:\d+$/.test(cached.stamp)) return false
+  const [size, time] = stamp.split(':')
+  return cached.stamp === size + ':' + Math.floor(Number(time))
+}
+
 export class ActivityCatalog {
+  private indexes = new Map<ToolId, string>()
   private sources = new Map<string, Source>()
   private visible = new Map<string, Source>()
   private unavailable = new Set<ToolId>()
   private native = new Map<string, MeasuredSession>()
-  private entries: Receipt[] = []
-  private ledger = summarizeReceipts([])
+  private ledger = createReceiptLedger()
+  private restored?: Promise<void>
+  private snapshot?: { day: number; values: Record<ActivityPeriod, UsageOverview> }
+  private readonly scope: string
+  private published = false
+  private diskDigest?: string
+  private savedRevision = -1
+  private savedDay = 0
   private measuring?: Promise<void>
   private progress?: { complete: number; total: number }
   private scanning?: Promise<void>
@@ -44,7 +80,6 @@ export class ActivityCatalog {
   private wantFull = false
   private cache = new Map<string, Cached>()
   private readonly cacheFile: string
-  private receiptsDirty = false
   private revision = 0
   private computed = new Map<ActivityPeriod, { rev: number; day: number; value: ReturnType<typeof summarizePeriod> }>()
 
@@ -53,8 +88,53 @@ export class ActivityCatalog {
     dir: string,
   ) {
     this.cacheFile = join(dir, 'local-activity-v2.json')
+    this.scope = hash(JSON.stringify(CLI_AGENT_BACKEND_IDS.map((tool) => homes[tool])))
+  }
+  private restore() {
+    return (this.restored ??= this.readCache())
+  }
+  private async readCache() {
+    try {
+      const raw = await readFile(this.cacheFile, 'utf8')
+      const saved = JSON.parse(raw)
+      if (
+        saved.zone !== Intl.DateTimeFormat().resolvedOptions().timeZone ||
+        (saved.scope !== undefined && saved.scope !== this.scope)
+      )
+        return
+      const cache = new Map<string, Cached>(saved.data)
+      for (const item of cache.values()) {
+        if (
+          !Array.isArray(item.daily) ||
+          !item.daily.every((d) => Number.isFinite(d.time) && Number.isSafeInteger(d.counts?.total))
+        )
+          return
+      }
+      this.diskDigest = hash(raw)
+      this.cache = cache
+      const snapshot = saved.snapshot
+      if (
+        saved.scope === this.scope &&
+        snapshot?.day === dayStart(Date.now()) &&
+        periods.every((p) => {
+          const v = snapshot.values?.[p]
+          return (
+            v?.tools &&
+            v.known &&
+            Array.isArray(v.days) &&
+            Array.isArray(v.models) &&
+            Array.isArray(v.projects) &&
+            (v.total === undefined || Number.isSafeInteger(v.total.total))
+          )
+        })
+      )
+        this.snapshot = snapshot
+    } catch {
+      // 旧版或中断的缓存不影响原始记录。
+    }
   }
   async load(ledgerPath: string) {
+    const restoring = this.restore()
     try {
       const lines = (await readFile(ledgerPath, 'utf8')).split('\n')
       for (const line of lines) {
@@ -76,18 +156,10 @@ export class ActivityCatalog {
     } catch (e) {
       if ((e as NodeJS.ErrnoException).code !== 'ENOENT') console.warn('[activity] ledger unavailable')
     }
+    await restoring
   }
   record(receipt: Receipt) {
-    this.entries.push(receipt)
-    this.receiptsDirty = true
-    this.revision++
-  }
-  private receipts() {
-    if (this.receiptsDirty) {
-      this.ledger = summarizeReceipts(this.entries)
-      this.receiptsDirty = false
-    }
-    return this.ledger
+    if (this.ledger.append(receipt)) this.revision++
   }
 
   scan(force = false, full = true) {
@@ -120,7 +192,13 @@ export class ActivityCatalog {
       CLI_AGENT_BACKEND_IDS.map(async (tool) => {
         if (extend && tool !== 'codex') return
         try {
-          const result = await discover(tool, this.homes[tool], recentOnly)
+          const stamp = await indexStamp(tool, this.homes[tool])
+          // 首屏索引不完整，展开或统计时必须升级到完整索引。
+          const version = stamp && stamp + (tool === 'codex' && recentOnly ? ':recent' : ':full')
+          if (version && this.indexes.get(tool) === version) return
+          this.indexes.delete(tool)
+          const result = await discover(tool, this.homes[tool], recentOnly, this.sources)
+          if (version && !result.partial) this.indexes.set(tool, version)
           this.unavailable.delete(tool)
           if (result.partial) this.unavailable.add(tool)
           for (const [key, source] of this.sources) if (source.tool === tool) this.sources.delete(key)
@@ -136,13 +214,12 @@ export class ActivityCatalog {
         }
       }),
     )
-    this.revision++
   }
 
   list(query: RecentQuery, threads: LocalThread[]): RecentPage {
     const full = Boolean(query.search?.trim()) || (query.limit ?? 8) > 96
     void this.scan(query.refresh, full)
-    const { owners } = this.receipts()
+    const { owners } = this.ledger
     const linked = new Set(threads.map((t) => t.nativeKey).filter(Boolean))
     const start = periodStart(query.period ?? 'all', Date.now())
     const term = (query.search ?? '').trim().toLowerCase()
@@ -186,7 +263,7 @@ export class ActivityCatalog {
       !source ||
       source.parent ||
       source.hidden ||
-      this.receipts().owners.has(sourceKey(source)) ||
+      this.ledger.owners.has(sourceKey(source)) ||
       threads.some((t) => t.nativeKey === sourceKey(source))
     )
       return null
@@ -196,7 +273,7 @@ export class ActivityCatalog {
   async thread(row: LocalThread) {
     const summary = empty()
     if (!row.threadId || row.hidden) return summary
-    const { messages, owners } = this.receipts()
+    const { messages, owners } = this.ledger
     const linked = messages.get(row.threadId)
     for (const [id, counts] of linked ?? []) {
       if (row.assistants && !row.assistants.includes(id)) continue
@@ -264,17 +341,17 @@ export class ActivityCatalog {
     if (this.measured) return
     const scan = this.scan()
     this.measuring = (async () => {
-      await scan
-      try {
-        const saved = JSON.parse(await readFile(this.cacheFile, 'utf8'))
-        if (saved.zone === Intl.DateTimeFormat().resolvedOptions().timeZone && Array.isArray(saved.data))
-          this.cache = new Map(saved.data)
-      } catch {
-        /* 缓存可重建 */
-      }
+      await Promise.all([scan, this.restore()])
       const next = new Map<string, Cached>()
+      const native = new Map<string, MeasuredSession>()
       const sources = [...this.sources.values()].sort((a, b) => b.time - a.time)
-      this.native.clear()
+      let changed = !this.published || sources.length !== this.native.size
+      // 先构建下一版。轮询期间沿用已发布的整份结果，避免进度变化触发反复求和。
+      const publishSession = (key: string, session: MeasuredSession) => {
+        const old = this.native.get(key)
+        if (!changed && !sameMeasurement(old, session)) changed = true
+        native.set(key, session)
+      }
       // 近期会话尽量补全输入、输出和缓存。旧库可有十几万条，优先采信同日会话的原生总计。
       const detailed = new Set(sources.filter((s) => s.tool === 'codex' && s.counts).slice(0, 128))
       const byTime = sources.filter((s) => {
@@ -286,9 +363,23 @@ export class ActivityCatalog {
           !s.forked &&
           !detailed.has(s) &&
           dayStart(s.start) === dayStart(s.time) &&
-          !this.receipts().owners.has(sourceKey(s))
+          !this.ledger.owners.has(sourceKey(s))
         ) {
-          this.native.set(sourceKey(s), {
+          const key = sourceKey(s)
+          const old = this.native.get(key)
+          if (
+            old &&
+            !this.cache.has(key) &&
+            !old.partial &&
+            old.time === s.time &&
+            old.project === s.project &&
+            old.daily[0]?.model === s.model &&
+            old.daily[0].counts === s.counts
+          ) {
+            native.set(key, old)
+            return false
+          }
+          publishSession(key, {
             tool: s.tool,
             project: s.project,
             time: s.time,
@@ -298,7 +389,6 @@ export class ActivityCatalog {
         }
         return true
       })
-      this.revision++
       const progress = (this.progress = { complete: sources.length - byTime.length, total: sources.length })
       await each(
         byTime,
@@ -313,13 +403,14 @@ export class ActivityCatalog {
           }
           try {
             if (s.tool === 'codex') await resolveRollout(s)
-            const stamp = s.stamp ?? (await fileStamp(s.root, s.file).then<string>((v) => v.size + ':' + v.time))
+            const stamp = s.stamp ?? (await fileStamp(s.root, s.file)).stamp
             const cached = this.cache.get(key)
-            if (cached && cached.stamp === stamp && Array.isArray(cached.daily)) {
+            if (cached && matchesStamp(cached, stamp)) {
               session.daily = cached.daily
               session.partial = cached.partial
               s.forked ||= cached.forked
             } else {
+              changed = true
               const r = await readSource(s, false)
               session.daily = [...r.daily.values()]
               session.partial = r.incomplete
@@ -327,39 +418,67 @@ export class ActivityCatalog {
               s.model ||= r.source.model
             }
             // 已有同日原生总计时，即使文件被轮转，也别把这笔数值放到日期未知。
-            next.set(key, { stamp, daily: session.daily, partial: session.partial, forked: s.forked || undefined })
+            next.set(
+              key,
+              cached && cached.stamp === stamp
+                ? cached
+                : { stamp, daily: session.daily, partial: session.partial, forked: s.forked || undefined },
+            )
           } catch {
             session.partial = true
           }
           if (!session.daily.length && s.counts && !s.forked) {
             if (s.start && dayStart(s.start) === dayStart(s.time))
-              session.daily.push({ time: dayStart(s.time), model: s.model, counts: s.counts })
+              session.daily = [{ time: dayStart(s.time), model: s.model, counts: s.counts }]
             else session.undated = s.counts.total
           }
-          this.native.set(key, session)
-          if (++progress.complete % 512 === 0) this.revision++
+          publishSession(key, session)
+          progress.complete++
         },
         3,
       )
+      this.native = native
+      this.published = true
+      this.measured = true
+      this.snapshot = undefined
+      if (changed || next.size !== this.cache.size) this.revision++
       this.cache = next
-      // 仅缓存可重建的日期、型号和数值，无标题、输入、文件路径或回复。
+      const now = Date.now()
+      const day = dayStart(now)
+      const revision = this.revision
+      if (revision === this.savedRevision && day === this.savedDay) return
+      const sessions = combineSessions(this.ledger.sessions, native)
+      const values = {} as Record<ActivityPeriod, UsageOverview>
+      for (const period of periods) {
+        const value = summarizePeriod(sessions.values(), period, now)
+        this.computed.set(period, { rev: revision, day, value })
+        // 项目名仅供当前工作线程展示，不写入本地快照。
+        values[period] = { ...value, projects: [] }
+      }
       try {
         const temp = this.cacheFile + '.tmp'
-        await writeFile(
-          temp,
-          JSON.stringify({ zone: Intl.DateTimeFormat().resolvedOptions().timeZone, data: [...next] }),
-          { mode: 0o600 },
-        )
-        await rename(temp, this.cacheFile)
+        const zone = Intl.DateTimeFormat().resolvedOptions().timeZone
+        const payload = JSON.stringify({
+          zone,
+          scope: this.scope,
+          data: [...next].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)),
+          snapshot: { day, values },
+        })
+        const digest = hash(payload)
+        if (digest !== this.diskDigest) {
+          await writeFile(temp, payload, { mode: 0o600 })
+          await rename(temp, this.cacheFile)
+          this.diskDigest = digest
+        }
+        this.savedRevision = revision
+        this.savedDay = day
       } catch {
         console.warn('[activity] cache not saved')
       }
-      this.measured = true
     })().finally(() => {
       this.scannedAt = Date.now()
       this.measuring = undefined
       this.progress = undefined
-      this.revision++
     })
     return this.measuring
   }
@@ -367,9 +486,17 @@ export class ActivityCatalog {
     if (refresh || Date.now() - this.scannedAt > 120_000) void this.scan(refresh)
     void this.measure().catch(() => console.warn('[activity] usage scan unavailable'))
     const day = dayStart(Date.now())
+    if (this.snapshot?.day === day && this.measuring) {
+      return {
+        ...this.snapshot.values[period],
+        loading: true,
+        progress: this.progress,
+        unavailable: [...this.unavailable],
+      }
+    }
     const old = this.computed.get(period)
     if (!old || old.rev !== this.revision || old.day !== day) {
-      const sessions = combineSessions(this.receipts().sessions, this.native)
+      const sessions = combineSessions(this.ledger.sessions, this.native)
       const value = summarizePeriod(sessions.values(), period)
       this.computed.set(period, { day, rev: this.revision, value })
     }

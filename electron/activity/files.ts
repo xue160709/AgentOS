@@ -28,15 +28,33 @@ export async function children(root: string, dir: string, folders: boolean) {
 export async function fileStamp(root: string, name: string) {
   const info = await stat(await safePath(root, name))
   if (!info.isFile()) throw new Error('invalid file')
-  return { size: info.size, time: Math.floor(info.mtimeMs) }
+  return {
+    time: Math.floor(info.mtimeMs),
+    size: info.size,
+    stamp: [info.size, info.mtimeMs, info.ctimeMs, info.ino].join(':'),
+  }
 }
 
-export async function database(root: string, pattern: RegExp) {
+async function databasePath(root: string, pattern: RegExp) {
   const name = (await children(root, root, false))
     .filter((n) => pattern.test(n))
     .sort((a, b) => b.localeCompare(a, 'en', { numeric: true }))[0]
   if (!name) throw new Error('no local index')
-  const file = await safePath(root, join(root, name))
+  return safePath(root, join(root, name))
+}
+
+// WAL 中可能已有新会话，主库文件尚未变化。读取失败时让调用方走正常发现流程。
+export async function databaseStamp(root: string, pattern: RegExp) {
+  const file = await databasePath(root, pattern)
+  const wal = await fileStamp(root, file + '-wal').catch((error) => {
+    if (error.code !== 'ENOENT') throw error
+    return undefined
+  })
+  return [file, (await fileStamp(root, file)).stamp, wal?.stamp].join('|')
+}
+
+export async function database(root: string, pattern: RegExp) {
+  const file = await databasePath(root, pattern)
   return async <T>(sql: string): Promise<T[]> => {
     // SQL 模板只在主进程端定义。无 WAL 时可读取没有共享内存写权限的只读数据库。
     const command = process.platform === 'darwin' ? '/usr/bin/sqlite3' : 'sqlite3'

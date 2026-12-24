@@ -1,0 +1,10 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="change-status" content="delivered"><meta name="change-revision" content="1"><meta name="change-stage" content="完成"><title>Token 用量增量统计</title>
+<style>body{margin:6vh auto;padding:0 6%;max-width:760px;font:17px/1.75 system-ui;color:#173634;background:#fafbf8}h1{font-size:32px}section{padding:16px 0;border-top:1px solid #cfdbd5}h2{font-size:19px;margin:0}p{margin:8px 0}strong{color:#096855}</style></head>
+<body><h1>Token 用量增量统计</h1>
+<section><h2>需要你决定什么</h2><p>暂无待决定事项。开发自检 <strong>15 项通过</strong>，尚未测量真实历史库耗时。</p></section>
+<section><h2>打开设置时为什么要等</h2><p>此前即使已有每日用量，工作线程重启后仍要等后台汇总。四工具样本的首屏总量现在能直接显示 2,152。</p></section>
+<section><h2>刷新时读取什么</h2><p>先显示当天保存的结果 → 核对文件和数据库变化 → 更新变化的会话 → 一次替换汇总。</p></section>
+<section><h2>减少了哪些重复工作</h2><p>同一工作线程内，样本无变化时刷新打开 0 份日志，启动 0 次 SQLite 查询，写入 0 次缓存。追加 9 Token 后总数为 2,161，重复刷新不再增长。</p></section>
+<section><h2>还需要哪些开销</h2><p>重启时仍需读取收据和部分文件头。变化的会话按文件重算，项目名在后台核对后显示。<a href="TODO.md">查看检查记录</a></p></section>
+</body></html>
