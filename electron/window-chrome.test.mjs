@@ -81,3 +81,11 @@ test('sidebar chrome keeps stable drag regions without swallowing interactive co
   assert.match(appShellSource, /className="app-sidebar local-app-only-sidebar draggable"/)
   assert.match(styleSource, /\.draggable \[draggable='true'\][^{]*\{\s*-webkit-app-region:\s*no-drag/s)
 })
+
+test('sidebar menu excludes the entire popup from the native drag region, including the last workbench close action', () => {
+  const sidebar = readFileSync(resolve(dirname(fileURLToPath(import.meta.url)), '../src/components/AppShellSidebar.tsx'), 'utf8')
+  const menu = sidebar.indexOf('className="app-sidebar-context-menu"')
+  assert.ok(menu > sidebar.indexOf('</aside>'))
+  assert.match(sidebar.slice(menu), /runtime-tab-menu-close/)
+  assert.match(readStylesheet(), /\.app-sidebar-context-menu\[role="menu"\]\s*\{[^}]*-webkit-app-region:\s*no-drag/s)
+})
