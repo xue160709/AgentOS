@@ -11,7 +11,11 @@ import { useEffect, useLayoutEffect, useMemo, useRef, type RefObject } from 'rea
 import { OPEN_AGENT_STATUS_EVENT } from '../app-events'
 import type { AppSearchScope, AppViewId, ProjectSkillRunRequest, SettingsCategoryId, WorkspaceProject, ThreadMetadata } from '../components/types'
 import type { ChatPageHandle } from '../components/chat/ChatPage'
-import { providerHasCredential, resolveEffectiveModelPick } from '../model-pick'
+import { threadChatStore } from '../components/chat/thread-chat-state-store'
+import { liveExchange } from '../live/workspace'
+import type { LiveRequest } from '../live/contract'
+import type { ThreadRunStatus } from '../components/types'
+import { backendDisplayName, providerHasCredential, resolveEffectiveModelPick } from '../model-pick'
 import { useI18n } from '../i18n/i18n'
 import {
   agentStatusOpenAction,
@@ -54,6 +58,7 @@ import { previewCommand, type BoundTarget } from './voice-preview'
 import { requestTaskCard } from './task-card-bridge'
 
 type AgentOsMultimodalRuntimeProps = {
+  liveRuns: Record<string, { status: ThreadRunStatus }>
   activeViewId: AppViewId
   settingsCategory: SettingsCategoryId
   sidebarCollapsed: boolean
@@ -76,6 +81,7 @@ type AgentOsMultimodalRuntimeProps = {
 }
 
 export function AgentOsMultimodalRuntime({
+  liveRuns,
   activeViewId,
   settingsCategory,
   sidebarCollapsed,
@@ -325,9 +331,36 @@ export function AgentOsMultimodalRuntime({
     onResolved.current?.(api.lastResolution)
     onResolved.current = null
   }, [api.lastResolution])
+  const liveBackend = () => {
+    const pick = chatRef.current?.currentModelPick()
+    return pick ? backendDisplayName(pick.backendId) : ''
+  }
+  const inspectLive = useRef<(request: LiveRequest, session: VoiceCommandSession) => void>(() => {})
+  inspectLive.current = (request, session) => {
+    if (request.type === 'settings') return
+    if (request.tool === 'dispatch_agent_task' || request.tool === 'execute_ui_command') session.captureLive(request.id)
+    const state = threadChatStore.read(activeThread?.id)
+    const watch = request.watch
+    const watchedId = watch?.threadId || activeThread?.id
+    let tracked
+    if (watch?.projectId === activeProject.id && watchedId &&
+        threads.some(thread => thread.id === watchedId && thread.projectId === activeProject.id && !thread.archivedAt)) {
+      const { phase, matches, questionId } = liveExchange(
+        threadChatStore.read(watchedId).items, liveRuns[watchedId]?.status, undefined, watch,
+      )
+      if (matches && questionId) tracked = { phase, questionId, threadId: watchedId }
+    }
+    void window.desktop?.sendGeminiLiveWorkspace?.(request.id, {
+      projectId: activeProject.id, threadId: activeThread?.id ?? '',
+      project: activeProject.name.slice(0, 120), thread: activeThread?.title.slice(0, 120) ?? '',
+      backend: liveBackend(), page: activeViewId === 'settings' ? 'settings/' + settingsCategory : activeViewId,
+      ...liveExchange(state.items, activeThread ? liveRuns[activeThread.id]?.status : undefined, request.tool),
+      tracked,
+    }).catch(() => { /* 主进程对无响应的工具有超时保护 */ })
+  }
   const contextRef = useRef<VoiceContext | null>(null)
   contextRef.current = {
-    api, bridge, t, projects, threads, submitChat,
+    api, bridge, t, projects, threads, submitChat, liveBackend,
     afterResolution: (resolution) => api.lastResolution === resolution
       ? Promise.resolve(true)
       : new Promise((resolve) => { onResolved.current = (last) => resolve(last === resolution) }),
@@ -339,6 +372,7 @@ export function AgentOsMultimodalRuntime({
   }
   useEffect(() => {
     const session = new VoiceCommandSession(() => contextRef.current!)
+    const unsubscribeLive = window.desktop?.onGeminiLiveRequest?.(request => inspectLive.current(request, session))
     const unsubscribeCapture = window.desktop?.onVoiceCapture?.((id) => {
       const ready = session.capture(id)
       void window.desktop?.acknowledgeVoiceCapture?.(id, ready).catch(() => { /* 未收到确认时主进程不启动录音。 */ })
@@ -348,6 +382,7 @@ export function AgentOsMultimodalRuntime({
     return () => {
       unsubscribe?.()
       unsubscribeCapture?.()
+      unsubscribeLive?.()
       unsubscribeResponse?.()
       onResolved.current?.()
       onResolved.current = null

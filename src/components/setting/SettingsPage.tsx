@@ -14,6 +14,8 @@ import { WebsiteBindingsSettingsPage } from './WebsiteBindingsSettingsPage'
 import { isDeveloperSettingsEnabled } from '../app-shell-constants'
 import type { AgentSettingsPanelId, SettingsCategoryId, WorkspaceProject } from '../types'
 
+export { ProjectSkillsSettingsPage }
+
 type SettingsPageProps = {
   hidden: boolean
   settingsCategory: SettingsCategoryId

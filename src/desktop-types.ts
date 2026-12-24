@@ -155,6 +155,7 @@ export type VoiceCommandSubmitRequest = {
 }
 
 export type VoiceCommandRequestEvent = {
+  live?: boolean
   captureId?: string
   id: string
   utterance: string

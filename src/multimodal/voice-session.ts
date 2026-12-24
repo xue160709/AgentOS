@@ -15,6 +15,7 @@ import { mapBridgeReceipt, mapConfirmation, mapSubmitResult, type TranslateFn } 
 type Result = Omit<VoiceCommandExecutionResult, 'id'>
 export type CommandPreview = { message: string; key: string } | { error: string }
 export type VoiceContext = {
+  liveBackend?: () => string
   api: InteractionApi
   bridge: AiBridgeApi
   afterResolution: (resolution: ResolvedInteraction) => Promise<boolean>
@@ -100,6 +101,7 @@ export class VoiceCommandSession {
   private active?: string
   private step = 0
   private recording?: VoiceOrigin
+  private liveRecording?: VoiceOrigin & { backend?: string }
   private origin?: VoiceOrigin
   private pending?: Pending
   private resolvingTurn?: string
@@ -108,12 +110,21 @@ export class VoiceCommandSession {
   constructor(private readonly context: () => VoiceContext) {}
 
   // 录音按钮在另一个窗口。只在本 Provider 内记录和比较版本，不传递界面快照。
-  capture(id: string) {
+  private captureOrigin(id: string): VoiceOrigin | undefined {
     const snapshot = this.context().api.getSnapshot()
-    this.recording = undefined
-    if (this.active || !snapshot.page || snapshot.voiceRevision === undefined) return false
-    this.recording = { id, revision: snapshot.voiceRevision, scope: scopeOf(snapshot), focus: localFocus() }
-    return true
+    if (this.active || !snapshot.page || snapshot.voiceRevision === undefined) return
+    return { id, revision: snapshot.voiceRevision, scope: scopeOf(snapshot), focus: localFocus() }
+  }
+
+  capture(id: string) {
+    this.recording = this.captureOrigin(id)
+    return !!this.recording
+  }
+
+  captureLive(id: string) {
+    const origin = this.captureOrigin(id)
+    this.liveRecording = origin && { ...origin, backend: this.context().liveBackend?.() }
+    return !!origin
   }
 
   private matchesOrigin(snapshot: InteractionSnapshot) {
@@ -122,6 +133,7 @@ export class VoiceCommandSession {
   }
 
   dispose() {
+    this.liveRecording = undefined
     this.recording = undefined
     this.origin = undefined
     this.cancelTurn()
@@ -156,13 +168,22 @@ export class VoiceCommandSession {
     this.reply(id, { status, message })
   }
 
-  async submit({ id, utterance, mode, captureId }: VoiceCommandRequestEvent) {
+  async submit({ id, utterance, mode, captureId, live }: VoiceCommandRequestEvent) {
     if (this.active) return
     this.active = id
     this.step = 0
     const { api, t, submitChat } = this.context()
-    this.origin = captureId === undefined ? undefined : this.recording
-    this.recording = undefined
+    if (live) {
+      const captured = this.liveRecording
+      this.liveRecording = undefined
+      this.origin = captured
+      if (!captureId || !captured || captured.backend !== this.context().liveBackend?.()) {
+        return this.fail(id, t('multimodal.voiceOriginExpired'))
+      }
+    } else {
+      this.origin = captureId === undefined ? undefined : this.recording
+      this.recording = undefined
+    }
     try {
       // 语音可路由到聊天或任务，这两条路径也必须在首次副作用前核对原工作区。
       if (this.origin?.id !== captureId || !this.matchesOrigin(api.getSnapshot())) {

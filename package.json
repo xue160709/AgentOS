@@ -26,6 +26,7 @@
     "audit:omni-manual-readiness": "node electron/omni-manual-readiness-audit.mjs",
     "audit:voice-command-bdd": "node electron/voice-command-bdd-audit.mjs",
     "audit:voice-phrases": "node electron/voice-phrases-audit.mjs",
+    "verify:gemini-live": "electron scripts/verify-voice-window.cjs --gemini-live",
     "verify:voice-windows": "electron scripts/verify-voice-window.cjs",
     "verify:voice-windows:dev": "node scripts/build-voice-dev-fixture.mjs && electron scripts/verify-voice-window.cjs --dev-fixture",
     "verify:voice-origin": "electron scripts/verify-voice-window.cjs --voice-origin",
@@ -43,6 +44,7 @@
     "@types/react": "^19.2.14",
     "@types/react-dom": "^19.2.3",
     "@types/semver": "^7.8.0",
+    "@types/ws": "^8.18.2",
     "@vitejs/plugin-react": "^4.7.0",
     "electron": "^30.0.1",
     "electron-builder": "^24.13.3",
@@ -68,6 +70,7 @@
     "react": "^19.2.6",
     "react-dom": "^19.2.6",
     "semver": "~7.7.4",
+    "ws": "8.23.2",
     "zod": "^4.4.3"
   },
   "overrides": {

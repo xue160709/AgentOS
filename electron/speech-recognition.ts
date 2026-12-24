@@ -126,6 +126,8 @@ export class MacSpeechRecognitionService {
     return true
   }
 
+  get occupied() { return this.activeConsumerWindowId !== null }
+
   getSnapshot(targetWindow?: BrowserWindow | null): SpeechRecognitionSnapshot {
     return {
       supported: process.platform === 'darwin',

@@ -41,6 +41,7 @@ import { ProjectFilePreviewOverlay, type ProjectFilePreviewOverlayState } from '
 // single largest renderer route). It is only reachable from an explicit
 // navigation, so it must not sit in the first-paint bundle.
 const SettingsPage = lazy(async () => ({ default: (await import('./setting/SettingsPage')).SettingsPage }))
+export const GeneralSettings = lazy(async () => ({ default: (await import('./setting/SettingsPage')).ProjectSkillsSettingsPage }))
 import { useWorkspaceAgentMode } from './useWorkspaceAgentMode'
 import type { AgentModeSettingsResult, HomePluginRunItem } from '../desktop-types'
 import { projectContent } from '../project-content'

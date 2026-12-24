@@ -51,6 +51,7 @@ import type {
   ClaudeChatAttachmentPickerResult,
   ClaudeChatAPI,
 } from '../src/claude-chat-types'
+import type { LiveKeyStatus, LiveControl, LiveAck, LiveEvent, LiveRequest, LiveWorkspace } from '../src/live/contract'
 import type { DesktopAPI, LocalAppCloseTabResult, LocalAppCreationResult, LocalAppDefinitionResult, LocalAppOpenTabResult, LocalAppPreviewResult, LocalAppRelocationResult, ProjectRuntimeResult, RuntimeCreationResult, RuntimeDefinitionResult, RuntimeInspectResult, RuntimePreviewHost, RuntimePreviewLayout, RuntimePreviewLayoutSize, RuntimePreviewNavigationState, RuntimePreviewResult, WorkspaceTabCloseResult, WorkspaceTabResult } from '../src/desktop-api'
 import type { LocalAppRuntimeEvent, LocalAppRuntimeSnapshot, RuntimeEvent, RuntimeSnapshot } from '../src/components/types'
 import type { WorkspaceCommand, WorkspaceCommandResult } from '../src/workspace-commands'
@@ -457,6 +458,34 @@ const desktopAdapter = {
   },
   copySvgToClipboard(svg: string) {
     return ipcRenderer.invoke(DESKTOP_INVOKE_CHANNELS.copySvgToClipboard, svg) as Promise<boolean>
+  },
+  getGeminiLiveKeyStatus() {
+    return ipcRenderer.invoke(DESKTOP_INVOKE_CHANNELS.getGeminiLiveKeyStatus) as Promise<LiveKeyStatus>
+  },
+  setGeminiLiveKey(key: string | null) {
+    return ipcRenderer.invoke(DESKTOP_INVOKE_CHANNELS.setGeminiLiveKey, key) as Promise<LiveKeyStatus>
+  },
+  openGeminiLiveSettings() {
+    return ipcRenderer.invoke(DESKTOP_INVOKE_CHANNELS.openGeminiLiveSettings) as Promise<boolean>
+  },
+  controlGeminiLive(request: LiveControl) {
+    return ipcRenderer.invoke(DESKTOP_INVOKE_CHANNELS.controlGeminiLive, request) as Promise<LiveAck>
+  },
+  sendGeminiLiveAudio(id: string, pcm: ArrayBuffer) {
+    return ipcRenderer.invoke(DESKTOP_INVOKE_CHANNELS.sendGeminiLiveAudio, id, pcm) as Promise<void>
+  },
+  sendGeminiLiveWorkspace(id: string, snapshot: LiveWorkspace) {
+    return ipcRenderer.invoke(DESKTOP_INVOKE_CHANNELS.sendGeminiLiveWorkspace, id, snapshot) as Promise<void>
+  },
+  onGeminiLiveEvent(handler: (event: LiveEvent) => void) {
+    const listener = (_event: IpcRendererEvent, event: LiveEvent) => handler(event)
+    ipcRenderer.on(DESKTOP_EVENT_CHANNELS.onGeminiLiveEvent, listener)
+    return () => ipcRenderer.off(DESKTOP_EVENT_CHANNELS.onGeminiLiveEvent, listener)
+  },
+  onGeminiLiveRequest(handler: (request: LiveRequest) => void) {
+    const listener = (_event: IpcRendererEvent, request: LiveRequest) => handler(request)
+    ipcRenderer.on(DESKTOP_EVENT_CHANNELS.onGeminiLiveRequest, listener)
+    return () => ipcRenderer.off(DESKTOP_EVENT_CHANNELS.onGeminiLiveRequest, listener)
   },
   getSpeechRecognitionStatus() {
     return ipcRenderer.invoke(DESKTOP_INVOKE_CHANNELS.getSpeechRecognitionStatus) as Promise<SpeechRecognitionSnapshot>

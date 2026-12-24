@@ -40,7 +40,7 @@
     "entitlements": "build/entitlements.mac.plist",
     "entitlementsInherit": "build/entitlements.mac.inherit.plist",
     "extendInfo": {
-      "NSMicrophoneUsageDescription": "AgentOS uses the microphone to turn your speech into composer text.",
+      "NSMicrophoneUsageDescription": "AgentOS uses the microphone for local dictation and, when you start a Gemini Live call, sends audio to Google.",
       "NSSpeechRecognitionUsageDescription": "AgentOS uses Apple Speech Recognition to transcribe your voice locally when supported."
     },
     // mac.notarize.teamId is injected at build time via electron-builder.config.cjs (APPLE_TEAM_ID).

@@ -5,6 +5,11 @@
 验证类别：正式验收（project-verify）
 验证范围：正式验收快照覆盖 `prd/*/acceptance.md` 全部 11 个模块、124 个场景；`multimodal-voice-control` 命令窗口混合入口与 BDD 路由审计已纳入本清单
 
+## 2026-12-24 · Gemini Live 开发自检
+
+- [x] [AC-LIVE-01 至 06](changes/active/chg-20261224-gemini-live/ExampleMapping.md) 在隔离环境完成自检。当前和兼容聊天接口各 8 组窗口检查通过，原语音窗口回归 42 组通过。隔离提交版本的类型检查、生产构建、677 项 Electron 测试和 540 句口语路由检查通过。前期另在开发工作区检查了未签名的 macOS arm64 目录包。
+- [ ] AC-LIVE-07 待真实账号和麦克风实拨。未做正式验收，未安装或发布。见[验证条件与证据](changes/active/chg-20261224-gemini-live/verification.md)。
+
 ## 2026-12-24 · 聊天执行过程与子代理
 
 `chg-20261224-chat-timeline` 第 1 版在隔离提交 `1d678f50fbf143d2d1d7e6f2da0d32f85b658620` 独立正式复验通过。6 项场景、4 项设计约束均通过。初验发现回复预览被旋转，修复后按原坐标、截图和补充交互复验。

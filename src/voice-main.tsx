@@ -14,6 +14,7 @@ import {
 } from './voice-state'
 import './style.css'
 import './voice.css'
+import { LivePanel, liveLabel } from './live/LivePanel'
 
 const windowEffects = window.desktop?.windowEffects
 
@@ -27,6 +28,7 @@ if (windowEffects?.macVibrancy) {
 
 function VoiceCommandWindow() {
   const [state, setState] = useState(createInitialVoiceUiState)
+  const [live, setLive] = useState(false)
   const [mode, setMode] = useState<VoiceCommandMode>('auto')
 
   const recording = isSpeechRecordingStatus(state.status)
@@ -73,7 +75,7 @@ function VoiceCommandWindow() {
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') window.close()
-      if ((event.metaKey || event.ctrlKey) && event.key === 'Enter' && !event.repeat && !event.isComposing) {
+      if (!live && (event.metaKey || event.ctrlKey) && event.key === 'Enter' && !event.repeat && !event.isComposing) {
         event.preventDefault()
         void submitCommand()
       }
@@ -157,6 +159,8 @@ function VoiceCommandWindow() {
     await send(id, step + 1, () => window.desktop?.respondVoiceCommand?.({ id, step, action, candidateId }))
   }
 
+  if (live) return <LivePanel exit={() => setLive(false)} />
+
   return (
     <main className="voice-window">
       <header className="voice-window__header">
@@ -164,6 +168,12 @@ function VoiceCommandWindow() {
           <span className="voice-window__eyebrow">AgentOS</span>
           <h1>命令窗口</h1>
         </div>
+        <button type="button" className="live-btn live-entry" disabled={locked || recording}
+          data-testid="voice-window-live" data-mm-label={liveLabel('entry')} title="Gemini Live"
+          onClick={() => { if (!micBusy.current && !activeRequest.current) setLive(true) }}>
+          <span aria-hidden="true" className="live-entry__wave"><i /><i /><i /><i /><i /></span>
+          {liveLabel('entry')}
+        </button>
         <button
           type="button"
           className="voice-window__ghost"

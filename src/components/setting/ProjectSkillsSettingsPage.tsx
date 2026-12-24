@@ -5,6 +5,7 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { VOICE_COMMAND_SHORTCUT, voiceShortcuts, isVoiceShortcut, type VoiceShortcut } from '../../voice-shortcuts'
+import { GeminiLiveSettings } from './GeminiLiveSettings'
 import { IconInline } from '../../icon-inline'
 import { getInitialLocale, LOCALE_STORAGE_KEY, useI18n, type AppLocale } from '../../i18n/i18n'
 
@@ -198,6 +199,7 @@ export function ProjectSkillsSettingsPage({ showWorkbench, onShowWorkbenchChange
           </dialog>
         </section>
 
+        <GeminiLiveSettings />
         {desktopPrefsAvailable ? (
           <section className="settings-section" aria-labelledby="settings-section-desktop-heading">
             <h2 id="settings-section-desktop-heading" className="settings-section-heading">

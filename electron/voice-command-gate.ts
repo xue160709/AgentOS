@@ -6,6 +6,7 @@ export class VoiceCommandGate {
     id: string
     step: number
     decision?: VoiceCommandExecutionResult
+    withdrawn?: boolean
     intentStarted?: boolean
     intent?: AbortController
   }
@@ -29,7 +30,7 @@ export class VoiceCommandGate {
 
   async resolveIntent<T>(id: string, query: (abort: AbortController) => Promise<T>): Promise<T | undefined> {
     const active = this.active
-    if (!active || active.id !== id || active.decision || active.intentStarted) return
+    if (!active || active.id !== id || active.decision || active.intentStarted || active.withdrawn) return
     active.intentStarted = true
     const controller = active.intent = new AbortController()
     try {
@@ -57,13 +58,23 @@ export class VoiceCommandGate {
   receive(result: VoiceCommandExecutionResult) {
     if (!this.active || result.id !== this.active.id || (result.step ?? 0) !== this.active.step || this.active.decision) return false
     if (result.status === 'needs_confirmation' || result.status === 'needs_clarification') {
+      // Live may have ended while the main window was preparing its confirmation.
+      // Discard the late prompt, but keep accepting genuine execution receipts.
+      if (this.active.withdrawn) {
+        this.expireCurrent(true)
+        return false
+      }
       this.active.decision = result
       this.arm()
     } else this.clear()
     return true
   }
 
-  abandonDecision() {
+  abandonDecision(id?: string) {
+    if (id !== undefined) {
+      if (this.active?.id !== id) return
+      this.active.withdrawn = true
+    }
     // A pending query has not dispatched an action. Never claim an in-flight
     // business operation was cancelled just because the window was hidden.
     if (this.active?.decision || this.active?.intent) this.expireCurrent(true)

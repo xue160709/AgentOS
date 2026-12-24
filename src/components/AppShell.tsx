@@ -5,6 +5,7 @@ import { RUNTIME_PREVIEW_MODAL_EVENT } from '../runtime-preview-events'
  */
 
 import {
+  Suspense,
   useCallback,
   useEffect,
   useMemo,
@@ -79,12 +80,13 @@ import type {
 } from './types'
 import type { RecentChat } from '../cli-activity'
 import { AppShellSidebar } from './AppShellSidebar'
-import { AppShellWorkspace } from './AppShellWorkspace'
+import { AppShellWorkspace, GeneralSettings } from './AppShellWorkspace'
 import { type ChatPageHandle } from './chat/ChatPage'
 import { WorkspaceCommandClient, adoptAuthoritativeWorkspace } from './workspace-command-client'
 import { ProjectChatThreadIntentClient, isProjectThreadBusy, type ProjectChatReadiness } from './project-chat-thread-intents'
 import { configureProjectHomeRuntime, type ProjectHomeRuntimeContext } from './chat/ChatStartView'
 import { ProjectChatSnapshotController, WorkspaceSession, applyProjectChatSnapshot } from './workspace-session'
+import { requestKeyFocus } from '../live/key-focus'
 import { AgentOsMultimodalRuntime } from '../multimodal/AgentOsMultimodal'
 import {
   adoptWorkspaceChatStates,
@@ -2682,6 +2684,12 @@ export function AppShell() {
     [setActiveLocalAppPreviewVisible],
   )
 
+  useEffect(() => window.desktop?.onGeminiLiveRequest?.(request => {
+    if (request.type !== 'settings') return
+    openSettingsCategory('skills')
+    requestKeyFocus()
+  }), [openSettingsCategory])
+
   const navigateAppView = useCallback(
     (view: Exclude<AppViewId, 'settings'>) => {
       flushSync(() => {
@@ -2909,6 +2917,20 @@ export function AppShell() {
 
   if (!chatWorkspace) {
     return null
+  }
+
+  // 全局密钥不依赖项目，首次运行还没选目录时，也允许从命令窗直接完成配置。
+  if (!activeProject && activeViewId === 'settings' && settingsCategory === 'skills') {
+    return <div className="app-shell app-shell-empty is-shell-settings" id="app-shell">
+      <div className="app-shell-empty__panel no-drag live-first-run">
+        <button className="btn btn-ghost" type="button" data-mm-label={t('sidebar.backToApp')}
+          onClick={() => navigateAppView('home')}>{t('sidebar.backToApp')}</button>
+        <Suspense fallback={null}>
+          <GeneralSettings showWorkbench={showWorkbenchInSidebar} onShowWorkbenchChange={updateShowWorkbenchInSidebar}
+            enabled={showProjectSkillsInSidebar} onEnabledChange={updateShowProjectSkillsInSidebar} />
+        </Suspense>
+      </div>
+    </div>
   }
 
   const pairingDialog = <AgentOSPairingDialog pairing={pendingPairing} projects={chatWorkspace.projects} />
@@ -3509,6 +3531,7 @@ export function AppShell() {
             } : undefined}
           /> : null}
           <AgentOsMultimodalRuntime
+            liveRuns={threadRunStates}
             activeViewId={activeViewId}
             settingsCategory={settingsCategory}
             sidebarCollapsed={sidebarCollapsed}

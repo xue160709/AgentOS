@@ -102,6 +102,9 @@ import { installAboutPanel } from './about-panel'
 import { installApplicationMenu } from './app-menu'
 import { VOICE_COMMAND_SHORTCUT } from '../src/voice-shortcuts'
 import { VoiceShortcutRegistration } from './voice-shortcut'
+import { liveHandlers } from './live/ipc'
+import { LiveController } from './live/controller'
+import { LiveKeyStore } from './live/key-store'
 import { VoiceCommandGate } from './voice-command-gate'
 import { bindSpeechOwner, hideSpeechWindow } from './speech-window'
 import { MacSpeechRecognitionService } from './speech-recognition'
@@ -227,6 +230,7 @@ const TRAY_LOCALE_BUNDLE = { zh, en } as const
 type TrayLocale = keyof typeof TRAY_LOCALE_BUNDLE
 
 let win: BrowserWindow | null
+let live: LiveController | undefined
 let voiceCommandWindow: BrowserWindow | null = null
 let tray: Tray | null = null
 let isQuitting = false
@@ -597,6 +601,13 @@ function createWindow() {
   }
 }
 
+function resizeLiveWindow(compact: boolean) {
+  const panel = voiceCommandWindow
+  if (!panel || panel.isDestroyed()) return
+  panel.setMinimumSize(compact ? 320 : 420, compact ? 64 : 320)
+  panel.setSize(compact ? 368 : 480, compact ? 72 : 372)
+}
+
 function createVoiceCommandWindow(): BrowserWindow {
   if (voiceCommandWindow && !voiceCommandWindow.isDestroyed()) return voiceCommandWindow
 
@@ -621,7 +632,10 @@ function createVoiceCommandWindow(): BrowserWindow {
     },
   })
 
-  bindSpeechOwner(voiceCommandWindow, () => speechRecognitionService, () => voiceGate.abandonDecision())
+  bindSpeechOwner(voiceCommandWindow, () => speechRecognitionService, () => {
+    live?.stop()
+    voiceGate.abandonDecision()
+  })
   attachExternalLinkHandlers(voiceCommandWindow.webContents)
 
   voiceCommandWindow.on('closed', () => {
@@ -1884,6 +1898,41 @@ if (gotSingleInstanceLock) {
       }
       return copySvgToClipboard(svg)
     })
+    const liveHost = live = new LiveController(new LiveKeyStore(path.join(userDataPath, 'gemini-live.key'), safeStorage), {
+      busy: () => Boolean(speechRecognitionService?.occupied),
+      emit: event => {
+        if (voiceCommandWindow && !voiceCommandWindow.isDestroyed()) {
+          voiceCommandWindow.webContents.send(DESKTOP_EVENT_CHANNELS.onGeminiLiveEvent, event)
+        }
+      },
+      inspect: request => {
+        if (win && !win.isDestroyed()) win.webContents.send(DESKTOP_EVENT_CHANNELS.onGeminiLiveRequest, request)
+      },
+      submit: request => {
+        if (!win || win.isDestroyed() || !voiceGate.begin(request.id)) return false
+        win.webContents.send(DESKTOP_EVENT_CHANNELS.onVoiceCommandRequest, request)
+        return true
+      },
+      abandon: id => voiceGate.abandonDecision(id),
+      resize: resizeLiveWindow,
+    })
+    const liveIpc = liveHandlers(liveHost, {
+      main: () => win, panel: () => voiceCommandWindow,
+      mainUrl: VITE_DEV_SERVER_URL ? new URL(VITE_DEV_SERVER_URL).href : pathToFileURL(path.join(RENDERER_DIST, 'index.html')).href,
+      panelUrl: VITE_DEV_SERVER_URL ? VITE_DEV_SERVER_URL.replace(/\/$/, '') + '/voice.html' : pathToFileURL(path.join(RENDERER_DIST, 'voice.html')).href,
+      settings: () => {
+        if (!voiceCommandWindow || !win) return
+        hideSpeechWindow(voiceCommandWindow, speechRecognitionService)
+        showMainWindow()
+        win.webContents.send(DESKTOP_EVENT_CHANNELS.onGeminiLiveRequest, { type: 'settings' })
+      },
+    })
+    ipcMain.handle(DESKTOP_INVOKE_CHANNELS.getGeminiLiveKeyStatus, liveIpc.getGeminiLiveKeyStatus)
+    ipcMain.handle(DESKTOP_INVOKE_CHANNELS.setGeminiLiveKey, liveIpc.setGeminiLiveKey)
+    ipcMain.handle(DESKTOP_INVOKE_CHANNELS.openGeminiLiveSettings, liveIpc.openGeminiLiveSettings)
+    ipcMain.handle(DESKTOP_INVOKE_CHANNELS.controlGeminiLive, liveIpc.controlGeminiLive)
+    ipcMain.handle(DESKTOP_INVOKE_CHANNELS.sendGeminiLiveAudio, liveIpc.sendGeminiLiveAudio)
+    ipcMain.handle(DESKTOP_INVOKE_CHANNELS.sendGeminiLiveWorkspace, liveIpc.sendGeminiLiveWorkspace)
     ipcMain.handle(DESKTOP_INVOKE_CHANNELS.getSpeechRecognitionStatus, (event) => {
       return getSpeechRecognitionService().getSnapshot(BrowserWindow.fromWebContents(event.sender))
     })
@@ -1899,6 +1948,7 @@ if (gotSingleInstanceLock) {
       if ((event.sender === voiceCommandWindow?.webContents) !== (options?.consumer === 'voice-command')) {
         return { ok: false, status: 'idle', message: '录音来源与请求窗口不一致。' }
       }
+      if (liveHost.active) return { ok: false, status: 'idle', message: '请先结束 Gemini Live 通话。' }
       return getSpeechRecognitionService().start(BrowserWindow.fromWebContents(event.sender), options)
     })
     ipcMain.handle(DESKTOP_INVOKE_CHANNELS.stopSpeechRecognition, (event) => {
@@ -3140,6 +3190,7 @@ if (gotSingleInstanceLock) {
     })
     ipcMain.handle(DESKTOP_INVOKE_CHANNELS.submitVoiceCommand, (event, rawRequest: unknown) => {
       if (event.sender !== voiceCommandWindow?.webContents || !voiceCommandWindow.isVisible()) return { ok: false, message: '命令窗口不可用。' }
+      if (liveHost.active) return { ok: false, message: '请先结束实时通话。' }
       return submitVoiceCommand(normalizeVoiceCommandSubmitRequest(rawRequest))
     })
     ipcMain.handle(DESKTOP_INVOKE_CHANNELS.respondVoiceCommand, (event, rawResponse: unknown) => {
@@ -3338,6 +3389,7 @@ function respondVoiceCommand(response: VoiceCommandResponseRequest | null) {
 }
 
 function sendVoiceCommandResult(result: VoiceCommandExecutionResult) {
+  live?.result(result)
   if (!voiceCommandWindow || voiceCommandWindow.isDestroyed()) return
   voiceCommandWindow.webContents.send(DESKTOP_EVENT_CHANNELS.onVoiceCommandResult, result)
 }

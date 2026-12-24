@@ -140,6 +140,14 @@ Current scheduling requires the Electron process to stay alive. It is not a syst
 4. Configure your model provider in Settings, or use environment-based configuration.
 5. Pick a local project folder and start chatting, running Skills, or creating Agent cards.
 
+### Gemini Live voice calls
+
+Save a personal [Google AI Studio API key](https://aistudio.google.com/apikey) in Settings → General → Live voice · Gemini Live. AgentOS encrypts it on this device and uses it across projects. Open the command window with your shortcut (default `⌥ Space`), choose Gemini Live and start a call. The window can take you straight to the key field on first use.
+
+Calls send microphone audio and typed messages to Google and may incur API charges. Collapse the window to keep talking or mute the microphone. Hiding or closing the window ends the call. Local dictation works without a key.
+
+Project access is off by default. Enable it for one call to ask about task status or send work to the selected Agent. The window asks for confirmation before actions and before sharing excerpts. Submitted tasks keep running after you hang up.
+
 ### For Developers
 
 For framework development, start from `AgentOS-Framework`:

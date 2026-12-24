@@ -11,6 +11,8 @@ const ts = require('typescript')
 const { createRequire } = require('node:module')
 
 const root = path.resolve(__dirname, '..')
+const liveChecks = process.argv.includes('--gemini-live')
+let liveFixture
 const websiteChecks = process.argv.includes('--website-bindings')
 const toolChecks = process.argv.includes('--cli-tools')
 let toolFixture
@@ -19,7 +21,7 @@ const sdkChecks = process.argv.includes('--sdk')
 const dev = sdkChecks || process.argv.includes('--dev-fixture')
 const sequenceChecks = process.argv.includes('--sequence')
 const originChecks = process.argv.includes('--voice-origin')
-const broker = websiteChecks || originChecks || process.argv.includes('--project-chat')
+const broker = (liveChecks && !process.argv.includes('--legacy-live')) || websiteChecks || originChecks || process.argv.includes('--project-chat')
 let rearrange
 const brokerWrites = [], applications = []
 const renderer = path.join(root, dev ? 'test-results/voice-reliability/dev' : 'dist')
@@ -27,7 +29,7 @@ const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'agentos-voice-test-'))
 app.setPath('userData', profile)
 app.setPath('sessionData', profile)
 app.commandLine.appendSwitch('disable-background-networking')
-const out = path.resolve(process.env.VOICE_TEST_OUTPUT || path.join(root, 'test-results/voice-reliability', websiteChecks ? 'website-connections' : sdkChecks ? 'sdk' : sequenceChecks ? 'sequence' : originChecks ? 'voice-origin-windows' : broker ? 'project-chat-windows' : dev ? 'dev-windows' : 'windows'))
+const out = path.resolve(process.env.VOICE_TEST_OUTPUT || path.join(root, 'test-results/voice-reliability', websiteChecks ? 'website-connections' : liveChecks ? 'gemini-live' : sdkChecks ? 'sdk' : sequenceChecks ? 'sequence' : originChecks ? 'voice-origin-windows' : broker ? 'project-chat-windows' : dev ? 'dev-windows' : 'windows'))
 fs.mkdirSync(out, { recursive: true })
 
 function load(file) {
@@ -89,6 +91,7 @@ const fixtures = [
 ]
 const pick = { providerId: 'provider-a', anthropicModel: 'MiniMax-M2' }
 let workspace = {
+  ...load('src/chat-workspace-persistence.ts').createDefaultChatWorkspaceState(),
   activeProjectId: 'p1', activeThreadId: 'thread-a',
   projects: [['p1', '项目甲'], ['p2', '项目乙']].map(([id, name]) =>
     ({ id, name, path: path.join(profile, id), createdAt: 1, updatedAt: 1 })),
@@ -142,6 +145,7 @@ const fakeSpeech = {
 }
 speech.ensureChild = async () => { speech.helper = fakeSpeech; return fakeSpeech }
 const sendVoice = (result) => {
+  liveFixture?.controller.result(result)
   results.push(result)
   voice.webContents.send(events.onVoiceCommandResult, result)
 }
@@ -152,6 +156,18 @@ const gate = new VoiceCommandGate((id, waiting) => {
 
 function handlers() {
   const adapter = {
+    applyWorkspaceCommand: (_, command) => {
+      const { applyWorkspaceCommand } = load('src/workspace-commands.ts')
+      const outcome = applyWorkspaceCommand(workspace, command, { now: Date.now(), createProjectId: () => 'p3' })
+      if (!outcome.ok) return outcome
+      workspace = outcome.state
+      return { ok: true, workspace }
+    },
+    getTokenOverview: () => ({
+      tools: {}, known: {}, projects: [], models: [], days: [], unknown: 0, partial: 0, undated: 0,
+      unavailable: [], loading: false,
+    }),
+    listRecentChats: () => ({ rows: [], more: false, loading: false, unavailable: [] }),
     getChatWorkspace: () => workspace,
     saveChatWorkspace: (_, state) => { workspace = state },
     validateProjectPaths: () => ({}),
@@ -251,6 +267,9 @@ function handlers() {
       return { ok: true, appName, message: '已打开 ' + appName }
     },
   }
+  if (liveChecks) liveFixture = require('./verify-live-window.cjs').fixture({
+    load, profile, adapter, events, gate, speech, commands, renderer, main: () => main, panel: () => voice,
+  })
   const registered = new Set()
   for (const [name, channel] of Object.entries(invoke)) {
     if (name === 'getAppVersion' || registered.has(channel)) continue
@@ -281,6 +300,18 @@ function handlers() {
     })
     ipcMain.handle(channel.initializePermissionMode, () => ({ ok: true, value: 'default' }))
     ipcMain.handle(channel.getThreadStatus, () => ({ ok: false, error: { code: 'unavailable', message: 'fixture' } }))
+    if (liveChecks) {
+      liveFixture.complete = require('./verify-live-window.cjs').bindChat({
+        ipcMain, channel, chat, getWorkspace: () => workspace, routeGeneration,
+        publish: runs => {
+          sequence++
+          main.webContents.send(outgoing.onEvent, {
+            type: 'snapshot', projectId: 'p1', routeGeneration, sequence, workspaceRevision: sequence,
+            snapshot: { ...snapshot(), runs },
+          })
+        },
+      })
+    }
     if (modelChecks) {
       const { validateChatSelection } = load('electron/chat-preflight.ts')
       ipcMain.handle(channel.setThreadModel, (event, request) => {
@@ -345,6 +376,7 @@ function handlers() {
   ipcMain.handle('claude-chat:new-thread', () => undefined)
   ipcMain.handle('claude-chat:cancel', () => undefined)
   let backends=load('electron/agent-backend-settings.ts').createDefaultCliAgentBackendSettings()
+  if (!modelChecks) ipcMain.handle('agent-tools:manage', () => ({ sequence: 0, tools: {} }))
   ipcMain.handle('agent-backend-settings:get', () => backends)
   if (modelChecks) {
     for (const [id, config] of Object.entries(backends.backends)) config.installed = id !== 'antigravity'
@@ -385,9 +417,11 @@ function createWindow(kind) {
   })
   bindSpeechOwner(win, () => speech, () => {
     if (kind === 'main') speech.revokeCommandContext()
+    else liveFixture?.controller.stop()
     gate.abandonDecision()
   })
-  win.webContents.on('console-message', (_, level, message) => {
+  win.webContents.on('console-message', (_, level, message, line, source) => {
+    if (liveChecks && level >= 3) console.error(kind, line, source, message)
     if (message.includes('[voice-confirm]')) console.log(message)
     if (level >= 3) failures.push(kind + ': ' + message.slice(0, 300))
   })
@@ -621,6 +655,8 @@ async function verifyVoiceOrigin() {
   inject({ type: 'final', text: '归档当前对话', generation: interrupted })
   await until(() => count(main, '.app-sidebar'), 'new main document')
   assert.equal(await value(voice, input), '')
+  // 侧栏先于设置分包恢复。等模型列表出现后再建立新的录音锚点。
+  await until(() => count(main, '.settings-provider-row'), 'restored model settings')
   await wait(250)
   await startVoice()
   await finishVoice('这里有什么？')
@@ -840,6 +876,14 @@ async function run() {
   await capture(voice, '00-ready')
   console.log('Ready:', (await body(main)).slice(0, 165))
 
+  if (liveChecks) {
+    await require('./verify-live-window.cjs').verify({ main, voice, js, value, count, body, click, setValue,
+      capture, until, wait, pass, chat, commands, liveFixture,
+      empty: () => { workspace = { ...workspace, activeProjectId: '', activeThreadId: '', projects: [], threads: [] } },
+    })
+    assert.deepEqual(failures, [])
+    return
+  }
   if (originChecks) return verifyVoiceOrigin()
   if (sequenceChecks) return verifyContinuousSteps()
   if (broker) return verifyProjectChat()

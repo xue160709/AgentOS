@@ -1,3 +1,4 @@
+import type { LiveKeyStatus, LiveControl, LiveAck, LiveEvent, LiveRequest, LiveWorkspace } from './live/contract'
 import type {
   AgentContextResult,
   AgentKnowledgeSearchOptions,
@@ -329,6 +330,14 @@ export type DesktopAPI = import('./cli-activity').ActivityAPI & {
   openApp?: (appName: string) => Promise<SystemOpenAppResult>
   copyPngToClipboard?: (dataUrl: string) => Promise<boolean>
   copySvgToClipboard?: (svg: string) => Promise<boolean>
+  getGeminiLiveKeyStatus?: () => Promise<LiveKeyStatus>
+  setGeminiLiveKey?: (key: string | null) => Promise<LiveKeyStatus>
+  openGeminiLiveSettings?: () => Promise<boolean>
+  controlGeminiLive?: (request: LiveControl) => Promise<LiveAck>
+  sendGeminiLiveAudio?: (id: string, pcm: ArrayBuffer) => Promise<void>
+  sendGeminiLiveWorkspace?: (id: string, snapshot: LiveWorkspace) => Promise<void>
+  onGeminiLiveEvent?: (handler: (event: LiveEvent) => void) => () => void
+  onGeminiLiveRequest?: (handler: (request: LiveRequest) => void) => () => void
   getSpeechRecognitionStatus?: () => Promise<SpeechRecognitionSnapshot>
   startSpeechRecognition?: (options?: {
     locale?: string

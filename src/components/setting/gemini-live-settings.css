@@ -1,0 +1,19 @@
+.settings-group.live-key {
+  display: flex;
+  flex-direction: column;
+  gap: calc(2 * var(--spacing));
+  padding: calc(4 * var(--spacing));
+}
+.live-key__row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: calc(2 * var(--spacing));
+  font-size: var(--text-sm);
+}
+.live-key .settings-input { flex: 1 1 220px; min-width: 0; }
+.live-key p { margin: 0; }
+.live-key [data-error='true'] { color: var(--color-token-error-foreground); }
+.live-first-run > .btn { align-self: flex-start; margin: 10px 16px; }
+.live-first-run .settings-page { padding-top: 12px; }

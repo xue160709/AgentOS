@@ -2,6 +2,7 @@
 
 | Change ID | 标题 | 状态 | 路径 |
 |---|---|---|---|
+| `chg-20261224-gemini-live` | 全局密钥与命令窗实时语音 | 已实现，待实拨 | [任务](active/chg-20261224-gemini-live/TODO.md) · [自检记录](active/chg-20261224-gemini-live/verification.md) |
 | `chg-20261224-recent-usage` | 最近对话、Token 用量与思考强度 | 已归档（verified · revision 2 · 6/6） | [汇报页](archive/2026/chg-20261224-recent-usage/view.html) · [验收记录](archive/2026/chg-20261224-recent-usage/verification.md) |
 | `chg-20261224-claude-current` | 四工具最终回归 · Claude Code 仅用当前协议 | 已归档（verified · revision 1 · 新增 3/3 · 回归 9/9） | [界面与用法](archive/2026/chg-20261224-claude-current/view.html) · [最终验收](archive/2026/chg-20261224-claude-current/verification.md) |
 | `chg-20261224-cli-tools` | 四个本机 CLI 统一管理 | 已归档（verified · revision 1 · 9/9） | [界面与用法](archive/2026/chg-20261224-cli-tools/view.html) · [验收记录](archive/2026/chg-20261224-cli-tools/verification.md) |
