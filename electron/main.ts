@@ -1,3 +1,5 @@
+import { Collaboration, reason as collaborationReason } from './collaboration/service'
+import { textTurn } from './collaboration/turn'
 /**
  * Electron 主进程入口：BrowserWindow、托盘、IPC 与 Claude Agent。
  * Electron main entry: window lifecycle, tray menu, IPC bridges, and Claude Agent runner.
@@ -582,6 +584,8 @@ function createWindow() {
 
   win.on('closed', () => {
     void agentOSPairingService?.cancelAll()
+    collaboration?.close()
+    collaboration = undefined
     projectChatCompositionDispose?.()
     projectChatCompositionDispose = null
     speechRecognitionService?.dispose()
@@ -752,6 +756,26 @@ async function runAttachmentThumbnailMigration(): Promise<void> {
     // A failed migration must never block startup; it retries next launch.
     console.warn('[attachments] thumbnail migration failed', error)
   }
+}
+
+let collaboration: Collaboration | undefined
+function collaborationService() {
+  const broker = projectChatBroker
+  const runner = claudeAgentRunner
+  if (!broker || !runner) throw new Error('unavailable')
+  return collaboration ??= new Collaboration({
+    dir: app.getPath('userData'),
+    workspace: () => chatWorkspaceStore?.current() ?? chatWorkspaceStore?.read() ?? null,
+    valid: modelPick => !preflightChat({modelPick, text:'discussion'}),
+    create: (source,seeds) => broker.createDiscussionThreads(source,seeds),
+    turn: request => textTurn(runner.getRegistry(),r => activityService().record(r),request).finally(()=>{
+      if (win && !win.isDestroyed()) win.webContents.send(DESKTOP_EVENT_CHANNELS.onActivityChanged)
+    }),
+    locale: () => normalizeUiLocale(getDesktopPreferencesStore().read().locale),
+    changed: notice => {
+      if (win && !win.isDestroyed()) win.webContents.send(DESKTOP_EVENT_CHANNELS.onCollaborationChanged,notice)
+    },
+  })
 }
 
 let activity: ActivityService | undefined
@@ -2059,6 +2083,11 @@ if (gotSingleInstanceLock) {
         throw new Error('Activity access denied')
       return activityService()
     }
+    ipcMain.handle(DESKTOP_INVOKE_CHANNELS.collaborate, async (event,input:unknown)=>{
+      requireActivity(event)
+      try { return {ok:true,value:await collaborationService().handle(input)} }
+      catch (error) { return {ok:false,error:collaborationReason(error)} }
+    })
     ipcMain.handle(DESKTOP_INVOKE_CHANNELS.listRecentChats, (event,query)=>requireActivity(event).list(query))
     ipcMain.handle(DESKTOP_INVOKE_CHANNELS.readRecentChat, (event,key)=>requireActivity(event).read(key))
     ipcMain.handle(DESKTOP_INVOKE_CHANNELS.getTokenOverview, (event,period,refresh)=>requireActivity(event).overview(period,refresh))

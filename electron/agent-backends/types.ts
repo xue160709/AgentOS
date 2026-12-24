@@ -55,6 +55,8 @@ export type AgentBackendRuntimeMutationCheck = {
 }
 
 export type AgentBackendTurnContext = {
+  /** 仅限主进程隔离的文本请求；不继承会话、工具、技能或项目目录。 */
+  textOnly?: boolean
   requestId: string
   assistantMessageId: string
   threadId: string

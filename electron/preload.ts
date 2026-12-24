@@ -215,6 +215,14 @@ const desktopAdapter = {
   removeProjectContextEntry(rootPath: string, relativePath: string) {
     return ipcRenderer.invoke(DESKTOP_INVOKE_CHANNELS.removeProjectContextEntry, rootPath, relativePath) as Promise<ProjectContextResult>
   },
+  collaborate(input) {
+    return ipcRenderer.invoke(DESKTOP_INVOKE_CHANNELS.collaborate, input)
+  },
+  onCollaborationChanged(callback) {
+    const handler = (_event: Electron.IpcRendererEvent, notice: import('../src/collaboration').CollaborationNotice) => callback(notice)
+    ipcRenderer.on(DESKTOP_EVENT_CHANNELS.onCollaborationChanged, handler)
+    return () => { ipcRenderer.removeListener(DESKTOP_EVENT_CHANNELS.onCollaborationChanged, handler) }
+  },
   listRecentChats(query) {
     return ipcRenderer.invoke(DESKTOP_INVOKE_CHANNELS.listRecentChats, query)
   },

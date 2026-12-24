@@ -1,3 +1,4 @@
+import { textOnlyAgent } from './text-only'
 import { agyVariant } from '../../../src/reasoning-effort'
 import { blocks, stringOf } from '../timeline'
 import { reportUsage } from '../../activity/usage'
@@ -127,7 +128,7 @@ export class AntigravityBackendAdapter implements AgentBackendAdapter {
     policy: ReturnType<typeof resolveCliPermissionPolicy>,
     resumeSessionId?: string,
   ): Promise<{ retryWithoutSession: boolean }> {
-    const args = ['acp', ...(config.extraArgs ?? [])]
+    const args = context.textOnly ? textOnlyAgent(context.cwd) : ['acp', ...(config.extraArgs ?? [])]
     let didEmitOutput = false
     let accumulatedText = ''
     let activeSessionId = resumeSessionId || ''
@@ -346,8 +347,10 @@ export class AntigravityBackendAdapter implements AgentBackendAdapter {
       )
 
       // load 会回放旧轮次。到发起新 prompt 时才开始接收。
-      subagents = new AgySubagents(new Timeline(context), activeSessionId, context.abortSignal)
-      await subagents.prepare(context.cwd, Boolean(resumeSessionId))
+      if (!context.textOnly) {
+        subagents = new AgySubagents(new Timeline(context), activeSessionId, context.abortSignal)
+        await subagents.prepare(context.cwd, Boolean(resumeSessionId))
+      }
       accepting = true
       const promptResp = asRecord(
         await client.request(
@@ -366,7 +369,7 @@ export class AntigravityBackendAdapter implements AgentBackendAdapter {
       const vendor = asRecord(meta.antigravity)
       reportUsage(context.reportUsage, this.id, vendor.turnUsage ?? meta.turnUsage ?? promptResp.usage,
         activeSessionId, requestId, effectiveModel)
-      await subagents.finish()
+      await subagents?.finish()
       closeThought()
       if (promptResp.stopReason === 'cancelled') throw new Error('Antigravity 已中断本轮，请检查后重试。')
       if (!context.abortSignal.aborted) {

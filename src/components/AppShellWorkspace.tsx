@@ -4,6 +4,10 @@
  */
 
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState, type RefObject } from 'react'
+import { useUnreadThreads } from './collaboration/unread'
+import { CollaborationPanel, type Fields, type Prefill } from './collaboration/Panel'
+import { useLabels } from './collaboration/labels'
+import { SelectionActions } from './collaboration/SelectionActions'
 import { RecentReader } from './RecentChats'
 import { IconInline } from '../icon-inline'
 import { useI18n } from '../i18n/i18n'
@@ -568,6 +572,18 @@ export function AppShellWorkspace({
     [chatRef],
   )
 
+  const label = useLabels()
+  const [prefill, setPrefill] = useState<Prefill>()
+  const unread = useUnreadThreads().has(activeThread?.id ?? '')
+  const drafts = useRef(new Map<string,Fields>())
+  const canDiscuss = !!(window.desktop?.collaborate && activeThread && !activeThread.purpose && !activeThread.archivedAt && !activeProject.pathMissing &&
+    !isRuntimeActive && !recent && activeViewId==='home' && activeThread.projectId===activeProject.id)
+  const discussionTab = sidePanel.open && sidePanel.tab!=='files' ? sidePanel.tab : undefined
+  const clearPrefill = useCallback(()=>setPrefill(undefined),[])
+  useEffect(()=>{
+    if (!canDiscuss) setSidePanel(v=>v.tab==='files'?v:{open:false,tab:'files'})
+    setPrefill(undefined)
+  },[canDiscuss,activeThread?.id])
   const folderToolbarActive = sidePanel.open && sidePanel.tab === 'files'
   const activePreviewPath = filePreview?.status === 'ready' ? filePreview.file.path : filePreview?.path ?? null
   // --- Layout: title bar (hidden in settings), routed `<main>`, right drawer / 布局：标题栏（设置页隐藏）、路由主区、右侧抽屉 ---
@@ -616,6 +632,12 @@ export function AppShellWorkspace({
               <IconInline name="message" />
               <span>{runtimeDevelopmentUi.actionLabel}</span>
             </button> : null}
+            {canDiscuss && (['btw','team'] as const).map(tab=><button data-mm-label={label(tab==='btw'?'btw':'teamTab')} type="button" key={tab}
+              className="btn btn-toolbar discussion-trigger" data-testid={'open-'+tab}
+              title={label(tab==='btw'?'btw':unread?'unread':'teamTab')} data-unread={tab==='team'&&unread}
+              aria-expanded={discussionTab===tab} onClick={()=>toggleSidePanelTab(tab)}>
+              {tab==='btw'?'BTW':label('teamTab')}
+            </button>)}
             {!recent && !isRuntimeActive ? <SemanticButton
               type="button"
               className={`btn btn-toolbar${folderToolbarActive ? ' is-active' : ''}`}
@@ -723,7 +745,16 @@ export function AppShellWorkspace({
             <ProjectFilePreviewOverlay preview={filePreview} onClose={() => setFilePreview(null)} />
           ) : null}
         </main>
+        {canDiscuss && activeThread && <SelectionActions key={activeThread.id} open={(tab,text)=>{
+          setPrefill({threadId:activeThread.id,tab,text})
+          setSidePanel({open:true,tab})
+        }}/>}
         <AppWorkspaceSidePanel
+          discussion={canDiscuss && activeThread && <CollaborationPanel key={activeThread.id} thread={activeThread}
+            threads={threads} projects={projects} model={activeThreadModelPick} active={discussionTab}
+            drafts={drafts.current} prefill={prefill} consumed={clearPrefill}
+            insert={text=>chatRef.current?.insertComposerText(text)}
+            navigate={id=>{onSelectThread(id);if(discussionTab==='btw')setSidePanel({open:false,tab:'btw'})}}/>}
           open={!recent && sidePanel.open}
           activeTab={sidePanel.tab}
           onActiveTabChange={(tab) => setSidePanel((prev) => ({ ...prev, open: true, tab }))}

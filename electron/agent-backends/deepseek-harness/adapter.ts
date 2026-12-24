@@ -1,3 +1,4 @@
+import { textOnlyPatch } from './text-only'
 import { personalCliStatus, withCliModel, type CliModelLaunch, type ResolveCliModel } from '../model-transport'
 /**
  * DeepSeek Harness CLI 后端适配器：基于 `dsh --profile sdk`（双向 JSON-RPC 2.0 over stdio）。
@@ -125,7 +126,9 @@ export class DeepSeekHarnessBackendAdapter implements AgentBackendAdapter {
     resumeSessionId?: string,
   ): Promise<{ retryWithoutSession: boolean }> {
     const profile = config.profile?.trim() || 'sdk'
-    const args = launch?.args ?? ['--profile', profile, ...(config.extraArgs ?? [])]
+    const guard = context.textOnly ? textOnlyPatch(context.cwd) : undefined
+    const args = guard ? [...(launch?.args ?? ['--profile', 'sdk']), ...guard.args]
+      : launch?.args ?? ['--profile', profile, ...(config.extraArgs ?? [])]
     const sessionId = resumeSessionId || randomUUID()
     const signal = context.abortSignal
     const requestId = context.requestId
@@ -157,6 +160,7 @@ export class DeepSeekHarnessBackendAdapter implements AgentBackendAdapter {
     try {
       await initializeCli(client, this.id, context.cwd, { signal, model, provider: launch?.provider ?? config.provider, reasoningEffort: context.modelPick?.reasoningEffort })
       initialized = true
+      guard?.check()
       if (resumeSessionId) await client.request('session/resume', { sessionId }, { signal })
       const text = buildCliTurnPrompt(cliMessage(context, resumeSessionId), context.appendSystemPrompt, !resumeSessionId, context.runtimeRoot)
       const contentBlocks = [
@@ -166,10 +170,14 @@ export class DeepSeekHarnessBackendAdapter implements AgentBackendAdapter {
         })),
       ]
       accepting = true
+      if (guard) context.emit({
+        type: 'session_start', requestId, sessionId, backendId: this.id, model, cwd: context.cwd,
+        tools: [], skills: [], slashCommands: [], agents: [], mcpServers: [], plugins: [], permissionMode: 'plan',
+      })
       const receipt = await client.request<{messageId: string}>('session/prompt', { sessionId, contentBlocks }, { signal })
       if (!receipt?.messageId) throw new Error('dsh 没有返回入队凭据，请检查 SDK 版本。')
       admitted = true
-      context.emit({
+      if (!guard) context.emit({
         type: 'session_start', requestId, sessionId, backendId: this.id, model, cwd: context.cwd,
         tools: [], skills: [], slashCommands: [], agents: [], mcpServers: [], plugins: [],
         permissionMode: context.effectivePermissionMode,

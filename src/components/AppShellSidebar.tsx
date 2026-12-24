@@ -22,6 +22,8 @@ import type { RecentChat } from '../cli-activity'
 import { RecentChats } from './RecentChats'
 import type { AppUpdaterState } from '../desktop-types'
 import type { AppLocale } from '../i18n/i18n'
+import { useUnreadThreads } from './collaboration/unread'
+import { useLabels } from './collaboration/labels'
 import { useI18n } from '../i18n/i18n'
 import type {
   AppViewId,
@@ -178,6 +180,8 @@ export function AppShellSidebar({
   // --- Local UI state: context menu, skill tooltip, drag-reorder, per-project list expansion / 本地 UI：右键菜单、技能浮层、拖拽排序、各项目列表折叠 ---
 
   const { locale, t } = useI18n()
+  const unreadThreads = useUnreadThreads()
+  const collaborationLabel = useLabels()
   const isSettingsSidebar = activeViewId === 'settings'
   const [confirmingArchiveThreadId, setConfirmingArchiveThreadId] = useState<string | null>(null)
   const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null)
@@ -1170,6 +1174,10 @@ export function AppShellSidebar({
                                       }}
                                     >
                                       <span className="app-thread-title">{thread.title}</span>
+                                      {unreadThreads.has(thread.id) && (
+                                        <span className="app-thread-completed-dot" data-testid="collaboration-unread"
+                                          title={collaborationLabel('unread')} aria-label={collaborationLabel('unread')} />
+                                      )}
                                       {isHomePluginThread || isTaskRunThread || isSkillRunThread ? (
                                         <IconInline name={isTaskRunThread ? 'play' : isSkillRunThread ? 'chip' : 'agent'} className="app-thread-purpose-icon" />
                                       ) : null}

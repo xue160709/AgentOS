@@ -176,7 +176,7 @@ export class ClaudeCodeBackendAdapter implements AgentBackendAdapter {
     }
 
     const cliEnv = buildCliEnv(config)
-    const webSearchSettings = await this.getWebSearchSettings()
+    const webSearchSettings = context.textOnly ? undefined : await this.getWebSearchSettings()
     const mcpRuntime = mergeMcpRuntimeOptions(
       buildMcpRuntimeOptions(context.agentModeSettings, READ_ONLY_AUTO_ALLOWED_TOOLS, process.env),
       buildWebSearchRuntimeOptions(webSearchSettings, process.env),
@@ -263,7 +263,7 @@ export class ClaudeCodeBackendAdapter implements AgentBackendAdapter {
             executable, cwd: context.cwd, signal: cliAbortController.signal, env: cliEnv,
             reasoningEffort: context.modelPick?.reasoningEffort,
             agents: context.agents, appendSystemPrompt: context.appendSystemPrompt,
-            mcp: mcpRuntime, permissionMode: context.effectivePermissionMode, resume: resumeSessionId,
+            textOnly: context.textOnly, mcp: context.textOnly ? undefined : mcpRuntime, permissionMode: context.effectivePermissionMode, resume: resumeSessionId,
             approve: (name, input, opts) => this.handleCanUseTool(context, activeTurn, name, input, opts),
             hooks: {
               PreToolUse: input => this.handlePreToolUseHook(context, input),
@@ -283,7 +283,7 @@ export class ClaudeCodeBackendAdapter implements AgentBackendAdapter {
             this.captureCheckpointFromCliMessage(context, message, activeTurn)
             messageRouter.handleCliMessage(message, activeTurn)
           })
-          await this.refreshQueryStatus(response, context.threadId)
+          if (!context.textOnly) await this.refreshQueryStatus(response, context.threadId)
           return
         } catch (error) {
           if (

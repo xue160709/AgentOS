@@ -183,6 +183,31 @@ export class ProjectChatBroker implements ClaudeChatEventSink {
     })
   }
 
+  // 仅主进程协作服务调用。目标一起落盘，绝不复制原生会话、工具调用或附件。
+  createDiscussionThreads(sourceId: string, seeds: import('./collaboration/service').ThreadSeed[]): Promise<void> {
+    return this.core.enqueue(async () => {
+      const state = this.options.store.read()
+      if (!state?.threads.some(t => t.id === sourceId && !t.archivedAt && !t.purpose)) throw new Error('unavailable')
+      const now = this.now()
+      const created: WorkspaceThread[] = []
+      for (const seed of seeds) {
+        const project = state.projects.find(p => p.id === seed.projectId)
+        if (!project || project.pathMissing || !project.path.trim() || this.options.preflight?.({ modelPick:seed.pick })) throw new Error('unavailable')
+        if (state.threads.some(t => t.id === seed.threadId)) throw new Error('duplicate')
+        created.push({
+          id:seed.threadId, projectId:project.id, title:seed.title, createdAt:now, updatedAt:now,
+          creationSource:{kind:'user'}, chatState:{ model:seed.pick.anthropicModel, modelPick:seed.pick,
+            items:seed.messages.map(m=>({type:'message',role:m.role,content:m.content,status:'done',
+              createdAt:now,completedAt:now,id:this.createId(m.role)})) },
+        })
+      }
+      const ids = new Set(created.map(t=>t.projectId))
+      const saved = await this.saveMutation({...state,threads:[...created,...state.threads],
+        projects:state.projects.map(p=>ids.has(p.id)?{...p,updatedAt:now}:p)})
+      for (const id of ids) this.broadcastSnapshot(saved,id)
+    })
+  }
+
   ensureManagedThread(input: Pick<ProjectChatManagedRunInput, 'projectId' | 'threadId' | 'title' | 'purpose' | 'homePluginSlug'>): Promise<ProjectChatResult<void>> {
     return this.core.enqueue(async () => {
       const state = this.options.store.read()
