@@ -132,8 +132,8 @@ export class RuntimeDevelopmentWindowManager {
     window.on('hide', reportState)
     window.on('blur', () => { void this.flush(entry); reportState() })
     window.on('close', (event) => this.nativeClose(entry, event))
-    window.on('closed', () => this.cleanup(entry))
-    window.webContents.on('destroyed', () => this.cleanup(entry))
+    window.on('closed', () => this.windowGone(entry))
+    window.webContents.on('destroyed', () => this.windowGone(entry))
     try {
       await window.loadURL(runtimeDevelopmentWindowUrl(this.options.rendererEntry, runtimeScopeId))
       if (!this.isCurrent(entry)) throw new Error('runtime-development-window-stale-before-activation')
@@ -180,8 +180,20 @@ export class RuntimeDevelopmentWindowManager {
   private beginClose(entry: WindowEntry): void {
     if (entry.closeRequested) return
     entry.closeRequested = true
-    this.options.onWindowState?.(entry.window.webContents.id, { visible: false, focused: false })
+    this.options.onWindowState?.(entry.webContentsId, { visible: false, focused: false })
     this.options.requestExit(entry.authority)
+  }
+
+  private windowGone(entry: WindowEntry): void {
+    if (entry.cleaned) return
+    // A renderer-initiated window.close() can destroy the web contents without
+    // dispatching the cancellable BrowserWindow close event. Use only the IDs
+    // captured on activation: BrowserWindow may already throw on property access.
+    if (!entry.closeRequested && entry.context.development?.projectApp && this.windows.get(entry.runtimeScopeId) === entry) {
+      console.info('[runtime-development/window]', { code: 'project-app-renderer-closed' })
+      this.beginClose(entry)
+    }
+    this.cleanup(entry)
   }
 
   private async flush(entry: WindowEntry): Promise<void> {

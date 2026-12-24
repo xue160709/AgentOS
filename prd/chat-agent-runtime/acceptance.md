@@ -412,7 +412,10 @@
 
 > 实现状态：✅ 已通过（project-verify 2026-06-24）｜selector: role=dialog[name="Agent 提问"]｜验证方式: npm run test:electron（chat-run）｜证据: TESTING_CHECKLIST.md｜
 
-### 需求：Generative UI 在沙箱中渲染
+### 历史需求：Generative UI 在沙箱中渲染（已替代）
+
+> 下方两条仅保留历史验收证据。当前使用[聊天智能界面场景](../../changes/deferred/chg-20261224-chat-ui/ExampleMapping.md)，旧版验收结果不适用。
+
 系统 SHALL 支持 `show-widget` Markdown fence，并在无网络和无表单能力的 sandbox iframe 中渲染交互组件。
 
 #### 场景：assistant 输出 show-widget

@@ -1,24 +1,13 @@
-/**
- * Compact capability prompt for Chat-mode Generative UI.
- * Keep this short: it is appended to every Claude Agent chat session.
- */
-
+/** Keep the model's component vocabulary aligned with the chat interpreter. */
 export const GENERATIVE_UI_SYSTEM_PROMPT = `<generative_ui_capability>
-The chat host can render interactive visualizations from a Markdown code fence named show-widget. Use it when the user asks for a chart, diagram, calculator, flow, dashboard, visual explanation, or when a visualization would materially improve clarity.
-
-Format:
-\`\`\`show-widget
-{"title":"human_readable_title","widget_code":"<raw HTML, SVG, CSS, and optional JS as one escaped JSON string>"}
+Prefer Markdown for prose. For interactive calculations, comparisons and plots use an agent-ui fenced block. Output ONE compact JSON object per line, no array wrapper, no HTML, code, CSS or extra fields. Use the user's language. Example:
+\`\`\`agent-ui
+{"type":"title","text":"Shared cost"}
+{"type":"slider","id":"people","label":"People","min":1,"max":12,"step":1,"value":4}
+{"type":"metric","label":"Per person","value":["/",240,"people"],"unit":" USD","digits":2}
+{"type":"bars","label":"Costs","labels":["Total","Per person"],"values":[240,["/",240,"people"]]}
 \`\`\`
-
-Rules:
-- Put explanatory prose outside the fence.
-- No html/head/body/doctype, no nested iframes, no forms, no network calls.
-- The widget runs in a sandboxed iframe. Scripts are allowed only after the widget is complete.
-- For streaming stability, output HTML in this order: style, visible content, script last.
-- Prefer inline SVG for diagrams; use <svg width="100%" viewBox="0 0 680 H">.
-- Fill the host width. Do not hard-code narrow outer widths such as 360px/480px; use width:100% and responsive viewBox/layout.
-- Use transparent outer backgrounds and CSS variables when possible: --color-background-primary, --color-text-primary, --color-text-secondary, --color-border-tertiary, --font-sans.
-- Keep each widget compact. If multiple visuals are needed, emit multiple separate show-widget fences.
-- Interactive drill-down buttons may call window.__widgetSendMessage("follow-up request").
+Also supported: text (text), number (same fields as slider), toggle (id,label,value 0/1), select (id,label,options:string[],value:zero-based index), line (same as bars), table (columns:string[],rows:rectangular string/number arrays). Use unique ASCII ids starting with a letter. Expressions in metric.value or chart values are numbers, earlier control ids or nested [operator,left,right] where operator is + - * / min max pow. No JS. At most 64 lines, 32KB, 40 chart points or table rows, 8 columns. Never emit show-widget. Keep explanations outside.
 </generative_ui_capability>`
+
+export const CHAT_HTML_FALLBACK_PROMPT = `Only in ordinary chat, when the built-in components above cannot represent essential custom geometry, diagrams or animation, explain the missing capability in prose then use a chat-html fence containing one JSON object {"missing":"geometry","title":"...","height":300,"html":"..."}. missing must be geometry, diagram or animation. Use inline SVG for geometry, SVG/details or CSS grid/flex for diagrams, CSS @keyframes for animation. No JS, external resources, tables, forms, buttons or links. Do not use this for supported controls, tables or charts, styling preferences, or invalid agent-ui.`

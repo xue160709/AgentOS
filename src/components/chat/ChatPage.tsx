@@ -36,6 +36,7 @@ import type {
 } from '../../claude-chat-types'
 import { CLAUDE_AGENT_MODEL_CATALOG_CHANGED_EVENT, CLAUDE_AGENT_SETTINGS_CHANGED_EVENT, OPEN_AGENT_STATUS_EVENT } from '../../app-events'
 import { effectiveChatPermission } from '../../chat-permission'
+import { projectSurface } from '../project-surface'
 import { attachmentIssue, attachmentMetadata, isCompactCommand } from '../../chat-preflight'
 import { buildHandoffContext } from '../../chat-handoff'
 import type { HomePluginRunItem, SpeechRecognitionStatus } from '../../desktop-types'
@@ -72,10 +73,12 @@ import type {
   ThreadMetadata,
 } from '../types'
 import { AgentInputPromptModal, type PendingUserInputPrompt, type UserInputDecision } from './AgentInputPromptModal'
-import { createProjectChatBridge, type ChatBridge, type ChatBrokerPrompt } from './chat-bridge'
+import { createProjectChatBridge, projectAgentContextRoot, requestComposerAgentContext, type ChatBridge, type ChatBrokerPrompt } from './chat-bridge'
 import { samePrompt, useBrokerSnapshotSelector, type ChatBrokerSnapshotSource } from './broker-snapshot-source'
 import { threadChatStore, useThreadChatSelector } from './thread-chat-state-store'
+import { targetThreadDirectoryMissing, useThreadDirectoryMissing } from './thread-directory'
 import { ChatStartView } from './ChatStartView'
+import { ChatHtmlFallback } from './GenerativeWidget'
 import { ChatThreadView } from './ChatThreadView'
 import { ChatRun, type ChatRunTransition } from './chat-run'
 import { writeClipboardText } from './clipboard'
@@ -85,12 +88,12 @@ import { referenceMessages, type ReferenceDraft } from './composer-references'
 import { groupIntent } from '../../group-intent'
 import { buildComposerSuggestions, commandName, composerAction, getComposerTrigger, isComposerSuggestionAlreadyApplied, type ComposerAction } from './composer-suggestions'
 import { useComposerMentions } from './use-composer-mentions'
+import { sourcePath } from '../../project-folder-files'
 import { formatBytes } from './format'
 import type { ChatModelMenuRow, ComposerSuggestion, PermissionModeRow } from './local-types'
 import type { WorkspaceAgentModeState } from '../useWorkspaceAgentMode'
 import { agentCommandChannel } from '../../agent-command-channel'
 import type {
-  ProjectChatAgentContext,
   ProjectChatAttachment,
   ProjectChatAttachmentSelection,
   ProjectChatModelCatalog,
@@ -465,7 +468,7 @@ export const ChatPage = forwardRef<ChatPageHandle, ChatPageProps>(function ChatP
   const [pendingAttachments, setPendingAttachments] = useState<ClaudeChatAttachment[]>([])
   const pendingAttachmentsRef = useRef<ClaudeChatAttachment[]>([])
   const keepDraftForThreadRef = useRef<string | undefined>(undefined)
-  const [agentContext, setAgentContext] = useState<AgentContextCatalog | null>(null)
+  const [contextReply, setContextReply] = useState<{ key: string; catalog: AgentContextCatalog | null }>()
   const [permissionMode, setPermissionMode] = useState<ClaudePermissionMode>(() => readStoredPermissionMode())
   const [permissionModeOpen, setPermissionModeOpen] = useState(false)
   const [pendingUserInputPrompts, setPendingUserInputPrompts] = useState<PendingUserInputPrompt[]>([])
@@ -571,6 +574,7 @@ export const ChatPage = forwardRef<ChatPageHandle, ChatPageProps>(function ChatP
     (chatState) => (chatState.tasks?.items ?? []).some((task) => task.status !== 'deleted'),
   )
   const activeThreadSessionId = useThreadChatSelector(activeThread?.id, (chatState) => chatState.sessionId)
+  const activeDirectoryMissing = useThreadDirectoryMissing(activeProject, projectChatEnabled ? activeThread?.id : undefined)
   const activeThreadModelPick = useThreadChatSelector(activeThread?.id, (chatState) => chatState.modelPick, sameModelPick)
   // 旧版 Claude 线程可能只有模型名和历史。不能把当前目录首项当成它的选择。
   const historicalModel = useThreadChatSelector(activeThread?.id, state => state.model)
@@ -709,6 +713,30 @@ export const ChatPage = forwardRef<ChatPageHandle, ChatPageProps>(function ChatP
     clearSpeechDraft()
     setComposerDraftValue('', 0, 0)
   }, [clearSpeechDraft, setComposerDraftValue])
+  // Leaving the app to start a chat must not carry text from the previous conversation.
+  // Preserve on-screen drafts in this window only. Standalone development owns its own draft.
+  const composerScope = !projectWindow && chatBridge?.kind !== 'runtime' && activeProject.space?.home?.enabled
+    ? JSON.stringify([activeProject.id, activeThread?.id])
+    : ''
+  const draftOwner = useRef(composerScope)
+  const appDrafts = useRef(new Map<string, string>())
+  useLayoutEffect(() => {
+    if (draftOwner.current === composerScope) return
+    const previous = draftOwner.current
+    draftOwner.current = composerScope
+    if (inputValueRef.current) appDrafts.current.set(previous, inputValueRef.current)
+    else appDrafts.current.delete(previous)
+    if (!activeThread?.id || keepDraftForThreadRef.current !== activeThread.id) {
+      clearSpeechDraft()
+      setComposerDraftValue(appDrafts.current.get(composerScope) ?? '')
+    }
+    appDrafts.current.delete(composerScope)
+    setSubmitError('')
+    setComposerHint('')
+    setReferenceDraft(undefined)
+    setReadingReference(false)
+    referenceRequest.current++
+  }, [activeThread?.id, composerScope, clearSpeechDraft, setComposerDraftValue])
   const discardSpeechDraftText = useCallback(() => {
     const draftRange = speechDraftRangeRef.current
     if (!draftRange) {
@@ -789,35 +817,20 @@ export const ChatPage = forwardRef<ChatPageHandle, ChatPageProps>(function ChatP
 
   // --- Agent context catalog (skills/agents for slash & @) / Agent 上下文目录（斜杠与 @ 联想数据来源） ---
 
-  const refreshAgentContext = useCallback(async () => {
-    if (projectChatEnabled) {
-      try {
-        const result = await chatBridge?.getAgentContext()
-        setAgentContext(result?.ok ? projectChatAgentContextToCatalog(result.value) : null)
-      } catch {
-        setAgentContext(null)
-      }
-      return
-    }
-    const listAgentContext = window.desktop?.listAgentContext
-    if (!listAgentContext) {
-      setAgentContext(null)
-      return
-    }
-
-    try {
-      const result = await listAgentContext(activeProject.path)
-      setAgentContext(result.ok ? result : null)
-    } catch {
-      setAgentContext(null)
-    }
-  }, [activeProject.path, chatBridge, projectChatEnabled])
+  const contextThreadId = activeThread?.id
+  const storedCwd = useThreadChatSelector(contextThreadId, state => state.cwd)
+  const legacyRoot = projectChatEnabled ? undefined : projectAgentContextRoot(activeProject, contextThreadId ? storedCwd : undefined)
+  // Hide the previous catalog on the first render after a switch, before the
+  // new effect runs. Paths are never included in the project-chat IPC request.
+  const contextKey = JSON.stringify([activeProject.id, activeProject.path, activeProject.pathMissing,
+    activeProject.space?.folders, contextThreadId, storedCwd, projectChatEnabled])
+  const agentContext = contextReply?.key === contextKey ? contextReply.catalog : null
 
   // --- Effects: desktop IPC & settings sync / 副作用：桌面 IPC 与设置 ---
 
-  useEffect(() => {
-    void refreshAgentContext()
-  }, [refreshAgentContext])
+  useEffect(() => requestComposerAgentContext(chatBridge, contextThreadId, legacyRoot, catalog => {
+    setContextReply({ key: contextKey, catalog })
+  }), [chatBridge, contextThreadId, legacyRoot, contextKey])
 
   useEffect(() => {
     chatRun.syncRunStates(threadRunStates)
@@ -1232,7 +1245,7 @@ export const ChatPage = forwardRef<ChatPageHandle, ChatPageProps>(function ChatP
   // Scoped windows have no access to the global session snapshot. Ask their
   // own broker only when browsing commands and discard late model/thread replies.
   const scopedStatusKey = projectWindow && hasMessages && activeThread
-    ? JSON.stringify([activeProject.id, activeThread.id, boundBackend, boundPick?.providerId, boundPick?.anthropicModel])
+    ? JSON.stringify([contextKey, boundBackend, boundPick?.providerId, boundPick?.anthropicModel])
     : ''
   const [scopedStatus, setScopedStatus] = useState<{ key: string; value: ProjectChatThreadStatus }>()
   const browsingCommands = showSuggestions && activeComposerTrigger?.kind === 'slash'
@@ -1837,7 +1850,10 @@ export const ChatPage = forwardRef<ChatPageHandle, ChatPageProps>(function ChatP
 
     if (projectChatEnabled) {
       if (!chatBridge) return false
-      if (projectForSubmit.pathMissing) {
+      const directoryMissing = differentThread || projectForSubmit.id !== activeProject.id
+        ? await targetThreadDirectoryMissing(projectForSubmit, threadChatStore.read(target?.threadId).cwd)
+        : activeDirectoryMissing
+      if (directoryMissing) {
         onStatusChange(t('shell.projectPathMissingSubmitBlocked'))
         return false
       }
@@ -1964,18 +1980,6 @@ export const ChatPage = forwardRef<ChatPageHandle, ChatPageProps>(function ChatP
     }
     return true
   }
-
-  // --- Generative UI can dispatch follow-up user text / 生成式 UI 可派发后续用户文案 ---
-
-  useEffect(() => {
-    const submitWidgetMessage = (event: Event) => {
-      const text = (event as CustomEvent<{ text?: unknown }>).detail?.text
-      if (typeof text !== 'string' || !text.trim()) return
-      void submitPrompt(text)
-    }
-    window.addEventListener('generative-ui:send-message', submitWidgetMessage)
-    return () => window.removeEventListener('generative-ui:send-message', submitWidgetMessage)
-  })
 
   // --- Transcript actions: clipboard + edit user message (branch & resubmit) / 消息区：剪贴板与编辑用户消息后重发 ---
 
@@ -2533,8 +2537,14 @@ export const ChatPage = forwardRef<ChatPageHandle, ChatPageProps>(function ChatP
         setReferenceDraft({ draft: { source, messages, incomplete: native?.incomplete }, value: inputValue, start, end })
         return
       }
-      const relativePath = suggestion.item.relativePath
-      const result = await chatBridge?.readReferences?.({ relativePaths: [relativePath], allowImages: activeModelSupportsImages })
+      const { folderId, folderLabel, relativePath } = suggestion.item
+      const displayPath = sourcePath(suggestion.item)
+      const preview = displayPath.length > 160 && folderLabel
+        ? folderLabel.slice(0, 48) + '/…/' + relativePath.slice(-109)
+        : displayPath.slice(-160)
+      const result = await chatBridge?.readReferences?.({
+        ...(folderId ? { folderId } : {}), relativePaths: [relativePath], allowImages: activeModelSupportsImages,
+      })
       if (!current()) return
       const attachment = result?.ok && result.value.attachments[0]
       if (!attachment || (attachment.kind === 'text' && !attachment.text)) {
@@ -2542,11 +2552,12 @@ export const ChatPage = forwardRef<ChatPageHandle, ChatPageProps>(function ChatP
         setComposerHint(reason || t('chat.noReference'))
         return
       }
-      const text = attachment.kind === 'text' ? relativePath + '\n\n' + attachment.text : undefined
+      const text = attachment.kind === 'text' ? displayPath + '\n\n' + attachment.text : undefined
       const size = text ? new TextEncoder().encode(text).length : attachment.size
       if (text && size > 512 * 1024) { setComposerHint(t('chat.attachmentLimit')); return }
       addReference({
-        ...attachment, path: '', id: 'file-ref-' + crypto.randomUUID(), preview: relativePath.slice(-160),
+        ...attachment, path: '', id: 'file-ref-' + crypto.randomUUID(), preview,
+        ...(folderLabel ? { name: folderLabel + ' · ' + attachment.name } : {}),
         ...(text ? { text, size } : {}),
       }, start, end)
     } catch {
@@ -3008,7 +3019,7 @@ export const ChatPage = forwardRef<ChatPageHandle, ChatPageProps>(function ChatP
       onBranch={groupEnabled&&activeThread?()=>groupRef.current?.open('branch'):undefined}
       inputValue={inputValue}
       isRunning={isRunning}
-      disabled={activeProject.pathMissing || Boolean(submitBlockedReason)}
+      disabled={activeDirectoryMissing || Boolean(submitBlockedReason)}
       activeModelSupportsImages={activeModelSupportsImages}
       pendingAttachments={pendingAttachments}
       permissionMode={displayedMode}
@@ -3028,7 +3039,7 @@ export const ChatPage = forwardRef<ChatPageHandle, ChatPageProps>(function ChatP
       submitting={submitting}
       submitError={submitting && backend === 'deepseek-harness' ? t('chat.checkingBackend') : submitError}
       onRestoreFailed={failedPrompt && !pickerLocked && !inputValue && !pendingAttachments.length &&
-        !pendingBackend && !submitBlockedReason && !activeProject.pathMissing && speechRecognitionStatus !== 'listening'
+        !pendingBackend && !submitBlockedReason && !activeDirectoryMissing && speechRecognitionStatus !== 'listening'
         ? () => {
             if (inputValueRef.current || isRunningRef.current) return
             setComposerDraftValue(failedPrompt.content)
@@ -3119,13 +3130,12 @@ export const ChatPage = forwardRef<ChatPageHandle, ChatPageProps>(function ChatP
 
   // --- Main render: active thread transcript vs empty “start” surface / 主渲染：有消息走会话轨，否则走起始视图 ---
 
-  const showThreadView =
-    Boolean(projectWindow) ||
-    hasMessages ||
-    activeThread?.purpose === 'home-plugin-customization' ||
-    activeThread?.purpose === 'home-plugin-card-customization' ||
-    activeThread?.purpose === 'task-run' ||
-    activeThread?.purpose === 'skill-run'
+  const surface = projectWindow || chatBridge?.kind === 'runtime'
+    ? 'chat'
+    : projectSurface(activeProject, activeThread, hasMessages)
+  // Keep the chat subscriptions alive while the independent project app owns the content area.
+  if (surface === 'app') return null
+  const showThreadView = surface === 'chat'
 
   return (
     <section
@@ -3136,22 +3146,24 @@ export const ChatPage = forwardRef<ChatPageHandle, ChatPageProps>(function ChatP
       aria-hidden={hidden}
     >
       {showThreadView ? (
-        <ChatThreadView
-          threadId={activeThread?.id}
-          isRunning={isRunning}
-          activeRunState={activeRunState}
-          composer={composer}
-          scrollRegionRef={scrollRegionRef}
-          showScrollButton={showScrollButton}
-          onScrollToBottom={scrollToBottom}
-          onCopyMessage={(text) => void copyMessage(text)}
-          onForkMessage={forkMessage}
-          onEditUserMessage={editUserMessage}
-          onUserMessageEditDismissed={notifyUserMessageEditDismissed}
-          onReviewFileChanges={reviewFileChanges}
-          onRewindFileChanges={rewindFileChanges}
-          rewindUsesBrokerLookup={projectChatEnabled}
-        />
+        <ChatHtmlFallback.Provider value={Boolean(activeThread && !activeThread.purpose && chatBridge?.kind !== 'runtime')}>
+          <ChatThreadView
+            threadId={activeThread?.id}
+            isRunning={isRunning}
+            activeRunState={activeRunState}
+            composer={composer}
+            scrollRegionRef={scrollRegionRef}
+            showScrollButton={showScrollButton}
+            onScrollToBottom={scrollToBottom}
+            onCopyMessage={(text) => void copyMessage(text)}
+            onForkMessage={forkMessage}
+            onEditUserMessage={editUserMessage}
+            onUserMessageEditDismissed={notifyUserMessageEditDismissed}
+            onReviewFileChanges={reviewFileChanges}
+            onRewindFileChanges={rewindFileChanges}
+            rewindUsesBrokerLookup={projectChatEnabled}
+          />
+        </ChatHtmlFallback.Provider>
       ) : null}
       {(!showThreadView || agentSettingsOpen) && (
         <ChatStartView
@@ -3303,16 +3315,6 @@ function projectChatAttachmentSelectionToComposerResult(result: import('../../pr
     ok: true,
     attachments: result.value.attachments.map((attachment) => ({ ...attachment, path: '' })),
     skipped: result.value.skipped.map((item) => ({ ...item, path: '' })),
-  }
-}
-
-function projectChatAgentContextToCatalog(context: ProjectChatAgentContext): AgentContextCatalog {
-  return {
-    ok: true,
-    rootPath: '',
-    instructionFiles: [],
-    skills: context.skills.map((skill) => ({ ...skill, path: skill.relativePath })),
-    agents: context.agents.map((agent) => ({ ...agent, path: agent.relativePath })),
   }
 }
 

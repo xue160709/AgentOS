@@ -172,6 +172,8 @@ export type DesktopAPI = import('./collaboration').CollaborationAPI & import('./
     windowsAcrylic: boolean
     windowsTitlebarOverlay: boolean
   }
+  projectApp?: (command: import('./project-app/contract').AppCommand) => Promise<import('./project-app/contract').AppResponse>
+  onProjectAppNotice?: (handler: (event: import('./project-app/contract').AppNotice) => void) => () => void
   pickProjectDirectory?: () => Promise<string | null>
   pickChatAttachments?: (options?: { allowImages?: boolean }) => Promise<ClaudeChatAttachmentPickerResult>
   readChatAttachments?: (

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { existsSync, readFileSync } from 'node:fs'
-import { mkdtemp, mkdir, rm, symlink } from 'node:fs/promises'
+import { mkdtemp, mkdir, rm, symlink, writeFile } from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import { dirname, join, resolve } from 'node:path'
 import { tmpdir } from 'node:os'
@@ -22,7 +22,7 @@ const staticDeclaration = { mode: 'static', buildCommand: 'npm run build', outpu
 const definition = { id: 'runtime', rootPath: '/runtime', canonicalRoot: '/runtime', trustStatus: 'trusted', owner: { kind: 'workspace' }, mode: 'static', agentos: staticDeclaration, servePlan: { kind: 'artifact', declaration: staticDeclaration, source: 'declaration' } }
 const authority = { runtimeScopeId: 'workspace:runtime', routeGeneration: 2, developmentGeneration: 3 }
 
-function harness({ inspected, buildSnapshot, canCommit = true, startError, buildError, definitionValue = definition, resolveProspectiveRoot, currentSnapshot } = {}) {
+function harness({ inspected, buildSnapshot, canCommit = true, startError, buildError, definitionValue = definition, resolveProspectiveRoot, currentSnapshot, projectAppOptions } = {}) {
   const { RuntimeDevelopmentRuntimeBridge } = load(resolve(testDir, './runtime-development-runtime-bridge.ts'))
   const { RuntimeRootExecutionRegistry } = load(resolve(testDir, './runtime-root-execution-registry.ts'))
   const rootExecutionRegistry = new RuntimeRootExecutionRegistry()
@@ -55,7 +55,7 @@ function harness({ inspected, buildSnapshot, canCommit = true, startError, build
     releaseDevelopmentLease: async (id, lease) => { calls.push(['release-lease', id]); if (lease) await rootExecutionRegistry.release(lease) },
     getRootExecutionRegistry: () => rootExecutionRegistry,
   }
-  const bridge = new RuntimeDevelopmentRuntimeBridge({ coordinator, manager, resolveDefinition: () => definitionValue, resolveProspectiveRoot, inspect: async () => inspected ?? { ok: true, rootPath: '/runtime', canonicalRoot: '/runtime', name: 'runtime', hasLockfile: false, nodeModulesPresent: true, hasDevScript: false, mode: 'static', agentos: staticDeclaration, servePlan: { kind: 'artifact', declaration: staticDeclaration, source: 'declaration' } }, fingerprint: async () => 'entry' })
+  const bridge = new RuntimeDevelopmentRuntimeBridge({ coordinator, manager, resolveDefinition: () => definitionValue, resolveProspectiveRoot, inspect: async () => inspected ?? { ok: true, rootPath: '/runtime', canonicalRoot: '/runtime', name: 'runtime', hasLockfile: false, nodeModulesPresent: true, hasDevScript: false, mode: 'static', agentos: staticDeclaration, servePlan: { kind: 'artifact', declaration: staticDeclaration, source: 'declaration' } }, fingerprint: async () => 'entry', ...projectAppOptions })
   return { bridge, calls, completions, rootExecutionRegistry, manager }
 }
 
@@ -292,4 +292,133 @@ test('WB-03 failed server does not run again just to ask for help, but a changed
     await h.bridge.handle({ ...authority, operationId: 'close-repair', type: 'closed', retainRuntimeService: changed })
     assert.equal(h.calls.some(([action]) => action === 'restart'), changed)
   }
+})
+
+test('AC-PAPP-002 shared project context chooses only the app publisher, even when a legacy definition exists', async () => {
+  const scope = 'project:course'
+  const editor = { runtimeScopeId: scope, routeGeneration: 12, developmentGeneration: 2 }
+  const fence = { ...editor, operationId: 'custom-home', type: 'save' }
+  for (const outcome of ['saved', 'build-failed', 'aborted']) {
+    let invoked = 0
+    let current = true
+    let canPublish
+    const h = harness({
+      resolveProspectiveRoot: async () => '/canonical/imported-app',
+      projectAppOptions: {
+        isProjectApp: (id) => id === scope,
+        isAuthorityCurrent: () => current,
+        inspect: async () => { throw new Error('must not inspect or execute a legacy package') },
+        publishProjectApp: async (id, beforeCommit) => {
+          assert.equal(id, scope)
+          canPublish = beforeCommit
+          assert.equal(beforeCommit(), true)
+          invoked++
+          if (outcome === 'aborted') current = false
+          if (outcome === 'build-failed') throw new Error('typescript failed')
+        },
+      },
+    })
+    await h.bridge.open(editor)
+    assert.equal(h.calls.find(c => c[0] === 'open')[1].saveCapability, 'project-app')
+    assert.equal(await h.bridge.bindDefinition(scope, definition), null)
+    assert.equal(await h.bridge.fingerprint(scope), 'entry')
+    await h.bridge.handle(fence)
+    assert.equal(invoked, 1)
+    assert.deepEqual(h.completions, [[fence, outcome]])
+    await h.bridge.handle({ ...fence, type: 'closed', retainRuntimeService: false })
+    assert.equal(canPublish(), false)
+    assert.equal(h.rootExecutionRegistry.getByRoot('/canonical/imported-app'), null)
+    assert.equal(h.calls.some(call => ['register','start','restart','build','cancel'].includes(call[0])), false)
+  }
+})
+
+test('AC-PAPP-002 an invalidated development lease cannot publish after waiting for authorization', async () => {
+  const editor = { runtimeScopeId: 'project:course', routeGeneration: 12, developmentGeneration: 2 }
+  const fence = { ...editor, operationId: 'custom-home', type: 'save' }
+  let applied = false
+  let finish
+  const h = harness({
+    definitionValue: null,
+    resolveProspectiveRoot: async () => '/canonical/imported-app',
+    projectAppOptions: {
+      isProjectApp: () => true,
+      publishProjectApp: async (_scope, beforeCommit) => {
+        await new Promise(resolve => { finish = resolve })
+        if (beforeCommit()) applied = true
+      },
+    },
+  })
+  await h.bridge.open(editor)
+  const pending = h.bridge.handle(fence)
+  await h.bridge.invalidate(editor)
+  finish()
+  await pending
+  assert.equal(applied, false)
+  assert.deepEqual(h.completions, [[fence, 'aborted']])
+})
+
+test('AC-PAPP-002 real source changes settle once and an interrupted publication can be repaired in the next window', { timeout: 20000 }, async t => {
+  const root = await mkdtemp(join(tmpdir(), 'agentos-app-development-'))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  const source = join(root, 'client', 'App.tsx')
+  await mkdir(join(root, 'client'))
+  await writeFile(source, 'first')
+  const cache = new Map()
+  const { RuntimeDevelopmentCoordinator } = load(resolve(testDir, 'runtime-development-coordinator.ts'), cache)
+  const { RuntimeDevelopmentRuntimeBridge } = load(resolve(testDir, 'runtime-development-runtime-bridge.ts'), cache)
+  const { RuntimeRootExecutionRegistry } = load(resolve(testDir, 'runtime-root-execution-registry.ts'), cache)
+  const registry = new RuntimeRootExecutionRegistry()
+  let now = 0
+  let onClose
+  let active = 'first'
+  const published = []
+  const coordinator = new RuntimeDevelopmentCoordinator({
+    fingerprint: id => bridge.fingerprint(id),
+    intent: async intent => {
+      await bridge.handle(intent)
+      if (intent.type === 'closed') onClose()
+    },
+    now: () => now,
+    setTimer: (callback, delay) => delay < 30000 ? setImmediate(() => { now += delay; callback() }) : undefined,
+    clearTimer: task => clearImmediate(task),
+  })
+  const scope = 'project:book'
+  const bridge = new RuntimeDevelopmentRuntimeBridge({
+    coordinator,
+    manager: { getRootExecutionRegistry: () => registry },
+    resolveDefinition: () => null,
+    resolveProspectiveRoot: async () => root,
+    isProjectApp: id => id === scope,
+    publishProjectApp: async (id, current) => {
+      assert.equal(id, scope)
+      assert.ok(current())
+      const next = readFileSync(source, 'utf8')
+      published.push(next)
+      if (next === 'broken draft') throw new Error('compiler failure')
+      active = next
+    },
+  })
+  t.after(() => { bridge.dispose(); coordinator.dispose() })
+  for (const [i, next] of ['broken draft','fixed draft title','fixed draft title'].entries()) {
+    const session = i ? await bridge.reenter(scope) : await bridge.open({
+      runtimeScopeId: scope, routeGeneration: 42, developmentGeneration: 1,
+    })
+    assert.equal(session.projectApp, true)
+    assert.equal(session.canSubmit, true)
+    assert.equal(session.developmentGeneration, i + 1)
+    const closed = new Promise(resolve => { onClose = resolve })
+    const run = { ...session, requestId: 'run-' + i }
+    assert.ok(coordinator.registerAcceptedRun({ ...run, permissionMode: 'auto' }))
+    coordinator.requestExit(session)
+    assert.equal(coordinator.snapshot(scope).activeRunCount, 1)
+    if (i !== 2) await writeFile(source, next)
+    coordinator.markRunTerminal({ ...run, phase: 'succeeded' })
+    await closed
+    assert.equal(registry.getByRoot(root), null)
+    assert.equal(coordinator.hasActiveSession(scope), false)
+    assert.equal(readFileSync(source, 'utf8'), next)
+    assert.equal(active, i ? 'fixed draft title' : 'first')
+    assert.equal(coordinator.snapshot(scope).errorCode, i ? undefined : 'runtime-build-failed')
+  }
+  assert.deepEqual(published, ['broken draft','fixed draft title'])
 })

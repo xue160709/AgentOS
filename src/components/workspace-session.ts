@@ -272,8 +272,10 @@ export function restoreWorkspaceSessionState<S extends WorkspaceMetadataState>(s
   }
 
   const activeProject = state.projects.find((project) => project.id === state.activeProjectId)
+  // A linked project has its own home and can have other usable folders.
+  // Keep it selected so an offline primary can be repaired in its settings.
   const project =
-    activeProject && !activeProject.pathMissing
+    activeProject && (!activeProject.pathMissing || activeProject.space)
       ? activeProject
       : state.projects.find((candidate) => !candidate.pathMissing) ??
         activeProject ??

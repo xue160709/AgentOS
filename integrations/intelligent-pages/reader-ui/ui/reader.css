@@ -1,0 +1,566 @@
+/*
+ * Native Qucai Reader stylesheet.
+ * Imports scoped base layout rules (`reader-base.css`) and aligns every surface,
+ * semantic state, typography hierarchy, search control, and container-responsive
+ * breakpoint to AgentOS Electron `src/theme/tokens.css`.
+ */
+
+@import '../../writing-ui/writing/ui/article.css';
+@import './reader-base.css';
+
+.agentos-reader {
+  --bg: var(--color-token-main-surface-primary);
+  --paper: var(--color-token-dropdown-background);
+  --card: var(--color-token-dropdown-background);
+  --ink: var(--color-token-text-primary);
+  --soft: var(--color-token-text-secondary);
+  --muted: var(--color-token-text-secondary);
+  --stroke: var(--color-token-border);
+  --line: var(--color-token-border);
+  --stroke-strong: var(--color-token-border-heavy);
+  --red: var(--color-token-danger-foreground);
+  --olive: var(--color-token-link);
+  --accent: var(--color-token-link);
+  --info: var(--color-token-info-foreground);
+  --strong: var(--color-token-text-primary);
+  --note: var(--color-token-text-secondary);
+  --leaf: var(--color-token-info-background);
+  --pale: var(--color-token-main-surface-secondary);
+  --warm: var(--color-token-main-surface-tertiary);
+  --gold: var(--color-token-warning-foreground);
+  --lightInk: var(--color-token-text-secondary);
+  --sans: var(--font-sans);
+  --serif: var(--font-sans);
+  --digits: var(--font-mono);
+
+  container-type: inline-size;
+  container-name: reader;
+
+  position: relative;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  background: var(--color-token-main-surface-primary);
+  color: var(--color-token-text-primary);
+  font-family: var(--font-sans);
+  font-size: var(--text-base);
+  line-height: 1.68;
+  scroll-padding-top: 20px;
+}
+
+.agentos-reader-page {
+  min-height: 100%;
+  display: flex;
+  flex-direction: column;
+}
+
+.agentos-reader .localNav {
+  gap: 22px;
+  color: var(--color-token-text-secondary);
+  border-bottom-color: var(--color-token-border);
+  margin-bottom: 22px;
+  font-size: var(--text-base);
+}
+
+.agentos-reader .localNav a {
+  padding: 11px 0;
+}
+
+.agentos-reader .localNav a:hover {
+  color: var(--color-token-text-primary);
+}
+
+.agentos-reader .localNav a[aria-current] {
+  color: var(--color-token-text-primary);
+  font-weight: var(--font-weight-semibold);
+  box-shadow: inset 0 -2px var(--color-token-link);
+}
+
+.agentos-reader :focus-visible {
+  outline: 2px solid var(--color-token-focus-border);
+  outline-offset: 2px;
+}
+
+.agentos-reader ::selection {
+  background: var(--color-token-focus-ring);
+}
+.agentos-reader h1,
+.agentos-reader .frontPage h1,
+.agentos-reader .story h1,
+.agentos-reader .narrow h1,
+.agentos-reader .r-feature h1,
+.agentos-reader .r-head h1,
+.agentos-reader .r-experiment .r-head h2,
+.agentos-reader .runbook h1 {
+  font-family: var(--font-sans);
+  font-size: var(--text-heading-sm);
+  font-weight: var(--font-weight-bold);
+  line-height: 1.32;
+  letter-spacing: var(--tracking-tight);
+  color: var(--color-token-text-primary);
+}
+
+.agentos-reader .r-record .r-feature h1,
+.agentos-reader .story:is([data-kind="quote"], .agentos-reader [data-kind="opinion"], .agentos-reader [data-kind="tech"]) h1 {
+  font-size: var(--text-heading-md);
+}
+
+.agentos-reader h2,
+.agentos-reader .shelfTitle h2,
+.agentos-reader .shelfTitle h1,
+.agentos-reader .story h2,
+.agentos-reader .r-heading h2,
+.agentos-reader .runbook h2 {
+  font-family: var(--font-sans);
+  font-size: var(--text-lg);
+  font-weight: var(--font-weight-semibold);
+  line-height: 1.38;
+  letter-spacing: var(--tracking-tight);
+  color: var(--color-token-text-primary);
+}
+
+.agentos-reader h3,
+.agentos-reader .paperGrid h3,
+.agentos-reader .series h2 {
+  font-family: var(--font-sans);
+  font-size: var(--text-base);
+  font-weight: var(--font-weight-semibold);
+  line-height: 1.46;
+  color: var(--color-token-text-primary);
+}
+
+/* Search & Input Controls (prevent squashing and placeholder/icon overlap) */
+.agentos-reader .query,
+.agentos-reader .memo textarea {
+  background: var(--color-token-input-background);
+  border: 1px solid var(--color-token-input-border);
+  color: var(--color-token-input-foreground);
+  border-radius: var(--radius-md);
+}
+
+.agentos-reader .query {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: var(--height-control-comfortable);
+  height: var(--height-control-comfortable);
+  padding: 0 12px;
+  box-sizing: border-box;
+}
+
+.agentos-reader .query svg {
+  width: 15px;
+  height: 15px;
+  flex: 0 0 auto;
+  color: var(--color-token-icon-secondary);
+  pointer-events: none;
+  margin: 0;
+}
+
+.agentos-reader .query input {
+  position: static;
+  flex: 1 1 0%;
+  min-width: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+  color: var(--color-token-input-foreground);
+  font-size: var(--text-base);
+  line-height: normal;
+  -webkit-appearance: none;
+  appearance: none;
+}
+
+.agentos-reader input[type="search"]::-webkit-search-decoration,
+.agentos-reader input[type="search"]::-webkit-search-cancel-button,
+.agentos-reader input[type="search"]::-webkit-search-results-button,
+.agentos-reader input[type="search"]::-webkit-search-results-decoration {
+  -webkit-appearance: none;
+  appearance: none;
+}
+
+.agentos-reader .query:focus-within {
+  border-color: var(--color-token-focus-border);
+  box-shadow: 0 0 0 2px var(--color-token-focus-ring);
+}
+
+.agentos-reader .query input:focus {
+  outline: none;
+}
+
+.agentos-reader .query input::placeholder,
+.agentos-reader input::placeholder,
+.agentos-reader textarea::placeholder {
+  color: var(--color-token-input-placeholder-foreground);
+}
+
+/* Native empty/error state */
+
+/* Local sub-scope variable alignment */
+.agentos-reader .researchDesk {
+  --line: var(--color-token-border);
+  --note: var(--color-token-text-secondary);
+  --accent: var(--color-token-link);
+  --strong: var(--color-token-text-primary);
+  --leaf: var(--color-token-info-background);
+  --gold: var(--color-token-warning-foreground);
+  --lightInk: var(--color-token-text-secondary);
+  --digits: var(--font-mono);
+}
+.agentos-reader .r-datebar details div {
+  background: var(--color-token-menu-background);
+  border-color: var(--color-token-menu-border);
+  box-shadow: var(--shadow-lg);
+}
+
+/* Primary & Secondary Controls */
+.agentos-reader .solid {
+  background: var(--color-token-button-background);
+  border-color: var(--color-token-button-background);
+  color: var(--color-token-button-foreground);
+  border-radius: var(--radius-md);
+}
+
+.agentos-reader .solid:hover {
+  background: color-mix(in oklab, var(--color-token-button-background) 88%, var(--color-token-main-surface-primary));
+  color: var(--color-token-button-foreground);
+}
+
+.agentos-reader .r-options a[aria-current] {
+  background: var(--color-token-button-background);
+  border-color: var(--color-token-button-background);
+  color: var(--color-token-button-foreground);
+}
+
+/* Semantic Status Surfaces (light/dark readable contrast) */
+
+.agentos-reader .runbook em {
+  background: var(--color-token-danger-background);
+  color: var(--color-token-danger-foreground);
+  border-color: color-mix(in oklab, var(--color-token-danger-foreground) 38%, transparent);
+}
+
+.agentos-reader .md a.priorCard,
+.agentos-reader .cardGuide b {
+  background: var(--color-token-warning-background);
+  color: var(--color-token-warning-foreground);
+  border-color: color-mix(in oklab, var(--color-token-warning-foreground) 38%, transparent);
+}
+
+.agentos-reader .r-warning {
+  background: var(--color-token-warning-background);
+  border-color: color-mix(in oklab, var(--color-token-warning-foreground) 38%, transparent);
+  color: var(--color-token-warning-foreground);
+}
+
+.agentos-reader .r-matrix td[data-use="复用"],
+.agentos-reader .sharedWeb {
+  background: var(--color-token-info-background);
+  border-color: color-mix(in oklab, var(--color-token-info-foreground) 28%, var(--color-token-border));
+  color: var(--color-token-text-primary);
+}
+
+/* Reading Prose & Evidence Cards (guaranteed light/dark readability) */
+.agentos-reader .story .intro,
+.agentos-reader .brief,
+.agentos-reader .passage p,
+.agentos-reader .angle p,
+.agentos-reader .ask p,
+.agentos-reader .md,
+.agentos-reader .narrow p,
+.agentos-reader .story blockquote,
+.agentos-reader .frontPage p,
+.agentos-reader .series p,
+.agentos-reader .r-lead {
+  color: var(--color-token-text-primary);
+}
+
+.agentos-reader .frontPage p,
+.agentos-reader .r-lead,
+.agentos-reader .story .intro,
+.agentos-reader .brief,
+.agentos-reader .passage p,
+.agentos-reader .angle p,
+.agentos-reader .md,
+.agentos-reader .narrow p,
+.agentos-reader .story blockquote {
+  font-size: 15px;
+  line-height: 1.78;
+}
+
+.agentos-reader .story .intro {
+  font-size: 16.5px;
+  font-weight: var(--font-weight-medium);
+}
+
+/* Evidence Cards, Trend Aside, Tension & Voices Cards */
+.agentos-reader .frontPage,
+.agentos-reader .series article,
+.agentos-reader .paperGrid > a,
+.agentos-reader .paperTile,
+.agentos-reader .r-scenario,
+.agentos-reader .runbook aside,
+.agentos-reader .run-files > div {
+  background: var(--color-token-dropdown-background);
+  border-color: var(--color-token-border);
+  color: var(--color-token-text-primary);
+  border-radius: var(--radius-lg);
+}
+
+.agentos-reader .r-chart {
+  background: var(--color-token-main-surface-secondary);
+  border: 1px solid var(--color-token-border);
+  border-radius: var(--radius-lg);
+}
+
+.agentos-reader .notice,
+.agentos-reader .relatedGroup > div,
+.agentos-reader .md pre,
+.agentos-reader .md :not(pre) > code,
+.agentos-reader th,
+.agentos-reader .r-bar > div,
+.agentos-reader .r-scale {
+  background: var(--color-token-main-surface-secondary);
+  color: var(--color-token-text-primary);
+}
+
+.agentos-reader .r-bar > div,
+.agentos-reader .r-scale {
+  background: var(--color-token-main-surface-tertiary);
+}
+
+.agentos-reader a.r-issue:hover {
+  background: var(--color-token-list-hover-background);
+  border-color: var(--color-token-border-heavy);
+}
+
+.agentos-reader .original mark,
+.agentos-reader .md a[id^="source-"]:target,
+.agentos-reader .md a.cardCitation:target {
+  background: color-mix(in oklab, var(--color-token-warning-foreground) 24%, transparent);
+  color: var(--color-token-text-primary);
+  box-shadow: 0 0 0 2px color-mix(in oklab, var(--color-token-warning-foreground) 24%, transparent);
+}
+
+.agentos-reader .runbook .run-late,
+.agentos-reader .runbook .warn {
+  color: var(--color-token-warning-foreground);
+}
+
+.agentos-reader .runbook .good {
+  color: var(--color-token-success-foreground);
+}
+
+.agentos-reader .crumb > span,
+.agentos-reader .r-kicker span,
+.agentos-reader .r-meta span:before {
+  color: var(--color-token-text-tertiary);
+}
+
+.agentos-reader .r-datebar,
+.agentos-reader .r-experiment {
+  border-color: var(--color-token-border-heavy);
+}
+
+/* ============================================================================
+ * Container-Responsive Desktop Layout (@container reader)
+ * Driven by actual reader pane width (e.g. ~800px inside a 1100px window).
+ * ============================================================================ */
+
+/* Medium desktop pane (<= 1020px, including ~800px actual width) */
+@container reader (max-width: 1020px) {
+
+  .agentos-reader .paperGrid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 14px;
+  }
+
+  .agentos-reader .r-issues-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
+  .agentos-reader .run-stats,
+  .agentos-reader .run-usage {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
+  .agentos-reader .run-files {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+/* 800px-class desktop pane (<= 880px): keep prose & evidence cards generous */
+@container reader (max-width: 880px) {
+  .agentos-reader .frontPage {
+    grid-template-columns: minmax(0, 1.25fr) minmax(260px, 1fr);
+    gap: 24px;
+  }
+
+  .agentos-reader .reading {
+    grid-template-columns: minmax(0, 2.2fr) minmax(205px, 1fr);
+    gap: 24px;
+  }
+
+  .agentos-reader .readerRail {
+    padding-left: 18px;
+  }
+
+  .agentos-reader .runbook,
+  .agentos-reader .r-cover {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 20px;
+  }
+
+  .agentos-reader .runbook aside {
+    position: static;
+    max-height: none;
+  }
+
+  .agentos-reader .r-rail {
+    border-left: 0;
+    border-top: 1px solid var(--color-token-border-heavy);
+    padding: 20px 0 0;
+    margin-top: 24px;
+  }
+}
+
+/* Compact split pane (<= 720px): stack focus/reading columns cleanly */
+@container reader (max-width: 720px) {
+  .agentos-reader .frontPage,
+  .agentos-reader .reading {
+    display: block;
+  }
+
+  .agentos-reader .frontPage {
+    padding: 18px 20px;
+  }
+
+  .agentos-reader .frontPage > div + div {
+    border-left: 0;
+    border-top: 1px solid var(--color-token-border);
+    padding: 14px 0 0;
+    margin-top: 16px;
+  }
+
+  .agentos-reader .readerRail {
+    position: static;
+    margin-top: 24px;
+    padding: 18px 0 0;
+    border-left: 0;
+    border-top: 1px solid var(--color-token-border);
+  }
+
+  .agentos-reader .readerRail > div {
+    max-height: none;
+    overflow: visible;
+    padding: 0;
+  }
+
+  .agentos-reader .readerRail .toc,
+  .agentos-reader .readerRail .railJump {
+    display: none;
+  }
+
+  .agentos-reader .mobileToc,
+  .agentos-reader .handLinks {
+    display: block;
+  }
+}
+
+/* Narrow pane (<= 560px): single-column cards & comfortable controls */
+@container reader (max-width: 560px) {
+
+  .agentos-reader .paperGrid,
+  .agentos-reader .archiveGrid,
+  .agentos-reader .r-issues-grid,
+  .agentos-reader .r-compare {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .agentos-reader .run-stats,
+  .agentos-reader .run-usage {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .agentos-reader .query {
+    flex: 1 0 100%;
+    min-width: 0;
+  }
+}
+@container reader (max-width: 440px) {
+
+  .agentos-reader .run-files {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.agentos-reader .local-report {
+  max-width: 48rem;
+  margin: 2rem auto;
+  overflow-wrap: anywhere;
+}
+.agentos-reader .report-prose.wr-article {
+  box-sizing: border-box;
+  padding: 0 0 2rem 28px;
+  letter-spacing: .035em;
+  line-height: 1.85;
+  text-align: start;
+}
+.agentos-reader .report-block { position: relative; min-width: 0; }
+.agentos-reader .report-block > button {
+  position: absolute;
+  inset: 0 auto auto -28px;
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  opacity: 0;
+  color: var(--color-token-text-secondary);
+  background: transparent;
+  border: none;
+  cursor: pointer;
+}
+.agentos-reader .report-block:hover > button,
+.agentos-reader .report-block > button:focus-visible { opacity: 1; }
+.agentos-reader .report-block > button:hover { color: var(--wr-accent); }
+.agentos-reader .report-prose .report-block h2 { color: var(--wr-accent); }
+.agentos-reader .report-prose .report-block blockquote {
+  padding: 24px 42px;
+  margin: 1.4em 0;
+}
+.agentos-reader .report-prose .report-block blockquote > :is(p, ul, ol) { font-size: 16px; line-height: 1.8; }
+.agentos-reader .report-prose .report-block blockquote::before { font-size: 42px; left: 10px; }
+.agentos-reader .report-prose .report-block blockquote::after { font-size: 42px; right: 10px; }
+.agentos-reader .local-report > :is(h1, .tip) {
+  max-width: 46rem;
+  box-sizing: border-box;
+  padding-left: 28px;
+  margin-inline: auto;
+}
+.agentos-reader .report-prose .report-block a:not(.cardCitation, .r-from-paper) {
+  font-size: inherit;
+  font-style: normal;
+}
+.agentos-reader .library-tools select[aria-label^="原稿"] { max-width: 100%; }
+
+.agentos-reader .reader-more {
+  grid-column: 1 / -1;
+  padding: 14px 0;
+  text-align: center;
+  color: var(--ks-sub, var(--muted));
+  font-size: 13px;
+}
+.agentos-reader .reader-more button {
+  background: transparent;
+  color: inherit;
+  border: 0;
+  cursor: pointer;
+  padding: 5px 12px;
+}
+.agentos-reader .reader-more button:hover { text-decoration: underline; }

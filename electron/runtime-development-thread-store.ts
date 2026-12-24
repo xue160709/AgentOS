@@ -30,6 +30,7 @@ type RuntimeThreadRow = {
   id: string
   runtimeScopeId: string
   runtimeDefinitionId: string | null
+  projectAppId: string | null
   ownerKind: string
   ownerProjectId: string | null
   rolloutPath: string
@@ -56,6 +57,7 @@ type RuntimeWorkspaceSnapshot = {
 }
 
 export class RuntimeDevelopmentThreadStore {
+  private hasProjectAppColumn = false
   private readonly dbPath: string
   private readonly sidecarPath: string
   private readonly sessionsDir: string
@@ -163,8 +165,11 @@ export class RuntimeDevelopmentThreadStore {
       if (!meta) return null
       const runtimeThreadRevision = strictRuntimeThreadRevision(meta.runtimeThreadRevision)
       if (runtimeThreadRevision === null) return null
+      const hasAppColumn = this.hasProjectAppColumn || this.runtimeThreadColumns().includes('project_app_id')
+      this.hasProjectAppColumn = hasAppColumn
       const rows = this.selectJson<RuntimeThreadRow>([
         'SELECT id, runtime_scope_id AS runtimeScopeId, runtime_definition_id AS runtimeDefinitionId,',
+        hasAppColumn ? 'project_app_id AS projectAppId,' : 'NULL AS projectAppId,',
         'owner_kind AS ownerKind, owner_project_id AS ownerProjectId, rollout_path AS rolloutPath, title,',
         'created_at AS createdAt, updated_at AS updatedAt, pinned_at AS pinnedAt, archived_at AS archivedAt,',
         'session_id AS sessionId, model, model_pick_json AS modelPickJson, cwd, creation_source_json AS creationSourceJson',
@@ -191,6 +196,7 @@ export class RuntimeDevelopmentThreadStore {
           purpose: 'runtime-development',
           runtimeScopeId: row.runtimeScopeId,
           runtimeDefinitionId: row.runtimeDefinitionId ?? undefined,
+          projectAppId: row.projectAppId ?? undefined,
           runtimeOwner,
           title: row.title,
           createdAt: row.createdAt,
@@ -241,6 +247,7 @@ export class RuntimeDevelopmentThreadStore {
   ): boolean {
     if (!this.canUseSqlite()) return false
     try {
+      const columns = this.hasProjectAppColumn ? [] : this.runtimeThreadColumns()
       const statements = [
         `CREATE TABLE IF NOT EXISTS runtime_development_meta (
           id INTEGER PRIMARY KEY CHECK (id = 1),
@@ -251,6 +258,7 @@ export class RuntimeDevelopmentThreadStore {
           id TEXT PRIMARY KEY,
           runtime_scope_id TEXT NOT NULL,
           runtime_definition_id TEXT,
+          project_app_id TEXT,
           owner_kind TEXT NOT NULL,
           owner_project_id TEXT,
           rollout_path TEXT NOT NULL,
@@ -270,6 +278,8 @@ export class RuntimeDevelopmentThreadStore {
         );`,
         'CREATE INDEX IF NOT EXISTS idx_runtime_threads_scope_updated ON runtime_development_threads(runtime_scope_id, archived_at, updated_at DESC);',
         'BEGIN;',
+        ...(columns.length && !columns.includes('project_app_id')
+          ? ['ALTER TABLE runtime_development_threads ADD COLUMN project_app_id TEXT;'] : []),
         state.runtimeDevelopmentThreads.length > 0
           ? `DELETE FROM runtime_development_threads WHERE id NOT IN (${state.runtimeDevelopmentThreads.map((thread) => sqlValue(thread.id)).join(', ')});`
           : 'DELETE FROM runtime_development_threads;',
@@ -284,11 +294,11 @@ export class RuntimeDevelopmentThreadStore {
         if (!rolloutPath) throw new Error('runtime-thread-rollout-path-missing')
         statements.push(
           `INSERT INTO runtime_development_threads (
-             id, runtime_scope_id, runtime_definition_id, owner_kind, owner_project_id, rollout_path, title,
+             id, runtime_scope_id, runtime_definition_id, project_app_id, owner_kind, owner_project_id, rollout_path, title,
              created_at, updated_at, pinned_at, archived_at, session_id, model, model_pick_json, cwd,
              creation_source_json, message_count, first_user_message, preview
            ) VALUES (
-             ${sqlValue(thread.id)}, ${sqlValue(thread.runtimeScopeId)}, ${sqlValue(thread.runtimeDefinitionId)},
+             ${sqlValue(thread.id)}, ${sqlValue(thread.runtimeScopeId)}, ${sqlValue(thread.runtimeDefinitionId)}, ${sqlValue(thread.projectAppId)},
              ${sqlValue(thread.runtimeOwner.kind)}, ${sqlValue(thread.runtimeOwner.kind === 'project' ? thread.runtimeOwner.projectId : undefined)},
              ${sqlValue(rolloutPath)}, ${sqlValue(thread.title)}, ${sqlValue(thread.createdAt)}, ${sqlValue(thread.updatedAt)},
              ${sqlValue(thread.pinnedAt)}, ${sqlValue(thread.archivedAt)}, ${sqlValue(thread.chatState.sessionId)},
@@ -298,6 +308,7 @@ export class RuntimeDevelopmentThreadStore {
            ) ON CONFLICT(id) DO UPDATE SET
              runtime_scope_id = excluded.runtime_scope_id,
              runtime_definition_id = excluded.runtime_definition_id,
+             project_app_id = excluded.project_app_id,
              owner_kind = excluded.owner_kind,
              owner_project_id = excluded.owner_project_id,
              rollout_path = excluded.rollout_path,
@@ -318,6 +329,7 @@ export class RuntimeDevelopmentThreadStore {
       }
       statements.push('COMMIT;')
       this.runSql(statements.join('\n'))
+      this.hasProjectAppColumn = true
       return true
     } catch {
       console.error('[runtime-thread-store] save-failed', { medium: 'sqlite' })
@@ -418,6 +430,10 @@ export class RuntimeDevelopmentThreadStore {
     execFileSync('sqlite3', [this.dbPath], { input: sql, encoding: 'utf8', stdio: ['pipe', 'pipe', 'pipe'] })
   }
 
+  private runtimeThreadColumns(): string[] {
+    return this.selectJson<{ name: string }>('PRAGMA table_info(runtime_development_threads)').map((column) => column.name)
+  }
+
   private selectJson<T>(sql: string): T[] {
     const output = execFileSync('sqlite3', ['-json', this.dbPath, sql], {
       encoding: 'utf8',
@@ -460,6 +476,9 @@ export function normalizeRuntimeDevelopmentThread(value: unknown): RuntimeDevelo
   const parsedScope = parseRuntimeScopeId(value.runtimeScopeId)
   if (!id || !title || !parsedScope || !isRecord(value.runtimeOwner)) return null
   const runtimeDefinitionId = normalizedOptional(value.runtimeDefinitionId)
+  const projectAppId = normalizedOptional(value.projectAppId)
+  if (value.projectAppId !== undefined && (!projectAppId || !/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,79}$/.test(projectAppId) ||
+      parsedScope.kind !== 'project' || runtimeDefinitionId)) return null
   // scope 是产品身份：Project 必须匹配 projectId，Workspace 必须匹配 Definition 且不得夹带 Project owner。
   const runtimeOwner = value.runtimeOwner.kind === 'project'
     ? { kind: 'project' as const, projectId: normalizedNonEmpty(value.runtimeOwner.projectId) ?? '' }
@@ -475,6 +494,7 @@ export function normalizeRuntimeDevelopmentThread(value: unknown): RuntimeDevelo
     purpose: 'runtime-development',
     runtimeScopeId: parsedScope.runtimeScopeId,
     runtimeDefinitionId,
+    ...(projectAppId ? { projectAppId } : {}),
     runtimeOwner,
     title,
     createdAt,

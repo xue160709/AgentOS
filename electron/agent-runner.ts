@@ -47,6 +47,8 @@ import {
   HOME_PLUGIN_CUSTOMIZATION_SYSTEM_PROMPT,
   HOME_PLUGIN_TASK_RUN_SYSTEM_PROMPT,
 } from './home-plugin-customization-prompt'
+import { builderGuide, projectAppCatalog, projectAppTypes } from '../src/project-app/catalog'
+import { directoryInstructions, isCurrentDirectory } from './agent-backends/project-directories'
 import { buildProjectRuntimeSystemPrompt, resolveProjectAgentRuntimeContext } from './project-runtime-prompt'
 import type { RuntimeEditRunnerHook } from './runtime-edit-coordinator'
 import { safeConsoleWarn } from './safe-console'
@@ -62,6 +64,8 @@ type ActiveHostRequest = {
   runtimeRoot?: string
   projectId?: string
   projectRuntimePrompt: boolean
+  projectApp: boolean
+  additionalDirectories?: string[]
   abortController: AbortController
   cancelled: boolean
   terminal?: boolean
@@ -216,7 +220,12 @@ export class AgentRunner {
       threadState.lastBackendId ??
       (persistedSession ? persistedSessionBackend : undefined)
 
-    if ((!persistedSession && payload.handoffContext) || (previousBackendId && previousBackendId !== targetBackendId)) {
+    // The broker clears a session when a folder is detached. Do not revive
+    // the old process-local binding, including on an otherwise empty thread.
+    const boundWorkspace = Boolean(payload.projectId && Array.isArray(payload.additionalDirectories))
+    if ((!persistedSession && (payload.handoffContext || boundWorkspace)) ||
+        (previousBackendId && previousBackendId !== targetBackendId) ||
+        (boundWorkspace && threadState.sessionId && threadState.sessionId !== persistedSession)) {
       threadState.sessionId = undefined
       threadState.sessionBackendId = undefined
     } else if (persistedSession && !threadState.sessionId) {
@@ -247,6 +256,8 @@ export class AgentRunner {
       runtimeRoot,
       projectId: typeof payload.projectId === 'string' && payload.projectId.trim() ? payload.projectId.trim() : undefined,
       projectRuntimePrompt: payload.projectRuntimePrompt === true,
+      projectApp: Boolean(payload.projectApp === true && payload.projectId && runtimeRoot && runtimeRoot === cwd),
+      additionalDirectories: boundWorkspace && !runtimeRoot ? payload.additionalDirectories : undefined,
       abortController: new AbortController(),
       cancelled: false,
       didEmitText: false,
@@ -531,21 +542,50 @@ export class AgentRunner {
       threadState.lastError = undefined
       threadState.updatedAt = Date.now()
 
+      const folders = activeRequest.additionalDirectories
+      const extras = adapter.id === 'deepseek-harness' ? undefined : folders
+      if (folders) {
+        if (activeRequest.payload.offlineDirectoryCount) {
+          this.emitActivity(activeRequest, 'folders-offline', this.options.resolveUiLocale() === 'en'
+            ? 'Some project folders are unavailable. Only connected folders will be used.'
+            : '部分项目文件夹已断开，本轮仅使用仍在线的文件夹。', 'info')
+        }
+        if (folders.length && !extras) {
+          this.emitActivity(activeRequest, 'folders-scope', this.options.resolveUiLocale() === 'en'
+            ? 'DeepSeek Harness uses only the conversation folder. Additional folders are not attached.'
+            : 'DeepSeek Harness 仅使用当前会话文件夹，附加文件夹不会自动授权。', 'info')
+        }
+      }
       const agentModeSettings = {
         ...(await this.options.resolveAgentModeSettings(activeRequest.cwd, adapter.id)),
         ...(activeRequest.agentModeSettingsOverride ?? {}),
       }
-      const runtimeContext = await buildRuntimeContext(activeRequest.cwd, agentModeSettings, this.options.resolveUiLocale())
+      const runtimeContext = activeRequest.projectApp
+        ? { catalog: projectAppCatalog(activeRequest.cwd), agents: {}, appendSystemPrompt: '' }
+        : await buildRuntimeContext(
+            activeRequest.cwd, agentModeSettings, this.options.resolveUiLocale(),
+            !activeRequest.runtimeRoot && !activeRequest.promptMode,
+          )
       this.captureHostContextCatalog(threadState, runtimeContext.catalog)
 
-      const projectRuntimeContext = activeRequest.projectRuntimePrompt
+      const projectRuntimeContext = activeRequest.projectRuntimePrompt && !activeRequest.projectApp
         ? await resolveProjectAgentRuntimeContext(activeRequest.projectId, activeRequest.cwd)
         : null
-      const projectRuntimePrompt = projectRuntimeContext ? buildProjectRuntimeSystemPrompt(projectRuntimeContext) : undefined
+      // Applications are an isolated TSX project. Never feed the legacy website
+      // deployment instructions or user-edited declaration files to this builder.
+      const projectRuntimePrompt = activeRequest.projectApp
+        ? [
+            builderGuide,
+            '宿主提供的 agentos.d.ts（只读）',
+            projectAppTypes,
+            '用户要求创建或修改界面时，直接使用文件工具完成。聊天中的代码块和 agent-ui 不能代替项目文件。',
+          ].join('\n\n')
+        : projectRuntimeContext ? buildProjectRuntimeSystemPrompt(projectRuntimeContext) : undefined
       const appendSystemPrompt = buildRequestAppendSystemPrompt(
         activeRequest,
         runtimeContext.appendSystemPrompt,
         projectRuntimePrompt,
+        extras,
       )
       const resumeSessionId =
         threadState.sessionBackendId === adapter.id ? threadState.sessionId?.trim() || undefined : undefined
@@ -555,7 +595,9 @@ export class AgentRunner {
       const summarize = compact && !(adapter.capabilities.nativeCompact && resumeSessionId)
       const resolvedPrompt = compact
         ? compactPrompt(prompt, summarize)
-        : await resolvePromptWithContext(prompt, runtimeContext.catalog, {
+        : activeRequest.projectApp
+          ? prompt.replace(/^\/agentos-app-builder(?:\s+|$)/, '')
+          : await resolvePromptWithContext(prompt, runtimeContext.catalog, {
             forcedSkillCommand:
               activeRequest.promptMode === 'home-plugin-customization' ||
               activeRequest.promptMode === 'home-plugin-card-customization'
@@ -591,12 +633,18 @@ export class AgentRunner {
       }
       resumed = resumeSessionId ?? ''
       if (summarize || shortcut) activeRequest.effectivePermissionMode = 'plan'
+      // Directory availability can change while settings, skills or a previous
+      // process are settling. Never substitute another folder at launch time.
+      if ((folders || activeRequest.projectApp) && !(await Promise.all([activeRequest.cwd, ...(extras ?? [])].map(isCurrentDirectory))).every(Boolean)) {
+        throw new Error('项目文件夹已断开或被重新指向，请检查项目设置后重试。')
+      }
       await adapter.runTurn({
         requestId: activeRequest.requestId,
         assistantMessageId: activeRequest.assistantMessageId,
         threadId: activeRequest.threadId,
         cwd: activeRequest.cwd,
         runtimeRoot: activeRequest.runtimeRoot,
+        additionalDirectories: extras?.length ? extras : undefined,
         permissionMode: activeRequest.permissionMode,
         effectivePermissionMode: activeRequest.effectivePermissionMode,
         modelPick: activeRequest.modelPick,
@@ -1018,8 +1066,10 @@ function buildRequestAppendSystemPrompt(
   activeRequest: ActiveHostRequest,
   basePrompt?: string,
   projectRuntimePrompt?: string,
+  directories?: string[],
 ): string | undefined {
   const sections = [basePrompt?.trim(), projectRuntimePrompt?.trim()].filter((s): s is string => Boolean(s))
+  if (directories?.length) sections.push(directoryInstructions(activeRequest.cwd, directories))
   if (activeRequest.promptMode === 'home-plugin-customization') {
     sections.push(HOME_PLUGIN_CUSTOMIZATION_SYSTEM_PROMPT)
   }

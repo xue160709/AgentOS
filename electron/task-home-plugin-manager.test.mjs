@@ -81,3 +81,50 @@ for (const scenario of ['legacy', 'independent', 'shared', 'stop']) {
     assert.deepEqual(threads, uniqueThreads)
   })
 }
+
+for (const phase of ['submitting', 'publishing']) {
+  test('Skills task cancels once when stopped while ' + phase, async (t) => {
+    const root = await mkdtemp(resolve(tmpdir(), 'skill-stop-'))
+    t.after(() => rm(root, { recursive: true, force: true }))
+    const entered = Promise.withResolvers()
+    const submitted = Promise.withResolvers()
+    const finished = Promise.withResolvers()
+    const requests = [], cancellations = []
+    const port = {
+      async ensureThread() {},
+      async submit(request) { requests.push(request); entered.resolve(); return submitted.promise },
+      async cancel(request) { cancellations.push(request) },
+    }
+    let stopping
+    const manager = new TaskHomePluginManager({
+      getWorkspace: () => ({ projects: [{ id: 'project', path: root }] }),
+      getRunPort: () => port,
+      emitTaskEvent({ runtime, slug }) {
+        // Stop synchronously as the request id is published, before submitAndWait resumes.
+        if (phase === 'publishing' && runtime.requestId && !stopping) {
+          stopping = manager.stopTask(root, slug, runtime.threadId)
+        }
+        if (runtime.status === 'cancelled' && runtime.detail === '已终止') finished.resolve()
+      },
+    })
+    const saved = await manager.saveTask(root, {
+      title: '测试', mode: 'skills', sessionMode: 'independent', runCount: 2, enabled: false, schedule: {},
+      skillSteps: [{ id: 'one', title: '整理', command: 'outline', path: 'outline/SKILL.md' }],
+    })
+    assert.equal(saved.ok, true)
+    const starting = manager.startTask(root, saved.slug)
+    await entered.promise
+    const { threadId } = requests[0]
+    if (phase === 'submitting') {
+      stopping = manager.stopTask(root, saved.slug, threadId)
+      assert.equal((await stopping).stopped, true)
+      assert.deepEqual(cancellations, [])
+    }
+    submitted.resolve({ requestId: 'req-1' })
+    await starting
+    await finished.promise
+    assert.equal((await stopping).stopped, true)
+    assert.equal(requests.length, 1)
+    assert.deepEqual(cancellations, [{ projectId: 'project', threadId, requestId: 'req-1' }])
+  })
+}

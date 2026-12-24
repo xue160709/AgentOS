@@ -1,6 +1,7 @@
 import type { AgentContextCatalog, AgentContextSource, ProjectFileSearchItem } from '../../claude-chat-types'
 import type { BuiltInSlashCommand, ComposerSuggestion, ComposerTrigger } from './local-types'
 import { mentionQuery, type SourceChat } from './composer-references'
+import { sourcePath } from '../../project-folder-files'
 
 const MAX_COMPOSER_SUGGESTIONS = 64
 type Translate = (path: string, vars?: Record<string, string | number>) => string
@@ -138,11 +139,11 @@ function buildMentionSuggestions(
   const { filter, term } = mentionQuery(query)
   const normalizedQuery = normalizeSuggestionQuery(term.replace(/^agent-/, ''))
   const files: ComposerSuggestion[] = fileResults.map((file) => ({
-    id: `file-${file.path}`,
+    id: `file-${file.folderId ?? ''}-${file.path}`,
     kind: 'file',
-    title: file.type === 'directory' ? `${file.relativePath}/` : file.relativePath,
+    title: file.type === 'directory' ? `${sourcePath(file)}/` : sourcePath(file),
     subtitle: file.type === 'directory' ? t('chat.mentionFileTypeDir') : t('chat.mentionFileTypeFile'),
-    insertText: `${formatFileMention(file.relativePath, file.type)} `,
+    insertText: `${formatFileMention(sourcePath(file), file.type)} `,
     item: file,
   }))
 

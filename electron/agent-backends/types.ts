@@ -61,6 +61,8 @@ export type AgentBackendTurnContext = {
   assistantMessageId: string
   threadId: string
   cwd: string
+  /** Already validated against the thread and the live project folder bindings. */
+  additionalDirectories?: string[]
   /** Runtime 专用开发会话的权威根目录；普通会话为 undefined */
   runtimeRoot?: string
   permissionMode: ClaudePermissionMode

@@ -41,6 +41,7 @@ Electron app ready
   -> renderer 通过 window.desktop / window.claudeChat 调用
 
 packaged update
+  -> app.isPackaged && resources/app-update.yml exists
   -> appUpdaterService.scheduleUpdateChecks
   -> electron-updater
   -> app-updater:event 推送 UI
@@ -71,7 +72,7 @@ search settings
 
 ## 边界情况
 
-- 开发环境 `updatesSupported: false`。
+- 开发环境和缺少 `app-update.yml` 的本地构建返回 `updatesSupported: false`，手动检查也不发起请求。带发布源的包仍通过 electron-updater 更新。回归覆盖见[更新检查](../../electron/app-updater.test.mjs)。
 - close-to-tray 开启时窗口关闭会隐藏而不是退出。
 - 第二个实例启动会聚焦已有窗口。
 - 非 macOS 语音状态为 unsupported。

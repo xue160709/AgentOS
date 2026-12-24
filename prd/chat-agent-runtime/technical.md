@@ -86,7 +86,7 @@ Revision 2 已将 renderer-local Chat 写入路径迁移为 Main-owned `ProjectC
 | `src/chat-permission.ts` | 根据适配器能力、模型来源与 Runtime 范围确定生效权限。 |
 | `src/components/chat/ChatThreadView.tsx`、`src/components/chat/Transcript.tsx` | 对话时间线渲染。 |
 | `src/components/chat/AgentInputPromptModal.tsx` | Agent 选择题/用户输入弹窗。 |
-| `src/components/chat/GenerativeWidget.tsx`、`src/components/chat/generative-ui.ts` | `show-widget` 沙箱渲染。 |
+| `src/components/chat/GenerativeWidget.tsx`、`src/components/chat/generative-ui.ts` | agent-ui 按行解析并由 React 渲染。chat-html 仅普通聊天启用，限制为净化后的无脚本插图。 |
 | `src/components/AppAgentStatusPopover.tsx` | Agent 状态面板；展示 MCP server 状态、失败摘要、工具数量和进入项目 MCP 设置的跳转。 |
 | `electron/agent-runner.ts`、`electron/agent-backends/` | 按完整模型绑定路由到对应适配器，统一输入、权限请求与事件。 |
 | `src/chat-handoff.ts`、`src/chat-preflight.ts`、`electron/chat-preflight.ts` | 历史交接、操作和附件校验。 |

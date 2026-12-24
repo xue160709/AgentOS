@@ -1,0 +1,137 @@
+.app-project-row:has(.project-menu-trigger) {
+  grid-template-columns: minmax(0, 1fr) 26px 26px;
+}
+.app-project-row.has-project-app:has(.project-menu-trigger) {
+  grid-template-columns: minmax(0, 1fr) 26px 26px 26px;
+}
+.app-project-row .project-menu-trigger { opacity: 0; }
+.app-project-row:focus-within .project-menu-trigger { opacity: 1; }
+.app-project-row .project-chat-trigger { color: var(--color-token-text-primary); }
+.app-project-row .app-project-toggle:is(.project-menu-trigger, .project-chat-trigger) > span svg {
+  width: 16px;
+  height: 16px;
+}
+
+/* Only reserve a native titlebar safe area if the window controls would cover the app. */
+.app-shell.is-sidebar-collapsed .app-workspace:has(.project-app-home)::before,
+html[data-windows-titlebar-overlay='true'] .app-workspace:has(.project-app-home)::before {
+  content: '';
+  flex: 0 0 max(var(--height-toolbar-pane), var(--spacing-token-safe-header-top));
+  -webkit-app-region: drag;
+}
+
+.project-settings-dialog {
+  box-sizing: border-box;
+  width: min(600px, calc(100vw - var(--space-8)));
+  padding: 0;
+  color: var(--color-token-text-primary);
+  background: var(--color-token-menu-background);
+  border: 1px solid var(--color-token-border);
+  border-radius: var(--radius-2xl);
+  font-size: var(--text-base);
+  box-shadow: var(--shadow-xl);
+  overflow: hidden;
+  max-height: calc(100vh - var(--space-8));
+}
+.project-settings-dialog::backdrop { background: var(--color-token-simple-scrim); }
+.project-settings-dialog form, .project-settings-dialog fieldset, .project-settings-dialog label {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  gap: var(--space-3);
+}
+.project-settings-dialog form { max-height: calc(100vh - var(--space-8) - 2px); }
+.project-settings-dialog h2 {
+  margin: 0;
+  padding: var(--space-5) var(--space-6) 0;
+  font-size: var(--text-heading-md);
+  font-weight: var(--font-weight-semibold);
+}
+.project-settings-scroll {
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  flex: 1 1 auto;
+  min-height: 0;
+}
+.project-settings-dialog fieldset {
+  border: 0;
+  margin: 0;
+  padding: var(--space-1) var(--space-6) var(--space-2);
+}
+.project-settings-dialog fieldset > * { flex-shrink: 0; }
+.project-settings-dialog strong, .project-settings-dialog summary { font-weight: var(--font-weight-medium); }
+.project-settings-dialog label { gap: var(--space-2); margin-top: var(--space-1); }
+.project-settings-dialog :is(input, select) {
+  min-width: 0;
+  width: 100%;
+  box-sizing: border-box;
+  height: 36px;
+  padding-inline: var(--space-3);
+  border: 1px solid var(--color-token-border-heavy);
+  border-radius: var(--radius-md);
+  background: var(--color-token-input-background);
+  color: var(--color-token-input-foreground);
+  font: inherit;
+}
+.project-settings-dialog :is(input, select, summary):focus-visible {
+  outline: 2px solid var(--color-focus-border);
+  outline-offset: 1px;
+}
+.project-settings-dialog ol {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+  border-radius: var(--radius-lg);
+  border: 1px solid var(--color-token-border);
+  max-height: min(200px, 30vh);
+  overflow: auto;
+}
+.project-settings-dialog li, .project-options-heading, .project-folder-controls, .project-settings-dialog footer {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  justify-content: space-between;
+}
+.project-settings-dialog li { padding: var(--space-3); flex-wrap: wrap; }
+.project-settings-dialog li + li { border-top: 1px solid var(--color-token-border); }
+.project-folder-path { flex: 1 1 150px; min-width: 0; overflow-wrap: anywhere; }
+.project-folder-path span {
+  display: inline-block;
+  margin-left: var(--space-2);
+  font-size: var(--text-xs);
+  color: var(--color-token-text-secondary);
+  padding: 1px 6px;
+  background: var(--color-token-bg-fog);
+  border-radius: var(--radius-sm);
+}
+.project-folder-path small {
+  display: block;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+  padding-top: var(--space-1);
+}
+.project-settings-dialog p, .project-folder-path small {
+  margin: 0;
+  font-size: var(--text-sm);
+  color: var(--color-token-text-secondary);
+  line-height: var(--line-height-normal);
+  overflow-wrap: anywhere;
+}
+.project-folder-controls { gap: var(--space-1); flex-wrap: wrap; justify-content: flex-start; }
+.project-settings-dialog details { border-top: 1px solid var(--color-token-border); padding-top: var(--space-3); }
+.project-settings-dialog summary { cursor: pointer; font-size: var(--text-sm); }
+.project-settings-dialog details p { margin-block: var(--space-2); }
+.project-settings-dialog form > p { margin: 0 var(--space-6); max-height: 20vh; overflow-y: auto; }
+.project-settings-dialog .project-options-error { color: var(--color-token-error-foreground); white-space: pre-wrap; }
+.project-settings-dialog footer {
+  flex-shrink: 0;
+  justify-content: flex-end;
+  padding: var(--space-3) var(--space-6);
+  border-top: 1px solid var(--color-token-border);
+}
+@media (hover: none) { .app-project-row .project-menu-trigger { opacity: 1; } }
+@media (max-width: 490px) {
+  .project-settings-dialog :is(fieldset, footer, h2) { padding-inline: var(--space-4); }
+  .project-settings-dialog .project-options-heading { flex-wrap: wrap; }
+}

@@ -16,6 +16,7 @@ export const DESKTOP_STATIC_CAPABILITIES = [
 ] as const satisfies readonly DesktopStaticCapability[]
 
 export const DESKTOP_INVOKE_CHANNELS = {
+  projectApp: 'desktop:project-app',
   pickProjectDirectory: 'desktop:pick-project-directory',
   pickChatAttachments: 'desktop:pick-chat-attachments',
   readChatAttachments: 'desktop:read-chat-attachments',
@@ -167,6 +168,7 @@ export const DESKTOP_EVENT_CHANNELS = {
   onAppUpdaterState: 'app-updater:event',
   onLocalAppRuntimeEvent: 'desktop:runtime:event',
   onRuntimeEvent: 'desktop:runtime:event',
+  onProjectAppNotice: 'desktop:project-app:notice',
   onRuntimeDevelopmentEvent: 'desktop:runtime-development:event',
   onRuntimePreviewNavigationState: 'desktop:runtime-preview:navigation-state-changed',
 } as const satisfies Record<DesktopEventCapability, string>

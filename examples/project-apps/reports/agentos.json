@@ -1,0 +1,9 @@
+{
+  "id": "intelligent.reports",
+  "name": "日报",
+  "api": 1,
+  "version": "1.0.0",
+  "permissions": [
+    "reading"
+  ]
+}

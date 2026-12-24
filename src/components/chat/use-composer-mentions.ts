@@ -24,9 +24,10 @@ const empty = { files: [], chats: [], pending: false }
 export function useComposerMentions({ trigger, project, threadId, threads, projects, bridge, scoped }: Props): Results {
   const raw = trigger?.kind === 'mention' ? trigger.query : undefined
   const { filter, term } = mentionQuery(raw ?? '')
-  const key = raw === undefined || filter === 'agent' ? '' : JSON.stringify([project.id, threadId, raw, scoped])
+  const key = raw === undefined || filter === 'agent' ? '' : JSON.stringify([project.id, project.space?.folders, threadId, raw, scoped])
   const [result, setResult] = useState<Results & { key: string }>({ ...empty, key: '' })
   const projectId = project.id
+  const searchProjectId = project.space ? projectId : undefined
   const rootPath = project.path
   useEffect(() => {
     if (!key) return
@@ -50,7 +51,7 @@ export function useComposerMentions({ trigger, project, threadId, threads, proje
           files: result?.ok ? result.value.map(item => ({ ...item, path: item.relativePath })) : [],
         })).catch(() => finish({ files: [] }))
       } else {
-        filesSession?.search({ rootPath, query: term, onResult: result => finish({ files: result.ok ? result.items : [] }) })
+        filesSession?.search({ projectId: searchProjectId, rootPath, query: term, onResult: result => finish({ files: result.ok ? result.items : [] }) })
       }
     }
     async function searchChats() {
@@ -88,6 +89,6 @@ export function useComposerMentions({ trigger, project, threadId, threads, proje
       window.clearTimeout(retry)
       filesSession?.dispose()
     }
-  }, [key, projectId, rootPath, threadId, threads, projects, bridge, scoped, term, filter])
+  }, [key, projectId, searchProjectId, rootPath, threadId, threads, projects, bridge, scoped, term, filter])
   return !key ? empty : key === result.key ? result : { ...empty, pending: true }
 }

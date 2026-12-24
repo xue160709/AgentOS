@@ -626,6 +626,8 @@ export class TaskHomePluginManager {
       purpose: TASK_THREAD_PURPOSE, homePluginSlug: session.record.task.slug, text: prompt, promptMode: options.mode,
       agentModeSettingsOverride: { enabled: true, todoEnabled: options.todoEnabled },
     })
+    // 只有提交返回前的停止拿不到请求编号。登记后由停止方取消并结算 waiter。
+    const cancelledWhileSubmitting = session.cancelled
     session.activeRequestId = requestId
     session.record.runtime.requestId = requestId
     session.record.runtime.status = 'running'
@@ -639,7 +641,7 @@ export class TaskHomePluginManager {
       session.started = Promise.resolve({ requestId })
     }
     await this.flushRuntime(session.record, session.threadSeed)
-    if (session.cancelled) {
+    if (cancelledWhileSubmitting) {
       session.settleWaiters.delete(requestId)
       this.requestToTaskKey.delete(requestId)
       try {

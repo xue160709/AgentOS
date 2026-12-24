@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict'
 import { existsSync, readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
+import { mkdir, mkdtemp, readFile, realpath, rename, rm, symlink, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
 import { dirname, resolve } from 'node:path'
 import test from 'node:test'
 import { fileURLToPath } from 'node:url'
@@ -67,6 +69,106 @@ test('attachment reads canonicalize candidates before reader and turn escapes in
   await assert.rejects(service.readProjectAttachments({ projectId: 'p', relativePaths: ['/abs'], allowImages: false })); await assert.rejects(service.readProjectAttachments({ projectId: 'p', relativePaths: Array.from({ length: 9 }, () => 'x') }))
 })
 
+test('folder-qualified search, preview, tree and attachments use the same current project binding', async t => {
+  const cache = new Map()
+  const content = load(resolve(testDir, './project-content.ts'), cache)
+  const { createProjectChatScopedReadCollaborator } = load(resolve(testDir, './project-chat-runtime-services.ts'), cache)
+  const { projectFolderHandle } = load(resolve(testDir, '../src/project-folder-files.ts'), cache)
+  const { buildComposerSuggestions } = load(resolve(testDir, '../src/components/chat/composer-suggestions.ts'), cache)
+  const base = await realpath(await mkdtemp(resolve(tmpdir(), 'agentos-folder-search-')))
+  t.after(() => rm(base, { recursive: true, force: true }))
+  const rootA = resolve(base, 'a/src')
+  const rootB = resolve(base, 'b/src')
+  const outside = resolve(base, 'other')
+  const a = { id: 'a-folder', name: 'src', path: rootA }
+  const b = { id: 'b-folder', name: 'src', path: rootB }
+  for (const [root, body] of [[rootA, 'first'], [rootB, 'second'], [outside, 'unrelated']]) {
+    await mkdir(resolve(root, 'docs'), { recursive: true })
+    await writeFile(resolve(root, 'docs/note.md'), body)
+  }
+  await symlink(outside, resolve(rootB, 'external-dir'), 'dir')
+  await symlink(resolve(outside, 'docs/note.md'), resolve(rootB, 'external-note.md'), 'file')
+  const state = workspace(rootA)
+  const project = state.projects[0]
+  project.space = { folders: [a, b] }
+  state.threads[0].chatState.cwd = rootA
+  const statuses = []
+  const reads = []
+  const service = createProjectChatScopedReadCollaborator({
+    workspace: { read: () => state }, realpath,
+    runner: { getStatus: async input => { statuses.push(input.cwd); return { threadId: 't', active: false } } },
+    searchProjectFiles: content.searchProjectFiles,
+    readAttachments: async paths => {
+      reads.push(...paths)
+      return { attachments: [{ text: await readFile(paths[0], 'utf8') }], skipped: [] }
+    },
+  })
+  content.configureProjectContentEvents(() => {}, (pid, id) => pid === 'p' && project.space.folders.find(root => root.id === id)?.path)
+  const search = query => service.searchProjectFiles({ projectId: 'p', query })
+  const attach = (folderId, file = 'docs/note.md') => service.readProjectAttachments({ projectId: 'p', folderId, relativePaths: [file] })
+  const status = () => service.getThreadStatus({ projectId: 'p', threadId: 't' })
+  const handle = projectFolderHandle('p', b.id)
+  const preview = (file = 'docs/note.md') => content.readProjectFilePreview(handle, file)
+  const hits = await search('note.md')
+  assert.deepEqual(hits.map(item => [item.folderId, item.folderLabel, item.relativePath]), [
+    [a.id, 'src (1)', 'docs/note.md'], [b.id, 'src (2)', 'docs/note.md'],
+  ])
+  assert.equal(JSON.stringify(hits).includes(base), false)
+  const suggestions = buildComposerSuggestions({ kind: 'mention', query: 'file:note' }, null, hits.map(hit => ({ ...hit, path: hit.relativePath })), [], x => x)
+  assert.deepEqual(suggestions.map(item => item.title), ['src (1)/docs/note.md', 'src (2)/docs/note.md'])
+  assert.notEqual(suggestions[0].id, suggestions[1].id)
+  assert.deepEqual((await search('src (2)/note.md')).map(item => item.folderId), [b.id])
+  assert.equal((await attach(b.id)).attachments[0].text, 'second')
+  assert.equal((await preview()).content, 'second')
+  assert.equal((await preview('external-note.md')).ok, false)
+  assert.equal((await preview('external-dir/docs/note.md')).ok, false)
+  assert.deepEqual((await content.readProjectFileTree(handle)).nodes.map(node => node.name), ['docs'])
+  assert.equal((await attach(b.id, 'external-note.md')).attachments.length, 0)
+  assert.deepEqual(reads, [resolve(rootB, 'docs/note.md')])
+  await assert.rejects(attach('foreign-id'))
+  project.space.folders = [b, a]
+  project.path = rootB
+  assert.deepEqual((await search('note.md')).map(item => item.folderLabel), ['src (2)', 'src (1)'])
+  assert.equal((await attach(a.id)).attachments[0].text, 'first')
+  await status()
+  assert.deepEqual(statuses, [rootA])
+  await rename(rootA, rootA + '-offline')
+  assert.deepEqual((await search('note.md')).map(item => item.folderId), [b.id])
+  await assert.rejects(attach(a.id))
+  await symlink(outside, rootA, 'dir')
+  assert.deepEqual((await search('note.md')).map(item => item.folderId), [b.id])
+  await assert.rejects(attach(a.id))
+  await assert.rejects(status())
+  project.space.folders = [b]
+  await assert.rejects(status())
+  await assert.rejects(attach(a.id))
+  project.space.folders = [a]
+  project.path = rootA
+  assert.equal((await preview()).ok, false)
+  assert.equal((await content.readProjectFileTree(handle)).ok, false)
+  assert.equal((await content.watchProjectFiles(handle)).ok, false)
+  await assert.rejects(attach(b.id))
+})
+
+test('removed folders cannot complete in-flight searches or reference reads', async () => {
+  const { createProjectChatScopedReadCollaborator } = load(resolve(testDir, './project-chat-runtime-services.ts'))
+  const state = workspace('/a')
+  const a = { id: 'a', path: '/a', name: 'A' }
+  const b = { id: 'b', path: '/b', name: 'B' }
+  const space = state.projects[0].space = { folders: [a, b] }
+  const service = createProjectChatScopedReadCollaborator({
+    workspace: { read: () => state }, realpath: async value => value,
+    searchProjectFiles: async root => {
+      if (root === '/b') space.folders = [a]
+      return { ok: true, items: [{ label: 'note', relativePath: 'note', type: 'file' }] }
+    },
+    readAttachments: async () => { space.folders = [a]; return { attachments: [{ text: 'stale' }], skipped: [] } },
+  })
+  await assert.rejects(service.searchProjectFiles({ projectId: 'p', query: '' }), /project-folders-changed/)
+  space.folders = [a, b]
+  await assert.rejects(service.readProjectAttachments({ projectId: 'p', folderId: 'b', relativePaths: ['note'] }), /project-folders-changed/)
+})
+
 test('Runtime scoped services fresh-resolve Project cwd versus Workspace root and fence cross-scope threads', async () => {
   const { createRuntimeChatScopedReadCollaborator } = load(resolve(testDir, './project-chat-runtime-services.ts'))
   const scopes = {
@@ -104,5 +206,122 @@ test('AC-SAVE-003: scoped catalogs refresh project defaults without changing glo
     assert.equal((await project.getModelCatalog()).projectDefaultModelPick, undefined)
     assert.equal((await project.getModelCatalog('missing')).projectDefaultModelPick, undefined)
     assert.equal((await runtime.getModelCatalog('workspace')).projectDefaultModelPick, undefined)
+  }
+})
+
+test('AC-PAPP-006: editing an app exposes the host builder only, without ancestor or global skill discovery', async () => {
+  const { createRuntimeChatScopedReadCollaborator } = load(resolve(testDir,'./project-chat-runtime-services.ts'))
+  const cwd = '/tmp/example/.agentos'
+  const scope = { runtimeScopeId:'project:p', runtimeOwner:{kind:'project', projectId:'p'}, projectAppId:'book', cwd, runtimeRoot:cwd }
+  const api = createRuntimeChatScopedReadCollaborator({
+    resolveScope: () => scope, discoverAgentContext: async () => { throw new Error('unexpected ambient context') },
+  })
+  const visible = await api.getAgentContext('project:p')
+  assert.deepEqual(visible.skills.map(s => s.command), ['agentos-app-builder'])
+  assert.equal(visible.skills[0].relativePath, '.agents/skills/agentos-app-builder/SKILL.md')
+  assert.deepEqual(visible.agents, [])
+  assert.equal(JSON.stringify(visible).includes(cwd), false)
+})
+
+
+test('AC-PAPP-003 real slash and @agent suggestions follow the thread rather than a switched primary folder', async t => {
+  const { build } = await import('esbuild')
+  const { pathToFileURL } = await import('node:url')
+  const temp = await realpath(await mkdtemp(resolve(tmpdir(), 'agentos-project-context-')))
+  const originalHome = process.env.HOME
+  t.after(async () => {
+    if (originalHome === undefined) delete process.env.HOME
+    else process.env.HOME = originalHome
+    await rm(temp, { recursive: true, force: true })
+  })
+  process.env.HOME = resolve(temp, 'isolated-home')
+  const file = resolve(temp, 'context.mjs')
+  await build({ entryPoints: [resolve(testDir, 'agent-context.ts')], outfile: file, bundle: true, platform: 'node', format: 'esm', packages: 'external', logLevel: 'silent' })
+  const { discoverAgentContext } = await import(pathToFileURL(file).href)
+  const { createProjectChatScopedReadCollaborator } = load(resolve(testDir, './project-chat-runtime-services.ts'))
+  const { requestComposerAgentContext } = load(resolve(testDir, '../src/components/chat/chat-bridge.ts'))
+  const { buildComposerSuggestions } = load(resolve(testDir, '../src/components/chat/composer-suggestions.ts'))
+  const folders = ['papp-alpha', 'papp-bravo'].map(name => ({ name, path: resolve(temp, name), id: name }))
+  const [a, b] = folders
+  const inherited = resolve(temp, '.agents', 'skills', 'shared-shortcut')
+  await mkdir(inherited, { recursive: true })
+  await writeFile(resolve(inherited, 'SKILL.md'), '---\nname: shared-shortcut\ndescription: inherited\n---\nCommon shortcut')
+  for (const folder of folders) {
+    const root = resolve(folder.path, '.claude')
+    await mkdir(resolve(root, 'skills', folder.name), { recursive: true })
+    await mkdir(resolve(root, 'agents'), { recursive: true })
+    const body = '---\nname: ' + folder.name + '\ndescription: Local test\n---\nA local project command.'
+    await writeFile(resolve(root, 'skills', folder.name, 'SKILL.md'), body)
+    await writeFile(resolve(root, 'agents', folder.name + '.md'), body)
+  }
+  const state = workspace(a.path)
+  const project = state.projects[0]
+  project.space = { folders }
+  state.threads[0].chatState.cwd = a.path
+  const scans = []
+  const service = createProjectChatScopedReadCollaborator({
+    workspace: { read: () => state }, realpath,
+    discoverAgentContext: async cwd => { scans.push(cwd); return discoverAgentContext(cwd) },
+  })
+  async function verify(threadId, expected) {
+    const response = await service.getAgentContext('p', threadId)
+    assert.equal(JSON.stringify(response).includes(temp), false)
+    assert.equal(response.skills.find(s => s.command === 'shared-shortcut').relativePath, 'ancestor-1/.agents/skills/shared-shortcut/SKILL.md')
+    assert.equal(response.skills.find(s => s.command === 'a2ui-project-home-panel').relativePath, 'bundled/.agents/skills/a2ui-project-home-panel/SKILL.md')
+    assert.equal(response.skills.some(s => s.relativePath.split('/').includes('..')), false)
+    const catalog = await new Promise(receive => requestComposerAgentContext({
+      getAgentContext: async () => ({ ok: true, value: response }),
+    }, threadId, undefined, receive))
+    const suggest = (kind, query) => buildComposerSuggestions({ kind, query }, catalog, [], [], s => s).map(s => s.title)
+    assert.deepEqual(suggest('slash','skill:papp-'), ['/' + expected.name])
+    assert.deepEqual(suggest('mention','agent:papp-'), ['@agent-' + expected.name])
+    assert.equal(scans.at(-1), expected.path)
+  }
+  await verify('t', a)
+  project.path = b.path
+  project.space.folders = [b, a]
+  state.threads.push({ ...state.threads[0], id: 'next', chatState: { items: [], cwd: b.path } })
+  await verify('t', a)
+  await verify('next', b)
+  await verify(undefined, b)
+  project.pathMissing = true
+  await verify('t', a)
+  project.pathMissing = false
+  const count = scans.length
+  state.threads.push({ ...state.threads[0], id: 'other', projectId: 'foreign' })
+  await assert.rejects(service.getAgentContext('p', 'other'), /thread-unavailable/)
+  await assert.rejects(service.getAgentContext('p', 'missing'), /thread-unavailable/)
+  await rename(a.path, a.path + '-offline')
+  await assert.rejects(service.getAgentContext('p', 't'))
+  await symlink(b.path, a.path, 'dir')
+  await assert.rejects(service.getAgentContext('p', 't'))
+  project.space.folders = [b]
+  await assert.rejects(service.getAgentContext('p', 't'), /project-folder-unavailable/)
+  assert.equal(scans.length, count)
+})
+
+test('AC-PAPP-003 late catalog and native status replies are dropped after revocation or a thread move', async () => {
+  const { createProjectChatScopedReadCollaborator } = load(resolve(testDir, './project-chat-runtime-services.ts'))
+  for (const method of ['context','status','stale-native']) {
+    const state = workspace('/new')
+    const project = state.projects[0]
+    project.space = { folders: [{ id: 'b', path: '/new' },{ id: 'a', path: '/old' }] }
+    state.threads[0].chatState.cwd = '/old'
+    let begin, complete
+    const started = new Promise(resolve => { begin = resolve })
+    const reply = new Promise(resolve => { complete = resolve })
+    const service = createProjectChatScopedReadCollaborator({
+      workspace: { read: () => state },
+      realpath: async value => value,
+      discoverAgentContext: async path => { begin(path); return reply },
+      runner: { getStatus: async ({cwd}) => { begin(cwd); return reply } },
+    })
+    const pending = method === 'context'
+      ? service.getAgentContext('p', 't') : service.getThreadStatus({ projectId: 'p', threadId: 't' })
+    assert.equal(await started, '/old')
+    if (method === 'context') project.space.folders.pop()
+    else if (method === 'status') state.threads[0].chatState.cwd = '/new'
+    complete({ threadId: 't', cwd: '/new', skills: [], agents: [] })
+    await assert.rejects(pending, method === 'stale-native' ? /thread-status-mismatch/ : /project-folder/)
   }
 })

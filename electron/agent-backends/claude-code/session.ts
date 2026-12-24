@@ -11,6 +11,7 @@ import { localMcp, record, text, type CliMessage, type ContextUsage, type Initia
 type SessionOptions = {
   executable: string
   cwd: string
+  additionalDirectories?: string[]
   env: Record<string, string | undefined>
   signal: AbortSignal
   resume?: string
@@ -74,6 +75,7 @@ export class ClaudeCliSession {
         '--system-prompt', 'You are a side-effect-free intent resolver. You must not request tools. Return JSON only.')
     } else {
       args.push('--replay-user-messages', '--include-partial-messages')
+      if (options.additionalDirectories?.length) args.push('--add-dir', ...options.additionalDirectories)
       if (permissionMode === 'bypassPermissions') args.push('--allow-dangerously-skip-permissions')
       if (resume) args.push('--resume', resume)
       if (options.reasoningEffort) args.push('--effort', options.reasoningEffort)

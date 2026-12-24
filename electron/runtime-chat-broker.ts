@@ -148,6 +148,7 @@ export class RuntimeChatBroker {
       const thread: RuntimeDevelopmentThread = {
         id: this.createId('runtime-thread'), purpose: 'runtime-development', runtimeScopeId: authority.runtimeScopeId,
         runtimeDefinitionId: authorized.scope.runtimeDefinitionId, runtimeOwner: authorized.scope.runtimeOwner,
+        ...(authorized.scope.projectAppId ? { projectAppId: authorized.scope.projectAppId } : {}),
         title, createdAt: now, updatedAt: now, creationSource: { kind: 'user' }, chatState: { model: 'Claude Agent', cwd: authorized.scope.cwd, items: [] },
       }
       const saved = await this.options.store.save({ ...state, runtimeDevelopmentThreads: [thread, ...state.runtimeDevelopmentThreads] }, state.runtimeThreadRevision)
@@ -198,7 +199,7 @@ export class RuntimeChatBroker {
       if (message.type !== 'message') return this.fail('invalid-argument', 'User message is invalid.')
       items[index] = { ...message, content: text, status: 'done', completedAt: now }
       const modelPick = input.modelPick ?? thread.chatState.modelPick
-      const edited = { ...thread, updatedAt: now, chatState: { ...thread.chatState, sessionId: undefined, sessionBackendId: undefined, model: modelPick?.anthropicModel ?? thread.chatState.model, modelPick, items } }
+      const edited = { ...thread, updatedAt: now, chatState: { ...thread.chatState, cwd: authorized.scope.cwd, sessionId: undefined, sessionBackendId: undefined, model: modelPick?.anthropicModel ?? thread.chatState.model, modelPick, items } }
       await this.options.store.save({ ...state, runtimeDevelopmentThreads: state.runtimeDevelopmentThreads.map((candidate) => candidate.id === thread.id ? edited : candidate) }, state.runtimeThreadRevision)
       const editHandoffContext = index > 0 ? buildHandoffContext(thread.chatState.items.slice(0, index)) : undefined
       return this.submitAccepted(authority, authorized.scope, edited, text, undefined, editHandoffContext, now)
@@ -242,6 +243,7 @@ export class RuntimeChatBroker {
       const state = this.options.store.read(); const thread = this.thread(state, authority.runtimeScopeId, input.threadId)
       if (!thread || thread.archivedAt) return this.fail('thread-not-found', 'Thread not found.')
       if (this.busy(authority.runtimeScopeId, thread.id)) return this.fail('thread-busy', 'Thread already has an active run.')
+      if (authorized.scope.projectAppId && thread.chatState.cwd !== authorized.scope.cwd) return this.fail('runtime-scope-stale', 'This change belongs to the previous application directory.')
       const diff = thread.chatState.items.find((item) => item.type === 'file_diff' && item.changeSetId === input.changeSetId)
       if (!diff || diff.type !== 'file_diff' || !diff.checkpointId?.trim()) return this.fail('invalid-argument', 'File diff was not found.')
       if (diff.status === 'reverted') return { ok: true, value: { changeSetId: input.changeSetId, status: 'reverted' } }
@@ -297,7 +299,9 @@ export class RuntimeChatBroker {
       Boolean(thread.chatState.sessionId) &&
       Boolean(effectiveModelPick) &&
       resolveBackendId(thread.chatState.sessionBackendId) !== resolveBackendId(effectiveModelPick?.backendId)
-    const clearSession = backendChanged || (modelChanged && !sameModelTarget(thread.chatState.modelPick, input.modelPick))
+    // A reconnected app keeps its transcript but must not resume a CLI process in the old cwd.
+    const movedApp = authorized.scope.projectAppId && thread.chatState.cwd !== authorized.scope.cwd
+    const clearSession = movedApp || backendChanged || (modelChanged && !sameModelTarget(thread.chatState.modelPick, input.modelPick))
     if (clearSession) { try { await this.options.core.resetThread(thread.id) } catch { return this.fail('internal-error', 'Unable to reset the thread.') } }
     const now = this.now(); const attachments = input.attachments?.map((item) => ({ ...item, path: '' }))
     const message = { type: 'message' as const, id: this.createId('user'), role: 'user' as const, content: input.text, status: 'done' as const, createdAt: now, completedAt: now, attachments: attachments?.map(attachmentMetadata) }
@@ -324,7 +328,17 @@ export class RuntimeChatBroker {
   private async submitAccepted(authority: RuntimeChatAuthority, scope: ResolvedRuntimeChatScope, thread: RuntimeDevelopmentThread, text: string, attachments: SubmitRuntimeChatRunInput['attachments'], handoffContext: string | undefined, now: number, retryHandoffContext?: string): Promise<ProjectChatResult<{ requestId: string }>> {
     const pending = this.createId('pending-run'); const permissionMode = this.permissionMode()
     try {
-      const submitted = await this.options.core.submit({ scopeKind: 'runtime', scopeId: authority.runtimeScopeId, threadId: thread.id, routeGeneration: scope.routeGeneration, developmentGeneration: scope.developmentGeneration, startedAt: now }, { text, attachments: attachments?.map((item) => ({ ...item, path: '' })), threadId: thread.id, modelPick: thread.chatState.modelPick, handoffContext, retryHandoffContext, sessionId: thread.chatState.sessionId, ...(thread.chatState.sessionBackendId ? { sessionBackendId: thread.chatState.sessionBackendId } : {}), cwd: scope.cwd, projectId: scope.runtimeOwner.kind === 'project' ? scope.runtimeOwner.projectId : undefined, projectRuntimePrompt: scope.runtimeOwner.kind === 'project', permissionMode, runtimeRoot: scope.runtimeRoot }, pending)
+      const submitted = await this.options.core.submit({
+        scopeKind: 'runtime', scopeId: authority.runtimeScopeId, threadId: thread.id,
+        routeGeneration: scope.routeGeneration, developmentGeneration: scope.developmentGeneration, startedAt: now,
+      }, {
+        text, attachments: attachments?.map((item) => ({ ...item, path: '' })), threadId: thread.id,
+        modelPick: thread.chatState.modelPick, handoffContext, retryHandoffContext, sessionId: thread.chatState.sessionId,
+        ...(thread.chatState.sessionBackendId ? { sessionBackendId: thread.chatState.sessionBackendId } : {}),
+        cwd: scope.cwd, projectId: scope.runtimeOwner.kind === 'project' ? scope.runtimeOwner.projectId : undefined,
+        projectRuntimePrompt: scope.runtimeOwner.kind === 'project', projectApp: Boolean(scope.projectAppId),
+        permissionMode, runtimeRoot: scope.runtimeRoot,
+      }, pending)
       this.broadcastSnapshot(authority.runtimeScopeId); return { ok: true, value: { requestId: submitted.requestId } }
     } catch {
       const state = this.options.store.read(); const failedAt = this.now()
@@ -363,7 +377,10 @@ export class RuntimeChatBroker {
   }
 
   private thread(state: RuntimeDevelopmentWorkspace, runtimeScopeId: RuntimeScopeId, threadId: string): RuntimeDevelopmentThread | undefined {
-    return state.runtimeDevelopmentThreads.find((candidate) => candidate.id === threadId && candidate.runtimeScopeId === runtimeScopeId)
+    const scope = this.options.resolveScope(runtimeScopeId)
+    if (!scope || scope.runtimeScopeId !== runtimeScopeId) return
+    return state.runtimeDevelopmentThreads.find((candidate) => candidate.id === threadId &&
+      candidate.runtimeScopeId === runtimeScopeId && candidate.projectAppId === scope.projectAppId)
   }
 
   private busy(runtimeScopeId: RuntimeScopeId, threadId: string): boolean {
@@ -372,7 +389,16 @@ export class RuntimeChatBroker {
 
   private snapshot(runtimeScopeId: RuntimeScopeId, resolved: ResolvedRuntimeChatScope): RuntimeChatInternalSnapshot {
     const state = this.options.store.read(); const sequence = this.sequences.get(runtimeScopeId) ?? 0
-    return { runtimeScopeId, runtimeThreadRevision: state.runtimeThreadRevision, sequence, routeGeneration: resolved.routeGeneration, developmentGeneration: resolved.developmentGeneration, scopeAvailable: resolved.available !== false, threads: state.runtimeDevelopmentThreads.filter((thread) => thread.runtimeScopeId === runtimeScopeId).map(runtimeThreadSnapshot), runs: this.options.core.runSnapshots('runtime', runtimeScopeId).map(runtimeRunSnapshot), pendingPrompts: this.options.core.promptSnapshots('runtime', runtimeScopeId).map(runtimePromptSnapshot), permissionMode: this.permissionMode() }
+    const threads = state.runtimeDevelopmentThreads.filter((thread) => thread.runtimeScopeId === runtimeScopeId && thread.projectAppId === resolved.projectAppId)
+    const threadIds = new Set(threads.map((thread) => thread.id))
+    return {
+      runtimeScopeId, runtimeThreadRevision: state.runtimeThreadRevision, sequence,
+      routeGeneration: resolved.routeGeneration, developmentGeneration: resolved.developmentGeneration,
+      scopeAvailable: resolved.available !== false, threads: threads.map(runtimeThreadSnapshot),
+      runs: this.options.core.runSnapshots('runtime', runtimeScopeId).filter((run) => threadIds.has(run.threadId)).map(runtimeRunSnapshot),
+      pendingPrompts: this.options.core.promptSnapshots('runtime', runtimeScopeId).filter((prompt) => threadIds.has(prompt.threadId)).map(runtimePromptSnapshot),
+      permissionMode: this.permissionMode(),
+    }
   }
 
   private broadcastSnapshot(runtimeScopeId: RuntimeScopeId): void {
@@ -395,6 +421,10 @@ export class RuntimeChatBroker {
 function validScopeRoot(scope: ResolvedRuntimeChatScope): boolean {
   const parsed = parseRuntimeScopeId(scope.runtimeScopeId); if (!parsed || !scope.cwd.trim() || !scope.runtimeRoot.trim()) return false
   const cwd = path.resolve(scope.cwd); const root = path.resolve(scope.runtimeRoot)
+  if (scope.projectAppId !== undefined) {
+    return parsed.kind === 'project' && !scope.runtimeDefinitionId && /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,79}$/.test(scope.projectAppId) &&
+      path.isAbsolute(scope.runtimeRoot) && path.isAbsolute(scope.cwd) && root === cwd
+  }
   return parsed.kind === 'project' ? root === path.join(cwd, '.agentos') : root === cwd
 }
 

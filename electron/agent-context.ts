@@ -23,7 +23,7 @@ import type {
   AgentKnowledgeSearchResult,
 } from '../src/claude-chat-types'
 import type { AgentModeProjectSettings, AppUiLocale } from '../src/desktop-types'
-import { GENERATIVE_UI_SYSTEM_PROMPT } from './generative-ui-prompt'
+import { GENERATIVE_UI_SYSTEM_PROMPT, CHAT_HTML_FALLBACK_PROMPT } from './generative-ui-prompt'
 import { electronAgentCatalog } from './ui-locale'
 
 type ContextSourceRoot = {
@@ -124,6 +124,7 @@ export async function buildRuntimeContext(
   rootPath: string,
   agentModeSettings?: AgentModeProjectSettings,
   uiLocale: AppUiLocale = 'zh',
+  allowChatHtml = false,
 ): Promise<RuntimeContext> {
   const catalogResult = await discoverAgentContext(rootPath, {
     agentModeEnabled: agentModeSettings?.enabled,
@@ -142,7 +143,7 @@ export async function buildRuntimeContext(
   return {
     catalog,
     agents: await buildAgentDefinitions(catalog.agents),
-    appendSystemPrompt: await buildAppendSystemPrompt(catalog, agentModeSettings, uiLocale),
+    appendSystemPrompt: await buildAppendSystemPrompt(catalog, agentModeSettings, uiLocale, allowChatHtml),
   }
 }
 
@@ -820,6 +821,7 @@ async function buildAppendSystemPrompt(
   catalog: AgentContextCatalog,
   agentModeSettings?: AgentModeProjectSettings,
   uiLocale: AppUiLocale = 'zh',
+  allowChatHtml = false,
 ): Promise<string | undefined> {
   const promptCopy = electronAgentCatalog(uiLocale).prompt
   const hostInstructionFiles = catalog.instructionFiles.filter((file) => file.loadMode === 'host')
@@ -831,6 +833,7 @@ async function buildAppendSystemPrompt(
 
   let remaining = MAX_INSTRUCTION_TOTAL_CHARS
   const sections = hasHostContext ? [promptCopy.hostLoadedIntro, GENERATIVE_UI_SYSTEM_PROMPT] : [GENERATIVE_UI_SYSTEM_PROMPT]
+  if (allowChatHtml) sections.push(CHAT_HTML_FALLBACK_PROMPT)
 
   if (hostSkills.length > 0) {
     sections.push(
@@ -914,7 +917,7 @@ async function readMarkdown(filePath: string): Promise<ParsedMarkdown> {
   return parseMarkdown(await readTextFile(filePath, MAX_INSTRUCTION_FILE_CHARS))
 }
 
-function parseMarkdown(content: string): ParsedMarkdown {
+export function parseMarkdown(content: string): ParsedMarkdown {
   if (!content.startsWith('---')) return { frontmatter: {}, body: content }
   const closeIndex = content.indexOf('\n---', 3)
   if (closeIndex < 0) return { frontmatter: {}, body: content }
@@ -1007,7 +1010,7 @@ function applySlashArguments(body: string, argumentsText: string): string {
   return output
 }
 
-function splitCommandArguments(value: string): string[] {
+export function splitCommandArguments(value: string): string[] {
   const args: string[] = []
   const pattern = /"([^"]*)"|'([^']*)'|(\S+)/g
   for (const match of value.matchAll(pattern)) {
@@ -1110,7 +1113,7 @@ function fuzzyPathScore(value: string, query: string): number {
   return Math.max(1, score - value.length / 16)
 }
 
-function normalizeCommandName(value: string): string {
+export function normalizeCommandName(value: string): string {
   return value
     .trim()
     .replace(/\.[^.]+$/, '')

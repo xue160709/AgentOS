@@ -1,0 +1,14 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="change-status" content="delivered"><meta name="change-revision" content="1"><meta name="change-stage" content="完成">
+<title>聊天里的智能界面</title><style>
+body{font:16px/1.7 system-ui;color:#202725;background:#f5f6f4;margin:0}main{max-width:940px;margin:auto;padding:4vw}section{border-top:1px solid #cdd6d1;padding:18px 0}h1{font-size:clamp(26px,5vw,42px);margin:16px 0}h2{margin:0;font-size:19px}a,small{color:#17634c}figure{margin:0;min-width:0}img{width:100%;display:block;border-radius:12px}div{display:grid;grid-template-columns:1fr 2fr;gap:14px}figcaption{font-size:13px;margin-top:6px}@media(max-width:650px){div{grid-template-columns:1fr}}
+</style></head><body><main><small>AgentOS　/　开发自检通过　·　正式验收延后</small>
+<h1>回答还在生成，已经可以调人数</h1>
+<section><h2>需要你决定什么</h2><p>本次无待决项。聊天优先使用内置组件。只有普通聊天遇到缺少对应组件的图形时，才允许使用隔离 HTML 插图。</p></section>
+<section><h2>要解决什么问题</h2><p>以 240 元聚餐为例。先出现人数滑杆，再出现人均价格和对比图。提前选了 8 人，后续结果按每人 30 元计算。下图为重置到 4 人时的效果。</p>
+<div><figure><img src="light.png" alt="浅色紧凑布局，人均60元"><figcaption>浅色 · 354 像素内容区</figcaption></figure><figure><img src="dark.png" alt="深色宽屏对比图"><figcaption>深色 · 720 像素内容区</figcaption></figure></div></section>
+<section><h2>打算怎么做</h2><p>宿主渲染选择、开关、输入、滑杆、表格、柱形与折线图。表达式只支持有限运算。错误内容可以展开查看，绝不自动当作网页运行。</p></section>
+<section><h2>要动哪些地方</h2><p>模型指令、聊天记录、组件和样式已更新。62 项测试和类型检查通过，浏览器样例通过。<a href="TODO.md">查看自检与待验收范围</a></p></section>
+<section><h2>代价和风险</h2><p>旧 HTML 只展示源码。新插图支持 SVG、CSS 和折叠内容，不执行脚本。模型判断是否需要插图，宿主检查类别和内容。尚未实测外部模型和完整桌面流程。</p></section>
+</main></body></html>

@@ -16,6 +16,7 @@
 import type { ChatWorkspaceState, ProjectHomeViewMode, WorkspaceMetadataState, WorkspaceProject } from './components/types'
 
 export type WorkspaceCommand =
+  | import('./project-app/contract').ConfigureProject
   | { type: 'project.create'; name: string; path: string }
   | { type: 'project.remove'; projectId: string }
   | { type: 'project.relocate'; projectId: string; path: string }
@@ -49,6 +50,7 @@ export type WorkspaceCommandApplyResult =
 export type WorkspaceCommandContext = {
   now: number
   createProjectId: () => string
+  preparedSpace?: import('./project-app/contract').ProjectSpace
 }
 
 const MAX_NAME_LENGTH = 120
@@ -59,6 +61,7 @@ const MAX_COLLAPSED_IDS = 2_000
 /** Allowed keys per variant. Anything else is rejected, never ignored. */
 const COMMAND_KEYS: Record<WorkspaceCommandType, readonly string[]> = {
   'project.create': ['type', 'name', 'path'],
+  'project.configure': ['type', 'projectId', 'name', 'paths', 'folderIds', 'home', 'source'],
   'project.remove': ['type', 'projectId'],
   'project.relocate': ['type', 'projectId', 'path'],
   'project.setPinned': ['type', 'projectId', 'pinned'],
@@ -94,6 +97,32 @@ export function parseWorkspaceCommand(
   const allowed = COMMAND_KEYS[type as WorkspaceCommandType]
   for (const key of Object.keys(value)) {
     if (!allowed.includes(key)) return invalid(`工作区命令包含不允许的字段：${key}`)
+  }
+
+  if (type === 'project.configure') {
+    const { name, paths, home, source, projectId, folderIds } = value
+    const validPath = (path: unknown): path is string => typeof path === 'string' && !!path.trim() && path.length <= MAX_PATH_LENGTH && !path.includes('\0')
+    if (typeof name !== 'string' || !name.trim() || name.length > MAX_NAME_LENGTH ||
+        !Array.isArray(paths) || !paths.length || paths.length > 32 || ![...paths].every(validPath) ||
+        (projectId !== undefined && !readId(projectId, '项目').ok) ||
+        (home !== 'default' && home !== 'use' && home !== 'create' && home !== 'import' && home !== 'detach') ||
+        (home === 'import' ? !validPath(source) : source !== undefined)) return invalid('项目目录或应用设置无效')
+    if (folderIds !== undefined) {
+      if (!projectId || !Array.isArray(folderIds) || folderIds.length !== paths.length) return invalid('重新定位的文件夹列表无效')
+      const seen = new Set<string>()
+      for (const id of folderIds) {
+        if (id === null) continue
+        if (typeof id !== 'string' || id.trim() !== id || !readId(id, '文件夹').ok || id.includes('\0') || seen.has(id)) {
+          return invalid('重新定位的文件夹标识无效或重复')
+        }
+        seen.add(id)
+      }
+      if (!seen.size) return invalid('未指定重新定位的文件夹')
+    }
+    return { ok: true, command: {
+      type, projectId: projectId as string | undefined, name: name.trim(), paths: [...paths], home, source: source as string | undefined,
+      ...(folderIds && { folderIds: [...folderIds] }),
+    } }
   }
 
   if (type === 'project.create') {
@@ -251,7 +280,11 @@ export function relocateWorkspaceProject<S extends WorkspaceMetadataState>(
   const projects = state.projects.map((project) => {
     if (project.id !== projectId) return project
     changed = true
-    return { ...project, path, pathMissing: undefined, updatedAt: now }
+    const space = project.space
+    if (!space) return { ...project, path, pathMissing: undefined, updatedAt: now }
+    const primary = { ...space.folders[0], path, name: path.split(/[\\/]/).pop() || path }
+    return { ...project, path, pathMissing: undefined, updatedAt: now,
+      space: { ...space, folders: [primary, ...space.folders.slice(1).filter(f => f.path !== path)] } }
   })
   return changed ? { ...state, projects } as S : state
 }
@@ -331,6 +364,52 @@ export function applyWorkspaceCommand(
   command: WorkspaceCommand,
   context: WorkspaceCommandContext,
 ): WorkspaceCommandApplyResult {
+  if (command.type === 'project.configure') {
+    const space = context.preparedSpace
+    if (!space?.folders.length) return invalid('目录尚未验证')
+    const projectId = command.projectId ?? context.createProjectId()
+    const old = state.projects.find(p => p.id === projectId)
+    if (command.projectId && !old) return { ok: false, code: 'project-missing', message: '项目不存在' }
+    if (!command.projectId && old) return invalid('项目标识冲突')
+    const path = space.folders[0].path
+    const base = old ? state : createWorkspaceProject({ id: projectId, name: command.name, path }, state, context.now)
+    // Explicit relocations move history by identity. Removing or reordering folders
+    // must never redirect a thread to whichever path now occupies its former index.
+    const relocated = new Map<string, string>()
+    for (const [index, id] of command.folderIds?.entries() ?? []) {
+      if (id === null) continue
+      const from = old?.space ? old.space.folders.find(f => f.id === id)?.path : old?.id === id ? old.path : undefined
+      const to = space.folders[index]
+      if (!from || !to || (old?.space && to.id !== id)) return invalid('无法确认重新定位的文件夹')
+      relocated.set(from, to.path)
+    }
+    // On first upgrade only, the old path may still be a symlink or OS alias.
+    // Match its exact input, then use the canonical path already verified by Main.
+    if (old && !old.space && !relocated.has(old.path)) {
+      const index = command.paths.indexOf(old.path)
+      if (index >= 0) {
+        const canonical = space.folders[index]
+        if (!canonical) return invalid('无法确认原项目文件夹')
+        relocated.set(old.path, canonical.path)
+      }
+    }
+    const rootsChanged = JSON.stringify(old?.space?.folders.map(f => f.path) ?? [old?.path]) !== JSON.stringify(space.folders.map(f => f.path))
+    const threads = old ? base.threads.map(t => {
+      if (t.projectId !== projectId) return t
+      const cwd = t.chatState.cwd || old.path
+      return { ...t, chatState: {
+        ...t.chatState, cwd: relocated.get(cwd) ?? cwd,
+        ...(rootsChanged ? { sessionId: undefined, sessionBackendId: undefined } : {}),
+      } }
+    }) : base.threads
+    const projects = base.projects.map(p => p.id !== projectId ? p : {
+      ...p, path, name: command.name, space, pathMissing: undefined, updatedAt: context.now,
+    })
+    const projectHomeViewModes = { ...base.projectHomeViewModes, [projectId]: 'overview' as const }
+    return { ok: true, changed: true, projectId, state: withActiveWorkspaceTab({
+      ...base, projects, threads, projectHomeViewModes, activeProjectId: projectId, activeThreadId: '',
+    }, '') }
+  }
   if (command.type === 'project.create') {
     const projectId = context.createProjectId()
     const next = createWorkspaceProject({ id: projectId, name: command.name, path: command.path }, state, context.now)
@@ -353,7 +432,11 @@ export function applyWorkspaceCommand(
     if (!state.projects.some((project) => project.id === command.projectId)) {
       return { ok: false, code: 'project-missing', message: '项目不存在' }
     }
+    const previous = state.projects.find(p => p.id === command.projectId)
     const next = relocateWorkspaceProject(state, command.projectId, command.path, context.now)
+    if (previous?.path !== command.path) next.threads = next.threads.map(t => t.projectId === command.projectId
+      ? { ...t, chatState: { ...t.chatState, sessionId: undefined, sessionBackendId: undefined,
+          cwd: !t.chatState.cwd || t.chatState.cwd === previous?.path ? command.path : t.chatState.cwd } } : t)
     return { ok: true, state: next, changed: next !== state, projectId: command.projectId }
   }
 
@@ -385,6 +468,10 @@ export function workspaceCommandApplied(
   projectId?: string,
 ): boolean {
   switch (command.type) {
+    case 'project.configure':
+      return persisted.projects.some(p => p.id === projectId && p.name === command.name &&
+        p.space?.folders.length === command.paths.length && p.path === p.space.folders[0].path &&
+        Boolean(p.space.home?.enabled) === ['use', 'create', 'import'].includes(command.home))
     case 'project.create':
       return Boolean(projectId) && persisted.projects.some((project) => project.id === projectId)
     case 'project.remove':

@@ -45,6 +45,9 @@ export type RuntimeDevelopmentRuntimeBridgeOptions = {
   runtimeBroker?: { rebaseDevelopmentGeneration(runtimeScopeId: RuntimeScopeId, routeGeneration: number, fromGeneration: number, toGeneration: number): void }
   isAuthorityCurrent?: (authority: RuntimeDevelopmentAuthority) => boolean
   resolveProspectiveRoot?: (runtimeScopeId: RuntimeScopeId) => Promise<string>
+  /** Project homes use the host compiler. They never execute a legacy package's dev/build scripts. */
+  isProjectApp?: (runtimeScopeId: RuntimeScopeId) => boolean
+  publishProjectApp?: (runtimeScopeId: RuntimeScopeId, beforeCommit: () => boolean) => Promise<void>
   onSnapshot?: (snapshot: RuntimeDevelopmentSnapshot) => void
 }
 
@@ -76,6 +79,7 @@ export class RuntimeDevelopmentRuntimeBridge {
     leaseOnly: boolean
     repair?: boolean
     prospective: boolean
+    projectApp?: boolean
     rootLease?: RuntimeRootLease
     routeGeneration: number
     developmentGeneration: number
@@ -92,7 +96,7 @@ export class RuntimeDevelopmentRuntimeBridge {
   }
 
   async fingerprint(runtimeScopeId: RuntimeScopeId): Promise<string> {
-    const definition = this.options.resolveDefinition(runtimeScopeId)
+    const definition = this.options.isProjectApp?.(runtimeScopeId) ? null : this.options.resolveDefinition(runtimeScopeId)
     if (!definition) {
       const consumer = this.developmentConsumers.get(runtimeScopeId)
       if (!consumer?.prospective || !consumer.rootLease) throw new Error('runtime-definition-missing')
@@ -107,7 +111,7 @@ export class RuntimeDevelopmentRuntimeBridge {
     logBridge('info', 'open', authority.runtimeScopeId, 'runtime-open-enter')
     const openOperation = Symbol(authority.runtimeScopeId)
     this.openOperations.set(authority.runtimeScopeId, openOperation)
-    const definition = this.options.resolveDefinition(authority.runtimeScopeId)
+    const definition = this.options.isProjectApp?.(authority.runtimeScopeId) ? null : this.options.resolveDefinition(authority.runtimeScopeId)
     if (!definition) return this.openProspective(authority, openOperation)
     const inspected = await this.inspect(definition.rootPath)
     if (!this.isOpenCurrent(authority, openOperation)) return null
@@ -174,6 +178,8 @@ export class RuntimeDevelopmentRuntimeBridge {
   async handle(intent: RuntimeDevelopmentIntent): Promise<void> {
     if (intent.type === 'cancel-save') {
       if (!sameFence(this.saveFences.get(intent.runtimeScopeId), intent)) return
+      // A host publish checks the coordinator fence again immediately before activation.
+      if (this.developmentConsumers.get(intent.runtimeScopeId)?.projectApp) return
       const definition = this.options.resolveDefinition(intent.runtimeScopeId)
       if (definition) await this.options.manager.cancelBuild(definition.id)
       return
@@ -181,9 +187,9 @@ export class RuntimeDevelopmentRuntimeBridge {
     if (intent.type === 'closed') {
       // Only the close that actually ended this session may restore viewing;
       // a late or duplicate close must not restart a newer session's server.
-      const repair = this.developmentConsumers.get(intent.runtimeScopeId)?.repair
+      const consumer = this.developmentConsumers.get(intent.runtimeScopeId)
       if (await this.releaseDevelopment(intent.runtimeScopeId, intent)) {
-        if (repair && !intent.retainRuntimeService) return
+        if (consumer?.projectApp || (consumer?.repair && !intent.retainRuntimeService)) return
         await this.restoreViewing(intent.runtimeScopeId, intent.retainRuntimeService)
       }
       return
@@ -205,7 +211,7 @@ export class RuntimeDevelopmentRuntimeBridge {
       current.consumerId = developmentConsumerId(snapshot)
       return snapshot
     }
-    await this.options.manager.cancelBuild(previous.runtimeDefinitionId ?? '')
+    if (previous.runtimeDefinitionId) await this.options.manager.cancelBuild(previous.runtimeDefinitionId)
     await this.releaseDevelopment(runtimeScopeId, previous)
     return this.open({ runtimeScopeId, routeGeneration: snapshot.routeGeneration, developmentGeneration: snapshot.developmentGeneration }, options)
   }
@@ -237,6 +243,7 @@ export class RuntimeDevelopmentRuntimeBridge {
       consumerId: developmentConsumerId(authority),
       leaseOnly: true,
       prospective: true,
+      projectApp: this.options.isProjectApp?.(authority.runtimeScopeId) === true,
       rootLease: result.lease,
       routeGeneration: authority.routeGeneration,
       developmentGeneration: authority.developmentGeneration,
@@ -250,7 +257,7 @@ export class RuntimeDevelopmentRuntimeBridge {
    */
   async bindDefinition(runtimeScopeId: RuntimeScopeId, definition: LocalAppDefinition): Promise<RuntimeRootLease | null> {
     const consumer = this.developmentConsumers.get(runtimeScopeId)
-    if (!consumer?.prospective || !consumer.rootLease) return null
+    if (!consumer?.prospective || !consumer.rootLease || consumer.projectApp) return null
     const inspected = await this.inspect(definition.rootPath)
     if (!inspected.ok) throw new Error(inspected.code)
     const rebound = await this.rootExecutionRegistry.rebindDevelopmentLease(consumer.rootLease, {
@@ -321,7 +328,8 @@ export class RuntimeDevelopmentRuntimeBridge {
       await this.releaseDevelopment(authority.runtimeScopeId, authority)
       return null
     }
-    this.options.coordinator.open({ ...authority, entryFingerprint, saveCapability: 'unavailable' })
+    const projectApp = this.developmentConsumers.get(authority.runtimeScopeId)?.projectApp
+    this.options.coordinator.open({ ...authority, entryFingerprint, saveCapability: projectApp ? 'project-app' : 'unavailable' })
     this.options.coordinator.ready(authority)
     logBridge('info', 'open', authority.runtimeScopeId, 'runtime-open-succeeded')
     return this.options.coordinator.snapshot(authority.runtimeScopeId) ?? null
@@ -330,6 +338,9 @@ export class RuntimeDevelopmentRuntimeBridge {
   private async save(fence: RuntimeDevelopmentOperationFence): Promise<void> {
     if (!this.options.coordinator.canCommit(fence)) return
     logBridge('info', 'save', fence.runtimeScopeId, 'runtime-save-enter')
+    if (this.developmentConsumers.get(fence.runtimeScopeId)?.projectApp) {
+      return this.publishProjectApp(fence)
+    }
     const definition = this.options.resolveDefinition(fence.runtimeScopeId)
     if (!definition || definition.id !== this.options.coordinator.snapshot(fence.runtimeScopeId)?.runtimeDefinitionId) {
       this.options.coordinator.completeSave(fence, 'aborted')
@@ -373,6 +384,37 @@ export class RuntimeDevelopmentRuntimeBridge {
     const succeeded = snapshot.mode === 'static' && snapshot.buildStatus === 'ready' && snapshot.status === 'ready'
     this.options.coordinator.completeSave(fence, succeeded ? 'saved' : 'build-failed')
     logBridge(succeeded ? 'info' : 'error', 'save', fence.runtimeScopeId, succeeded ? 'runtime-save-succeeded' : 'runtime-build-failed')
+  }
+
+  private async publishProjectApp(fence: RuntimeDevelopmentOperationFence): Promise<void> {
+    const scope = fence.runtimeScopeId
+    const consumer = this.developmentConsumers.get(scope)
+    const lease = consumer?.rootLease
+    const beforeCommit = () => Boolean(
+      lease && this.rootExecutionRegistry.getByRoot(lease.canonicalRoot)?.leaseId === lease.leaseId &&
+      consumer === this.developmentConsumers.get(scope) &&
+      consumer?.routeGeneration === fence.routeGeneration && consumer.developmentGeneration === fence.developmentGeneration &&
+      this.options.isProjectApp?.(scope) && (this.options.isAuthorityCurrent?.(fence) ?? true) &&
+      this.options.coordinator.canCommit(fence),
+    )
+    this.saveFences.set(scope, fence)
+    try {
+      if (!beforeCommit()) {
+        this.options.coordinator.completeSave(fence, 'aborted')
+        return
+      }
+      if (!this.options.publishProjectApp) throw new Error('project-app-publisher-unavailable')
+      await this.options.publishProjectApp(scope, beforeCommit)
+      const published = beforeCommit()
+      this.options.coordinator.completeSave(fence, published ? 'saved' : 'aborted')
+      logBridge('info', 'save', scope, published ? 'runtime-save-succeeded' : 'runtime-save-aborted')
+    } catch {
+      const failed = beforeCommit()
+      this.options.coordinator.completeSave(fence, failed ? 'build-failed' : 'aborted')
+      logBridge('error', 'save', scope, failed ? 'runtime-build-failed' : 'runtime-save-aborted')
+    } finally {
+      if (sameFence(this.saveFences.get(scope), fence)) this.saveFences.delete(scope)
+    }
   }
 
   /**

@@ -101,6 +101,11 @@ export type ClaudeChatSubmitPayload = {
   projectId?: string
   /** Main-only capability bit. Legacy/main-window chat payloads are stripped of it. */
   projectRuntimePrompt?: boolean
+  /** Main-only. Run in the project application builder instead of the website Runtime. */
+  projectApp?: boolean
+  /** Derived by the project broker from the workspace record, never from a renderer request. */
+  additionalDirectories?: string[]
+  offlineDirectoryCount?: number
   attachments?: ClaudeChatAttachment[]
   threadId?: string
   /** 本次请求使用的线程级模型选择 / Per-thread model pick for this request */

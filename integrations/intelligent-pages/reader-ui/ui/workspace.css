@@ -1,0 +1,219 @@
+/* Workspace geometry matches the host toolbar. Only long-form reading is width limited. */
+.agentos-reader {
+  --inset: var(--space-6);
+  --row-bg: var(--color-token-list-hover-background);
+  --selected-bg: var(--color-token-list-active-selection-background);
+  --hairline: var(--color-token-border);
+  --quiet: var(--color-token-text-secondary);
+  line-height: var(--line-height-normal, 1.5);
+  scrollbar-gutter: stable;
+}
+.agentos-reader .reader-content {
+  width: 100%;
+  max-width: none;
+  min-height: 0;
+  margin: 0;
+  padding: var(--space-4) var(--inset) var(--space-10);
+}
+.agentos-reader .reader-content.compact {
+  padding-top: 0;
+}
+.agentos-reader .reader-content :is(.r-tabs, .localNav, .d-tabs) {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-start;
+  gap: var(--space-1);
+  padding: var(--space-2) 0;
+  margin: 0 0 var(--space-4);
+  border: none;
+  border-bottom: 1px solid var(--hairline);
+  color: var(--quiet);
+  font: var(--text-sm)/1.4 var(--font-sans);
+}
+.agentos-reader .reader-content :is(.r-tabs, .localNav, .d-tabs) a {
+  display: inline-flex;
+  min-height: 28px;
+  align-items: center;
+  padding: var(--space-1) 10px;
+  color: var(--quiet);
+  border: none;
+  border-radius: var(--radius-sm);
+  font-size: var(--text-sm);
+  font-weight: var(--font-weight-medium);
+  box-shadow: none;
+  text-decoration: none;
+}
+.agentos-reader .reader-content :is(.r-tabs, .localNav, .d-tabs) a:hover {
+  background: var(--row-bg);
+  color: var(--ink);
+}
+.agentos-reader .reader-content :is(.r-tabs, .localNav, .d-tabs) a[aria-current] {
+  background: var(--selected-bg);
+  color: var(--ink);
+  font-weight: var(--font-weight-semibold);
+}
+.agentos-reader .research-ledger {
+  --state-width: 88px;
+  --date-width: 50px;
+  --arrow-width: 28px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-6);
+  min-height: 0;
+  font: var(--text-base)/1.5 var(--font-sans);
+  color: var(--ink);
+}
+.agentos-reader .ledger-tools {
+  min-height: var(--size-chrome-control);
+  display: flex;
+  gap: var(--space-2);
+  align-items: center;
+  flex-wrap: wrap;
+  margin: 0 0 10px;
+}
+.agentos-reader .ledger-tools form,
+.agentos-reader .ledger-tools select {
+  display: flex;
+  align-items: center;
+  border: 1px solid var(--color-token-input-border);
+  border-radius: var(--radius-md);
+  background: var(--color-token-input-background);
+  height: 30px;
+  gap: 6px;
+  font-size: var(--text-sm);
+  padding: 0 var(--space-2);
+}
+.agentos-reader .ledger-tools form {
+  flex: 1 1 165px;
+  max-width: 330px;
+  color: var(--quiet);
+}
+.agentos-reader .ledger-tools form:focus-within {
+  outline: 2px solid var(--color-token-focus-border);
+  outline-offset: 1px;
+}
+.agentos-reader .ledger-tools input {
+  flex: 1;
+  width: 0;
+  outline: 0;
+  height: 100%;
+  color: var(--ink);
+}
+.agentos-reader .ledger-tools button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  background: transparent;
+  border-radius: var(--radius-sm);
+  color: var(--quiet);
+}
+.agentos-reader .ledger-tools button:hover {
+  background: var(--row-bg);
+  color: var(--ink);
+}
+.agentos-reader .ledger-count {
+  margin-left: auto;
+  font-size: var(--text-sm);
+  color: var(--quiet);
+  font-variant-numeric: tabular-nums;
+}
+.agentos-reader .reader-content :is(button, a, summary, textarea, select):focus-visible {
+  outline: 2px solid var(--color-token-focus-border);
+  outline-offset: -2px;
+}
+@container reader (max-width: 720px) {
+  .agentos-reader .reader-content {
+    --inset: var(--space-4);
+  }
+  .agentos-reader .research-ledger {
+    --state-width: 76px;
+    --date-width: 42px;
+  }
+  .agentos-reader .ledger-tools form {
+    max-width: none;
+  }
+}
+@container reader (max-width: 500px) {
+  .agentos-reader .ledger-count {
+    margin-left: 0;
+  }
+}
+
+/* List and detail panes share selection, history and the host's size tokens. */
+.agentos-reader .ledger-work {
+  min-width: 0;
+}
+.agentos-reader .ledger-tools input[type='search']::-webkit-search-cancel-button {
+  display: none;
+}
+.agentos-reader .library-tools :is(select, input[type='date']) {
+  flex: 0 1 auto;
+  background: var(--color-token-input-background);
+  min-width: 0;
+  max-width: 154px;
+  height: 30px;
+  font-size: var(--text-sm);
+  color: var(--ink);
+  padding-inline: var(--space-2);
+  border: 1px solid var(--color-token-input-border);
+  border-radius: var(--radius-md);
+}
+.agentos-reader .library-tools input[type='date'] {
+  width: 128px;
+}
+.agentos-reader .library-tools select {
+  text-overflow: ellipsis;
+}
+.agentos-reader .library-directions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  align-items: center;
+  margin-bottom: var(--space-3);
+}
+.agentos-reader .library-directions a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 26px;
+  padding: 0 9px;
+  gap: 6px;
+  border-radius: var(--radius-sm);
+  color: var(--quiet);
+  font-size: var(--text-sm);
+}
+.agentos-reader .library-directions a:hover {
+  background: var(--row-bg);
+}
+.agentos-reader .library-directions [aria-current] {
+  background: var(--selected-bg);
+  color: var(--ink);
+  font-weight: var(--font-weight-medium);
+}
+.agentos-reader .library-directions a span {
+  color: var(--quiet);
+  font-variant-numeric: tabular-nums;
+}
+.agentos-reader .library-records {
+  --state-width: min(112px, 10cqi);
+}
+@container reader (max-width: 1050px) {
+  .agentos-reader .library-tools :is(select, input[type='date']) {
+    max-width: 128px;
+  }
+}
+@container reader (max-width: 600px) {
+  .agentos-reader .library-records {
+    --state-width: 80px;
+  }
+}
+.agentos-reader [data-reader-kind='note'] .ledger-tools select {
+  max-width: min(200px, 100%);
+}
+.agentos-reader [data-reader-kind='note'] .library-records {
+  --date-width: 84px;
+  --state-width: 45px;
+}
+/* Keep the first render readable until the preview's ResizeObserver runs. */

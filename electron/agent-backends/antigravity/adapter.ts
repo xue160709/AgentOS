@@ -24,6 +24,7 @@ import {
 } from '../cli-shared'
 import { Timeline, outputText, preview } from '../timeline'
 import { AgySubagents } from './subagents'
+import { cliExtraDirectories } from '../project-directories'
 import { initializeCli } from '../cli-handshake'
 import { StdioJsonRpcClient } from '../stdio-jsonrpc'
 import {
@@ -147,7 +148,9 @@ export class AntigravityBackendAdapter implements AgentBackendAdapter {
     resumeSessionId?: string,
     refreshedOptions=false,
   ): Promise<{ retryWithoutSession: boolean;refreshOptions?:boolean }> {
-    const args = context.textOnly ? textOnlyAgent(context.cwd) : ['acp', ...(config.extraArgs ?? [])]
+    const args = context.textOnly ? textOnlyAgent(context.cwd) : [
+      'acp', ...cliExtraDirectories(context).flatMap(directory => ['--add-dir', directory]), ...(config.extraArgs ?? []),
+    ]
     let didEmitOutput = false
     let accumulatedText = ''
     let activeSessionId = resumeSessionId || ''

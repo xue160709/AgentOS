@@ -29,9 +29,12 @@
   },
   "files": [
     "dist",
-    "dist-electron"
+    "dist-electron",
+    "!dist-electron/project-app{,/**/*}"
   ],
   "extraResources": [
+    // Default application filters omit .d.ts, which the offline project compiler needs.
+    { "from": "dist-electron/project-app", "to": "project-app", "filter": ["guest.js", "worker.js", "compiler.cjs", "reader-worker.cjs", "LICENSE-IntelligentOS-APP.txt", "LICENSE-project-runtime.txt", "types/**/*", "lib/**/*", "!lib/typescript.js"] },
     { "from": "electron/weixin/tencent/LICENSE", "to": "licenses/openclaw-weixin.txt" },
     { "from": ".agents/skills/a2ui-project-home-panel", "to": ".agents/skills/a2ui-project-home-panel" }
   ],

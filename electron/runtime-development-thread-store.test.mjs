@@ -346,3 +346,28 @@ test('Runtime SQLite rows with an unknown owner kind are rejected during recover
     assert.deepEqual(rejected.runtimeDevelopmentThreads, [])
   })
 })
+
+test('AC-PAPP-002 development app identity survives SQLite upgrades, fallback and reloading', { skip: !hasSqlite() }, async () => {
+  await withTempUserData(async (directory) => {
+    const { RuntimeDevelopmentThreadStore, normalizeRuntimeDevelopmentThread } = loadRuntimeStore()
+    const db = join(directory, 'chat-workspace.sqlite')
+    const legacy = createRuntimeThread()
+    await new RuntimeDevelopmentThreadStore(directory).save({ runtimeDevelopmentThreads: [legacy] }, 0)
+    execFileSync('sqlite3', [db, 'ALTER TABLE runtime_development_threads DROP COLUMN project_app_id;'])
+    await rm(join(directory, 'runtime-development-workspace.json'))
+    const upgraded = new RuntimeDevelopmentThreadStore(directory)
+    assert.equal(upgraded.read().runtimeDevelopmentThreads[0].id, legacy.id)
+    const app = createRuntimeThread({ id: 'calendar', projectAppId: 'course.calendar' })
+    const both = await upgraded.save({ runtimeDevelopmentThreads: [legacy, app] }, 1)
+    assert.equal(both.runtimeThreadRevision, 2)
+    const sidecar = JSON.parse(readFileSync(join(directory, 'runtime-development-workspace.json'), 'utf8'))
+    assert.equal(sidecar.runtimeDevelopmentThreads.find(t => t.id === app.id).projectAppId, 'course.calendar')
+    await rm(join(directory, 'runtime-development-workspace.json'))
+    const dbOnly = new RuntimeDevelopmentThreadStore(directory).read().runtimeDevelopmentThreads
+    assert.equal(dbOnly.find(t => t.id === app.id).projectAppId, 'course.calendar')
+    assert.equal(dbOnly.find(t => t.id === legacy.id).projectAppId, undefined)
+    assert.equal(normalizeRuntimeDevelopmentThread({ ...app, projectAppId: '../../x' }), null)
+    assert.equal(normalizeRuntimeDevelopmentThread({ ...app, runtimeDefinitionId: 'invalid' }), null)
+    assert.equal(normalizeRuntimeDevelopmentThread({ ...app, runtimeScopeId: 'workspace:app', runtimeOwner: { kind: 'workspace' }, runtimeDefinitionId: 'app' }), null)
+  })
+})

@@ -99,6 +99,7 @@ test('AC-CCR-001/002 use one protocol for chat and probe and never send a prompt
     assert.doesNotMatch(result.reason, /DO_NOT_ECHO/)
     const session = new ClaudeCliSession({
       executable, cwd: directory, env: {PATH: process.env.PATH}, signal: AbortSignal.timeout(5000), resume: 'existing',
+      additionalDirectories: ['/attached one', '/attached two'],
     })
     try {
       await assert.rejects(session.send('PRIVATE_INPUT', () => assert.fail('unexpected output')), error => {
@@ -117,6 +118,9 @@ test('AC-CCR-001/002 use one protocol for chat and probe and never send a prompt
     }
     assert.ok(launches[0].args.includes('--no-session-persistence'))
     assert.ok(launches[1].args.includes('--resume'))
+    assert.equal(launches[0].args.includes('--add-dir'), false)
+    const offset = launches[1].args.indexOf('--add-dir')
+    assert.deepEqual(launches[1].args.slice(offset, offset + 3), ['--add-dir', '/attached one', '/attached two'])
     assert.doesNotMatch(JSON.stringify(events), /PRIVATE_INPUT/)
   })
 

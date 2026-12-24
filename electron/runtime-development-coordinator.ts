@@ -37,7 +37,12 @@ export type RuntimeDevelopmentCoordinatorOptions = {
   onSnapshot?: (snapshot: RuntimeDevelopmentSnapshot) => void
 }
 
-type RuntimeRunRoute = RuntimeDevelopmentAuthority & { isPlan: boolean; phase: 'submitting' | 'accepted' }
+type RuntimeRunRoute = RuntimeDevelopmentAuthority & {
+  isPlan: boolean
+  phase: 'submitting' | 'accepted'
+  /** Only a round submitted after an interruption can repair that round. */
+  repairing?: string[]
+}
 type RuntimeDevelopmentSession = RuntimeDevelopmentOpenInput & {
   phase: RuntimeDevelopmentSnapshot['phase']
   exitRequested: boolean
@@ -141,6 +146,7 @@ export class RuntimeDevelopmentCoordinator implements RuntimeEditRunnerHook {
       developmentGeneration: input.developmentGeneration,
       isPlan: input.permissionMode === 'plan',
       phase: 'submitting',
+      repairing: session.saveCapability === 'project-app' ? [...session.failedMutationRunIds] : undefined,
     }
     this.runs.set(input.pendingRequestId, route)
     session.activeRunIds.add(input.pendingRequestId)
@@ -167,7 +173,11 @@ export class RuntimeDevelopmentCoordinator implements RuntimeEditRunnerHook {
     }
     const session = this.current(input)
     if (!session || session.phase !== 'live' || session.exitRequested || this.quitting || this.runs.has(input.requestId)) return false
-    const route: RuntimeRunRoute = { runtimeScopeId: input.runtimeScopeId, routeGeneration: input.routeGeneration, developmentGeneration: input.developmentGeneration, isPlan: input.permissionMode === 'plan', phase: 'accepted' }
+    const route: RuntimeRunRoute = {
+      runtimeScopeId: input.runtimeScopeId, routeGeneration: input.routeGeneration, developmentGeneration: input.developmentGeneration,
+      isPlan: input.permissionMode === 'plan', phase: 'accepted',
+      repairing: session.saveCapability === 'project-app' ? [...session.failedMutationRunIds] : undefined,
+    }
     this.runs.set(input.requestId, route)
     session.activeRunIds.add(input.requestId)
     session.mutationCountByRun.set(input.requestId, 0)
@@ -203,7 +213,7 @@ export class RuntimeDevelopmentCoordinator implements RuntimeEditRunnerHook {
       changed = true
     }
     for (const session of affected) {
-      if (session.failedMutationRunIds.size > 0) {
+      if (session.failedMutationRunIds.size > 0 && session.saveCapability !== 'project-app') {
         this.failNeedsAttention(session, undefined, '修改未自动保存，请检查失败或取消后的文件。')
       } else {
         this.publish(session)
@@ -271,7 +281,17 @@ export class RuntimeDevelopmentCoordinator implements RuntimeEditRunnerHook {
     for (const promptId of [...session.waitingPromptIds]) {
       if (promptId.startsWith(`${input.requestId}:`)) session.waitingPromptIds.delete(promptId)
     }
-    if ((input.phase === 'failed' || input.phase === 'cancelled') && (session.mutationCountByRun.get(input.requestId) ?? 0) > 0) {
+    if (session.saveCapability === 'project-app' && !route.isPlan) {
+      // A CLI may write with shell tools which emit no per-file diff. Never publish
+      // a half-written app after cancellation. Allow a subsequent repair round.
+      if (input.phase !== 'succeeded') {
+        session.failedMutationRunIds.add(input.requestId)
+        session.userMessage = '修改中断，源码已保留，请继续修复后再更新。'
+      } else if (route.repairing?.length) {
+        for (const failedRequest of route.repairing) session.failedMutationRunIds.delete(failedRequest)
+        if (!session.failedMutationRunIds.size) session.userMessage = undefined
+      }
+    } else if ((input.phase === 'failed' || input.phase === 'cancelled') && (session.mutationCountByRun.get(input.requestId) ?? 0) > 0) {
       session.failedMutationRunIds.add(input.requestId)
       this.failNeedsAttention(session, undefined, '修改未自动保存，请检查失败或取消后的文件。')
     }
@@ -284,10 +304,16 @@ export class RuntimeDevelopmentCoordinator implements RuntimeEditRunnerHook {
     const session = this.current(authority)
     if (!session || session.phase === 'closed') return session ? this.toSnapshot(session) : null
     if (!session.exitRequested) {
+      if (session.saveCapability === 'unavailable' && session.errorCode && !session.activeRunIds.size) {
+        // A disconnected source has no lease or readable tree to fingerprint.
+        this.close(session, false, session.userMessage, session.errorCode)
+        return this.toSnapshot(session)
+      }
       session.exitRequested = true
       // Run/permission 等待时间不计入源码稳定期；最后一个 blocker 清理后才启动 30s settle gate。
       session.gateStartedAt = undefined
-      const blockedByFailedMutation = session.failedMutationRunIds.size > 0
+      // A pending app repair may still succeed after the window is closed.
+      const blockedByFailedMutation = session.failedMutationRunIds.size > 0 && session.saveCapability !== 'project-app'
       session.settleOperationId = blockedByFailedMutation ? undefined : this.createOperationId()
       session.phase = session.waitingPromptIds.size > 0 || blockedByFailedMutation ? 'needs_attention' : 'exit_requested'
       this.publish(session)
@@ -303,6 +329,12 @@ export class RuntimeDevelopmentCoordinator implements RuntimeEditRunnerHook {
     this.invalidateOperation(session, false)
     const previousGeneration = session.developmentGeneration
     session.developmentGeneration += 1
+    if (session.phase === 'closed' || (session.errorCode === 'runtime-scope-stale' && !session.activeRunIds.size)) {
+      // The lease was released. open() must sample the current binding and its
+      // fingerprint again before accepting any submissions in the new window.
+      session.phase = 'closed'
+      return this.toSnapshot(session)
+    }
     for (const requestId of session.activeRunIds) {
       const route = this.runs.get(requestId)
       if (route && route.runtimeScopeId === runtimeScopeId && route.developmentGeneration === previousGeneration) {
@@ -361,6 +393,10 @@ export class RuntimeDevelopmentCoordinator implements RuntimeEditRunnerHook {
     session.settleOperationId = undefined
     if (result === 'saved') {
       this.close(session, false, '已保存预览。')
+    } else if (session.saveCapability === 'project-app') {
+      // The last known good release is independent of this editor. Release the
+      // source lease on failure so the user can repair, reconnect or detach.
+      this.close(session, false, '修改已保留，页面未更新。', 'runtime-build-failed')
     } else if (result === 'build-failed') {
       session.phase = 'preview_update_failed'
       session.errorCode = 'runtime-build-failed'
@@ -382,7 +418,7 @@ export class RuntimeDevelopmentCoordinator implements RuntimeEditRunnerHook {
     session.routeGeneration = routeGeneration
     session.developmentGeneration += 1
     session.exitRequested = false
-    session.phase = 'needs_attention'
+    if (session.phase !== 'closed') session.phase = 'needs_attention'
     session.errorCode = 'runtime-scope-stale'
     session.userMessage = 'Runtime 位置已变化，请重新打开后继续。'
     this.publish(session)
@@ -419,6 +455,10 @@ export class RuntimeDevelopmentCoordinator implements RuntimeEditRunnerHook {
   }
 
   private maybeSettle(session: RuntimeDevelopmentSession): void {
+    if (session.saveCapability === 'project-app' && session.exitRequested && session.phase !== 'closed' &&
+        session.failedMutationRunIds.size && !session.activeRunIds.size && !session.activeAgentLeaseIds.size && !session.waitingPromptIds.size) {
+      return this.close(session, false, '修改中断，源码已保留，页面未更新。', 'runtime-build-failed')
+    }
     if (!this.canProbe(session) || session.probePending) return
     if (session.gateStartedAt === undefined) {
       session.gateStartedAt = this.now()
@@ -453,11 +493,16 @@ export class RuntimeDevelopmentCoordinator implements RuntimeEditRunnerHook {
 
   private finishStable(session: RuntimeDevelopmentSession, fingerprint: string): void {
     if (!this.canProbe(session)) return
+    if (session.saveCapability === 'project-app') {
+      console.info('[runtime-development/coordinator]', {
+        code: fingerprint === session.entryFingerprint ? 'project-app-source-unchanged' : 'project-app-source-changed',
+      })
+    }
     if (fingerprint === session.entryFingerprint) return this.close(session, false)
     if (session.saveCapability === 'development-only') return this.close(session, true, '修改仅在运行中的页面可见。')
     // The bridge rebuilds and restarts the served bundle once the session closes.
     if (session.saveCapability === 'server') return this.close(session, true, '页面会更新到修改后的版本。')
-    if (session.saveCapability !== 'static') return this.failNeedsAttention(session, 'runtime-save-unavailable', '此 Runtime 没有可靠的保存声明。')
+    if (session.saveCapability !== 'static' && session.saveCapability !== 'project-app') return this.failNeedsAttention(session, 'runtime-save-unavailable', '此 Runtime 没有可靠的保存声明。')
     if (session.autoSaveAttemptedGeneration === session.developmentGeneration) return
     const operationId = session.settleOperationId
     if (!operationId) return
@@ -469,7 +514,7 @@ export class RuntimeDevelopmentCoordinator implements RuntimeEditRunnerHook {
     this.emit({ type: 'save', runtimeScopeId: session.runtimeScopeId, routeGeneration: session.routeGeneration, developmentGeneration: session.developmentGeneration, operationId })
   }
 
-  private close(session: RuntimeDevelopmentSession, retainRuntimeService: boolean, userMessage?: string): void {
+  private close(session: RuntimeDevelopmentSession, retainRuntimeService: boolean, userMessage?: string, errorCode?: RuntimeDevelopmentErrorCode): void {
     const fence = this.fence(session) ?? {
       runtimeScopeId: session.runtimeScopeId,
       routeGeneration: session.routeGeneration,
@@ -482,7 +527,7 @@ export class RuntimeDevelopmentCoordinator implements RuntimeEditRunnerHook {
     session.settleOperationId = undefined
     session.buildOperationId = undefined
     session.userMessage = userMessage
-    session.errorCode = undefined
+    session.errorCode = errorCode
     session.activeRunIds.clear()
     session.activeAgentLeaseIds.clear()
     session.waitingPromptIds.clear()
@@ -492,6 +537,7 @@ export class RuntimeDevelopmentCoordinator implements RuntimeEditRunnerHook {
 
   private timeout(session: RuntimeDevelopmentSession): void {
     if (!session.exitRequested || session.phase === 'closed' || session.phase === 'saving') return
+    if (session.saveCapability === 'project-app') return this.close(session, false, '等待修改稳定超时，尚未自动保存。', 'runtime-save-timeout')
     this.clearSessionTimer(session)
     session.phase = 'needs_attention'
     session.errorCode = 'runtime-save-timeout'
@@ -599,6 +645,7 @@ export class RuntimeDevelopmentCoordinator implements RuntimeEditRunnerHook {
     return {
       runtimeScopeId: session.runtimeScopeId,
       runtimeDefinitionId: session.runtimeDefinitionId,
+      ...(session.saveCapability === 'project-app' ? { projectApp: true } : {}),
       routeGeneration: session.routeGeneration,
       developmentGeneration: session.developmentGeneration,
       phase: session.phase,

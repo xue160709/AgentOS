@@ -32,5 +32,27 @@ export function validatedWorkspaceMirror(raw: unknown, current: ChatWorkspaceSta
   ) {
     throw new Error('Workspace discussion changed')
   }
+  // Only Main's project command may grant folders or install an app.
+  for (const project of next.projects) {
+    const prior = current?.projects.find(item => item.id === project.id)
+    if (prior?.space) {
+      project.path = prior.path
+      project.space = prior.space
+    } else {
+      delete project.space
+    }
+  }
+  // Older renderer mirrors may still have a CLI handle capable of reading a removed folder.
+  const scoped = new Set(current?.projects.filter(p => p.space).map(p => p.id))
+  if (scoped.size && current) {
+    const prior = new Map(current.threads.map(t => [t.id, t]))
+    for (const thread of next.threads) {
+      if (!scoped.has(thread.projectId)) continue
+      const original = prior.get(thread.id)
+      if (!original || original.projectId !== thread.projectId) throw new Error('Invalid workspace thread')
+      const { cwd, sessionId, sessionBackendId } = original.chatState
+      thread.chatState = { ...thread.chatState, cwd, sessionId, sessionBackendId }
+    }
+  }
   return next
 }

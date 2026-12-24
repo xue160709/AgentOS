@@ -1,0 +1,121 @@
+/* Shared workspace controls for the daily queue, subscription lists and saved decisions. */
+.agentos-reader .reader-content :is(.d-pick, .d-undo, .d-primary, .solid, .save.full) {
+  min-height: 28px;
+  height: auto;
+  padding: 5px 10px;
+  font: var(--font-weight-medium) var(--text-sm)/1.4 var(--font-sans);
+  border-radius: var(--radius-sm);
+  gap: 6px;
+  letter-spacing: 0;
+}
+
+.agentos-reader [data-reader-kind='today'] .r-datebar {
+  margin: 0 0 var(--space-4);
+  padding: var(--space-2) 0;
+  border-bottom: 1px solid var(--hairline);
+}
+.agentos-reader [data-reader-kind='today'] .r-datebar b {
+  font: var(--font-weight-semibold) var(--text-base)/1.5 var(--font-sans);
+}
+.agentos-reader [data-reader-kind='today'] .r-datebar :is(nav, span) {
+  color: var(--quiet);
+  font-size: var(--text-sm);
+}
+.agentos-reader .reader-content .r-head {
+  margin: var(--space-2) 0 var(--space-4);
+  padding: 0;
+  border: none;
+}
+.agentos-reader .reader-content .r-head h1 {
+  font-size: var(--text-heading-sm);
+  margin: var(--space-1) 0;
+}
+.agentos-reader .reader-content .r-head p {
+  font-size: var(--text-base);
+  color: var(--quiet);
+}
+.agentos-reader .reader-content .r-number {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+}
+.agentos-reader .reader-content .r-number strong {
+  font: var(--font-weight-semibold) var(--text-lg)/1.5 var(--font-sans);
+  color: var(--ink);
+}
+.agentos-reader .reader-content .r-number span {
+  font-size: var(--text-sm);
+  margin: 0;
+}
+.agentos-reader .reader-content .r-kicker {
+  font-size: var(--text-sm);
+  color: var(--quiet);
+  font-weight: var(--font-weight-medium);
+  letter-spacing: 0;
+}
+.agentos-reader .reader-content .r-feature h1 {
+  margin: var(--space-2) 0 var(--space-3);
+  font-size: var(--text-heading-md);
+  line-height: 1.45;
+}
+.agentos-reader .reader-content .r-lead {
+  font-size: var(--text-base);
+  margin: var(--space-3) 0;
+}
+.agentos-reader .reader-content .r-heading {
+  margin: 0 0 var(--space-2);
+  padding-bottom: var(--space-2);
+}
+.agentos-reader .reader-content .r-heading :is(h2, h3) {
+  font-size: var(--text-base);
+}
+.agentos-reader .reader-content .r-heading a {
+  font-size: var(--text-sm);
+}
+.agentos-reader .reader-content .r-bottom {
+  margin-top: var(--space-6);
+  padding-top: var(--space-4);
+  border-color: var(--hairline);
+}
+.agentos-reader .reader-content .r-options {
+  gap: var(--space-1);
+}
+.agentos-reader .reader-content .r-options a {
+  font: var(--text-sm)/1.5 var(--font-sans);
+  padding: 5px 9px;
+  border: 0;
+  border-radius: var(--radius-sm);
+}
+.agentos-reader .reader-content .r-options a:hover {
+  background: var(--row-bg);
+  color: var(--ink);
+}
+.agentos-reader .reader-content .r-options a[aria-current] {
+  background: var(--selected-bg);
+  color: var(--ink);
+}
+
+/* With no lead story, give the follow-up list the full width of the workspace. */
+.agentos-reader .reader-content .r-cover.no-edition {
+  display: block;
+  margin-block: var(--space-4);
+  padding-bottom: 0;
+}
+.agentos-reader .reader-content .no-edition .r-feature h1 {
+  font-size: var(--text-base);
+  margin-bottom: var(--space-1);
+}
+.agentos-reader .reader-content .no-edition .r-lead {
+  margin: 0;
+  color: var(--quiet);
+  font-size: var(--text-sm);
+}
+.agentos-reader .reader-content .no-edition .r-rail {
+  border: 0;
+  margin-top: var(--space-4);
+  padding: 0;
+}
+.agentos-reader .no-edition .r-rail > .r-inline {
+  display: inline-flex;
+  margin: var(--space-2) var(--space-4) var(--space-1) 0;
+}

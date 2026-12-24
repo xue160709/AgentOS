@@ -12,6 +12,7 @@ import { ProjectChatSnapshotController } from '../workspace-session'
 import { ChatPage } from './ChatPage'
 import { useBrokerSnapshotSource } from './broker-snapshot-source'
 import { usePublishedThreadChatStates } from './thread-chat-state-store'
+import { chatWindowProject } from './thread-directory'
 import { runtimeEditStatus } from '../runtime-event-state'
 import { useI18n } from '../../i18n/i18n'
 import { IconInline } from '../../icon-inline'
@@ -75,14 +76,22 @@ export function ProjectChatWindowPage({ projectId }: { projectId: string }) {
   }, [flushViewState])
 
   const refreshSnapshot = useCallback(async () => {
+    const controller = controllerRef.current
     const result = await window.projectChat?.getSnapshot(projectId)
+    if (controller !== controllerRef.current) return
     if (!result) return setState({ kind: 'error' })
     if (result.ok) {
-      controllerRef.current.adopt(result.value)
+      const current = controller.snapshot(projectId)
+      if (current && current.routeGeneration === result.value.routeGeneration && current.sequence > result.value.sequence) return
+      controller.adopt(result.value)
       setState({ kind: 'ready', snapshot: result.value })
     } else if (result.error.code === 'project-not-found') setState({ kind: 'removed' })
     else setState({ kind: 'error' })
   }, [projectId])
+
+  const recheckDirectories = useCallback(() => {
+    void refreshSnapshot().catch(() => undefined)
+  }, [refreshSnapshot])
 
   useEffect(() => {
     controllerRef.current = new ProjectChatSnapshotController()
@@ -99,6 +108,7 @@ export function ProjectChatWindowPage({ projectId }: { projectId: string }) {
         setNewThreadModelPick(undefined)
         setSelectedThreadId(event.threadId)
         queueViewState({ selectedThreadId: event.threadId, draft: '' })
+        recheckDirectories()
         return
       }
       if (event.type !== 'snapshot') return
@@ -121,16 +131,18 @@ export function ProjectChatWindowPage({ projectId }: { projectId: string }) {
       else setState({ kind: 'error' })
     }).catch(() => { if (active) setState({ kind: 'error' }) })
     const flush = () => flushViewState()
+    window.addEventListener('focus', recheckDirectories)
     window.addEventListener('blur', flush)
     window.addEventListener('beforeunload', flush)
     return () => {
       active = false
       unsubscribe()
+      window.removeEventListener('focus', recheckDirectories)
       window.removeEventListener('blur', flush)
       window.removeEventListener('beforeunload', flush)
       flushViewState()
     }
-  }, [flushViewState, projectId, queueViewState, refreshSnapshot])
+  }, [flushViewState, projectId, queueViewState, recheckDirectories, refreshSnapshot])
 
   const snapshot = state.kind === 'ready' ? state.snapshot : undefined
   // 与主窗口共用一条读取路径：ChatPage 只从 store 与 broker seam 取数据。
@@ -159,13 +171,15 @@ export function ProjectChatWindowPage({ projectId }: { projectId: string }) {
     setNewThreadModelPick(undefined)
     setSelectedThreadId(nextId)
     queueViewState({ selectedThreadId: nextId })
-  }, [queueViewState])
+    recheckDirectories()
+  }, [queueViewState, recheckDirectories])
 
   const beginNewThread = useCallback(() => {
     setCreatingNewThread(true)
     setSelectedThreadId(undefined)
     queueViewState({ selectedThreadId: undefined })
-  }, [queueViewState])
+    recheckDirectories()
+  }, [queueViewState, recheckDirectories])
 
   const onDraftChange = useCallback((draft: string) => queueViewState({ draft }), [queueViewState])
   const openUnreadExternal = useCallback(() => {
@@ -184,6 +198,7 @@ export function ProjectChatWindowPage({ projectId }: { projectId: string }) {
   const threads = windowThreads
   const activeThread = threads.find((thread) => thread.id === selectedThreadId)
   const isNewThread = creatingNewThread || !activeThread
+  const chatProject = chatWindowProject(project, isNewThread ? undefined : snapshot.threads.find(thread => thread.id === selectedThreadId))
   const runtimeStatus = runtimeEditStatus(t, snapshot.runtimeEdit)
 
   return (
@@ -195,7 +210,7 @@ export function ProjectChatWindowPage({ projectId }: { projectId: string }) {
             <h1 title={project.name}>{project.name}</h1>
             <span>{t('projectChatWindow.chatSuffix')}</span>
           </span>
-          {project.pathMissing ? <p role="alert">{t('projectChatWindow.pathMissing')}<button data-mm-label={t('projectChatWindow.recoverPath')} type="button" onClick={() => void window.projectChat?.openProjectPathRecovery(projectId)}>{t('projectChatWindow.recoverPath')}</button></p> : null}
+          {chatProject.pathMissing ? <p role="alert">{t(isNewThread ? 'projectChatWindow.pathMissing' : 'projectChatWindow.threadFolderMissing')}<button data-mm-label={t('projectChatWindow.recoverPath')} type="button" onClick={() => void window.projectChat?.openProjectPathRecovery(projectId)}>{t('projectChatWindow.recoverPath')}</button></p> : null}
         </div>
         <div className="chat-window__actions">
           <label className="chat-window__thread-picker">
@@ -214,7 +229,7 @@ export function ProjectChatWindowPage({ projectId }: { projectId: string }) {
         {status ? <p className="chat-window__status" role="status">{status}</p> : null}
       </div>
       <ChatPage
-        hidden={false} activeProject={project} activeThread={activeThread} projectChatSnapshots={brokerSnapshots} projectChatEnabled agentStatusSnapshot={null}
+        hidden={false} activeProject={chatProject} activeThread={activeThread} projectChatSnapshots={brokerSnapshots} projectChatEnabled agentStatusSnapshot={null}
         threads={threads} projects={[project]} projectOrderIds={[projectId]} threadRunStates={runStatesFromSnapshot(snapshot)} onStatusChange={setStatus}
         onNewThread={beginNewThread} onForkThread={() => undefined} onCreateProject={() => undefined} onSelectProject={() => undefined} onSelectThread={selectThread}
         onThreadChatStateChange={() => undefined} onThreadPromptSubmit={() => undefined} onThreadRunStateChange={() => undefined} onThreadCompletionStateChange={() => undefined}

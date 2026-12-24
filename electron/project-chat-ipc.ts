@@ -145,7 +145,7 @@ export type ProjectChatWindowCollaborator = {
 /** Deliberately injected only: M0-05A does not implement filesystem/settings/dialog access. */
 export type ProjectChatScopedReadCollaborator = {
   getModelCatalog?(projectId?: string): Promise<unknown>
-  getAgentContext?(projectId: string): Promise<unknown>
+  getAgentContext?(projectId: string, threadId?: string): Promise<unknown>
   searchProjectFiles?(input: SearchProjectChatFilesInput): Promise<unknown>
   pickAttachments?(options?: { allowImages?: boolean }): Promise<unknown>
   readProjectAttachments?(input: ReadProjectChatAttachmentsInput): Promise<unknown>
@@ -471,13 +471,17 @@ export function createProjectChatIpcRouter(options: ProjectChatIpcRouterOptions)
         ? projectModelCatalog(await options.scopedRead.getModelCatalog(capability.value.kind === 'project-chat-window' ? capability.value.projectId : undefined)) ?? unimplemented<ProjectChatModelCatalog>()
         : unimplemented<ProjectChatModelCatalog>())
     },
-    async getAgentContext(event: ProjectChatIpcEvent, rawProjectId: unknown) {
-      const projectId = validString(rawProjectId)
+    async getAgentContext(event: ProjectChatIpcEvent, raw: unknown) {
+      // Preserve the original project-only call for new conversations. A thread
+      // can select a stored binding, never supply a directory to the main process.
+      const request = isRecord(raw) && Object.keys(raw).every(key => key === 'projectId' || key === 'threadId')
+        ? threadStatusInput(raw) : null
+      const projectId = request?.projectId ?? validString(raw)
       const capability = authorize(event, projectId ?? undefined)
       if (!capability.ok) return capability
       if (!projectId) return fail('invalid-argument', 'Project id is required.')
       return call(async () => options.scopedRead?.getAgentContext
-        ? projectAgentContext(await options.scopedRead.getAgentContext(projectId)) ?? unimplemented<ProjectChatAgentContext>()
+        ? projectAgentContext(await options.scopedRead.getAgentContext(projectId, request?.threadId)) ?? unimplemented<ProjectChatAgentContext>()
         : unimplemented<ProjectChatAgentContext>())
     },
     async searchProjectFiles(event: ProjectChatIpcEvent, raw: unknown) {
@@ -713,10 +717,15 @@ function readProjectAttachmentsInput(raw: unknown): ReadProjectChatAttachmentsIn
   if (!isRecord(raw)) return null
   const projectId = validString(raw.projectId)
   if (!projectId || !Array.isArray(raw.relativePaths) || raw.relativePaths.length === 0 || raw.relativePaths.length > 8) return null
+  if (raw.folderId !== undefined && !validFolderId(raw.folderId)) return null
   if (raw.allowImages !== undefined && typeof raw.allowImages !== 'boolean') return null
   const relativePaths = raw.relativePaths.map(normalizeProjectChatRelativePath)
   if (relativePaths.some((relativePath) => relativePath === null)) return null
-  return { projectId, relativePaths: relativePaths as string[], ...(raw.allowImages === undefined ? {} : { allowImages: raw.allowImages }) }
+  return {
+    projectId, relativePaths: relativePaths as string[],
+    ...(raw.folderId === undefined ? {} : { folderId: raw.folderId }),
+    ...(raw.allowImages === undefined ? {} : { allowImages: raw.allowImages }),
+  }
 }
 
 function threadStatusInput(raw: unknown): GetProjectChatThreadStatusInput | null {

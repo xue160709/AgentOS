@@ -48,7 +48,11 @@ test('Project Chat production composition is Main-only and preserves legacy roll
   assert.match(main, /createProjectChatIpcRouter|RendererCapabilityRegistry|ProjectChatBroker/)
   const submitHandler = main.slice(main.indexOf("ipcMain.handle('claude-chat:submit'"), main.indexOf("ipcMain.handle('claude-chat:cancel'"))
   assert.match(submitHandler, /preflightChat\(safePayload\) \?\? await prepareChat\(safePayload\.modelPick\)\s+if \(issue\) throw new Error\(issue\)\s+return getClaudeAgentRunner\(\)\.submit\(safePayload\)/)
-  assert.match(main, /const \{ projectId: _rendererProjectId, projectRuntimePrompt: _rendererRuntimePrompt, \.\.\.safePayload \} = payload/)
+  const stripped = submitHandler.match(/const \{([^{}]+)\.\.\.safePayload \} = payload/)
+  assert.ok(stripped, 'the raw renderer payload must be filtered')
+  for (const field of ['projectId','projectRuntimePrompt','runtimeRoot','projectApp','additionalDirectories','offlineDirectoryCount']) {
+    assert.match(stripped[1], new RegExp('\\b' + field + ':\\s*_\\w+'))
+  }
   assert.match(main, /ipcMain\.handle\('claude-chat:cancel',[\s\S]{0,120}getClaudeAgentRunner\(\)\.cancel\(requestId\)/)
   assert.match(main, /ipcMain\.handle\('claude-chat:new-thread',[\s\S]{0,120}getClaudeAgentRunner\(\)\.newThread\(threadId\)/)
   assert.match(main, /ipcMain\.handle\('claude-chat:answer-permission-request',[\s\S]{0,140}getClaudeAgentRunner\(\)\.answerPermissionRequest\(payload\)/)

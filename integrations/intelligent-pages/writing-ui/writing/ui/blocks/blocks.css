@@ -1,0 +1,127 @@
+/* The page and its gutter scroll together. Nothing inside the prose is
+   replaced with an input when the user starts typing. */
+.wr-editor { position: relative; min-height: 100%; isolation: isolate; display: flex; flex-direction: column }
+.wr-editor .wr-prose {
+  flex: 1;
+  box-sizing: border-box;
+  max-width: 51rem;
+  padding: clamp(22px, 4.6cqw, 52px) clamp(26px, 6.4cqw, 76px) max(110px, 28vh) clamp(56px, 8cqw, 76px);
+  outline: none;
+  line-height: 1.6;
+  caret-color: var(--wr-ink);
+  white-space: break-spaces;
+  font-variant-ligatures: normal;
+  font-feature-settings: normal;
+}
+.wr-editor .wr-prose li { margin-block: .18em; position: relative }
+.wr-editor .wr-prose .wr-item-content > :is(p,ul,ol) { margin-block: 0 }
+.wr-editor .wr-prose .wr-item-content > :is(ul,ol) { margin-block-start: .16em }
+.wr-editor .wr-prose :is(ol,ul) { padding-left: 1.58em }
+.wr-editor .wr-prose li::marker { font-size: .94em; color: var(--wr-ink) }
+.wr-editor .wr-prose li[data-checked] { list-style: none }
+.wr-editor .wr-prose li[data-checked=true] > .wr-item-content > p { color: var(--wr-muted); text-decoration: line-through }
+.wr-editor .wr-prose input[type=checkbox] {
+  position: absolute; left: -1.45em; top: .41em; width: 1em; height: 1em;
+  accent-color: var(--color-token-link); margin: 0; cursor: pointer;
+}
+.wr-editor .wr-prose hr { margin-block: 1em; height: 1.7em; border: none; display: flex; align-items: center }
+.wr-editor .wr-prose hr::after { content: ''; flex: 1; border-top: 1px solid var(--color-token-border-default) }
+.wr-editor .wr-prose pre { margin: 1em 0; white-space: pre; font-variant-ligatures: none }
+
+.wr-editor .wr-prose :is(td,th) { min-width: 6em; overflow-wrap: anywhere; position: relative; vertical-align: top }
+.wr-editor .wr-prose :is(td,th)[align=center] { text-align: center }
+.wr-editor .wr-prose :is(td,th)[align=right] { text-align: right }
+.wr-editor .wr-prose :is(td,th) p { margin: 0 }
+.wr-editor .wr-prose .selectedCell { background-color: var(--color-token-focus-ring) }
+.wr-editor .wr-prose .wr-media { display: inline-block; max-width: 100%; vertical-align: middle; line-height: 1 }
+.wr-editor .wr-prose .wr-media img { margin: 0; max-width: 100% }
+.wr-editor .wr-prose p:has(> .wr-media:first-child) { text-align: center }
+.wr-editor .wr-prose .wr-media[data-wr-pending] { width: 100%; min-height: 70px; background: var(--wr-soft); border-radius: var(--radius-md) }
+.wr-editor .wr-prose .wr-special { cursor: default; margin-block: 1em; user-select: text }
+.wr-editor .wr-prose .wr-special pre { white-space: pre-wrap; color: var(--wr-muted); font-size: .82em }
+.wr-editor .wr-prose :is(.ProseMirror-selectednode,.wr-special:hover) { outline: 2px solid var(--color-token-focus-ring); outline-offset: 3px }
+.wr-editor .wr-prose .ProseMirror-gapcursor::after { border-color: var(--wr-ink) }
+.wr-editor .wr-prose ::selection { background: color-mix(in srgb,var(--color-token-focus-border) 28%,transparent) }
+.wr-editor .wr-prose.ProseMirror-focused [data-placeholder]::before,
+.wr-editor .wr-prose > h1:first-child + p:last-child[data-placeholder]::before,
+.wr-editor .wr-prose > p:only-child[data-placeholder]::before {
+  float: left; height: 0; content: attr(data-placeholder); color: var(--color-token-input-placeholder-foreground); pointer-events: none;
+}
+.wr-editor .wr-prose [data-placeholder] { min-height: 1lh }
+.wr-editor .wr-prose.ProseMirror-focused pre[data-placeholder]::before { float: none; height: auto; content: attr(data-language); color: #abb2bf }
+.wr-editor .wr-handles {
+  position: absolute; display: flex; align-items: center; gap: 0; padding-right: 8px; height: 26px;
+  color: var(--wr-muted); user-select: none; z-index: 1;
+}
+.wr-page .wr-handles button {
+  display: grid; place-items: center; width: 23px; height: 26px; padding: 0; border-radius: var(--radius-sm); color: var(--wr-muted);
+}
+.wr-page .wr-handles button:hover { color: var(--wr-ink); background: var(--wr-hover) }
+.wr-handles button:last-child { cursor: grab; touch-action: none }
+.wr-handles.is-dragging button:last-child { cursor: grabbing }
+.wr-editor:has(.is-dragging) * { cursor: grabbing !important; user-select: none }
+.wr-block-focus { position: absolute; background: color-mix(in srgb,var(--color-token-focus-border) 11%,transparent); pointer-events: none; border-radius: var(--radius-sm) }
+.wr-insertion-line { position: absolute; height: 3px; background: var(--color-token-focus-border); border-radius: 3px; pointer-events: none }
+.wr-insertion-line::before { content: ''; position: absolute; left: -3px; top: -2px; width: 7px; height: 7px; border-radius: 50%; background: inherit }
+
+.wr-popup {
+  position: fixed;
+  z-index: 1400;
+  box-sizing: border-box;
+  max-width: calc(100vw - 18px);
+  background: var(--color-token-menu-background);
+  box-shadow: var(--shadow-lg), var(--shadow-md);
+  border: 1px solid var(--color-token-menu-border);
+  border-radius: var(--radius-xl);
+  overflow: hidden;
+  line-height: 1.45;
+  user-select: none;
+  -webkit-app-region: no-drag;
+}
+.wr-popup button, .wr-popup input { font: inherit; color: inherit; border: none; background: transparent; padding: 0; margin: 0 }
+.wr-popup button { display: flex; align-items: center; cursor: pointer; border-radius: var(--radius-md) }
+.wr-popup button:focus-visible { outline: 2px solid var(--color-token-focus-border); outline-offset: -2px }
+.wr-popup button:disabled { opacity: .45; cursor: default }
+.wr-command-list {
+  box-sizing: border-box;
+  position: relative;
+  width: min(236px, calc(100vw - 20px));
+  max-height: min(550px, calc(100vh - 22px));
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 5px;
+  scrollbar-width: thin;
+}
+.wr-command-list.is-scrollable { scrollbar-gutter: stable; scrollbar-width: auto }
+.wr-command-list.is-scrollable::-webkit-scrollbar { width: 6px }
+.wr-command-list.is-scrollable::-webkit-scrollbar-thumb { background: var(--color-token-border-heavy); border-radius: 4px }
+.wr-block-picker .wr-command-list { width: min(254px, calc(100vw - 20px)) }
+.wr-popup .wr-option {
+  width: 100%; gap: 11px; text-align: start; padding: 0 10px; min-height: 32px; font-size: 13px;
+}
+.wr-popup .wr-option svg { flex: none; color: var(--wr-muted) }
+.wr-popup .wr-option span { flex: 1 }
+.wr-popup .wr-option kbd { font: var(--text-sm) var(--font-mono); color: var(--wr-muted); letter-spacing: .01em }
+.wr-popup .wr-option[aria-selected=true], .wr-popup .wr-menu-back:hover, .wr-popup .wr-formats button:hover,
+.wr-popup .wr-link-form button:hover { background: var(--wr-hover) }
+.wr-popup .wr-option[aria-selected=true] svg { color: inherit }
+.wr-popup .wr-option.is-danger, .wr-popup .wr-option.is-danger svg, .wr-link-form small { color: var(--color-token-danger-foreground) }
+.wr-popup .wr-menu-group, .wr-popup .wr-menu-back { color: var(--wr-muted); font-size: var(--text-xs); font-weight: 500; padding: 8px 10px 4px }
+.wr-popup .wr-menu-back { padding: 7px 9px; width: 100%; font-size: var(--text-sm) }
+.wr-popup .wr-menu-group.is-rule { padding: 0; border-top: 1px solid var(--wr-border); margin: 4px 3px }
+.wr-popup .wr-no-match { padding: 10px; color: var(--wr-muted) }
+.wr-formats, .wr-link-form { display: flex; align-items: center; gap: 1px; padding: 4px; flex-wrap: wrap }
+.wr-popup .wr-formats button,.wr-popup .wr-link-form button { height: 30px; min-width: 31px; justify-content: center; gap: 5px; padding-inline: 6px }
+.wr-popup .wr-formats button[aria-pressed=true] { color: var(--color-token-link); background: var(--color-token-focus-ring) }
+.wr-popup .wr-delete-selection { margin-left: 4px }
+.wr-popup .wr-delete-selection:hover { color: var(--color-token-danger-foreground) }
+.wr-popup .wr-formats button:first-child:has(+ button[aria-pressed]) { padding-inline: 9px; margin-right: 4px; font-size: 13px }
+.wr-popup .wr-link-actions span { max-width: min(280px,45vw); text-overflow: ellipsis; white-space: nowrap; overflow: hidden; color: var(--color-token-link) }
+.wr-popup .wr-link-form { width: min(340px,calc(100vw - 20px)) }
+.wr-popup .wr-link-form input { flex: 1; padding: 3px 8px; outline: 0; user-select: text; color: var(--wr-ink); min-width: 0; font-size: var(--text-base) }
+.wr-popup .wr-link-form small { width: 100%; padding: 5px 8px }
+@container (max-width: 470px) {
+  .wr-editor .wr-prose { font-size: 15px; padding-inline: 49px 16px }
+  .wr-editor .wr-prose h1 { font-size: 1.55em }
+  .wr-page .wr-handles button { width: 21px }
+}

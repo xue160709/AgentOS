@@ -1,0 +1,136 @@
+.agentos-reader .lk {
+  min-width: 0;
+  max-width: 100%;
+  font-family: var(--sans);
+  font-size: var(--text-sm);
+  line-height: 1.6;
+  margin: 8px 0;
+  overflow-wrap: anywhere;
+  color: var(--soft);
+}
+.agentos-reader .lk :is(.lk-tools, .lk-row, form) {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+}
+.agentos-reader .lk button,
+.agentos-reader .lk summary {
+  font: inherit;
+  font-size: var(--text-sm);
+  display: inline-flex;
+  gap: 5px;
+  align-items: center;
+  color: var(--soft);
+  background: transparent;
+  border: 0;
+  padding: 3px 0;
+  text-align: left;
+  cursor: pointer;
+  min-height: 26px;
+}
+.agentos-reader .lk summary {
+  display: list-item;
+}
+.agentos-reader .lk button:disabled {
+  cursor: default;
+  opacity: 0.65;
+}
+.agentos-reader
+  .lk
+  :is(
+    button:not(:disabled):hover,
+    summary:hover,
+    button[aria-expanded='true'],
+    button[aria-pressed='true'],
+    a
+  ) {
+  color: var(--accent);
+}
+.agentos-reader .lk a {
+  font-size: inherit;
+  font-weight: 500;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+.agentos-reader .lk .lk-body,
+.agentos-reader .lk .lk-group,
+.agentos-reader .lk .lk-label {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  min-width: 0;
+  max-width: 100%;
+  gap: 2px;
+}
+.agentos-reader .lk .lk-group,
+.agentos-reader .lk .lk-body {
+  width: 100%;
+  gap: 10px;
+  padding-block: 10px;
+  border-top: 1px solid var(--line);
+}
+.agentos-reader .lk .lk-body > .lk-group:first-child {
+  border: none;
+  padding: 0;
+}
+.agentos-reader .lk .lk-label {
+  color: var(--ink);
+}
+.agentos-reader .lk .lk-row {
+  width: 100%;
+  justify-content: space-between;
+  padding-block: 5px;
+}
+.agentos-reader .lk .lk-row > :first-child {
+  flex: 1 1 180px;
+  min-width: 0;
+}
+.agentos-reader .lk small,
+.agentos-reader .lk-hint {
+  font-size: var(--text-xs);
+  line-height: 1.6;
+  color: var(--soft);
+  white-space: normal;
+}
+.agentos-reader .lk .lk-warning {
+  color: var(--gold);
+}
+.agentos-reader .lk strong {
+  color: var(--ink);
+  font-weight: 550;
+  font-size: var(--text-sm);
+}
+.agentos-reader .lk [role='alert'] {
+  color: var(--red);
+}
+.agentos-reader .lk .lk-attach {
+  width: 100%;
+  padding: 0;
+  margin: 0;
+  background: transparent;
+  border: none;
+}
+.agentos-reader .lk input,
+.agentos-reader .lk select {
+  padding: 5px 8px;
+  border: 1px solid var(--stroke);
+  background: var(--bg);
+  font-size: var(--text-sm);
+  color: var(--ink);
+  border-radius: 6px;
+  max-width: 100%;
+  min-width: 0;
+  margin: 4px 0;
+}
+.agentos-reader .lk input {
+  flex: 1 1 120px;
+  width: 100%;
+}
+
+.agentos-reader .lk .lk-row.lk-match {
+  padding-block: 0;
+}
+.agentos-reader .lk .lk-match button {
+  font-size: var(--text-xs);
+}

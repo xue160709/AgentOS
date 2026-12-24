@@ -42,7 +42,10 @@ import { AppFileTreePane, type AppFileTreePaneHandle } from './AppFileTreePane'
 const AppSearchModal = lazy(async () => ({ default: (await import('./AppSearchModal')).AppSearchModal }))
 import { workspaceMedia } from '../workspace-media'
 import { AppWorkspaceSidePanel, type OpenMedia, type WorkspaceSidePanelTab } from './AppWorkspaceSidePanel'
+import { ProjectAppHome } from '../project-app/ProjectAppHome'
+import { projectSurface } from './project-surface'
 import { ChatPage, type ChatPageHandle } from './chat/ChatPage'
+import { projectAgentContextRoot, selectedAgentStatus } from './chat/chat-bridge'
 import { DocsPage } from './DocsPage'
 import { ProjectFilePreviewOverlay, type ProjectFilePreviewOverlayState } from './ProjectFilePreviewOverlay'
 // Settings pulls in the whole agent/MCP/skills configuration subtree (the
@@ -133,6 +136,8 @@ type AppShellWorkspaceProps = {
   onNewThread: (projectId?: string, options?: CreateWorkspaceThreadOptions) => string | void
   onForkThread: (projectId: string, items: TranscriptItem[], title: string, model?: string, modelPick?: ChatModelPick) => void
   onCreateProject: (mode: 'scratch' | 'existing') => void | Promise<void>
+  onDevelopProjectApp: () => void
+  onProjectSettings: () => void
   onSelectProject: (projectId: string) => void
   onSelectThread: (threadId: string) => void
   onThreadChatStateChange: (threadId: string, update: ChatState | ((prev: ChatState) => ChatState)) => void
@@ -191,6 +196,8 @@ export function AppShellWorkspace({
   onNewThread,
   onForkThread,
   onCreateProject,
+  onDevelopProjectApp,
+  onProjectSettings,
   onSelectProject,
   onSelectThread,
   onThreadChatStateChange,
@@ -234,7 +241,7 @@ export function AppShellWorkspace({
   const [agentSettingsPanel, setAgentSettingsPanel] = useState<AgentSettingsPanelId>('project')
   const [agentStatusOpen, setAgentStatusOpen] = useState(false)
   const [agentStatusLoading, setAgentStatusLoading] = useState(false)
-  const [agentStatusSnapshot, setAgentStatusSnapshot] = useState<ClaudeAgentStatusSnapshot | null>(null)
+  const [agentStatusReply, setAgentStatusSnapshot] = useState<ClaudeAgentStatusSnapshot | null>(null)
   const [localAppLogsOpen, setLocalAppLogsOpen] = useState(false)
   const [runtimeNavigation, setRuntimeNavigation] = useState({ canGoBack: false, canGoForward: false })
   const mediaRef = useRef<OpenMedia|null>(null)
@@ -244,9 +251,12 @@ export function AppShellWorkspace({
   const autoContextRefreshKeysRef = useRef<Set<string>>(new Set())
   const agentMode = useWorkspaceAgentMode(activeProject)
   const activeThreadRunning = Boolean(activeThread && threadRunStates[activeThread.id])
-  // 只订阅会话身份，不订阅 items：一次流式回答里这两个值不变，因此这里不会重渲染。
+  // 只订阅会话身份和目录，不订阅流式内容。
   const activeThreadSessionId = useThreadChatSelector(activeThread?.id, (chatState) => chatState.sessionId)
   const activeThreadModelPick = useThreadChatSelector(activeThread?.id, (chatState) => chatState.modelPick, sameModelPick)
+  const activeThreadCwd = useThreadChatSelector(activeThread?.id, (chatState) => chatState.cwd)
+  const agentStatusCwd = projectAgentContextRoot(activeProject, activeThread ? activeThreadCwd : undefined)
+  const agentStatusSnapshot = selectedAgentStatus(agentStatusReply, agentStatusCwd, activeThread?.id)
   const legacyClaude = useThreadChatSelector(activeThread?.id, isLegacyClaudeThread)
   // Only subscribe while the popover is open. The selector caches by thread snapshot.
   const lastSharedContext = useThreadChatSelector(agentStatusOpen ? activeThread?.id : undefined,
@@ -257,19 +267,15 @@ export function AppShellWorkspace({
       threadId: activeThread?.id,
       sessionId: activeThreadSessionId,
       modelPick: legacyClaude ? undefined : activeThreadModelPick ?? projectHomeModelPick ?? projectDefaultModelPick,
-      cwd: activeProject.path,
+      cwd: agentStatusCwd,
     }),
-    [activeProject.path, activeThreadModelPick, activeThreadSessionId, activeThread?.id, legacyClaude, projectDefaultModelPick, projectHomeModelPick],
+    [agentStatusCwd, activeThreadModelPick, activeThreadSessionId, activeThread?.id, legacyClaude, projectDefaultModelPick, projectHomeModelPick],
   )
 
-  /** 与 ChatPage.showThreadView 一致：有消息或插件定制线程时视为对话流，否则为项目首页 / Mirrors ChatPage.showThreadView */
   const hasThreadMessages = useThreadChatSelector(activeThread?.id, (chatState) => chatState.items.length > 0)
-  const showConversationFlow =
-    hasThreadMessages ||
-    activeThread?.purpose === 'home-plugin-customization' ||
-    activeThread?.purpose === 'home-plugin-card-customization' ||
-    activeThread?.purpose === 'task-run' ||
-    activeThread?.purpose === 'skill-run'
+  const surface = projectSurface(activeProject, activeThread, hasThreadMessages)
+  const showConversationFlow = surface === 'chat'
+  const showProjectApp = surface === 'app' && activeViewId === 'home' && !activeWorkspaceTab && !recent
   const showAgentModeToolbar = activeViewId === 'home' && !showConversationFlow
   const showAgentStatusToolbar = activeViewId !== 'weixin' && (activeViewId !== 'home' || showConversationFlow)
   const isRuntimeActive = Boolean(!recent && activeWorkspaceTab && activeRuntimeDefinition && activeViewId === 'home')
@@ -294,14 +300,14 @@ export function AppShellWorkspace({
     setLocalAppLogsOpen(false)
   }, [activeWorkspaceTab?.id, activeRuntime?.generation])
 
-  // --- Close auxiliary drawer when navigating into settings / 进入设置路由时收起辅助抽屉 ---
+  // Reset inherited drawers on entry. A deliberate search can still reveal a folder from the app.
 
   useEffect(() => {
-    if (activeViewId === 'settings') {
-      setSidePanel((prev) => ({ ...prev, open: false }))
+    if (activeViewId === 'settings' || showProjectApp) {
+      setSidePanel(prev => prev.open ? { ...prev, open: false } : prev)
       setAgentStatusOpen(false)
     }
-  }, [activeViewId])
+  }, [activeViewId, showProjectApp, activeProject.id, homeModeResetKey])
 
   useEffect(() => {
     if (!showAgentStatusToolbar && agentStatusOpen) setAgentStatusOpen(false)
@@ -314,11 +320,11 @@ export function AppShellWorkspace({
   }, [activeProject.id, activeProject.path, folderScope])
 
   useEffect(() => {
-    if (activeViewId !== 'home') {
+    if (activeViewId !== 'home' || showProjectApp) {
       filePreviewRequestRef.current += 1
       setFilePreview(null)
     }
-  }, [activeViewId])
+  }, [activeViewId, showProjectApp, homeModeResetKey])
 
   // 固定工具入口再次点击时收起侧栏，保留项目内的标签。
 
@@ -340,7 +346,7 @@ export function AppShellWorkspace({
 
   useEffect(() => {
     setAgentSettingsOpen(false)
-  }, [activeProject.id, activeThread?.id, isRuntimeActive])
+  }, [activeProject.id, activeThread?.id, isRuntimeActive, showProjectApp])
 
   useEffect(() => {
     if (activeViewId === 'settings') setAgentSettingsOpen(false)
@@ -356,17 +362,17 @@ export function AppShellWorkspace({
 
   const refreshAgentStatus = useCallback(async (refresh = false) => {
     const getStatus = window.claudeChat?.getStatus
-    if (!getStatus) {
+    const requestSeq = ++agentStatusRequestSeqRef.current
+    if (!getStatus || agentStatusRequest.cwd === undefined) {
       setAgentStatusSnapshot(null)
+      setAgentStatusLoading(false)
       return
     }
-    const requestSeq = agentStatusRequestSeqRef.current + 1
-    agentStatusRequestSeqRef.current = requestSeq
     setAgentStatusLoading(true)
     try {
       const [snapshot, agentModeResult] = await Promise.all([
         getStatus({ ...agentStatusRequest, refresh }),
-        window.desktop?.getAgentModeSettings?.(activeProject.path).catch(() => undefined),
+        window.desktop?.getAgentModeSettings?.(agentStatusRequest.cwd).catch(() => undefined),
       ])
       if (agentStatusRequestSeqRef.current === requestSeq) {
         setAgentStatusSnapshot(withProjectMcpProbeStatus(snapshot, agentModeResult))
@@ -376,7 +382,7 @@ export function AppShellWorkspace({
     } finally {
       if (agentStatusRequestSeqRef.current === requestSeq) setAgentStatusLoading(false)
     }
-  }, [activeProject.path, agentStatusRequest])
+  }, [agentStatusRequest])
 
   useEffect(() => {
     // Never attribute a previous thread's statistics to a newly selected model.
@@ -393,7 +399,7 @@ export function AppShellWorkspace({
   useEffect(() => {
     const threadId = activeThread?.id
     const sessionId = activeThreadSessionId?.trim()
-    if (activeViewId !== 'home' || !threadId || !sessionId || activeThreadRunning) return
+    if (activeViewId !== 'home' || !threadId || !sessionId || activeThreadRunning || agentStatusCwd === undefined) return
     if (
       agentStatusSnapshot?.threadId === threadId &&
       agentStatusSnapshot.sessionId === sessionId &&
@@ -402,12 +408,12 @@ export function AppShellWorkspace({
       return
     }
 
-    const refreshKey = `${activeProject.path}:${threadId}:${sessionId}`
+    const refreshKey = `${agentStatusCwd}:${threadId}:${sessionId}`
     if (autoContextRefreshKeysRef.current.has(refreshKey)) return
     autoContextRefreshKeysRef.current.add(refreshKey)
     void refreshAgentStatus(true)
   }, [
-    activeProject.path,
+    agentStatusCwd,
     activeThreadSessionId,
     activeThread?.id,
     activeThreadRunning,
@@ -474,6 +480,9 @@ export function AppShellWorkspace({
     const onKeyDown = (event: KeyboardEvent) => {
       if (!(event.metaKey || event.ctrlKey) || event.altKey || event.shiftKey) return
       const key = event.key.toLowerCase()
+      // The native writing editor uses Mod-K to edit a link in the current selection.
+      if (key === 'k' && event.target instanceof Element &&
+        event.target.closest('.project-app-native [data-testid="writing-article"]')) return
       const scope: AppSearchScope | null = key === 'k' ? 'all' : key === 'p' ? 'files' : key === 'g' ? 'chats' : null
       if (!scope) return
       event.preventDefault()
@@ -623,7 +632,7 @@ export function AppShellWorkspace({
 
   return (
     <WorkspaceFileActions project={activeProject.id}>
-      {isSettingsChromeHidden ? (
+      {showProjectApp ? null : isSettingsChromeHidden ? (
         <div className="app-workspace-top-drag draggable" aria-hidden />
       ) : (
         <header className="app-workspace-header" role="banner">
@@ -725,9 +734,14 @@ export function AppShellWorkspace({
             showToolbar={false}
           /> : null}
           {recent && <RecentReader key={recent.key} row={recent} onClose={onCloseRecent} />}
+          {showProjectApp && <ProjectAppHome
+            project={activeProject}
+            onDevelop={onDevelopProjectApp}
+            onSettings={onProjectSettings}
+          />}
           <ChatPage
             ref={chatRef}
-            hidden={Boolean(recent) || activeViewId !== 'home' || isRuntimeActive}
+            hidden={Boolean(recent) || activeViewId !== 'home' || isRuntimeActive || showProjectApp}
             activeProject={activeProject}
             activeThread={activeThread}
             projectDefaultModelPick={projectDefaultModelPick}

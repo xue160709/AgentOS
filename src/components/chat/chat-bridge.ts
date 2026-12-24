@@ -7,7 +7,8 @@
  * Chat UI 可以同时服务 Project 与 Runtime 开发对话。
  */
 
-import type { ChatModelPick, ClaudePermissionMode, ClaudePermissionResponsePayload } from '../../claude-chat-types'
+import type { AgentContextCatalog, ChatModelPick, ClaudeAgentStatusSnapshot, ClaudePermissionMode, ClaudePermissionResponsePayload } from '../../claude-chat-types'
+import type { WorkspaceProject } from '../types'
 import type {
   ProjectChatAgentContext,
   ProjectChatAttachment,
@@ -62,10 +63,10 @@ export type ChatBridge = {
   cancelRun(input: ThreadRef & { requestId: string }): BrokerCall<void>
   answerPrompt(input: ThreadRef & { requestId: string; promptId: string; response: ClaudePermissionResponsePayload }): BrokerCall<void>
   getModelCatalog(): BrokerCall<ProjectChatModelCatalog>
-  getAgentContext(): BrokerCall<ProjectChatAgentContext>
+  getAgentContext(threadId?: string): BrokerCall<ProjectChatAgentContext>
   getThreadStatus?(input: ThreadRef): BrokerCall<ProjectChatThreadStatus>
   searchFiles(input: { query: string }): BrokerCall<ProjectChatFileSearchItem[]>
-  readReferences?(input: { relativePaths: string[]; allowImages: boolean }): BrokerCall<ProjectChatAttachmentSelection>
+  readReferences?(input: { folderId?: string; relativePaths: string[]; allowImages: boolean }): BrokerCall<ProjectChatAttachmentSelection>
   pickAttachments(options?: { allowImages?: boolean }): BrokerCall<ProjectChatAttachmentSelection>
   /** Runtime 开发对话跟随主窗口权限模式，因此没有这个能力。 */
   setPermissionMode?(mode: ClaudePermissionMode): BrokerCall<ClaudePermissionMode>
@@ -73,6 +74,47 @@ export type ChatBridge = {
 
 /** routeGeneration 每次调用都重新读，避免 bridge 缓存过期的路由代次。 */
 export type ProjectChatBridgeScope = () => { projectId: string; routeGeneration: number }
+
+/** Main-window status and legacy suggestions use the same folder as submission.
+ * A disconnected thread cannot silently acquire another repository's commands. */
+export function projectAgentContextRoot(project: WorkspaceProject, cwd?: string): string | undefined {
+  if (project.space && cwd && cwd !== project.path) {
+    return project.space.folders.find(folder => folder.path === cwd)?.path
+  }
+  return project.pathMissing ? undefined : project.path
+}
+
+export function selectedAgentStatus(snapshot: ClaudeAgentStatusSnapshot | null, cwd?: string, threadId?: string) {
+  if (!snapshot || cwd === undefined || (threadId && snapshot.threadId !== threadId)) return null
+  return cwd && snapshot.cwd !== cwd ? null : snapshot
+}
+
+/** Each composer selection owns a single lookup. A reply for an unmounted
+ * selection must not clear or replace the suggestions of the next thread. */
+export function requestComposerAgentContext(
+  bridge: Pick<ChatBridge, 'getAgentContext'> | undefined,
+  threadId: string | undefined,
+  legacyRoot: string | undefined,
+  receive: (catalog: AgentContextCatalog | null) => void,
+): () => void {
+  let current = true
+  const read = async (): Promise<AgentContextCatalog | null> => {
+    if (bridge) {
+      const result = await bridge.getAgentContext(threadId)
+      if (!result?.ok) return null
+      return {
+        ok: true, rootPath: '', instructionFiles: [],
+        skills: result.value.skills.map(skill => ({ ...skill, path: skill.relativePath })),
+        agents: result.value.agents.map(agent => ({ ...agent, path: agent.relativePath })),
+      }
+    }
+    if (!legacyRoot) return null
+    const result = await window.desktop?.listAgentContext?.(legacyRoot)
+    return result?.ok ? result : null
+  }
+  void read().catch(() => null).then(catalog => { if (current) receive(catalog) })
+  return () => { current = false }
+}
 
 export function createProjectChatBridge(scope: ProjectChatBridgeScope): ChatBridge {
   return {
@@ -87,7 +129,7 @@ export function createProjectChatBridge(scope: ProjectChatBridgeScope): ChatBrid
     cancelRun: async (input) => window.projectChat?.cancelRun({ ...scope(), ...input }),
     answerPrompt: async (input) => window.projectChat?.answerPrompt({ ...scope(), ...input }),
     getModelCatalog: async () => window.projectChat?.getModelCatalog(),
-    getAgentContext: async () => window.projectChat?.getAgentContext(scope().projectId),
+    getAgentContext: async (threadId) => window.projectChat?.getAgentContext(scope().projectId, threadId),
     getThreadStatus: async ({ threadId }) => window.projectChat?.getThreadStatus({ projectId: scope().projectId, threadId }),
     searchFiles: async ({ query }) => window.projectChat?.searchProjectFiles({ projectId: scope().projectId, query }),
     readReferences: async (input) => window.projectChat?.readProjectAttachments({ projectId: scope().projectId, ...input }),

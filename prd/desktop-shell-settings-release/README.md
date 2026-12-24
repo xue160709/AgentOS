@@ -11,7 +11,7 @@
 - 设置页包含模型、搜索、MCP、Project Skills、Agent Mode USER/IDENTITY、更新和开发者入口。
 - 全局“搜索”设置页可选择原生 Web Search 或 AgentOS 搜索 Provider，并配置 DuckDuckGo Search、Brave Search、Tavily、Brave/Tavily Provider API Key 池和 Provider 连接测试。
 - 桌面偏好保存 close-to-tray、open-at-login、eye comfort 和 locale，并影响托盘、登录项、渲染 class 与语言。
-- GitHub Releases 自动更新只在 packaged 环境启用，支持检查、下载、下载完成和安装入口。
+- 带有发布源配置的安装包支持检查、下载和安装 GitHub Releases 更新。
 - macOS Apple Speech helper 通过独立 `.app` 和 Unix socket 传输 status/partial/final/error。
 - 构建配置覆盖 macOS、Windows、Linux，并包含 macOS hardened runtime、entitlements 和 Speech helper 资源。
 
@@ -24,7 +24,7 @@
    ↓
 3. 用户在设置页修改偏好、语言、模型和更新选项
    ↓
-4. packaged 环境可检查更新并安装新版本
+4. 带发布源的版本可检查更新并安装新版本。
 ```
 
 ## 还没做什么
@@ -36,7 +36,7 @@
 
 ## 关键决策
 
-- 开发环境不启用自动更新，返回 `updatesSupported: false`。
+- 开发环境和没有发布源的本地构建不启用宿主自动更新。项目应用仍可[从本地源码更新和回退](../project-app/README.md)。
 - 语音识别拆成原生 helper，避免把系统权限和长生命周期塞进渲染层。
 - MCP 不放入全局模型设置主表单；全局设置提供独立 MCP Tab 管理 server 定义和总开关，项目 Agent 设置只保存本项目开关覆盖和 tool policy。
 - 搜索也从模型设置中独立出来作为全局设置页；原生 Web Search 保持默认路径，AgentOS Provider 只在用户显式切换后接管运行时 `WebSearch`。

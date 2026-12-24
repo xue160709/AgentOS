@@ -199,6 +199,8 @@ export type ProjectChatThreadSnapshot = {
   link?: import('./thread-family').ThreadLink
   id: string
   projectId: string
+  /** Availability only. The bound working directory stays in Main. */
+  directoryMissing?: boolean
   title: string
   purpose?: 'home-plugin-customization' | 'home-plugin-card-customization' | 'task-run' | 'skill-run'
   homePluginSlug?: string
@@ -387,6 +389,7 @@ export type ProjectChatAttachmentSelection = {
 }
 export type ReadProjectChatAttachmentsInput = {
   projectId: string
+  folderId?: string
   relativePaths: string[]
   allowImages?: boolean
 }
@@ -436,7 +439,7 @@ export type ProjectChatAPI = {
   initializePermissionMode(legacyMode?: ClaudePermissionMode): Promise<ProjectChatResult<ClaudePermissionMode>>
   setPermissionMode(mode: ClaudePermissionMode): Promise<ProjectChatResult<ClaudePermissionMode>>
   getModelCatalog(): Promise<ProjectChatResult<ProjectChatModelCatalog>>
-  getAgentContext(projectId: string): Promise<ProjectChatResult<ProjectChatAgentContext>>
+  getAgentContext(projectId: string, threadId?: string): Promise<ProjectChatResult<ProjectChatAgentContext>>
   searchProjectFiles(input: SearchProjectChatFilesInput): Promise<ProjectChatResult<ProjectChatFileSearchItem[]>>
   pickAttachments(options?: { allowImages?: boolean }): Promise<ProjectChatResult<ProjectChatAttachmentSelection>>
   readProjectAttachments(input: ReadProjectChatAttachmentsInput): Promise<ProjectChatResult<ProjectChatAttachmentSelection>>
@@ -486,6 +489,6 @@ export type ProjectChatContractTypeFixtures = [
   Assert<IsExactly<SaveProjectChatWindowViewStateInput, { projectId: string; patch: Partial<Pick<ProjectChatWindowViewState, 'selectedThreadId' | 'draft' | 'externalTaskSeenAt' | 'bounds'>> }>>,
   Assert<IsExactly<WebsiteBindingPublic, { schemaVersion: 1; bindingId: string; origin: string; displayName: string; projectId: string; status: 'active' | 'revoked'; createdAt: number; revokedAt?: number }>>,
   Assert<IsExactly<ProjectChatAttachment, { id: string; kind: 'text' | 'image'; name: string; mimeType: string; size: number; text?: string; base64?: string; preview?: string; dataUrl?: string }>>,
-  Assert<IsExactly<ReadProjectChatAttachmentsInput, { projectId: string; relativePaths: string[]; allowImages?: boolean }>>,
+  Assert<IsExactly<ReadProjectChatAttachmentsInput, { projectId: string; folderId?: string; relativePaths: string[]; allowImages?: boolean }>>,
   Assert<IsExactly<GetProjectChatThreadStatusInput, { projectId: string; threadId: string }>>,
 ]

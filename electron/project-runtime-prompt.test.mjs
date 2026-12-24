@@ -80,7 +80,8 @@ test('Runtime creation copy requires a Next.js data-visualization workbench from
 
 test('Claude runner appends the project Runtime prompt only for an eligible Runtime-scoped request', () => {
   const runner = readFileSync(resolve(testDir, './agent-runner.ts'), 'utf8')
-  assert.match(runner, /activeRequest\.projectRuntimePrompt\s*\?\s*await resolveProjectAgentRuntimeContext\(activeRequest\.projectId, activeRequest\.cwd\)\s*:\s*null/)
+  assert.match(runner, /activeRequest\.projectRuntimePrompt && !activeRequest\.projectApp\s*\?\s*await resolveProjectAgentRuntimeContext\(activeRequest\.projectId, activeRequest\.cwd\)\s*:\s*null/)
   assert.match(runner, /projectRuntimePrompt: payload\.projectRuntimePrompt === true/)
-  assert.match(runner, /buildRequestAppendSystemPrompt\(\s*activeRequest,\s*runtimeContext\.appendSystemPrompt,\s*projectRuntimePrompt,?\s*\)/)
+  assert.match(runner, /projectApp: Boolean\(payload\.projectApp === true && payload\.projectId && runtimeRoot && runtimeRoot === cwd\)/)
+  assert.match(runner, /buildRequestAppendSystemPrompt\(\s*activeRequest,\s*runtimeContext\.appendSystemPrompt,\s*projectRuntimePrompt,\s*extras,?\s*\)/)
 })

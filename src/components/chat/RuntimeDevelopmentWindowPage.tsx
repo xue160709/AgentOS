@@ -57,6 +57,7 @@ export function RuntimeDevelopmentWindowPage() {
   const chatRef = useRef<ChatPageHandle>(null)
   const [repair, setRepair] = useState<RepairBrief>()
   const [sendingRepair, setSendingRepair] = useState(false)
+  const [ending, setEnding] = useState(false)
   const [repairError, setRepairError] = useState('')
   const repairFlight = useRef(false)
   const repairThread = useRef<{ id: string; threadId: string } | null>(null)
@@ -173,7 +174,11 @@ export function RuntimeDevelopmentWindowPage() {
   }, [creatingNewThread, draft, liveThreads, saveView, selectedThreadId, snapshot])
   useEffect(() => { if (snapshot) void runtimeChatApi()?.reportPresenceSelection({ selectedThreadId }).catch(() => undefined) }, [selectedThreadId, snapshot])
 
-  const onDraftChange = useCallback((next: string) => { setDraft(next); saveView({ selectedThreadId: selectedThreadIdRef.current, draft: next }) }, [saveView])
+  const onDraftChange = useCallback((next: string) => {
+    draftRef.current = next
+    setDraft(next)
+    saveView({ selectedThreadId: selectedThreadIdRef.current, draft: next })
+  }, [saveView])
   const chatWindowDraft = useMemo(() => ({ draft, onDraftChange }), [draft, onDraftChange])
   const selectThread = useCallback((threadId: string) => {
     const next = threadId || undefined
@@ -186,11 +191,32 @@ export function RuntimeDevelopmentWindowPage() {
     setCreatingNewThread(true)
     setSelectedThreadId(undefined)
     saveView({ selectedThreadId: undefined, draft: draftRef.current })
+    chatRef.current?.focusComposer()
   }, [saveView])
 
   const development = state.kind === 'ready' ? state.context.development : undefined
   const scopeRemoved = state.kind === 'ready' ? !state.context.scopeAvailable || !state.snapshot.scopeAvailable : false
   const pageBusy = Boolean(development && (development.phase === 'opening' || development.phase === 'exit_requested' || development.phase === 'saving' || development.activeRunCount > 0))
+  useEffect(() => {
+    if (development?.projectApp && development.canSubmit && !scopeRemoved) chatRef.current?.focusComposer()
+  }, [development?.projectApp, development?.canSubmit, scopeRemoved])
+
+  const finishEditing = async () => {
+    if (ending || !development?.canEnd) return
+    setEnding(true)
+    if (saveTimer.current !== undefined) window.clearTimeout(saveTimer.current)
+    saveTimer.current = undefined
+    const saved = await runtimeChatApi()?.saveWindowViewState({
+      patch: { selectedThreadId: selectedThreadIdRef.current, draft: draftRef.current },
+    }).catch(() => undefined)
+    if (!saved?.ok) {
+      setStatus(t('runtimeDevelopmentWindow.genericError'))
+      setEnding(false)
+      return
+    }
+    // Use the native close path so active runs and outstanding approvals stay owned by Main.
+    window.close()
+  }
 
   if (state.kind === 'loading') return <main className="chat-window" aria-busy="true"><p role="status">{t('runtimeDevelopmentWindow.loading')}</p></main>
   if (state.kind === 'unavailable') return <main className="chat-window"><p role="alert">{state.message}</p></main>
@@ -253,6 +279,12 @@ export function RuntimeDevelopmentWindowPage() {
           </label>
           <span className="chat-window__action-divider" aria-hidden="true" />
           <button data-mm-label={t('runtimeDevelopmentWindow.newThread')} type="button" className="btn chat-window__new-thread" aria-pressed={isNewThread} onClick={beginNewThread}><IconInline name="plus" />{t('runtimeDevelopmentWindow.newThread')}</button>
+          {development?.projectApp && !scopeRemoved && <button type="button" className="btn btn-ghost"
+            data-mm-label={t('runtime.endModification')} data-testid="project-app-finish"
+            title={development.activeRunCount ? t('runtimeDevelopmentWindow.runningHint') : t('runtime.endModification')}
+            disabled={ending || !development.canEnd} onClick={() => void finishEditing()}>
+            {t(ending ? 'runtime.developmentEnding' : 'runtime.endModification')}
+          </button>}
         </div>
       </header>
       {repair ? <section className="workbench-repair" data-testid="workbench-repair" aria-label={t('runtime.repairTitle')}>

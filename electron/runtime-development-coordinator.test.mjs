@@ -293,3 +293,77 @@ test('intent rejection logs only a fixed code and never copies path, command, st
     { type: 'closed', scopeKind: 'workspace', code: 'runtime-development-intent-failed' },
   ])
 })
+
+test('AC-PAPP-002 closed project app waits for edits, releases on build failure and reopens from current source', async () => {
+  const h = harness({ saveCapability: 'project-app', fingerprint: () => 'changed' })
+  accept(h.coordinator, 'write')
+  h.coordinator.requestExit(authority())
+  await h.clock.advance(60_000)
+  assert.deepEqual(h.intents, [])
+  h.coordinator.markRunTerminal({ ...authority(), requestId: 'write', phase: 'succeeded' })
+  await h.clock.flush()
+  await h.clock.advance(1500)
+  const save = h.intents.find(i => i.type === 'save')
+  assert.ok(save)
+  assert.equal(h.coordinator.canCommit(save), true)
+  h.coordinator.completeSave(save, 'build-failed')
+  assert.equal(h.coordinator.hasActiveSession(save.runtimeScopeId), false)
+  assert.equal(h.coordinator.snapshot(save.runtimeScopeId).errorCode, 'runtime-build-failed')
+  assert.equal(h.intents.filter(i => i.type === 'closed').length, 1)
+  const renewed = h.coordinator.reenter(save.runtimeScopeId)
+  assert.equal(renewed.developmentGeneration, 2)
+  assert.equal(h.coordinator.canSubmit(renewed), false)
+  h.coordinator.open({ ...authority(2), saveCapability: 'project-app', entryFingerprint: 'changed' })
+  h.coordinator.ready(authority(2))
+  assert.equal(h.coordinator.canSubmit(renewed), true)
+  h.coordinator.requestExit(authority(2))
+  await h.clock.flush()
+  await h.clock.advance(1500)
+  assert.equal(h.intents.filter(i => i.type === 'save').length, 1, 'no duplicate build on an unchanged reopen')
+  assert.equal(h.intents.filter(i => i.type === 'closed').length, 2)
+})
+
+test('AC-PAPP-002 cancelled application generation never publishes a partial CLI edit or holds the workspace busy', async () => {
+  for (const phase of ['cancelled','failed']) {
+    const h = harness({ saveCapability: 'project-app', fingerprint: () => 'changed' })
+    accept(h.coordinator, 'write')
+    if (phase === 'cancelled') h.coordinator.requestExit(authority())
+    h.coordinator.markRunTerminal({ ...authority(), requestId: 'write', phase })
+    if (phase === 'failed') h.coordinator.requestExit(authority())
+    await h.clock.advance(32_000)
+    assert.deepEqual(h.intents.map(intent => intent.type), ['closed'])
+    assert.equal(h.coordinator.hasActiveSession(authority().runtimeScopeId), false)
+    h.coordinator.invalidateRoute(authority().runtimeScopeId, 10_000)
+    assert.equal(h.coordinator.hasActiveSession(authority().runtimeScopeId), false)
+  }
+})
+
+test('AC-PAPP-002 a parallel success cannot publish interrupted edits, a subsequent repair can', async () => {
+  for (const repair of [false, true]) {
+    const h = harness({ saveCapability: 'project-app', fingerprint: () => 'changed' })
+    accept(h.coordinator, 'interrupted')
+    accept(h.coordinator, 'parallel')
+    h.coordinator.markRunTerminal({ ...authority(), requestId: 'interrupted', phase: 'failed' })
+    h.coordinator.markRunTerminal({ ...authority(), requestId: 'parallel', phase: 'succeeded' })
+    if (repair) {
+      submitPending(h.coordinator, 'pending-fix')
+      h.coordinator.registerAcceptedRun({ ...authority(), requestId: 'fix', pendingRequestId: 'pending-fix', permissionMode: 'auto' })
+      h.coordinator.requestExit(authority())
+      h.coordinator.markRunTerminal({ ...authority(), requestId: 'fix', phase: 'succeeded' })
+    }
+    h.coordinator.requestExit(authority())
+    await h.clock.flush()
+    await h.clock.advance(1500)
+    assert.deepEqual(h.intents.map(intent => intent.type), [repair ? 'save' : 'closed'])
+  }
+})
+
+test('AC-PAPP-002 closing a missing application source cannot block reconnection', () => {
+  const h = harness()
+  const target = { runtimeScopeId: 'project:p1', routeGeneration: 42, developmentGeneration: 1 }
+  h.coordinator.open({ ...target, saveCapability: 'unavailable', entryFingerprint: '' })
+  h.coordinator.failOpening(target, 'runtime-root-missing')
+  assert.equal(h.coordinator.requestExit(target).phase, 'closed')
+  assert.equal(h.coordinator.hasActiveSession(target.runtimeScopeId), false)
+  assert.deepEqual(h.intents.map(intent => intent.type), ['closed'])
+})

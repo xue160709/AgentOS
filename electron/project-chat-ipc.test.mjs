@@ -35,9 +35,11 @@ function loadIpc() { return loadTsModule(resolve(testDir, './project-chat-ipc.ts
 
 function loadPreloadProfile(argv) {
   const exposed = []
+  const adapters = {}
+  const calls = []
   const electron = {
-    contextBridge: { exposeInMainWorld: (name) => exposed.push(name) },
-    ipcRenderer: { invoke: () => Promise.resolve(), on: () => {}, off: () => {} },
+    contextBridge: { exposeInMainWorld: (name, adapter) => { exposed.push(name); adapters[name] = adapter } },
+    ipcRenderer: { invoke: (...args) => { calls.push(args); return Promise.resolve() }, on: () => {}, off: () => {} },
   }
   const cache = new Map()
   const load = (modulePath) => {
@@ -64,7 +66,7 @@ function loadPreloadProfile(argv) {
   try {
     process.argv = argv
     const exports = load(resolve(testDir, './preload.ts'))
-    return { exposed, exports }
+    return { exposed, exports, adapters, calls }
   } finally { process.argv = originalArgv }
 }
 
@@ -484,7 +486,7 @@ test('path recovery is limited to the fixed project window capability', async ()
 
 test('preload profile is controlled only by the exact Main additionalArgument', () => {
   const main = loadPreloadProfile(['electron', 'app'])
-  assert.deepEqual(main.exposed, ['desktop', 'claudeChat', 'projectChat', 'weixin'])
+  assert.deepEqual(main.exposed, ['workspaceMedia', 'sideTerminal', 'desktop', 'claudeChat', 'projectChat', 'weixin'])
   const runtime = loadPreloadProfile(['electron', 'app', '--agentos-window-kind=runtime-development'])
   assert.deepEqual(runtime.exposed, ['runtimeChat'])
   const project = loadPreloadProfile(['electron', 'app', '--agentos-window-kind=project-chat'])
@@ -677,6 +679,30 @@ test('attachment readers normalize only safe relative paths and filter collabora
   assert.equal(picker.error.code, 'invalid-argument')
 })
 
+test('folder-qualified mentions expose only a label and id, and forward only a valid source id', async () => {
+  const calls = []
+  const hit = { label: 'note.md', relativePath: 'docs/note.md', folderId: 'folder-2', folderLabel: '素材库', type: 'file' }
+  const harness = makeHarness({ scopedRead: {
+    searchProjectFiles: async () => [{ ...hit, rootPath: '/secret', path: '/secret/docs/note.md' }],
+    readProjectAttachments: async input => { calls.push(input); return { attachments: [], skipped: [] } },
+  } })
+  harness.capabilities.registerProjectWindow(7, 'project-1', 3)
+  const search = () => harness.router.searchProjectFiles(event(7), { projectId: 'project-1', query: 'note' })
+  assert.deepEqual(await search(), { ok: true, value: [hit] })
+  const valid = { projectId: 'project-1', folderId: hit.folderId, relativePaths: [hit.relativePath] }
+  for (const folderId of ['', '/outside', '../root', 'a\\b', null, 1]) {
+    const response = await harness.router.readProjectAttachments(event(7), { ...valid, folderId })
+    assert.equal(response.ok, false)
+    assert.equal(response.error.code, 'invalid-argument')
+  }
+  assert.equal((await harness.router.readProjectAttachments(event(7), { ...valid, rootPath: '/secret' })).ok, true)
+  assert.deepEqual(calls, [valid])
+  hit.folderLabel = '/secret'
+  const bad = await search()
+  assert.equal(bad.ok, false)
+  assert.equal(JSON.stringify(bad).includes('/secret'), false)
+})
+
 test('real scoped runtime services remain router-projected and map service failures to redacted errors', async () => {
   const { createProjectChatScopedReadCollaborator } = loadTsModule(resolve(testDir, './project-chat-runtime-services.ts'))
   const state = { projects: [{ id: 'project-1', name: 'P', path: '/project', createdAt: 1, updatedAt: 1 }], threads: [] }
@@ -706,4 +732,37 @@ test('AC-SAVE-003: catalog uses the authorized project and only projects model p
   const result = await harness.router.getModelCatalog(event(7))
   assert.deepEqual(ids, ['project-1'])
   assert.deepEqual(result.value.projectDefaultModelPick, { providerId: 'codex', backendId: 'codex', anthropicModel: 'model' })
+})
+
+test('AC-PAPP-003 project context IPC carries optional thread identity and refuses raw directories or foreign windows', async () => {
+  const { adapters, calls } = loadPreloadProfile(['electron', 'app', '--agentos-window-kind=project-chat'])
+  const { PROJECT_CHAT_INVOKE_CHANNELS } = loadTsModule(resolve(testDir, '../src/project-chat-ipc-seam.ts'))
+  const { createProjectChatBridge } = loadTsModule(resolve(testDir, '../src/components/chat/chat-bridge.ts'))
+  const saved = globalThis.window
+  try {
+    globalThis.window = adapters
+    const bridge = createProjectChatBridge(() => ({ projectId: 'project-1', routeGeneration: 3 }))
+    await bridge.getAgentContext()
+    await bridge.getAgentContext('thread-a')
+  } finally {
+    if (saved === undefined) delete globalThis.window
+    else globalThis.window = saved
+  }
+  const channel = PROJECT_CHAT_INVOKE_CHANNELS.getAgentContext
+  assert.deepEqual(calls, [[channel, 'project-1'], [channel, { projectId: 'project-1', threadId: 'thread-a' }]])
+  const scopes = []
+  const h = makeHarness({ scopedRead: { getAgentContext: async (projectId, threadId) => {
+    scopes.push([projectId, threadId])
+    return { skills: [], agents: [] }
+  } } })
+  h.capabilities.registerProjectWindow(7, 'project-1', 3)
+  for (const [,payload] of calls) assert.equal((await h.router.getAgentContext(event(7), payload)).ok, true)
+  for (const invalid of [
+    { projectId: 'project-1', threadId: ' ' },
+    { projectId: 'project-1', threadId: 'thread-a', cwd: '/other' },
+    { projectId: 'project-1', threadId: false },
+  ]) assert.equal((await h.router.getAgentContext(event(7), invalid)).error.code, 'invalid-argument')
+  const foreign = { projectId: 'project-2', threadId: 'b' }
+  assert.equal((await h.router.getAgentContext(event(7), foreign)).error.code, 'sender-not-authorized')
+  assert.deepEqual(scopes, [['project-1',undefined],['project-1','thread-a']])
 })

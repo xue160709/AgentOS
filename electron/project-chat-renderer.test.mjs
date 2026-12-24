@@ -267,3 +267,41 @@ test('Project Chat enables broker-owned rewind without exposing durable checkpoi
   assert.match(contract, /RewindProjectFileDiffInput = \{ projectId: string; threadId: string; changeSetId: string; routeGeneration: number \}/)
   assert.doesNotMatch(contract, /RewindProjectFileDiffInput = \{[^}]*checkpointId/)
 })
+
+test('AC-PAPP-003 a late skill or agent catalog cannot replace the selected conversation or reopen on cleanup', async () => {
+  const { requestComposerAgentContext } = loadWorkspaceSessionModule(resolve(testDir, '../src/components/chat/chat-bridge.ts'), new Map())
+  for (const fail of [false, true]) {
+    const replies = []
+    let release
+    const bridge = { getAgentContext: threadId => threadId === 'old'
+      ? new Promise((resolve, reject) => { release = () => fail ? reject(new Error('detached')) : resolve(response('old')) })
+      : Promise.resolve(response(threadId)) }
+    const response = name => ({ ok: true, value: { skills: [{ name, relativePath: 'skills/' + name }], agents: [{ name, relativePath: 'agents/' + name }] } })
+    const receive = result => replies.push([result?.skills[0].name, result?.agents[0].name])
+    const previous = requestComposerAgentContext(bridge, 'old', undefined, receive)
+    previous()
+    const current = requestComposerAgentContext(bridge, 'selected', undefined, receive)
+    await new Promise(resolve => setImmediate(resolve))
+    release()
+    await new Promise(resolve => setImmediate(resolve))
+    current()
+    assert.deepEqual(replies, [['selected','selected']])
+  }
+})
+
+test('AC-PAPP-003 main window status follows the pinned folder and drops a mismatched native command list', () => {
+  const { projectAgentContextRoot, selectedAgentStatus } = loadWorkspaceSessionModule(resolve(testDir, '../src/components/chat/chat-bridge.ts'), new Map())
+  const project = { path: '/primary', space: { folders: [{ path: '/primary' }, { path: '/pinned' }] } }
+  const snapshot = { threadId: 'old', cwd: '/pinned', slashCommands: ['/local'] }
+  const selected = cwd => selectedAgentStatus(snapshot, cwd, 'old')
+  assert.equal(projectAgentContextRoot(project), '/primary')
+  assert.equal(selected(projectAgentContextRoot(project, '/pinned')), snapshot)
+  assert.equal(selected(projectAgentContextRoot(project, '/primary')), null)
+  assert.equal(selectedAgentStatus(snapshot, '/pinned', 'different'), null)
+  project.pathMissing = true
+  assert.equal(projectAgentContextRoot(project), undefined)
+  assert.equal(selected(projectAgentContextRoot(project, '/pinned')), snapshot)
+  project.space.folders.pop()
+  assert.equal(projectAgentContextRoot(project, '/pinned'), undefined)
+  assert.equal(selected(projectAgentContextRoot(project, '/pinned')), null)
+})

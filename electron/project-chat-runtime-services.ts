@@ -1,3 +1,4 @@
+import { projectAppCatalog } from '../src/project-app/catalog'
 import { publicModels } from '../src/shared-models'
 import { folderLabel } from '../src/project-folder-files'
 import path from 'node:path'
@@ -69,6 +70,30 @@ export function createProjectChatScopedReadCollaborator(options: ProjectChatScop
     if (path.relative(root, canonical)) throw new Error('project-folder-unavailable')
     return canonical
   }
+  // Command discovery and native status must follow the same pinned cwd as
+  // submission. A missing or detached thread must never fall back to another repo.
+  const conversation = (projectId: string, threadId?: string) => {
+    const resolved = projectPath(projectId, threadId !== undefined)
+    if (!resolved) throw new Error('project-unavailable')
+    const thread = threadId === undefined ? undefined
+      : resolved.state.threads.find(item => item.id === threadId && item.projectId === projectId)
+    if (threadId !== undefined && (!thread || thread.archivedAt !== undefined)) throw new Error('thread-unavailable')
+    const folders = resolved.project.space?.folders
+    const cwd = (folders && thread?.chatState.cwd) || resolved.path
+    if (folders && (folders[0]?.path !== resolved.path || !folders.some(folder => folder.path === cwd))) {
+      throw new Error('project-folder-unavailable')
+    }
+    return { thread, cwd, folders, key: JSON.stringify([resolved.path, folders, cwd]) }
+  }
+  const conversationScope = async (projectId: string, threadId?: string) => {
+    const initial = conversation(projectId, threadId)
+    const check = async () => {
+      if (initial.folders) await boundRoot(initial.cwd)
+      if (conversation(projectId, threadId).key !== initial.key) throw new Error('project-folders-changed')
+    }
+    if (initial.folders) await check()
+    return { ...initial, check }
+  }
   return {
     async getModelCatalog(projectId?: string): Promise<ProjectChatModelCatalog> {
       const root = projectId && options.readProjectDefault ? projectPath(projectId)?.path : undefined
@@ -85,10 +110,11 @@ export function createProjectChatScopedReadCollaborator(options: ProjectChatScop
         ...(backendCapabilities ? { backendCapabilities } : {}),
       }
     },
-    async getAgentContext(projectId: string): Promise<ProjectChatAgentContext> {
-      const resolved = projectPath(projectId)
-      if (!resolved) throw new Error('project-unavailable')
-      return projectContext(await options.discoverAgentContext(resolved.path))
+    async getAgentContext(projectId: string, threadId?: string): Promise<ProjectChatAgentContext> {
+      const scope = await conversationScope(projectId, threadId)
+      const context = await options.discoverAgentContext(scope.cwd)
+      await scope.check()
+      return projectContext(context)
     },
     async searchProjectFiles(input: SearchProjectChatFilesInput): Promise<ProjectChatFileSearchItem[]> {
       const { project, folders, check } = fileScope(input.projectId)
@@ -131,9 +157,10 @@ export function createProjectChatScopedReadCollaborator(options: ProjectChatScop
       if (!Array.isArray(input.relativePaths) || input.relativePaths.length < 1 || input.relativePaths.length > 8) throw new Error('attachment-path-invalid')
       const relativePaths = input.relativePaths.map(normalizeProjectChatRelativePath)
       if (relativePaths.some((item) => item === null)) throw new Error('attachment-path-invalid')
-      const resolved = projectPath(input.projectId)
-      if (!resolved) throw new Error('project-unavailable')
-      const root = await options.realpath(resolved.path)
+      const { project, folders, check } = fileScope(input.projectId)
+      const selected = input.folderId === undefined ? folders?.[0] : folders?.find(folder => folder.id === input.folderId)
+      if (!selected && input.folderId !== undefined) throw new Error('project-folder-unavailable')
+      const root = selected ? await boundRoot(selected.path) : await options.realpath(project.path)
       const accepted: string[] = []; const skipped: Array<{ name: string; reason: string }> = []
       for (const relativePath of relativePaths as string[]) {
         const name = projectChatBasename(relativePath) ?? 'Attachment'
@@ -144,18 +171,21 @@ export function createProjectChatScopedReadCollaborator(options: ProjectChatScop
           accepted.push(candidate)
         } catch { skipped.push({ name, reason: 'Attachment is unavailable.' }) }
       }
+      check()
       if (!accepted.length) return { attachments: [], skipped }
       const raw = await options.readAttachments(accepted, input.allowImages === true)
+      if (selected) await boundRoot(root)
+      check()
       if (!isSelection(raw)) throw new Error('attachment-reader-invalid')
       return { attachments: raw.attachments, skipped: [...skipped, ...raw.skipped.map((item) => ({ name: safeName(item), reason: 'Attachment is unavailable.' }))] }
     },
     async getThreadStatus(input: GetProjectChatThreadStatusInput): Promise<ProjectChatThreadStatus> {
-      const resolved = projectPath(input.projectId)
-      const thread = resolved?.state.threads.find((item) => item.id === input.threadId && item.projectId === input.projectId)
-      if (!resolved || !thread || thread.archivedAt) throw new Error('thread-unavailable')
-      const payload: ClaudeAgentStatusRequest = { threadId: thread.id, cwd: resolved.path, refresh: false, ...(thread.chatState.sessionId ? { sessionId: thread.chatState.sessionId } : {}), ...(thread.chatState.modelPick ? { modelPick: thread.chatState.modelPick as ChatModelPick } : {}) }
+      const { thread, cwd, folders, check } = await conversationScope(input.projectId, input.threadId)
+      if (!thread) throw new Error('thread-unavailable')
+      const payload: ClaudeAgentStatusRequest = { threadId: thread.id, cwd, refresh: false, ...(thread.chatState.sessionId ? { sessionId: thread.chatState.sessionId } : {}), ...(thread.chatState.modelPick ? { modelPick: thread.chatState.modelPick as ChatModelPick } : {}) }
       const status = await options.runner.getStatus(payload)
-      if (status.threadId !== input.threadId) throw new Error('thread-status-mismatch')
+      await check()
+      if (status.threadId !== input.threadId || (folders && status.cwd && status.cwd !== cwd)) throw new Error('thread-status-mismatch')
       return { threadId: status.threadId, active: status.active, requestId: status.requestId, reportedModel: status.reportedModel, permissionMode: status.permissionMode, tools: status.tools ?? [], skills: status.skills ?? [], slashCommands: status.slashCommands ?? [], agents: status.agents ?? [], contextUsage: status.contextUsage, lastError: status.lastError, updatedAt: status.updatedAt }
     },
   }
@@ -170,7 +200,7 @@ export type RuntimeChatScopedReadOptions = Omit<ProjectChatScopedReadOptions, 'w
 export function createRuntimeChatScopedReadCollaborator(options: RuntimeChatScopedReadOptions) {
   const resolved = (runtimeScopeId: RuntimeScopeId) => {
     const scope = options.resolveScope(runtimeScopeId)
-    if (!scope || scope.runtimeScopeId !== runtimeScopeId) throw new Error('runtime-scope-unavailable')
+    if (!scope || scope.runtimeScopeId !== runtimeScopeId || scope.available === false) throw new Error('runtime-scope-unavailable')
     return scope
   }
   const contextRoot = (scope: ResolvedRuntimeChatScope) => scope.runtimeOwner.kind === 'project' ? scope.cwd : scope.runtimeRoot
@@ -178,7 +208,7 @@ export function createRuntimeChatScopedReadCollaborator(options: RuntimeChatScop
     async getModelCatalog(runtimeScopeId?: RuntimeScopeId): Promise<ProjectChatModelCatalog> {
       const scope = runtimeScopeId && options.readProjectDefault ? options.resolveScope(runtimeScopeId) : null
       const projectDefaultModelPick = scope?.runtimeOwner.kind === 'project' && scope.runtimeScopeId === runtimeScopeId
-        ? options.readProjectDefault?.(scope.cwd) : undefined
+        ? options.readProjectDefault?.(scope.projectModelRoot ?? scope.cwd) : undefined
       const { settings } = options.settings.getSnapshot()
       const cliBackends = options.backendSettings?.load()
       const backendCapabilities = options.getBackendCapabilities?.()
@@ -192,7 +222,9 @@ export function createRuntimeChatScopedReadCollaborator(options: RuntimeChatScop
       }
     },
     async getAgentContext(runtimeScopeId: RuntimeScopeId): Promise<ProjectChatAgentContext> {
-      return projectContext(await options.discoverAgentContext(contextRoot(resolved(runtimeScopeId))))
+      const scope = resolved(runtimeScopeId)
+      if (scope.projectAppId) return projectContext(projectAppCatalog(scope.cwd))
+      return projectContext(await options.discoverAgentContext(contextRoot(scope)))
     },
     async searchFiles(runtimeScopeId: RuntimeScopeId, input: SearchRuntimeChatFilesInput): Promise<ProjectChatFileSearchItem[]> {
       return projectFiles(await options.searchProjectFiles(contextRoot(resolved(runtimeScopeId)), input.query))
@@ -220,7 +252,8 @@ export function createRuntimeChatScopedReadCollaborator(options: RuntimeChatScop
     },
     async getThreadStatus(runtimeScopeId: RuntimeScopeId, input: { threadId: string }): Promise<ProjectChatThreadStatus> {
       const scope = resolved(runtimeScopeId)
-      const thread = options.runtimeWorkspace.read().runtimeDevelopmentThreads.find((item) => item.id === input.threadId && item.runtimeScopeId === runtimeScopeId && item.archivedAt === undefined)
+      const thread = options.runtimeWorkspace.read().runtimeDevelopmentThreads.find((item) => item.id === input.threadId &&
+        item.runtimeScopeId === runtimeScopeId && item.projectAppId === scope.projectAppId && item.archivedAt === undefined)
       if (!thread) throw new Error('thread-unavailable')
       const payload: ClaudeAgentStatusRequest = { threadId: thread.id, cwd: scope.cwd, refresh: false, ...(thread.chatState.sessionId ? { sessionId: thread.chatState.sessionId } : {}), ...(thread.chatState.modelPick ? { modelPick: thread.chatState.modelPick as ChatModelPick } : {}) }
       const status = await options.runner.getStatus(payload)
@@ -230,15 +263,33 @@ export function createRuntimeChatScopedReadCollaborator(options: RuntimeChatScop
   }
 }
 
+// A discovered command may be bundled with the host or inherited from an
+// ancestor. Its catalog identifier is for display/deduplication only. Do not
+// expose an absolute path, forward "..", or loosen file-reference validation.
+function contextDisplayPath(item: Record<string, unknown>): string | null {
+  const local = normalizeProjectChatRelativePath(item.relativePath)
+  if (local) return local
+  if (typeof item.relativePath !== 'string' || typeof item.path !== 'string' || !path.isAbsolute(item.path)) return null
+  const display = item.relativePath.replaceAll('\\', '/')
+  const marker = display.lastIndexOf(item.source === 'agents' ? '/.agents/' : '/.claude/')
+  if (marker < 0) return null
+  const tail = normalizeProjectChatRelativePath(display.slice(marker + 1))
+  if (!tail || !/^\.(agents|claude)\/(skills|commands|agents)\//.test(tail) || !item.path.replaceAll('\\', '/').endsWith('/' + tail)) return null
+  if (item.scope === 'user' && item.source === 'agents' && item.relativePath === item.path) return 'bundled/' + tail
+  const prefix = display.slice(0, marker + 1)
+  if (item.scope === 'project' && /^(\.\.\/)+$/.test(prefix)) return 'ancestor-' + (prefix.length / 3) + '/' + tail
+  return null
+}
+
 function projectContext(raw: unknown): ProjectChatAgentContext {
   if (!record(raw) || !Array.isArray(raw.skills) || !Array.isArray(raw.agents)) throw new Error('context-invalid')
   return { skills: raw.skills.map((item) => {
     if (!record(item) || (item.kind !== 'skill' && item.kind !== 'command') || !strings(item, ['name', 'command', 'title', 'description', 'argumentHint', 'relativePath']) || (item.scope !== 'user' && item.scope !== 'project') || !source(item.source) || typeof item.native !== 'boolean') throw new Error('context-invalid')
-    const relativePath = normalizeProjectChatRelativePath(item.relativePath); if (!relativePath) throw new Error('context-invalid')
+    const relativePath = contextDisplayPath(item); if (!relativePath) throw new Error('context-invalid')
     return { kind: item.kind, name: item.name, command: item.command, title: item.title, description: item.description, argumentHint: item.argumentHint, relativePath, scope: item.scope, source: item.source, native: item.native }
   }), agents: raw.agents.map((item) => {
     if (!record(item) || item.kind !== 'agent' || !strings(item, ['name', 'description', 'relativePath']) || (item.scope !== 'user' && item.scope !== 'project') || !source(item.source) || typeof item.native !== 'boolean' || !Array.isArray(item.tools) || !item.tools.every((tool) => typeof tool === 'string')) throw new Error('context-invalid')
-    const relativePath = normalizeProjectChatRelativePath(item.relativePath); if (!relativePath) throw new Error('context-invalid')
+    const relativePath = contextDisplayPath(item); if (!relativePath) throw new Error('context-invalid')
     return { kind: 'agent' as const, name: item.name, description: item.description, relativePath, scope: item.scope, source: item.source, native: item.native, ...(typeof item.model === 'string' ? { model: item.model } : {}), tools: item.tools }
   }) }
 }

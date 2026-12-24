@@ -1,0 +1,203 @@
+/* Shared host tokens, scoped to the writing surface and its title-bar actions. */
+.wr-page, .wr-tools, .wr-dialog, .wr-popup {
+  --wr-border: var(--color-token-border-light);
+  --wr-soft: var(--color-token-main-surface-secondary);
+  --wr-ink: var(--color-token-text-primary);
+  --wr-muted: var(--color-token-text-secondary);
+  --wr-surface: var(--color-token-main-surface-primary);
+  --wr-selected: var(--color-token-list-active-selection-background);
+  --wr-hover: var(--color-token-list-hover-background);
+  color: var(--wr-ink);
+  font-size: var(--text-sm);
+  font-family: var(--font-sans);
+  -webkit-app-region: no-drag;
+}
+.wr-page {
+  position: relative;
+  display: flex;
+  height: 100%;
+  width: 100%;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  background: var(--wr-surface);
+  container: writing / inline-size;
+}
+.wr-page [hidden] { display: none !important }
+.wr-page :is(button,input,select,textarea), .wr-tools button { font: inherit }
+.wr-page button, .wr-tools button { color: inherit; background: none; border: none; cursor: pointer }
+.wr-page :is(button,input,select,textarea,a):focus-visible, .wr-tools button:focus-visible {
+  outline: 2px solid var(--color-token-focus-border);
+  outline-offset: -2px;
+}
+.wr-page :is(input,textarea) { user-select: text; -webkit-user-select: text; color: inherit; font-family: inherit }
+.wr-page :is(input,textarea)::placeholder { color: var(--color-token-input-placeholder-foreground) }
+.wr-page .wr-button, .wr-tools .wr-button {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  min-height: 28px;
+  border-radius: var(--radius-md);
+  padding-inline: 8px;
+  color: var(--wr-muted);
+  font-family: inherit;
+  font-size: var(--text-sm);
+  font-weight: 500;
+}
+.wr-page .wr-icon, .wr-tools .wr-icon { min-width: 28px; padding: 0 }
+.wr-page .wr-button:hover:not(:disabled), .wr-tools .wr-button:hover:not(:disabled) { background: var(--wr-hover); color: var(--wr-ink) }
+.wr-page .wr-button:disabled, .wr-tools .wr-button:disabled { opacity: .46; cursor: default }
+.wr-page .wr-button.wr-primary, .wr-tools .wr-button.wr-primary {
+  background: var(--color-token-button-background);
+  color: var(--color-token-button-foreground);
+  padding-inline: 11px;
+}
+.wr-page .wr-button.wr-primary:hover:not(:disabled), .wr-tools .wr-button.wr-primary:hover:not(:disabled) {
+  background: var(--color-token-button-background);
+  color: var(--color-token-button-foreground);
+  opacity: .86;
+}
+.wr-button svg, .wr-tree-row svg { flex: 0 0 auto; stroke-width: 1.8 }
+.wr-muted, .wr-count { color: var(--wr-muted); font-size: var(--text-sm) }
+.wr-count { white-space: nowrap; font-variant-numeric: tabular-nums }
+.wr-page .wr-danger, .wr-dialog [role='alert'] { color: var(--color-token-danger-foreground) }
+.wr-page .wr-warning { color: var(--color-token-warning-foreground) }
+.wr-actions, .wr-bar, .wr-paging { display: flex; align-items: center; flex-shrink: 0; gap: 2px }
+.wr-action-divider { width: 1px; height: 15px; background: var(--wr-border); margin-inline: 4px }
+.wr-tools .wr-actions .wr-save:disabled { opacity: 1; font-weight: 400 }
+.wr-tools .wr-actions .wr-save:not(:disabled) { color: var(--color-token-link) }
+.wr-tools .wr-actions .wr-save.wr-danger { color: var(--color-token-danger-foreground) }
+.wr-snapshot { position: fixed; left: -10000px; top: 0; width: 740px; pointer-events: none }
+.wr-keys div { display: flex; align-items: center; justify-content: space-between; padding: 6px 0; font-size: var(--text-base) }
+.wr-keys kbd { color: var(--wr-muted); font: inherit }
+.wr-dialog textarea.wr-block-source { font-family: var(--font-mono); tab-size: 2 }
+@container writing (max-width: 940px) {
+  .wr-tools .wr-actions .wr-button:has(svg):not(.wr-primary) span { display: none }
+  .wr-tools .wr-actions .wr-button:has(svg):not(.wr-primary) { padding: 0; width: 30px }
+}
+@container writing (max-width: 500px) {
+  .wr-tools .wr-actions .wr-button:has(svg) span { display: none }
+  .wr-tools .wr-actions .wr-button:has(svg) { padding: 0; width: 28px }
+}
+.wr-bar { height: 41px; padding-inline: 10px; min-width: 0 }
+.wr-library-wrap { flex: 0 0 clamp(218px, 24.5cqw, 278px); min-width: 0; overflow: hidden; border-inline-end: 1px solid var(--wr-border) }
+.wr-library { display: flex; flex-direction: column; height: 100%; min-height: 0; background: var(--wr-surface) }
+.wr-library-wrap.is-drawer { position: absolute; inset: 0 auto 0 0; width: min(284px, 90%); z-index: 4; box-shadow: var(--shadow-lg) }
+.wr-page .wr-scrim { position: absolute; inset: 0; z-index: 3; background: color-mix(in srgb, var(--wr-ink) 11%, transparent) }
+.wr-library-bar { padding-inline: 15px 7px }
+.wr-library-bar strong { flex: 1; font-size: var(--text-sm); font-weight: 600; white-space: nowrap }
+.wr-library-bar .wr-button { gap: 3px }
+.wr-tree, .wr-outline { min-height: 0; overflow-y: auto; overflow-x: hidden; overscroll-behavior: contain; padding: 0 8px 18px }
+.wr-tree { flex: 1 }
+.wr-section { padding: 10px 7px 5px; font-size: var(--text-xs); font-weight: 500; color: var(--wr-muted) }
+.wr-tree-row { display: flex; align-items: center; gap: 5px; width: 100%; min-width: 0; padding: 4px 7px; min-height: 29px; text-align: start; border-radius: var(--radius-md) }
+.wr-tree-row > span, .wr-name-label, .wr-tree-row small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0 }
+.wr-tree-row small, .wr-folder-setting small { display: block; font-size: var(--text-xs); color: var(--wr-muted); margin-top: 2px }
+.wr-tree-row svg { color: var(--wr-muted) }
+.wr-page .wr-file { color: var(--wr-muted); gap: 7px }
+.wr-page .wr-tree-row:hover, .wr-dir:hover, .wr-outline button:hover { background: var(--wr-hover) }
+.wr-page .wr-dir .wr-tree-row:hover { background: none }
+.wr-page .wr-file[aria-current=true], .wr-page .wr-button[aria-pressed=true] { color: var(--wr-ink); background: var(--wr-selected); font-weight: 500 }
+.wr-page .wr-file[aria-current=true] svg { color: var(--wr-ink) }
+.wr-dir { display: flex; align-items: center; border-radius: var(--radius-md) }
+.wr-dir .wr-tree-row { flex: 1 }
+.wr-dir .wr-new-here { opacity: 0 }
+.wr-dir:hover .wr-new-here, .wr-dir:focus-within .wr-new-here { opacity: 1 }
+.wr-turned { transform: rotate(90deg) }
+.wr-indent { padding-inline: 34px }
+.wr-work, .wr-preview { position: relative; min-width: 0; min-height: 0; flex: 1; display: flex; flex-direction: column }
+.wr-document-bar { gap: 6px; border-bottom: 1px solid var(--wr-border) }
+.wr-name-label { flex: 1; font-weight: 500 }
+.wr-tools { flex: none; white-space: nowrap }
+@container writing (max-width: 1040px) { .wr-page .wr-access { display: none } }
+@container writing (max-width: 570px) { .wr-page .wr-count { display: none } }
+@container writing (max-width: 430px) {
+  .wr-page .wr-action-divider { display:none }
+  .wr-page .wr-document-bar { padding-inline:4px; gap:0 }
+}
+.wr-name-label > span { color: var(--wr-muted) }
+.wr-paging { gap: 0 }
+.wr-layout { flex: 1; min-width: 0; min-height: 0; display: flex; position: relative }
+.wr-scroll { flex: 1; overflow: auto; overscroll-behavior: contain; min-width: 0; min-height: 0 }
+.wr-preview { container-type: inline-size }
+.wr-outline-wrap { flex: 0 0 clamp(162px, 18cqw, 214px); min-width: 0; padding-block: 15px; overflow: hidden }
+.wr-outline-wrap.is-floating {
+  position: absolute;
+  inset: 0 6px auto auto;
+  z-index: 1;
+  padding: 0;
+  width: min(254px, 90%);
+  max-height: 90%;
+  background: var(--color-token-dropdown-background);
+  border: 1px solid var(--wr-border);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-lg);
+}
+.wr-outline { height: 100%; border-inline-start: 1px solid var(--wr-border); font-size: var(--text-sm) }
+.wr-outline-wrap.is-floating .wr-outline { max-height: 60vh }
+.wr-outline button { display: block; width: 100%; text-align: left; padding: 6px 8px; line-height: 1.45; border-radius: var(--radius-sm); color: var(--wr-muted); overflow-wrap: anywhere }
+.wr-outline button[data-level=H2] { padding-inline-start: 16px }
+.wr-outline button[data-level=H3] { padding-inline-start: 25px }
+.wr-outline button[aria-current] { color: var(--wr-ink); font-weight: 600; background: var(--wr-soft) }
+.wr-empty, .wr-player { text-align: center; margin: auto; max-width: 620px; padding: 32px 20px; color: var(--wr-muted); font-size: var(--text-base) }
+.wr-player { width: 100% }
+.wr-player audio { width: 100% }
+.wr-empty strong, .wr-player h2 { display: block; color: var(--wr-ink); font-size: var(--text-lg); font-weight: 600 }
+.wr-error { background: var(--color-token-danger-background); color: var(--color-token-danger-foreground); display: flex; align-items: center; flex-wrap: wrap; padding: 5px 12px; gap: 4px; overflow-wrap: anywhere }
+.wr-error > span { flex: 1 1 220px }
+.wr-notice { background: var(--color-token-dropdown-background); padding: 6px 10px; box-shadow: var(--shadow-lg); border-radius: var(--radius-md); border: 1px solid var(--wr-border); z-index: 3 }
+.wr-notice { position: absolute; bottom: 20px; left: 50%; transform: translateX(-50%); max-width: 85%; overflow-wrap: anywhere; pointer-events: none }
+.wr-drop { position: absolute; inset: 10px; z-index: 5; display: grid; place-items: center; border: 2px dashed var(--color-token-focus-border); border-radius: var(--radius-lg); background: color-mix(in srgb, var(--wr-surface) 95%, transparent); pointer-events: none; font-size: var(--text-lg) }
+.wr-dialog {
+  width: min(472px, calc(100vw - 40px));
+  max-height: min(84vh, 720px);
+  padding: 0;
+  background: var(--color-token-dropdown-background);
+  box-shadow: var(--shadow-lg);
+  border: 1px solid var(--color-token-menu-border);
+  border-radius: var(--radius-xl);
+  overflow: auto;
+  font-size: var(--text-base);
+}
+.wr-dialog::backdrop { background: rgba(0, 0, 0, .26) }
+.wr-modal-body, .wr-modal-body form { display: grid; gap: 16px; min-width: 0; grid-template-columns: minmax(0,1fr) }
+.wr-modal-body { padding: 18px 20px 20px }
+.wr-modal-body :is(header, footer), .wr-options, .wr-folder-setting, .wr-name { display: flex; align-items: center; gap: 8px }
+.wr-modal-body header { justify-content: space-between }
+.wr-modal-body footer { justify-content: flex-end; flex-wrap: wrap }
+.wr-modal-body h2, .wr-modal-body p, .wr-modal-body blockquote { margin: 0 }
+.wr-modal-body h2 { font-size: var(--text-lg); font-weight: 600 }
+.wr-modal-body p, .wr-summary { font-size: var(--text-base); color: var(--wr-muted); line-height: 1.65; overflow-wrap: anywhere; user-select: text }
+.wr-modal-body footer .wr-button, .wr-options .wr-button { padding: 6px 11px; border: 1px solid var(--color-token-border-default); font-size: var(--text-sm); color: var(--wr-ink) }
+.wr-modal-body footer .wr-primary { color: var(--color-token-button-foreground) }
+.wr-modal-body label { display: grid; gap: 6px; font-weight: 500; font-size: var(--text-sm); min-width: 0 }
+.wr-modal-body :is(select,input,textarea) {
+  width: 100%; min-width: 0; color: var(--wr-ink); background: var(--color-token-input-background);
+  font: 400 var(--text-base)/1.6 var(--font-sans); padding: 6px 10px; border: 1px solid var(--color-token-input-border); border-radius: var(--radius-md)
+}
+.wr-modal-body select { height: 36px }
+.wr-modal-body textarea { resize: vertical }
+.wr-modal-body .wr-name { color: var(--wr-muted); font-size: var(--text-base) }
+.wr-options { flex-wrap: wrap }
+.wr-summary, .wr-modal-body blockquote { max-height: 32vh; white-space: pre-wrap; padding: 12px; background: var(--wr-soft); border-radius: var(--radius-md); overflow: auto }
+.wr-folder-list { max-height: 43vh; overflow: auto; min-width: 0 }
+.wr-folder-setting { padding: 10px 0; border-bottom: 1px solid var(--wr-border) }
+.wr-folder-setting > div { min-width: 0; flex: 1; overflow-wrap: anywhere; user-select: text }
+.wr-folder-setting strong { font-size: var(--text-base); font-weight: 500 }
+@container writing (max-width: 400px) {
+  .wr-count { display: none }
+  .wr-document-bar { gap: 0; padding-inline: 4px }
+  .wr-outline-wrap.is-floating { width: 90% }
+}
+@media (pointer: coarse) {
+  .wr-dir .wr-new-here { opacity: 1 }
+  .wr-tree-row, .wr-page .wr-button { min-height: var(--size-target-touch) }
+}
+@media (prefers-reduced-motion: reduce) {
+  .wr-page *, .wr-actions * { transition: none !important }
+}
+.wr-citation { display: grid; gap: 6px; padding-top: 12px; border-top: 1px solid var(--wr-border); overflow-wrap: anywhere }
+.wr-post-fields { display:grid; gap:12px; grid-template-columns:repeat(auto-fit,minmax(min(180px,100%),1fr)) }
+.wr-material > div > p { max-height: 14vh; overflow: auto; margin: 0 0 6px; font-size: var(--text-sm) }

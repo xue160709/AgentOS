@@ -96,6 +96,14 @@ const desktopAdapter = {
     windowsAcrylic: process.platform === 'win32',
     windowsTitlebarOverlay: process.platform === 'win32',
   },
+  projectApp(command) {
+    return ipcRenderer.invoke(DESKTOP_INVOKE_CHANNELS.projectApp, command)
+  },
+  onProjectAppNotice(handler) {
+    const listener = (_event: IpcRendererEvent, value: import('../src/project-app/contract').AppNotice) => handler(value)
+    ipcRenderer.on(DESKTOP_EVENT_CHANNELS.onProjectAppNotice, listener)
+    return () => ipcRenderer.off(DESKTOP_EVENT_CHANNELS.onProjectAppNotice, listener)
+  },
   pickProjectDirectory() {
     return ipcRenderer.invoke(DESKTOP_INVOKE_CHANNELS.pickProjectDirectory) as Promise<string | null>
   },
@@ -712,8 +720,8 @@ const projectChatAdapter: ProjectChatAPI = {
   getModelCatalog() {
     return ipcRenderer.invoke(PROJECT_CHAT_INVOKE_CHANNELS.getModelCatalog)
   },
-  getAgentContext(projectId: string) {
-    return ipcRenderer.invoke(PROJECT_CHAT_INVOKE_CHANNELS.getAgentContext, projectId)
+  getAgentContext(projectId: string, threadId?: string) {
+    return ipcRenderer.invoke(PROJECT_CHAT_INVOKE_CHANNELS.getAgentContext, threadId === undefined ? projectId : { projectId, threadId })
   },
   searchProjectFiles(input: SearchProjectChatFilesInput) {
     return ipcRenderer.invoke(PROJECT_CHAT_INVOKE_CHANNELS.searchProjectFiles, input)

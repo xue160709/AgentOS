@@ -1,0 +1,119 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<meta name="change-status" content="delivered"><meta name="change-revision" content="2"><meta name="change-stage" content="完成">
+<title>六个原生项目首页 · AgentOS</title>
+<style>
+:root{--bg:#f7f7f4;--paper:white;--ink:#21231f;--muted:#5e645f;--line:#dbdfda;--brand:#165d48;--light:#e4efea;--dim:#f0f2ef;--btn:#fff;--shadow:0 8px 36px #20332c0b;--warn:#915111}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.68 -apple-system,BlinkMacSystemFont,"PingFang SC","Segoe UI",sans-serif;-webkit-font-smoothing:antialiased}
+button,a{color:inherit}button{font:inherit;line-height:1.3;background:none;border:0;cursor:pointer}a{color:var(--brand);text-underline-offset:.23em}
+button:focus-visible,a:focus-visible{outline:3px solid var(--brand);outline-offset:3px}
+main{width:min(1216px,92%);margin:auto}header,footer,.between,.topline,.head,.head p,.lightbox{display:flex;justify-content:space-between;align-items:center;gap:16px;flex-wrap:wrap}
+header{padding:24px 0 16px;border-bottom:1px solid var(--line)}
+header b{font-size:18px;letter-spacing:-.45px}header b span{font-weight:450;color:var(--muted);margin-left:.6em;font-size:15px}
+.signed{font-size:13px;font-weight:550;display:inline-flex;align-items:center;gap:7px;color:var(--brand);background:var(--light);padding:3px 11px;border-radius:88px}
+.signed:before{content:"";height:7px;width:7px;background:var(--brand);border-radius:50%}
+#summary{margin-top:22px;display:flex;align-items:baseline;gap:14px;color:var(--muted);font-size:14px}
+h1,h2,h3,p,figure,ul{margin:0}h2{font-size:23px;line-height:1.45;letter-spacing:-.4px}#summary h2{font-size:14px;letter-spacing:0;color:var(--ink);font-weight:600}
+#reason{margin:9px 0 27px}#reason h2{text-wrap:balance;font-weight:650;font-size:clamp(26px,3.1vw,42px);letter-spacing:-1.25px;line-height:1.37}
+#reason p{margin-top:6px;color:var(--muted);font-size:16px}.topline{border-bottom:1px solid var(--line);gap:10px}#gallery-title{font-size:15px;white-space:nowrap}.modes,.states{display:flex;gap:6px;flex-wrap:wrap}
+.modes button{color:var(--muted);padding:11px 10px;border-bottom:3px solid transparent;margin-bottom:-1px;font-weight:550}
+.modes button[aria-pressed=true]{border-color:var(--brand);color:var(--brand)}
+.modes button:hover,.states button:hover{color:var(--brand);background:var(--light)}
+.head{padding:19px 0 13px;gap:8px}h3{font-weight:600;font-size:19px;letter-spacing:-.2px}.head p{font-size:14px;color:var(--muted);margin-top:2px}
+.states{gap:5px;margin:0 0 14px}.states button,.secondary{padding:6px 10px;border:1px solid var(--line);border-radius:6px;font-size:13px;color:var(--muted);background:var(--paper)}
+.states button[aria-pressed=true]{background:var(--ink);border-color:var(--ink);color:var(--bg)}
+.shot{background:var(--dim);border:1px solid var(--line);display:grid;place-items:center;border-radius:13px;overflow:hidden;width:100%;padding:0;box-shadow:var(--shadow);cursor:zoom-in}
+.shot img{display:block;max-width:100%;width:100%;height:auto;object-fit:contain;max-height:88vh}
+figcaption{color:var(--muted);font-size:13px;padding-top:10px}
+#checks,#caveats{border-top:1px solid var(--line);padding:25px 0;margin-top:24px}.grid{display:grid;grid-template-columns:repeat(3,1fr);gap:24px;margin-top:16px}
+.grid h3{font-size:17px;margin-bottom:5px}.grid p,#caveats p{color:var(--muted);font-size:15px}
+.links{display:flex;gap:17px;flex-wrap:wrap;margin-top:12px}
+#caveats{margin-top:5px}#caveats h2{margin-bottom:10px}#caveats b{color:var(--warn)}#caveats p+p{margin-top:7px}
+footer{font-size:13px;color:var(--muted);border-top:1px solid var(--line);padding:19px 0 35px;gap:7px}footer nav{display:flex;gap:15px}
+dialog{position:fixed;margin:auto;width:98vw;max-width:none;height:96dvh;max-height:none;border:1px solid var(--line);background:var(--paper);color:var(--ink);padding:0;border-radius:12px}
+dialog::backdrop{background:#081413ba}html:has(dialog[open]){overflow:hidden}.lightbox{padding:11px 16px;position:sticky;left:0;top:0;z-index:2;background:var(--paper);border-bottom:1px solid var(--line)}
+.lightbox button{margin-left:10px}.zoom{height:calc(100% - 56px);overflow:auto;text-align:center}
+.zoom img{max-width:100%;height:auto;vertical-align:middle;cursor:zoom-in}.zoom .big{max-width:none;cursor:zoom-out}
+@media(max-width:850px){.grid{grid-template-columns:1fr;gap:15px}#summary{display:block;margin-top:17px}#reason{margin-top:15px}#reason p{font-size:14px}.topline{display:block}.modes{margin-top:8px;gap:4px}.modes button{font-size:14px;padding:9px 8px}.lightbox{font-size:13px;padding:9px;gap:4px}.lightbox strong{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:43vw}.lightbox button{margin-left:4px}h3{font-size:17px}.head p{font-size:14px}.states button{padding:6px 8px}.shot{border-radius:8px}header{padding:17px 0 12px;gap:5px}header b span{display:none}figcaption{gap:2px!important}}
+@media(prefers-color-scheme:dark){:root{--bg:#141614;--ink:#e6e9e6;--paper:#202320;--muted:#b0b7b2;--line:#343b35;--dim:#202320;--brand:#8ad8b7;--light:#18352b;--warn:#f4bb80}}
+</style></head>
+<body><main>
+<header><b>AgentOS<span>项目首页</span></b><span class="signed">开发自检完成 · 正式验收延后</span></header>
+<section id="summary"><h2>需要你决定的事项</h2><p>本轮无须新增决策，可直接查看下方实测截图。</p></section>
+<section id="reason"><h2>点项目名打开应用，点 ＋ 开始对话</h2><p>首页直接占满工作区，省去浏览器导航栏和聊天框。需要讨论时再开对话，开发另有独立窗口。</p></section>
+<section id="gallery"><div class="topline"><h2 id="gallery-title">六个首页实测</h2><div class="modes" id="modes" role="group" aria-label="切换项目"></div></div>
+<div class="head"><div aria-live="polite"><h3 id="caption"></h3><p id="desc"></p></div><button type="button" class="secondary" id="enlarge">放大查看 ↗</button></div>
+<div class="states" id="states" role="group" aria-label="切换页面状态"></div>
+<figure><button type="button" class="shot" id="open" aria-label="打开原始截图"><img id="screen" alt="运行日历"></button>
+<figcaption class="between"><span id="num"></span><span>AgentOS 桌面窗口 · 合成资料 · 点击图片查看原图</span></figcaption></figure></section>
+<section id="checks"><h2>从哪里开始用</h2><div class="grid">
+<div><h3>导入一个项目</h3><p>解压示例包，在左侧「项目」旁点 ＋。选一个子目录，选择「导入本地应用」并指定同一目录。每个项目分别授权。</p></div>
+<div><h3>核对日报，接着写作</h3><p>在情报日报中选中一段，点「加入待引用」并确认。打开写作，在「引用」中核对原文，返回文稿插入。保存发生冲突时可另存。</p></div>
+<div><h3>开发自己的页面</h3><p>从项目菜单进入独立开发窗口，描述需求或编辑 TypeScript，点「结束修改」。后三个示例由 agy CLI 的 Neon 实际生成，未手改源码。</p></div>
+</div><div class="links"><a href="shots/稿件.pdf" download="稿件.pdf">查看带引用的 PDF</a><a href="shots/我的书桌.md" download="我的书桌.md">下载书桌笔记</a></div></section>
+<section id="caveats"><h2>哪些数据会变动</h2>
+<p>月历与日报只读取所选资料。个人笔记与草稿留在本机。写回原稿前会确认。测试没有改动 newAgentOS 或 IntelligentOS-APP，也没有向公众号或网站发布内容。</p>
+<p><b>完整 Node.js 后端可以读写项目之外的文件。</b> 只有信任源码和依赖时才允许它运行。六个示例都不需要这个权限。阅读功能需要本机 Node.js 22.13 或更新版本。</p>
+<p>本机开发自检覆盖项目创建、原生页面、引用、编辑、重启、更新和回退。外发与模型配图使用模拟服务。构建为 Apple 芯片 Mac 测试版，未签名、未安装。宿主自动更新已停用，项目可单独从本地源码更新。</p>
+</section>
+<footer><span>chg-20261224-project-app　·　修订 2　·　完成　·　范围已确认，正式验收未签字</span><nav><a href="product.md">产品范围</a><a href="design.md">技术设计</a><a href="TODO.md">自检记录</a></nav></footer></main>
+<dialog id="viewer" aria-label="放大查看截图"><div class="lightbox"><strong id="bigtitle"></strong><div><button type="button" class="secondary" id="actual">原始尺寸</button><button type="button" class="secondary" id="close">关闭</button></div></div><div class="zoom"><img id="zoomshot" alt=""></div></dialog>
+<script>
+const gallery=[["运行日历","从缺报的一天往下查","12 月 21 日缺少技术日报。单月历、缺报清单和详情联动，其他三份报告仍能打开。",[["六项目同屏","shots/1-01.png"],["当日选读","shots/1-02.png"],["交付回执","shots/1-03.png"],["情报原文","shots/1-04.png"],["深色","shots/1-05.png"],["窄窗口","shots/1-06.png"]]],["日报","从当天报告追到判断的变化","打开 12 月 24 日的情报，比较当时引用的判断和当前判断，再查看待查问题的两次进展。",[["各栏最新","shots/2-01.png"],["按期翻阅","shots/2-02.png"],["原稿源码","shots/2-03.png"],["阅读","shots/2-04.png"],["情报","shots/2-05.png"],["当时引用","shots/2-06.png"],["最新判断","shots/2-07.png"],["问题进度","shots/2-08.png"],["素材关联","shots/2-09.png"],["书桌笔记","shots/2-10.png"],["深色","shots/2-11.png"],["窄窗口","shots/2-12.png"]]],["写作","读完原文，回到刚才的文稿","确认日报选段后，写作页可以核对来源并插入引用。保存遇到外部改动时，保留磁盘原文和自己的副本。",[["块编辑器","shots/3-01.png"],["待引用","shots/3-02.png"],["回查原文","shots/3-03.png"],["插入引用","shots/3-04.png"],["拒绝保存","shots/3-05.png"],["解决冲突","shots/3-06.png"],["重启后副本","shots/3-07.png"],["恢复稿","shots/3-08.png"],["本地反馈","shots/3-09.png"],["深色","shots/3-10.png"],["窄窗口","shots/3-11.png"]]],["阳台植物浇水","为薄荷设定三天的浇水间隔","Neon 生成的项目。记一次浇水后重启，仍能看到今天浇过、距下次还有 3 天。",[["重启后","shots/4-01.png"],["深色","shots/4-02.png"],["窄窗口","shots/4-03.png"]]],["厨房库存","取用之后，剩余一份","Neon 生成的项目。冷藏区两份山药取用一份，余量提醒变成「快用完」。",[["重启后","shots/5-01.png"],["深色","shots/5-02.png"],["窄窗口","shots/5-03.png"]]],["读书摘录卡片","两句摘录，只看标过重点的那一句","Neon 生成的项目。重新从压缩包导入后新录入两句，通过筛选确认只留下重点句。",[["筛选重点","shots/6-01.png"],["重启后","shots/6-02.png"],["深色","shots/6-03.png"],["窄窗口","shots/6-04.png"]]],["开发与聊天","独立窗口开发，项目旁的 ＋ 开始聊天","开发记录和普通对话分开。编译出错时继续使用上一版，修好再更新。聊天计算器使用离线模拟回复。",[["新建项目","shots/7-01.png"],["Neon 开发窗","shots/7-02.png"],["保留旧版","shots/7-03.png"],["恢复上一版","shots/7-04.png"],["空白对话","shots/7-05.png"],["交互计算器","shots/7-06.png"],["切主文件夹","shots/7-07.png"],["Node 示例","shots/7-08.png"],["数据库","shots/7-09.png"]]]]
+const get=id=>document.getElementById(id)
+let group=0, state=0
+const viewer=get('viewer'),big=get('zoomshot')
+function tabs(id,labels,chosen,action){
+  const area=get(id)
+  area.replaceChildren(...labels.map((label,index)=>{
+    const button=document.createElement('button')
+    button.type='button'
+    button.textContent=label
+    button.setAttribute('aria-pressed',String(index===chosen))
+    button.onclick=()=>{
+      area.querySelectorAll('button').forEach((item,n)=>item.setAttribute('aria-pressed',String(n===index)))
+      action(index)
+    }
+    return button
+  }))
+}
+function selected(index){
+  state=index
+  const item=gallery[group],frames=item[3], [label,src]=frames[index]
+  const name=item[0]+' · '+label
+  get('num').textContent=(index+1)+' / '+frames.length+'　'+name
+  const image=get('screen')
+  image.alt=name
+  image.src=src
+  get('bigtitle').textContent=name
+}
+function show(index){
+  group=index
+  const [,title,desc,items]=gallery[index]
+  get('caption').textContent=title
+  get('desc').textContent=desc
+  tabs('states',items.map(x=>x[0]),0,selected)
+  selected(0)
+}
+function scale(full){
+  big.classList.toggle('big',full)
+  get('actual').textContent=full?'适应窗口':'原始尺寸'
+  big.parentElement.scrollTo(0,0)
+}
+function openImage(){
+  big.src=get('screen').src
+  big.alt=get('screen').alt
+  viewer.showModal()
+  scale(false)
+}
+get('open').onclick=get('enlarge').onclick=openImage
+get('close').onclick=()=>viewer.close()
+get('actual').onclick=big.onclick=()=>scale(!big.classList.contains('big'))
+viewer.onclick=e=>{if(e.target===viewer)viewer.close()}
+tabs('modes',gallery.map(item=>item[0]),0,show)
+show(0)
+</script></body></html>

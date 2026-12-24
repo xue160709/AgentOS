@@ -5,6 +5,7 @@
 
 import { defineConfig } from 'vite'
 import path from 'node:path'
+import { buildProjectAppRuntime } from './scripts/project-app/build.mjs'
 import react from '@vitejs/plugin-react'
 import electron from 'vite-plugin-electron/simple'
 
@@ -25,6 +26,7 @@ export default defineConfig({
         // 等价于 `build.lib.entry` / Shortcut for `build.lib.entry`.
         entry: { main: 'electron/main.ts', 'activity-worker': 'electron/activity/worker.ts' },
         vite: {
+          plugins: [buildProjectAppRuntime(__dirname)],
           build: {
             rollupOptions: {
               external: ['electron-updater', 'ws'],

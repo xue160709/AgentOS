@@ -52,8 +52,8 @@ const loadTs = createTsLoader({
     resolvePromptWithContext: async (prompt) => prompt,
   },
   './project-runtime-prompt': {
-    resolveProjectAgentRuntimeContext: async () => null,
-    buildProjectRuntimeSystemPrompt: () => '',
+    resolveProjectAgentRuntimeContext: async projectId => projectId ? { projectId } : null,
+    buildProjectRuntimeSystemPrompt: () => 'LEGACY_WEBSITE_NEXT_JS',
   },
   './home-plugin-customization-prompt': {
     HOME_PLUGIN_CUSTOMIZATION_SYSTEM_PROMPT: '',
@@ -109,6 +109,7 @@ function makeMockAdapter(id, options = {}) {
         permissionMode: ctx.permissionMode,
         effectivePermissionMode: ctx.effectivePermissionMode,
         runtimeRoot: ctx.runtimeRoot,
+        ...(ctx.additionalDirectories ? { additionalDirectories: ctx.additionalDirectories } : {}),
       })
       if (options.onRunTurn) {
         return options.onRunTurn(ctx)
@@ -588,6 +589,60 @@ test('AC-CMP-02 plan blocks tool mutations in Claude hooks even outside a Runtim
   await h.submit('continue', { permissionMode: 'default' })
   assert.deepEqual(checks, [[true, false, false, false], [true, false, false, false], [true, true, true, true]])
   await h.runner.dispose()
+})
+
+test('AC-PAPP-003 attached scopes are injected only for a broker-bound workspace and suspended sessions are never revived', async t => {
+  const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'project-scope-')))
+  t.after(() => fs.rmSync(tmp, { recursive: true, force: true }))
+  const dirs = { projectId: 'p', additionalDirectories: [tmp] }
+  for (const id of ['antigravity', 'codex', 'claude-code', 'deepseek-harness']) {
+    const h = compactHarness(id)
+    await h.submit('with extra', { ...dirs, sessionId: 'same', sessionBackendId: id })
+    const run = h.adapter.calls[0]
+    assert.equal(run.sessionId, 'same')
+    assert.deepEqual(run.additionalDirectories, id === 'deepseek-harness' ? undefined : [tmp])
+    assert.equal(run.appendSystemPrompt.includes(tmp), id !== 'deepseek-harness')
+    if (id === 'deepseek-harness') assert.ok(h.events.some(e => e.type === 'agent_activity' && /仅使用/.test(e.title)))
+    await h.submit('after detach', { projectId: 'p', additionalDirectories: [] })
+    assert.equal(h.adapter.calls[1].sessionId, undefined)
+    assert.equal(h.adapter.calls[1].additionalDirectories, undefined)
+    await h.submit('unbound', { additionalDirectories: [tmp] })
+    assert.equal(h.adapter.calls[2].additionalDirectories, undefined)
+    await h.submit('offline', { projectId: 'p', additionalDirectories: [], offlineDirectoryCount: 1 })
+    assert.ok(h.events.some(e => e.type === 'agent_activity' && /断开/.test(e.title)))
+  }
+})
+
+test('AC-PAPP-002/006 only the scoped app developer gets the native TypeScript guide and API, never additional folders', async () => {
+  const h = compactHarness('antigravity')
+  const app = { projectId: 'p', projectRuntimePrompt: true, projectApp: true, runtimeRoot: process.cwd(), cwd: process.cwd(),
+    additionalDirectories: ['/ignored'], permissionMode: 'bypassPermissions' }
+  await h.submit('build', app)
+  const [call] = h.adapter.calls
+  assert.equal(call.additionalDirectories, undefined)
+  assert.notEqual(call.effectivePermissionMode, 'bypassPermissions')
+  assert.match(call.appendSystemPrompt, /agentos-app-builder/)
+  assert.match(call.appendSystemPrompt, /declare module '@agentos\/ui'/)
+  assert.match(call.appendSystemPrompt, /declare module '@agentos\/sdk'/)
+  assert.doesNotMatch(call.appendSystemPrompt, /Next\.js|\/ignored|LEGACY_WEBSITE_NEXT_JS/)
+  for (const patch of [{projectApp:false}, {runtimeRoot:undefined,additionalDirectories:undefined}, {projectId:undefined}]) {
+    await h.submit('legacy', { ...app, ...patch })
+    const legacy = h.adapter.calls.at(-1).appendSystemPrompt
+    assert.doesNotMatch(legacy, /agentos-app-builder/)
+    assert.equal(legacy.includes('LEGACY_WEBSITE_NEXT_JS'), Boolean({ ...app, ...patch }.projectId))
+  }
+})
+
+test('AC-PAPP-004 a developer cannot launch in a source root redirected after the scope was chosen', { skip: process.platform === 'win32' }, async t => {
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'app-root-')))
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }))
+  const cwd = path.join(root, 'source')
+  fs.symlinkSync(root, cwd, 'dir')
+  const h = compactHarness('antigravity')
+  const result = await h.submit('edit', { projectId:'p', projectApp:true, runtimeRoot:cwd, cwd })
+  assert.equal(result.type, 'error')
+  assert.match(result.message, /断开|重新指向/)
+  assert.equal(h.adapter.calls.length, 0)
 })
 
 test(

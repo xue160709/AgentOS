@@ -1,0 +1,217 @@
+import { useLayoutEffect, useRef, useState } from 'react'
+import type { WorkspaceProject } from './types'
+import type { ConfigureProject } from '../project-app/contract'
+import { useI18n } from '../i18n/i18n'
+import { IconInline } from '../icon-inline'
+import { moveProjectFolder } from './project-surface'
+import './project-settings-dialog.css'
+
+type Operation = 'update' | 'rollback' | 'stop' | 'revoke'
+type DraftFolder = { path: string; original?: { id: string; path: string } }
+export type ProjectSettingsDraft = {
+  project?: WorkspaceProject
+  develop?: boolean
+  initialPath?: string
+}
+
+type Props = ProjectSettingsDraft & {
+  onClose: () => void
+  onSave: (command: ConfigureProject, develop: boolean) => Promise<void>
+  canDevelop: boolean
+}
+
+const basename = (path: string) => path.split(/[\\/]/).filter(Boolean).pop() || path
+
+/** Keep the entire draft local until Main has validated every folder and accepted the binding. */
+export function ProjectSettingsDialog({ project, develop, initialPath, onClose, onSave, canDevelop }: Props) {
+  const en = useI18n().locale === 'en'
+  const binding = project?.space?.home
+  const [folders, setFolders] = useState<DraftFolder[]>(() => {
+    if (!project) return initialPath ? [{ path: initialPath }] : []
+    return (project.space?.folders ?? [project]).map(original => ({ path: original.path, original }))
+  })
+  const paths = folders.map(folder => folder.path)
+  const folderIds = folders.map(({ path, original }) => original && original.path !== path ? original.id : null)
+  const reconnecting = folderIds.some(id => id !== null)
+  const moveFolder = (from: number, to: number) => {
+    const ordered = moveProjectFolder(paths, from, to)
+    setFolders(ordered.map(path => folders[paths.indexOf(path)]))
+  }
+  const [name, setName] = useState(project?.name ?? (initialPath ? basename(initialPath) : ''))
+  const [home, setHome] = useState<ConfigureProject['home']>(
+    develop ? binding ? 'use' : 'create' : binding?.enabled ? 'use' : 'default',
+  )
+  const [source, setSource] = useState('')
+  const [error, setError] = useState('')
+  const [notice, setNotice] = useState('')
+  const [busy, setBusy] = useState(false)
+  const locked = useRef(false)
+  const dialog = useRef<HTMLDialogElement>(null)
+  const title = project ? en ? 'Project settings' : '项目设置' : en ? 'New project' : '新建项目'
+  const foldersLabel = en ? 'Folders' : '文件夹'
+  const folderAdd = paths.length ? en ? 'Add folder' : '添加文件夹' : en ? 'Select or create a folder' : '选择或新建文件夹'
+  const nameLabel = en ? 'Project name' : '项目名称'
+  const homeLabel = en ? 'Project home' : '项目首页'
+  const importLabel = en ? 'Locate source' : '选择应用目录'
+  const cancel = en ? 'Cancel' : '取消'
+  const openEditor = home === 'create' || (Boolean(develop) && home === 'use')
+  const saveLabel = openEditor ? en ? 'Save and develop' : '保存并开发' : project ? en ? 'Save' : '保存' : en ? 'Create project' : '创建项目'
+  const actions: [Operation, string][] = [
+    ['update', en ? 'Update from source' : '从源码更新'],
+    ['rollback', en ? 'Restore previous version' : '恢复上一版'],
+    ['stop', en ? 'Stop' : '停止运行'],
+    ['revoke', en ? 'Revoke access' : '撤销授权'],
+  ]
+  const canSave = paths.length > 0 && name.trim().length > 0 && (home !== 'import' || !!source) && (!openEditor || canDevelop)
+  const resetsAccess = binding?.enabled && (home !== 'use' ||
+    JSON.stringify(paths) !== JSON.stringify(project?.space?.folders.map(folder => folder.path)))
+
+  useLayoutEffect(() => {
+    const modal = dialog.current!
+    modal.showModal()
+    modal.querySelector<HTMLButtonElement>('button:not(:disabled)')?.focus()
+    return () => modal.close()
+  }, [])
+
+  async function run(task: () => Promise<void>) {
+    if (locked.current) return
+    locked.current = true
+    setBusy(true)
+    setError('')
+    setNotice('')
+    try { await task() }
+    catch (failure) { setError(failure instanceof Error ? failure.message : String(failure)) }
+    finally { locked.current = false; setBusy(false) }
+  }
+
+  const choose = (target?: number | 'source') => run(async () => {
+    if (!window.desktop?.pickProjectDirectory) throw new Error(en ? 'Folder picker unavailable' : '无法打开文件夹选择器')
+    const path = await window.desktop.pickProjectDirectory()
+    if (!path || (typeof target === 'number' && path === paths[target])) return
+    if (target === 'source') { setSource(path); return }
+    if (paths.includes(path)) throw new Error(en ? 'This folder is already listed.' : '这个文件夹已在列表中。')
+    setFolders(typeof target === 'number'
+      ? folders.map((item, index) => index === target ? { ...item, path } : item)
+      : [...folders, { path }])
+    if (!name.trim()) setName(basename(path).slice(0, 120))
+  })
+
+  const manage = (op: Operation) => run(async () => {
+    if (!project || !window.desktop?.projectApp) throw new Error(en ? 'App unavailable' : '应用不可用')
+    const result = await window.desktop.projectApp({ op, projectId: project.id })
+    if (!result.ok) throw new Error(result.message)
+    const messages = en
+      ? { update: 'Build ready. The new version will be enabled once project home opens successfully.', rollback: 'The previous version is ready. It will be restored once project home opens successfully.', stop: 'Stopped. Enable it again from project home.', revoke: 'Access revoked. The source and data are intact.' }
+      : { update: '新版已构建，项目首页打开成功后启用。', rollback: '上一版已就绪，项目首页打开成功后恢复。', stop: '已停止，可在项目首页重新启用。', revoke: '授权已撤销，源码和数据已保留。' }
+    setNotice(messages[op])
+  })
+
+  return (
+    <dialog ref={dialog} className="project-settings-dialog no-drag" data-testid="project-settings"
+      aria-labelledby="project-settings-title" onCancel={event => { event.preventDefault(); if (!locked.current) onClose() }}>
+      <form aria-busy={busy} onSubmit={event => {
+        event.preventDefault()
+        if (canSave) void run(() => onSave({
+          type: 'project.configure', ...(project && { projectId: project.id }), name: name.trim(), paths, home,
+          ...(reconnecting && { folderIds }),
+          ...(home === 'import' && { source }),
+        }, openEditor))
+      }}>
+        <h2 id="project-settings-title">{title}</h2>
+        <div className="project-settings-scroll">
+          <fieldset disabled={busy}>
+            <div className="project-options-heading">
+              <strong>{foldersLabel}</strong>
+              <button type="button" className="btn btn-ghost btn-compact" data-testid="project-folder-add" data-mm-label={folderAdd}
+                onClick={() => void choose()} disabled={paths.length >= 32}><IconInline name="plus" />{folderAdd}</button>
+            </div>
+            {!!paths.length && <ol aria-label={foldersLabel}>
+              {paths.map((path, index) => {
+                const folder = basename(path)
+                const primary = en ? 'Primary' : '主文件夹'
+                const setPrimary = en ? 'Set as primary' : '设为主文件夹'
+                const reconnect = en ? 'Relocate' : '重新定位'
+                const remove = en ? 'Unlink' : '移除'
+                const up = (en ? 'Move up ' : '上移 ') + folder
+                const down = (en ? 'Move down ' : '下移 ') + folder
+                return <li key={path} data-testid="project-folder">
+                  <div className="project-folder-path">
+                    <strong>{folder}</strong>
+                    {index === 0 && <span>{primary}</span>}
+                    <small title={path}>{path}</small>
+                  </div>
+                  <div className="project-folder-controls">
+                    {index > 0 && <button type="button" className="btn btn-ghost btn-compact" data-testid="project-primary"
+                      data-mm-label={setPrimary + ' ' + folder} onClick={() => moveFolder(index, 0)}>{setPrimary}</button>}
+                    {paths.length > 2 && <>
+                      <button type="button" className="btn btn-toolbar" title={up} aria-label={up} data-mm-label={up} disabled={!index}
+                        onClick={() => moveFolder(index, index - 1)}><IconInline name="arrowUp" /></button>
+                      <button type="button" className="btn btn-toolbar" title={down} aria-label={down} data-mm-label={down} disabled={index === paths.length - 1}
+                        onClick={() => moveFolder(index, index + 1)}><IconInline name="arrowDown" /></button>
+                    </>}
+                    <button type="button" className="btn btn-ghost btn-compact" data-testid="project-relocate"
+                      data-mm-label={reconnect + ' ' + folder} onClick={() => void choose(index)}>{reconnect}</button>
+                    {index > 0 && <button type="button" className="btn btn-ghost btn-compact" data-testid="project-unlink"
+                      data-mm-label={remove + ' ' + folder} onClick={() => setFolders(folders.filter(item => item.path !== path))}>{remove}</button>}
+                  </div>
+                </li>
+              })}
+            </ol>}
+            {reconnecting && <p>{en
+              ? 'Existing chats for relocated folders will use their new paths. App source stays in its original location.'
+              : '这些文件夹中的旧对话将改用新位置。应用源码仍保留在原位置。'}</p>}
+            <p>{paths.length > 1
+              ? en ? 'New chats start in the primary folder. Unlinking a folder keeps its files.' : '新对话使用主文件夹。移除关联不会删除磁盘上的文件。'
+              : en ? 'Use the system picker to select an existing folder or create a new one.' : '在系统窗口中选择已有文件夹，或点击「新建文件夹」。'}</p>
+            <label>
+              <strong>{nameLabel}</strong>
+              <input value={name} maxLength={120} required data-mm-label={nameLabel} data-testid="project-name"
+                onChange={event => setName(event.currentTarget.value)} placeholder={en ? 'Defaults to the folder name' : '默认使用文件夹名称'} />
+            </label>
+            <label>
+              <strong>{homeLabel}</strong>
+              <select value={home} data-mm-label={homeLabel} data-testid="project-home"
+                onChange={event => { setHome(event.currentTarget.value as ConfigureProject['home']); setError(''); setNotice('') }}>
+                <option value="default">{en ? 'Default home' : '默认首页'}</option>
+                {binding
+                  ? <option value="use">{en ? 'Use linked app' : '使用已绑定应用'}</option>
+                  : <option value="create" disabled={!canDevelop}>{en ? 'Create with AI' : '用 AI 创建界面'}</option>}
+                <option value="import">{en ? 'Import local app' : '导入本地应用'}</option>
+                {binding && <option value="detach">{en ? 'Unlink app' : '解除应用绑定'}</option>}
+              </select>
+            </label>
+            {home === 'create' && <p>{en
+              ? 'Saving opens a separate development window. Source stays in the original primary folder under .agentos, or .agentos-home if .agentos is in use by something else. An existing app in that directory will be reused.'
+              : '保存后打开独立开发窗口。源码保留在原主文件夹的 .agentos 目录，若目录已被其他功能占用则使用 .agentos-home。目标目录已有应用时会复用。'}</p>}
+            {home === 'import' && <div className="project-options-heading">
+              <p>{source || (en ? 'Select a folder with agentos.json or a project with .agentos.' : '选择包含 agentos.json 的目录，或包含 .agentos 的项目文件夹。')}</p>
+              <button type="button" data-testid="project-source" className="btn btn-ghost btn-compact" data-mm-label={importLabel} onClick={() => void choose('source')}>{importLabel}</button>
+            </div>}
+            {binding && <>
+              {home === 'use' && <p>{(en ? 'Source · ' : '源码 · ') + binding.root}</p>}
+              {home === 'default' && <p>{en ? 'The linked app stays available for later use.' : '应用绑定保留，随时可以重新启用。'}</p>}
+              {home === 'detach' && <p>{en ? 'This stops the app and removes its link. Source, app data and project folders are kept.' : '保存后停止应用并解除绑定。保留源码、应用数据和项目文件夹。'}</p>}
+              {resetsAccess && <p>{en ? 'Saving stops the current backend and clears its permissions. A trusted backend needs approval to run again.' : '保存会停止当前应用后端并清除授权。再次运行可信后端需要重新确认。'}</p>}
+              {binding.enabled && home === 'use' && <details data-testid="project-actions">
+                <summary data-mm-label={en ? 'Manage app' : '管理应用'}>{en ? 'Manage app' : '管理应用'}</summary>
+                <p>{en ? 'Stopping and revoking access take effect immediately. Updates and restores take effect once project home opens successfully and leave the source unchanged.' : '停止运行和撤销授权立即生效。更新和恢复在项目首页打开成功后生效，不会覆盖源码。'}</p>
+                <div className="project-folder-controls">
+                  {actions.map(([op, label]) => <button type="button" key={op} className={`btn btn-compact ${op === 'revoke' ? 'btn-danger' : 'btn-ghost'}`}
+                    data-testid={'project-' + op} data-mm-label={label} onClick={() => void manage(op)}>{label}</button>)}
+                </div>
+              </details>}
+            </>}
+          </fieldset>
+        </div>
+        {error && <p className="project-options-error" role="alert">{error}</p>}
+        {notice && <p role="status">{notice}</p>}
+        <footer>
+          <button type="button" className="btn btn-ghost" disabled={busy} data-mm-label={cancel} onClick={onClose}>{cancel}</button>
+          <button type="submit" className="btn btn-primary" disabled={!canSave || busy} data-mm-label={saveLabel} data-testid="project-save">
+            {busy ? en ? 'Please wait…' : '处理中…' : saveLabel}
+          </button>
+        </footer>
+      </form>
+    </dialog>
+  )
+}

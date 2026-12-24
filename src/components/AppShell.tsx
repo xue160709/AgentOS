@@ -80,6 +80,8 @@ import type {
 } from './types'
 import type { RecentChat } from '../cli-activity'
 import { AppShellSidebar } from './AppShellSidebar'
+import { ProjectSettingsDialog, type ProjectSettingsDraft } from './ProjectSettingsDialog'
+import type { ConfigureProject } from '../project-app/contract'
 import { AppShellWorkspace, GeneralSettings, WorkbenchToolSettings } from './AppShellWorkspace'
 import { type ChatPageHandle } from './chat/ChatPage'
 import { WorkspaceCommandClient, adoptAuthoritativeWorkspace } from './workspace-command-client'
@@ -95,6 +97,7 @@ import {
   threadChatStore,
 } from './chat/thread-chat-state-store'
 import { BrokerSnapshotStore } from './chat/broker-snapshot-source'
+import { watchDirectory, workspaceThreadSink } from './chat/thread-directory'
 import type { ProjectChatSnapshot } from '../project-chat-contract'
 import { WorkbenchNotice } from './WorkbenchNotice'
 import { RuntimeOnboardingDialog } from './RuntimeOnboardingDialog'
@@ -369,6 +372,8 @@ export function AppShell() {
   const [navigationHistory, setNavigationHistory] = useState<AppNavigationHistoryState>(() => createAppNavigationHistory())
   const [headerStatus, setHeaderStatus] = useState(() => translate(getInitialLocale(), 'shell.headerDefault'))
   const [chatWorkspace, setChatWorkspace] = useState<WorkspaceMetadataState | null>(null)
+  const [projectSettings, setProjectSettings] = useState<ProjectSettingsDraft>()
+  const [pendingDeveloper, setPendingDeveloper] = useState<string>()
   const [localAppInspect, setLocalAppInspect] = useState<RuntimeInspectResult | null>(null)
   const [localAppChooserOpen, setLocalAppChooserOpen] = useState(false)
   const [relocatingId, setRelocatingId] = useState<string | null>(null)
@@ -700,7 +705,10 @@ export function AppShell() {
   useEffect(() => {
     if (activeProject) void window.weixin?.invoke({ type: 'model', pick: wxPick }).catch(() => {})
   }, [activeProject?.id, wxPick, activeViewId, settingsCategory])
-  const projectHomeViewMode = activeProject ? chatWorkspace?.projectHomeViewModes[activeProject.id] ?? 'overview' : 'overview'
+  // A linked app never starts the legacy Runtime, even if an old preview preference remains.
+  const projectHomeViewMode = activeProject && !activeProject.space?.home?.enabled
+    ? chatWorkspace?.projectHomeViewModes[activeProject.id] ?? 'overview'
+    : 'overview'
   const projectRuntimeMountId = useMemo(
     () => activeProject ? createId('project-mount') : '',
     [activeProject?.id, activeProject?.path],
@@ -717,7 +725,7 @@ export function AppShell() {
     const current = chatWorkspaceRef.current
     if (current) {
       const next = applyProjectChatSnapshot(current, snapshot, {
-        store: threadChatStore,
+        store: workspaceThreadSink(threadChatStore),
         deferTimestampOnlyUpdates: hasActiveRun,
       })
       if (next !== current) {
@@ -792,14 +800,14 @@ export function AppShell() {
   // 工作台可以先于第一个普通项目添加。用不需要项目身份的只读通道确认新版 Chat 可用。
   useEffect(() => {
     const api = window.projectChat
-    if (!api || activeProject || !activeWorkspaceTab || projectChatReadiness !== 'probing') return
+    if (!api || activeProject || (!activeWorkspaceTab && !projectSettings) || projectChatReadiness !== 'probing') return
     let cancelled = false
     void api.getModelCatalog().then(
       () => { if (!cancelled) setProjectChatReadiness('enabled') },
       () => { if (!cancelled) setProjectChatReadiness('legacy') },
     )
     return () => { cancelled = true }
-  }, [activeProject?.id, activeWorkspaceTab?.id, projectChatReadiness])
+  }, [activeProject?.id, activeWorkspaceTab?.id, projectChatReadiness, projectSettings])
 
   useEffect(() => {
     const api = window.projectChat
@@ -807,7 +815,9 @@ export function AppShell() {
     return api.onEvent((event) => {
       if (event.type === 'agentos-pairing') { setPendingPairing(event.pairing); return }
       if (event.type === 'open-project-preview') {
-        applyProjectHomeViewMode(event.projectId, 'runtime')
+        if (!chatWorkspaceRef.current?.projects.find(item => item.id === event.projectId)?.space?.home?.enabled) {
+          applyProjectHomeViewMode(event.projectId, 'runtime')
+        }
         selectProject(event.projectId)
         return
       }
@@ -1068,7 +1078,7 @@ export function AppShell() {
     const runtime = definition ? runtimeStates[definition.id] : undefined
     if (!tab || !definition || !runtime) return true
     if (visible && (runtime.previewStatus === 'failed' || runtime.previewStatus === 'degraded' ||
-        document.querySelector('.local-app-dialog-backdrop, .runtime-details-backdrop, .agentos-pairing-backdrop'))) return false
+        document.querySelector('.local-app-dialog-backdrop, .runtime-details-backdrop, .agentos-pairing-backdrop, .project-settings-dialog'))) return false
     const previewId = `preview-${tab.id}-${runtime.generation}`
     let applied: boolean | undefined
     try {
@@ -1090,7 +1100,7 @@ export function AppShell() {
   }, [activeViewId, setActiveLocalAppPreviewVisible])
 
   useEffect(() => {
-    if (!pendingPairing) return
+    if (!pendingPairing && !projectSettings) return
     window.dispatchEvent(new CustomEvent(RUNTIME_PREVIEW_MODAL_EVENT, { detail: { active: true } }))
     // Native WebContentsViews paint above DOM modals and otherwise intercept their clicks.
     void setActiveLocalAppPreviewVisible(false)
@@ -1100,7 +1110,7 @@ export function AppShell() {
       if (activeViewId === 'home') void setActiveLocalAppPreviewVisible(true)
       if (projectRuntimePreviewId) void window.desktop?.setRuntimePreviewVisible?.(projectRuntimePreviewId, true)
     }
-  }, [pendingPairing, activeViewId, projectRuntimePreviewId, setActiveLocalAppPreviewVisible])
+  }, [pendingPairing, projectSettings, activeViewId, projectRuntimePreviewId, setActiveLocalAppPreviewVisible])
 
 
   useEffect(() => {
@@ -1311,27 +1321,17 @@ export function AppShell() {
   // --- Watch active project folder on disk (`pathMissing` badge in UI) / 监视当前项目目录是否存在（侧栏 pathMissing 标记）---
 
   useEffect(() => {
-    if (!chatWorkspace || !activeProject) return
-    const validate = window.desktop?.validateProjectPaths
-    if (!validate) return
-
-    let cancelled = false
-    void validate([activeProject.path]).then((results) => {
-      if (cancelled) return
-      const missing = results[activeProject.path] === false
+    if (!activeProject || !window.desktop?.validateProjectPaths) return
+    return watchDirectory(activeProject.path, (missing) => {
       if (missing === Boolean(activeProject.pathMissing)) return
       updateChatWorkspace((prev) => ({
         ...prev,
         projects: prev.projects.map((project) =>
-          project.id === activeProject.id ? { ...project, pathMissing: missing || undefined } : project,
+          project.id === activeProject.id && project.path === activeProject.path ? { ...project, pathMissing: missing || undefined } : project,
         ),
       }))
     })
-
-    return () => {
-      cancelled = true
-    }
-  }, [activeProject?.id, activeProject?.path, activeProject?.pathMissing, chatWorkspace, updateChatWorkspace])
+  }, [activeProject?.id, activeProject?.path, activeProject?.pathMissing, activeThread?.id, updateChatWorkspace])
 
   // --- GC: strip orphan skill/run maps after thread & project deletes / 垃圾回收：删除线程/项目后移除孤儿技能与运行态 ---
 
@@ -1500,6 +1500,8 @@ export function AppShell() {
 
   const handleWorkspaceCleared = useCallback(() => {
     setRecent(undefined)
+    setProjectSettings(undefined)
+    setPendingDeveloper(undefined)
     workspaceSession.clear()
     adoptAuthoritativeSnapshot(createDefaultChatWorkspaceState())
     setProjectSkillStates({})
@@ -1525,8 +1527,10 @@ export function AppShell() {
     [],
   )
 
+  const chatIntent = useRef(0)
   const selectThread = useCallback(
     (threadId: string) => {
+      chatIntent.current++
       void setActiveLocalAppPreviewVisible(false)
       setSelectedProjectSkill(null)
       updateThreadCompletionState(threadId, null)
@@ -1538,24 +1542,36 @@ export function AppShell() {
 
   const createBrokerThread = useCallback(
     async (projectId: string, options: CreateWorkspaceThreadOptions = {}) => {
-      if (!window.projectChat) return
+      const intent = options.activate !== false ? ++chatIntent.current : undefined
+      const report = (message: string) => {
+        setHeaderStatus(message)
+        if (intent === chatIntent.current) setEditFailure({ message })
+      }
+      if (!window.projectChat) { report(t('chat.errorGeneric')); return }
       try {
         const result = await window.projectChat.createThread({
           projectId,
           title: options.title?.trim() || t('thread.newThreadTitle'),
           source: 'user',
         })
-        if (!result.ok) { setHeaderStatus(result.error.message); return }
+        if (!result.ok) { report(result.error.message); return }
         const { threadId } = result.value
         if (options.activate !== false) {
-          await refreshProjectChatSnapshot(projectId)
+          const snapshot = await refreshProjectChatSnapshot(projectId)
+          if (intent !== chatIntent.current) return threadId
+          if (!snapshot?.threads.some(thread => thread.id === threadId) &&
+              !chatWorkspaceRef.current?.threads.some(thread => thread.id === threadId)) {
+            report(t('chat.errorGeneric'))
+            return
+          }
+          setEditFailure(undefined)
           setSelectedProjectSkill(null)
           selectThread(threadId)
           requestAnimationFrame(() => void chatRef.current?.focusComposer())
         }
         return threadId
       } catch {
-        setHeaderStatus(t('chat.errorGeneric'))
+        report(t('chat.errorGeneric'))
       }
     },
     [refreshProjectChatSnapshot, selectThread, t],
@@ -1855,8 +1871,21 @@ export function AppShell() {
     [chatWorkspace?.threads, projectSkillStates, threadRunStates],
   )
 
+  const startingProjectChats = useRef(new Set<string>())
+  const startProjectChat = useCallback(async (projectId: string) => {
+    if (startingProjectChats.current.has(projectId)) return
+    startingProjectChats.current.add(projectId)
+    try {
+      if (projectChatEnabled) await createBrokerThread(projectId)
+      else createThreadInProject(projectId)
+    } finally {
+      startingProjectChats.current.delete(projectId)
+    }
+  }, [createBrokerThread, createThreadInProject, projectChatEnabled])
+
   const selectProject = useCallback(
     (projectId: string) => {
+      chatIntent.current++
       void setActiveLocalAppPreviewVisible(false)
       setSelectedProjectSkill(null)
       setHomeModeResetKey((value) => value + 1)
@@ -1890,8 +1919,37 @@ export function AppShell() {
     [goHome, t, workspaceCommandClient],
   )
 
+  const developProjectApp = useCallback((project: WorkspaceProject, finish = false) => {
+    if (!project.space?.home?.enabled) {
+      setProjectSettings({ project, develop: true })
+      return
+    }
+    const snapshot = runtimeDevelopmentStates[projectRuntimeScopeId(project.id)]
+    if (finish && !snapshot?.canEnd) return
+    void runRuntimeDevelopmentAction(
+      { kind: 'project-runtime', projectId: project.id, mountId: 'app' },
+      finish ? snapshot : undefined,
+    )
+  }, [runRuntimeDevelopmentAction, runtimeDevelopmentStates])
+
+  // Wait for the authoritative project, not a stale activeProject from before the dialog closed.
+  useEffect(() => {
+    if (!pendingDeveloper || projectSettings || projectChatReadiness === 'probing') return
+    const target = chatWorkspace?.projects.find(project => project.id === pendingDeveloper)
+    setPendingDeveloper(undefined)
+    if (!target?.space?.home?.enabled || !runtimeDevelopmentEnabled) {
+      setEditFailure({ message: t('runtime.developmentLiveUnavailable') })
+      return
+    }
+    developProjectApp(target)
+  }, [pendingDeveloper, projectSettings, projectChatReadiness, chatWorkspace?.projects, runtimeDevelopmentEnabled, developProjectApp, t])
+
   const createProject = useCallback(
     async (mode: 'scratch' | 'existing', destination: 'home' | 'mcp' = 'home') => {
+      if (destination === 'home' && window.desktop?.projectApp) {
+        setProjectSettings({})
+        return
+      }
       let value: string | undefined
       if (mode === 'scratch') {
         value = window.prompt(t('project.promptNewName'), t('project.scratchDefaultName'))?.trim()
@@ -1952,6 +2010,7 @@ export function AppShell() {
   }, [reportWorkbenchFailure])
 
   const selectWorkspaceTab = useCallback((tabId: string) => {
+    chatIntent.current++
     const tab = chatWorkspaceRef.current?.workspaceTabs.find(item => item.id === tabId)
     const definition = chatWorkspaceRef.current?.runtimeDefinitions.find(item => item.id === tab?.runtimeDefinitionId)
     if (!tab || !definition || definition.owner.kind !== 'workspace') return
@@ -2391,6 +2450,26 @@ export function AppShell() {
     }
   }, [applyInitialModelSnapshot, initialModelEnabled, initialModelForm, t])
 
+  const saveProjectSettings = useCallback(async (command: ConfigureProject, develop: boolean) => {
+    if (projectSettings?.initialPath !== undefined && !(await saveInitialModelSettings())) {
+      throw new Error(t('shell.initModelBridgeUnavailable'))
+    }
+    await workspaceCommandClient.flushPreferences()
+    const result = await workspaceCommandClient.submit(command, { preserveSelection: false })
+    if (!result.ok) {
+      setWorkspaceSaveError(previous => previous === result.message ? '' : previous)
+      throw new Error(result.message)
+    }
+    setProjectSettings(undefined)
+    setSelectedProjectSkill(null)
+    setHomeModeResetKey(value => value + 1)
+    goHome()
+    if (result.projectId) {
+      if (develop) setPendingDeveloper(result.projectId)
+      void refreshProjectChatSnapshot(result.projectId)
+    }
+  }, [goHome, projectSettings, refreshProjectChatSnapshot, saveInitialModelSettings, t, workspaceCommandClient])
+
   const startInitialSetup = useCallback(
     async (event: ReactFormEvent<HTMLFormElement>) => {
       event.preventDefault()
@@ -2591,6 +2670,11 @@ export function AppShell() {
 
   const relocateProject = useCallback(
     async (projectId: string) => {
+      const project = chatWorkspaceRef.current?.projects.find(item => item.id === projectId)
+      if (project?.space && window.desktop?.projectApp) {
+        setProjectSettings({ project })
+        return
+      }
       let value: string | undefined
       if (window.desktop?.pickProjectDirectory) {
         value = (await window.desktop.pickProjectDirectory())?.trim()
@@ -3020,6 +3104,12 @@ export function AppShell() {
     </div> : null
 
   const workbenchDialogs = <>
+    {projectSettings && <ProjectSettingsDialog
+      {...projectSettings}
+      canDevelop={runtimeDevelopmentEnabled}
+      onClose={() => setProjectSettings(undefined)}
+      onSave={saveProjectSettings}
+    />}
     <RuntimeOnboardingDialog
       inspect={localAppInspect}
       chooserOpen={localAppChooserOpen}
@@ -3092,6 +3182,11 @@ export function AppShell() {
                   <span>{initialProjectName ? initialProjectPath : t('shell.initProjectFolderHint')}</span>
                 </div>
               </button>
+              {window.desktop?.projectApp && <button type="button" className="btn btn-ghost" data-testid="project-add"
+                data-mm-label={locale === 'en' ? 'Folders and project home' : '文件夹与项目首页'}
+                disabled={initialModelBusy} onClick={() => setProjectSettings({ initialPath: initialProjectPath })}>
+                {locale === 'en' ? 'Folders and project home' : '文件夹与项目首页'}
+              </button>}
             </section>
 
             <section className="app-shell-empty__step app-shell-empty__step--model" aria-labelledby="init-model-title">
@@ -3464,6 +3559,7 @@ export function AppShell() {
             }}
             recent={recent}
             onOpenRecent={item => {
+              chatIntent.current++
               void setActiveLocalAppPreviewVisible(false)
               setSelectedProjectSkill(null)
               navigateAppView('home')
@@ -3504,6 +3600,9 @@ export function AppShell() {
             onViewWorkspaceRuntime={(tab) => setRuntimeDetailsTabId(tab.id)}
             onOpenSearch={() => window.dispatchEvent(new CustomEvent('agentos:open-search', { detail: { scope: 'all' } }))}
             onOpenSettingsCategory={openSettingsCategory}
+            onNewProjectChat={startProjectChat}
+            onProjectSettings={project => setProjectSettings({ project })}
+            onDevelopProjectApp={runtimeDevelopmentEnabled ? developProjectApp : undefined}
             onSelectProject={selectProject}
             onSelectThread={selectThread}
             onSelectProjectSkill={selectProjectSkill}
@@ -3560,6 +3659,8 @@ export function AppShell() {
             onNewThread={createThreadInProject}
             onForkThread={forkThreadInProject}
             onCreateProject={createProject}
+            onDevelopProjectApp={() => developProjectApp(activeProject)}
+            onProjectSettings={() => setProjectSettings({ project: activeProject })}
             onSelectProject={selectProject}
             onSelectThread={selectThread}
             onThreadChatStateChange={updateThreadChatState}

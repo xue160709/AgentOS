@@ -1,5 +1,7 @@
 # Workspace Runtime
 
+这里记录独立网页项目和旧版 Runtime。侧栏项目名直接打开的定制界面见[原生项目首页](../project-app/README.md)。两类应用可共存，分别管理运行状态、源码和开发会话。
+
 ## Revision 6 Planned：独立 Runtime 与一键 AI 开发会话
 
 Project Runtime 与 Workspace Runtime 将按用户意图保持为两个独立域，即使 canonical path 相同也不合并 Definition、运行状态、Host、Chat 或导航。项目首页固定管理 `<project>/.agentos/` 并在当前项目内显示 Runtime 卡片/详情；Workspace Runtime 只管理用户显式选择的验证目录，不创建或切换 synthetic Project。

@@ -21,6 +21,7 @@ import {
   parseUnifiedDiffToFileDiffs,
   resolveConfiguredCliBinary,
 } from '../cli-shared'
+import { cliExtraDirectories } from '../project-directories'
 import { initializeCli } from '../cli-handshake'
 import { textOnlyArgs, textOnlyOptions, textOnlyReady } from './text-only'
 import { StdioJsonRpcClient } from '../stdio-jsonrpc'
@@ -132,6 +133,7 @@ export class CodexBackendAdapter implements AgentBackendAdapter {
     launch?: CliModelLaunch,
     resumeSessionId?: string,
   ): Promise<{ retryWithoutSession: boolean }> {
+    const additionalDirectories = cliExtraDirectories(context)
     const args = context.textOnly ? textOnlyArgs(launch?.args) : launch?.args ?? ['app-server', ...(config.extraArgs ?? [])]
     let didEmitOutput = false
     let didEmitTerminal = false
@@ -379,6 +381,8 @@ export class CodexBackendAdapter implements AgentBackendAdapter {
               ? { type: 'readOnly' }
               : context.runtimeRoot
               ? { type: 'workspaceWrite', writableRoots: [path.resolve(context.runtimeRoot)] }
+              : policy.codexSandboxMode === 'workspace-write' && additionalDirectories.length
+              ? { type: 'workspaceWrite', writableRoots: [context.cwd, ...additionalDirectories] }
               : undefined,
           },
           { signal: context.abortSignal },

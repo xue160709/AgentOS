@@ -1,0 +1,10 @@
+{
+  "id": "intelligent.writing",
+  "name": "写作",
+  "api": 1,
+  "version": "1.0.0",
+  "permissions": [
+    "reading",
+    "writing"
+  ]
+}

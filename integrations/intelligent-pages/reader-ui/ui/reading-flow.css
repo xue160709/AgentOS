@@ -1,0 +1,162 @@
+/* Wayfinding within the current issue. Links use the host's tab history. */
+.agentos-reader :is(.edition-jumps, .desk-tabs, .library-context, .desk-filters, .desk-meta, .desk-result) {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2) var(--space-4);
+  flex-wrap: wrap;
+  color: var(--quiet);
+  font-size: var(--text-sm);
+  font-variant-numeric: tabular-nums;
+}
+.agentos-reader
+  :is(
+    .edition-jumps a,
+    .desk-tabs a,
+    .desk-filters button,
+    .desk-actions a,
+    .desk-result a,
+    .run-meta a,
+    .run-files a
+  ) {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-height: var(--height-control-compact);
+  font-size: var(--text-sm);
+  color: var(--accent);
+}
+.agentos-reader .run-meta a {
+  margin-left: var(--space-3);
+}
+.agentos-reader .runbook .run-as-of {
+  margin: 0 0 var(--space-3);
+  font-size: var(--text-sm);
+  color: var(--quiet);
+}
+.agentos-reader .runbook .run-recent {
+  color: var(--accent);
+  min-height: var(--height-control-compact);
+  font-size: var(--text-sm);
+}
+.agentos-reader .run-files > div {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  align-items: flex-start;
+}
+.agentos-reader .run-files > div a {
+  margin-top: auto;
+}
+.agentos-reader .run-files > div:has(a:hover) {
+  border-color: var(--accent);
+}
+.agentos-reader .library-context a,
+.agentos-reader .saved-desk :is(.desk-invite, .split) a {
+  color: var(--accent);
+}
+/* Personal activity is separate from the user's exportable notes. */
+.agentos-reader .saved-desk {
+  max-width: 1080px;
+  margin-inline: auto;
+}
+.agentos-reader .saved-desk .split {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+.agentos-reader .saved-desk h1 {
+  font-size: var(--text-heading-md);
+  margin: 0;
+}
+.agentos-reader .saved-desk :is(.split p, small, .desk-meta, .desk-invite, .muted, .desk-result) {
+  margin: 0;
+  font-size: var(--text-sm);
+  color: var(--quiet);
+}
+.agentos-reader .desk-tabs {
+  margin: var(--space-3) 0;
+  border-bottom: 1px solid var(--hairline);
+  gap: var(--space-1) var(--space-5);
+}
+.agentos-reader .desk-tabs a {
+  gap: var(--space-2);
+  min-height: var(--height-control-comfortable);
+  border-bottom: 2px solid transparent;
+  color: var(--quiet);
+}
+.agentos-reader .desk-tabs a[aria-current] {
+  color: var(--ink);
+  border-color: var(--accent);
+  font-weight: var(--font-weight-semibold);
+}
+.agentos-reader .desk-tabs a[aria-current] span,
+.agentos-reader .desk-tabs a:hover {
+  color: var(--accent);
+}
+.agentos-reader .saved-desk :is(.desk-invite, .memo) {
+  margin-top: var(--space-3);
+  padding: var(--space-4) 0;
+  border-top: 1px solid var(--hairline);
+}
+.agentos-reader .desk-invite a {
+  margin-right: var(--space-4);
+}
+.agentos-reader .saved-desk .memo h2,
+.agentos-reader .saved-desk .desk-invite h2 {
+  font-size: var(--text-lg);
+  margin: var(--space-1) 0 var(--space-2);
+}
+.agentos-reader .saved-desk .memo textarea {
+  min-height: 80px;
+  padding: var(--space-3);
+  font-size: var(--text-base);
+}
+.agentos-reader .saved-desk article {
+  min-width: 0;
+  padding: var(--space-4) 0;
+  overflow-wrap: anywhere;
+  font-size: var(--text-base);
+}
+.agentos-reader .saved-desk article + article {
+  border-top: 1px solid var(--hairline);
+}
+.agentos-reader .saved-desk article p {
+  margin: var(--space-2) 0;
+  line-height: 1.65;
+  white-space: pre-line;
+}
+.agentos-reader .md li[aria-current='location'] {
+  background: var(--selected-bg);
+  border-radius: var(--radius-sm);
+  outline: 2px solid var(--accent);
+  outline-offset: var(--space-1);
+  scroll-margin-top: var(--space-8);
+}
+/* Let the reader scan a whole issue before committing to a long article. */
+.agentos-reader .library-context {
+  gap: var(--space-3);
+  margin: var(--space-1) 0 var(--space-2);
+}
+@container reader (max-width: 620px) {
+  .agentos-reader :is(.edition-jumps, .desk-tabs) {
+    gap: 0 var(--space-3);
+  }
+  .agentos-reader .run-meta a {
+    margin-left: 0;
+  }
+  .agentos-reader .run-meta a {
+    display: flex;
+    width: fit-content;
+  }
+}
+@container reader (max-width: 460px) {
+  .agentos-reader .desk-tabs {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+  }
+  .agentos-reader .desk-tabs a {
+    justify-content: center;
+  }
+}

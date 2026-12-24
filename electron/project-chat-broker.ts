@@ -5,6 +5,7 @@ import type {
   ClaudePermissionMode,
 } from '../src/claude-chat-types'
 import { randomUUID } from 'node:crypto'
+import { isCurrentDirectory, projectDirectories } from './agent-backends/project-directories'
 import { attachmentMetadata } from '../src/chat-preflight'
 import { publicGroup, copiedGroup, groupDelta, type GroupChange } from '../src/group-chat'
 import { familyLink } from '../src/thread-family'
@@ -42,11 +43,14 @@ import type { ChatWorkspaceState, ProjectThreadCreationSource, WorkspaceThread }
 import type { RuntimeEditCoordinator, RuntimeEditRunnerHook } from './runtime-edit-coordinator'
 import {
   ChatBrokerCore,
+  runtimeMutationTargetAllowed,
   type ChatBrokerPrompt,
   type ChatBrokerRequestRoute,
   type ChatBrokerRun,
   type ChatBrokerRunner,
 } from './chat-broker-core'
+
+const threadFolderMissing = '本对话的工作文件夹已断开或不再关联，请在项目设置中重新关联原文件夹，或使用 + 新建对话。'
 
 export type ProjectChatBrokerStore = {
   read(): ChatWorkspaceState | null
@@ -100,6 +104,8 @@ export type ProjectChatBrokerOptions = {
 
 export class ProjectChatBroker implements ClaudeChatEventSink {
   private readonly sequences = new Map<string, number>()
+  // Display only. Every actual submission checks projectDirectories again.
+  private readonly directoryAvailability = new Map<string, Map<string, boolean>>()
   private readonly externalSeenAt = new Map<string, number>()
   private readonly now: () => number
   private readonly createId: (prefix: string) => string
@@ -128,7 +134,10 @@ export class ProjectChatBroker implements ClaudeChatEventSink {
         const state = this.workspaceProjection()
         const thread = state?.threads.find((candidate) => candidate.id === threadId && candidate.projectId === projectId)
         if (!state || !thread) return false
-        const next = { ...state, threads: state.threads.map((candidate) => candidate.id === thread.id ? { ...candidate, updatedAt, chatState } : candidate) }
+        // The CLI may report a changed cwd. Persist the broker's binding, never a child process's redirect.
+        const project = state.projects.find(p => p.id === projectId)
+        const boundState = project?.space ? { ...chatState, cwd: thread.chatState.cwd || project.path } : chatState
+        const next = { ...state, threads: state.threads.map((candidate) => candidate.id === thread.id ? { ...candidate, updatedAt, chatState: boundState } : candidate) }
         // Mid-run deltas stage; the run's terminal event commits durably.
         await this.saveMutation(next, { durable: options?.durable !== false })
         return true
@@ -138,10 +147,27 @@ export class ProjectChatBroker implements ClaudeChatEventSink {
       promptOwnerCandidates: (route) => this.options.promptOwnerCandidates?.({ projectId: route.scopeId, threadId: route.threadId, routeGeneration: route.routeGeneration }) ?? [],
       onTerminal: async (route, requestId, phase) => {
         this.options.runtimeEditCoordinator?.markRunTerminal(requestId, phase)
-        const project = this.options.store.read()?.projects.find((candidate) => candidate.id === route.scopeId)
-        if (project) await this.options.onProjectRunTerminal?.(project.id, project.path)
+        const state = this.options.store.read()
+        const project = state?.projects.find((candidate) => candidate.id === route.scopeId)
+        const cwd = project?.space && state?.threads.find(t => t.projectId === project.id && t.id === route.threadId)?.chatState.cwd
+        if (project) await this.options.onProjectRunTerminal?.(project.id, cwd || project.path)
       },
     })
+  }
+
+  /** Check inside the workspace write queue, before detaching any directory grant. */
+  projectBusy(projectId: string): boolean {
+    return this.core.promptSnapshots('project', projectId).length > 0 ||
+      this.core.runSnapshots('project', projectId).some(({ phase }) => phase !== 'succeeded' && phase !== 'failed' && phase !== 'cancelled')
+  }
+
+  /** The caller already holds the workspace write queue. Clear both the
+   * runner and adapter caches; the durable session reset is part of the save. */
+  async resetProjectSessions(projectId: string): Promise<void> {
+    if (this.projectBusy(projectId)) throw new Error('项目任务仍在运行，无法修改文件夹。')
+    const threads = this.workspaceProjection()?.threads ?? []
+    await Promise.all(threads.filter(t => t.projectId === projectId && t.id.trim()).map(t => this.core.resetThread(t.id)))
+    this.directoryAvailability.delete(projectId)
   }
 
   /** 仅解除 Project facade 注册；共享 Core、Runner 与 Runtime facade 继续存活。 */
@@ -150,7 +176,14 @@ export class ProjectChatBroker implements ClaudeChatEventSink {
   async getSnapshot(projectId: string): Promise<ProjectChatResult<ProjectChatInternalSnapshot>> {
     return this.core.enqueue(async () => {
       const state = this.options.store.read()
-      if (!state?.projects.some((project) => project.id === projectId)) return this.fail('project-not-found', 'Project not found.')
+      const project = state?.projects.find(candidate => candidate.id === projectId)
+      if (!state || !project) return this.fail('project-not-found', 'Project not found.')
+      // Explicit reads (open / focus) probe each bound root once. Stream deltas never touch disk.
+      if (project.space) {
+        const roots = project.space.folders.map(folder => folder.path)
+        const live = await Promise.all(roots.map(isCurrentDirectory))
+        this.directoryAvailability.set(projectId, new Map(roots.map((path, index) => [path, live[index]])))
+      }
       return { ok: true, value: this.snapshot(state, projectId) }
     })
   }
@@ -168,7 +201,7 @@ export class ProjectChatBroker implements ClaudeChatEventSink {
       const state = this.options.store.read()
       const project = state?.projects.find((candidate) => candidate.id === input.projectId)
       if (!state || !project) return this.fail('project-not-found', 'Project not found.')
-      if (project.pathMissing || !project.path.trim()) return this.fail('project-path-missing', 'Project path is missing.')
+      if (!await projectDirectories(project)) return this.fail('project-path-missing', threadFolderMissing)
       const title = input.title.trim()
       if (!title) return this.fail('invalid-argument', 'Thread title is required.')
       const source = this.creationSourceFor(input)
@@ -176,7 +209,7 @@ export class ProjectChatBroker implements ClaudeChatEventSink {
       const now = this.now()
       const thread: WorkspaceThread = {
         id: this.createId('thread'), projectId: project.id, title, createdAt: now, updatedAt: now,
-        creationSource: source, chatState: { model: 'Claude Agent', items: [] },
+        creationSource: source, chatState: { ...(project.space ? { cwd: project.path } : {}), model: 'Claude Agent', items: [] },
         ...(input.source === 'user' && input.purpose ? { purpose: input.purpose } : {}),
         ...(input.source === 'user' && input.skill ? { purpose: 'skill-run' as const, skillPath: input.skill.path, skillCommand: input.skill.command, skillTitle: input.skill.title } : {}),
       }
@@ -283,8 +316,7 @@ export class ProjectChatBroker implements ClaudeChatEventSink {
         const project = state.projects.find((p) => p.id === seed.projectId)
         if (
           !project ||
-          project.pathMissing ||
-          !project.path.trim() ||
+          !await projectDirectories(project) ||
           this.options.preflight?.({ modelPick: seed.pick })
         )
           throw new Error('unavailable')
@@ -300,6 +332,7 @@ export class ProjectChatBroker implements ClaudeChatEventSink {
               ? { kind: 'user', parentThreadId: source.id }
               : { kind: 'user', originThreadId: source.id },
           chatState: {
+            ...(project.space ? { cwd: project.path } : {}),
             model: seed.pick.anthropicModel,
             modelPick: seed.pick,
             items: seed.messages.map((m) => ({
@@ -335,9 +368,9 @@ export class ProjectChatBroker implements ClaudeChatEventSink {
         if (existing.projectId !== input.projectId || existing.purpose !== 'task-run' || existing.homePluginSlug !== input.homePluginSlug) return this.fail('thread-not-found', 'Thread not found.')
         return { ok: true, value: undefined }
       }
-      if (project.pathMissing || !project.path.trim()) return this.fail('project-path-missing', 'Project path is missing.')
+      if (!await projectDirectories(project)) return this.fail('project-path-missing', threadFolderMissing)
       const now = this.now()
-      const thread: WorkspaceThread = { id: input.threadId, projectId: project.id, title: input.title, purpose: input.purpose, homePluginSlug: input.homePluginSlug, createdAt: now, updatedAt: now, creationSource: { kind: 'user' }, chatState: { model: 'Claude Agent', items: [] } }
+      const thread: WorkspaceThread = { id: input.threadId, projectId: project.id, title: input.title, purpose: input.purpose, homePluginSlug: input.homePluginSlug, createdAt: now, updatedAt: now, creationSource: { kind: 'user' }, chatState: { ...(project.space ? { cwd: project.path } : {}), model: 'Claude Agent', items: [] } }
       const saved = await this.saveMutation({ ...state, projects: state.projects.map((item) => item.id === project.id ? { ...item, updatedAt: now } : item), threads: [thread, ...state.threads] })
       this.broadcastSnapshot(saved, project.id)
       return { ok: true, value: undefined }
@@ -351,24 +384,26 @@ export class ProjectChatBroker implements ClaudeChatEventSink {
       const thread = state?.threads.find((candidate) => candidate.id === input.threadId && candidate.projectId === input.projectId)
       if (!state || !project) return this.fail('project-not-found', 'Project not found.')
       if (!thread || thread.archivedAt || thread.purpose !== 'task-run' || thread.homePluginSlug !== input.homePluginSlug) return this.fail('thread-not-found', 'Thread not found.')
-      if (project.pathMissing || !project.path.trim()) return this.fail('project-path-missing', 'Project path is missing.')
+      const directories = await projectDirectories(project, thread)
+      if (!directories) return this.fail('project-path-missing', threadFolderMissing)
       if (!input.text.trim()) return this.fail('invalid-argument', 'Run text is required.')
       const unavailable = this.options.preflight?.({ modelPick: thread.chatState.modelPick, text: input.text })
       if (unavailable) return this.fail('invalid-argument', unavailable)
       if (this.hasActiveRun(input.projectId, input.threadId)) return this.fail('thread-busy', 'Thread already has an active run.')
       const now = this.now(); const pendingRequestId = this.createId('pending-run'); const routeGeneration = this.routeGenerationOf(input.projectId)
       const userMessage = { type: 'message' as const, id: this.createId('user'), role: 'user' as const, content: input.text, status: 'done' as const, createdAt: now, completedAt: now }
-      const persistedThread = { ...thread, updatedAt: now, chatState: { ...thread.chatState, items: [...thread.chatState.items, userMessage] } }
+      const persistedThread = { ...thread, updatedAt: now, chatState: { ...thread.chatState,
+        ...(directories.offlineDirectoryCount ? { sessionId: undefined, sessionBackendId: undefined } : {}), items: [...thread.chatState.items, userMessage] } }
       const saved = await this.saveMutation({ ...state, threads: state.threads.map((candidate) => candidate.id === thread.id ? persistedThread : candidate) })
       const run: ProjectChatRunSnapshot = { projectId: input.projectId, threadId: input.threadId, requestId: pendingRequestId, phase: 'submitting', routeGeneration, startedAt: now }
       const permissionMode = this.permissionMode()
       try {
-        await this.options.onProjectRunStarting?.(project.id, project.path)
-        const submitted = await this.core.submit(projectRoute(input.projectId, input.threadId, routeGeneration, now), { text: input.text, projectId: project.id, threadId: input.threadId, modelPick: persistedThread.chatState.modelPick, sessionId: persistedThread.chatState.sessionId, cwd: project.path, permissionMode, promptMode: input.promptMode, agentModeSettingsOverride: input.agentModeSettingsOverride }, pendingRequestId)
+        await this.options.onProjectRunStarting?.(project.id, directories.cwd)
+        const submitted = await this.core.submit(projectRoute(input.projectId, input.threadId, routeGeneration, now), { text: input.text, projectId: project.id, threadId: input.threadId, modelPick: persistedThread.chatState.modelPick, sessionId: persistedThread.chatState.sessionId, ...directories, permissionMode, promptMode: input.promptMode, agentModeSettingsOverride: input.agentModeSettingsOverride }, pendingRequestId)
         this.registerRuntimeAccepted(input.projectId, submitted.requestId, permissionMode); this.broadcastSnapshot(saved, input.projectId, permissionMode)
         return { ok: true, value: { requestId: submitted.requestId } }
       } catch {
-        await this.options.onProjectRunTerminal?.(project.id, project.path)
+        await this.options.onProjectRunTerminal?.(project.id, directories.cwd)
         const failed: ProjectChatRunSnapshot = { ...run, phase: 'failed', finishedAt: this.now(), error: projectChatError('sdk-submit-failed', 'Unable to submit the run.') }
         const failureSaved = await this.saveMutation(this.appendFailedRun(saved, input.threadId, failed)); this.broadcastSnapshot(failureSaved, input.projectId, permissionMode)
         return this.fail('sdk-submit-failed', 'Unable to submit the run.')
@@ -397,8 +432,9 @@ export class ProjectChatBroker implements ClaudeChatEventSink {
       const project = state?.projects.find((candidate) => candidate.id === input.projectId)
       const thread = state?.threads.find((candidate) => candidate.id === input.threadId && candidate.projectId === input.projectId)
       if (!state || !project) return this.fail('project-not-found', 'Project not found.')
-      if (project.pathMissing || !project.path.trim()) return this.fail('project-path-missing', 'Project path is missing.')
       if (!thread || thread.archivedAt) return this.fail('thread-not-found', 'Thread not found.')
+      const directories = await projectDirectories(project, thread)
+      if (!directories) return this.fail('project-path-missing', threadFolderMissing)
       if (!input.text.trim() && !(input.attachments?.length)) return this.fail('invalid-argument', 'Run text is required.')
       if (this.hasActiveRun(input.projectId, input.threadId)) return this.fail('thread-busy', 'Thread already has an active run.')
 
@@ -416,7 +452,7 @@ export class ProjectChatBroker implements ClaudeChatEventSink {
         Boolean(thread.chatState.sessionId) &&
         Boolean(effectiveModelPick) &&
         resolveBackendId(thread.chatState.sessionBackendId) !== resolveBackendId(effectiveModelPick?.backendId)
-      const clearSession = backendChanged || (modelChanged && !sameModelTarget(thread.chatState.modelPick, input.modelPick))
+      const clearSession = Boolean(directories.offlineDirectoryCount && thread.chatState.sessionId) || backendChanged || (modelChanged && !sameModelTarget(thread.chatState.modelPick, input.modelPick))
       if (clearSession) {
         try { await this.core.resetThread(thread.id) } catch { return this.fail('internal-error', 'Unable to reset the thread.') }
       }
@@ -450,22 +486,22 @@ export class ProjectChatBroker implements ClaudeChatEventSink {
       const permissionMode = this.permissionMode()
 
       try {
-        await this.options.onProjectRunStarting?.(project.id, project.path)
+        await this.options.onProjectRunStarting?.(project.id, directories.cwd)
         const submitted = await this.core.submit(projectRoute(input.projectId, input.threadId, routeGeneration, now), {
           text: input.text, attachments: runnerAttachments, threadId: input.threadId,
           modelPick: persistedThread.chatState.modelPick, handoffContext: effectiveHandoffContext,
           ...(persistedThread.chatState.sessionId && history ? { retryHandoffContext: history, discussionDelta:groupDelta(thread.chatState.items) } : {}),
           sessionId: persistedThread.chatState.sessionId,
           ...(persistedThread.chatState.sessionBackendId ? { sessionBackendId: persistedThread.chatState.sessionBackendId } : {}),
-          cwd: project.path, projectId: project.id,
-          projectRuntimePrompt: context.projectRuntimePrompt === true, permissionMode,
+          ...directories, projectId: project.id,
+          projectRuntimePrompt: !project.space?.home?.enabled && context.projectRuntimePrompt === true, permissionMode,
           ...(thread.purpose === 'home-plugin-card-customization' ? { promptMode: thread.purpose } : {}),
         }, pendingRequestId)
         this.registerRuntimeAccepted(input.projectId, submitted.requestId, permissionMode)
         this.broadcastSnapshot(saved, input.projectId, permissionMode)
         return { ok: true, value: { requestId: submitted.requestId } }
       } catch {
-        await this.options.onProjectRunTerminal?.(project.id, project.path)
+        await this.options.onProjectRunTerminal?.(project.id, directories.cwd)
         const failed: ProjectChatRunSnapshot = { ...run, phase: 'failed', finishedAt: this.now(), error: projectChatError('sdk-submit-failed', 'Unable to submit the run.') }
         const failure = this.appendFailedRun(saved, input.threadId, failed)
         const failureSaved = await this.saveMutation(failure)
@@ -483,7 +519,7 @@ export class ProjectChatBroker implements ClaudeChatEventSink {
       if (!thread) return this.fail('thread-not-found', 'Thread not found.')
       const index = thread.chatState.items.findIndex((item) => item.type === 'message' && item.id === input.messageId)
       if (index < 0) return this.fail('invalid-argument', 'Message was not found.')
-      const now = this.now(); const fork: WorkspaceThread = { id: this.createId('thread'), projectId: thread.projectId, title: thread.title, createdAt: now, updatedAt: now, creationSource: thread.purpose || thread.archivedAt ? {kind:'user'} : {kind:'user',parentThreadId:thread.id}, chatState: { model: thread.chatState.model, modelPick: thread.chatState.modelPick, items: forkHistory(thread.chatState.items.slice(0, index + 1)) } }
+      const now = this.now(); const fork: WorkspaceThread = { id: this.createId('thread'), projectId: thread.projectId, title: thread.title, createdAt: now, updatedAt: now, creationSource: thread.purpose || thread.archivedAt ? {kind:'user'} : {kind:'user',parentThreadId:thread.id}, chatState: { ...(project.space ? { cwd: project.path } : {}), model: thread.chatState.model, modelPick: thread.chatState.modelPick, items: forkHistory(thread.chatState.items.slice(0, index + 1)) } }
       const saved = await this.saveMutation({ ...state, projects: state.projects.map((item) => item.id === thread.projectId ? { ...item, updatedAt: now } : item), threads: [fork, ...state.threads] }); this.broadcastSnapshot(saved, input.projectId)
       return { ok: true, value: { threadId: fork.id, workspaceRevision: saved.workspaceRevision } }
     })
@@ -493,7 +529,8 @@ export class ProjectChatBroker implements ClaudeChatEventSink {
     const state = this.options.store.read(); const project = state?.projects.find((item) => item.id === input.projectId); const thread = state?.threads.find((item) => item.id === input.threadId && item.projectId === input.projectId); const stale = this.commandFence(input); if (stale) return stale
     if (!state || !project) return this.fail('project-not-found', 'Project not found.')
     if (!thread || thread.archivedAt) return this.fail('thread-not-found', 'Thread not found.')
-    if (project.pathMissing || !project.path.trim()) return this.fail('project-path-missing', 'Project path is missing.')
+    const directories = await projectDirectories(project, thread)
+    if (!directories) return this.fail('project-path-missing', threadFolderMissing)
     if (this.hasActiveRun(input.projectId, input.threadId) || this.hasCurrentPrompt(input.projectId, input.threadId)) return this.fail('thread-busy', 'Thread already has an active run.')
     if (implicitBackendSwitch(thread.chatState, input.modelPick)) return this.fail('invalid-argument', '请先在原 Claude 线程中确认新的后端和模型。')
     const issue = this.options.preflight?.({ modelPick: input.modelPick ?? thread.chatState.modelPick, text: input.text })
@@ -506,11 +543,11 @@ export class ProjectChatBroker implements ClaudeChatEventSink {
     const pick = input.modelPick ?? thread.chatState.modelPick; const edited = { ...thread, updatedAt: now, chatState: { ...thread.chatState, sessionId: undefined, sessionBackendId: undefined, model: pick?.anthropicModel ?? thread.chatState.model, modelPick: pick, items } }; const saved = await this.saveMutation({ ...state, threads: state.threads.map((item) => item.id === thread.id ? edited : item) })
     const pendingRequestId = this.createId('pending-run'); const routeGeneration = this.routeGenerationOf(input.projectId); const run: ProjectChatRunSnapshot = { projectId: input.projectId, threadId: input.threadId, requestId: pendingRequestId, phase: 'submitting', routeGeneration, startedAt: now }; const permissionMode = this.permissionMode()
     try {
-      await this.options.onProjectRunStarting?.(project.id, project.path)
+      await this.options.onProjectRunStarting?.(project.id, directories.cwd)
       const editHandoffContext = index > 0 ? buildHandoffContext(thread.chatState.items.slice(0, index)) : undefined
-      const submitted = await this.core.submit(projectRoute(input.projectId, thread.id, routeGeneration, now), { text, attachments: undefined, threadId: thread.id, modelPick: edited.chatState.modelPick, handoffContext: editHandoffContext, sessionId: undefined, cwd: project.path, projectId: project.id, projectRuntimePrompt: context.projectRuntimePrompt === true, permissionMode }, pendingRequestId); this.registerRuntimeAccepted(input.projectId, submitted.requestId, permissionMode); this.broadcastSnapshot(saved, input.projectId, permissionMode); return { ok: true, value: { requestId: submitted.requestId } }
+      const submitted = await this.core.submit(projectRoute(input.projectId, thread.id, routeGeneration, now), { text, attachments: undefined, threadId: thread.id, modelPick: edited.chatState.modelPick, handoffContext: editHandoffContext, sessionId: undefined, ...directories, projectId: project.id, projectRuntimePrompt: !project.space?.home?.enabled && context.projectRuntimePrompt === true, permissionMode }, pendingRequestId); this.registerRuntimeAccepted(input.projectId, submitted.requestId, permissionMode); this.broadcastSnapshot(saved, input.projectId, permissionMode); return { ok: true, value: { requestId: submitted.requestId } }
     } catch {
-      await this.options.onProjectRunTerminal?.(project.id, project.path)
+      await this.options.onProjectRunTerminal?.(project.id, directories.cwd)
       const failed: ProjectChatRunSnapshot = { ...run, phase: 'failed', finishedAt: this.now(), error: projectChatError('sdk-submit-failed', 'Unable to submit the run.') }; const failureSaved = await this.saveMutation(this.appendFailedRun(saved, thread.id, failed)); this.broadcastSnapshot(failureSaved, input.projectId, permissionMode); return this.fail('sdk-submit-failed', 'Unable to submit the run.')
     }
   }) }
@@ -557,14 +594,25 @@ export class ProjectChatBroker implements ClaudeChatEventSink {
     const state = this.options.store.read(); const project = state?.projects.find((item) => item.id === input.projectId); const thread = state?.threads.find((item) => item.id === input.threadId && item.projectId === input.projectId); const stale = this.commandFence(input); if (stale) return stale
     if (!state || !project) return this.fail('project-not-found', 'Project not found.')
     if (!thread || thread.archivedAt) return this.fail('thread-not-found', 'Thread not found.')
-    if (project.pathMissing || !project.path.trim()) return this.fail('project-path-missing', 'Project path is missing.')
+    const directories = await projectDirectories(project, thread)
+    if (!directories) return this.fail('project-path-missing', threadFolderMissing)
     if (this.hasActiveRun(input.projectId, input.threadId) || this.hasCurrentPrompt(input.projectId, input.threadId)) return this.fail('thread-busy', 'Thread already has an active run.')
     const diff = thread.chatState.items.find((item) => item.type === 'file_diff' && item.changeSetId === input.changeSetId)
     if (!diff || diff.type !== 'file_diff' || !diff.checkpointId?.trim()) return this.fail('invalid-argument', 'File diff was not found.')
     if (diff.status === 'reverted') return { ok: true, value: { changeSetId: input.changeSetId, status: 'reverted' } }
+    if (project.space) {
+      if (!thread.chatState.sessionId || directories.offlineDirectoryCount) {
+        return this.fail('invalid-argument', '项目文件夹已更改或断开，无法安全恢复此前的文件。')
+      }
+      const roots = [directories.cwd, ...(directories.additionalDirectories ?? [])]
+      for (const file of diff.files) {
+        const allowed = await Promise.all(roots.map(root => runtimeMutationTargetAllowed(root, 'Edit', { file_path: file.path || file.relativePath }, directories.cwd)))
+        if (!allowed.some(Boolean)) return this.fail('invalid-argument', '此文件不在当前关联的文件夹内。')
+      }
+    }
     let result: ClaudeFileRewindResult
     try {
-      result = await this.core.rewindFiles({ requestId: diff.requestId, threadId: thread.id, modelPick: thread.chatState.modelPick, changeSetId: diff.changeSetId, checkpointId: diff.checkpointId, cwd: project.path, sessionId: thread.chatState.sessionId })
+      result = await this.core.rewindFiles({ requestId: diff.requestId, threadId: thread.id, modelPick: thread.chatState.modelPick, changeSetId: diff.changeSetId, checkpointId: diff.checkpointId, cwd: directories.cwd, sessionId: thread.chatState.sessionId })
     } catch { return this.fail('internal-error', 'Unable to rewind file changes.') }
     const status: RewindProjectFileDiffResult['status'] = result.ok ? 'reverted' : 'error'
     const detail = result.ok ? undefined : 'Unable to rewind file changes.'
@@ -633,10 +681,19 @@ export class ProjectChatBroker implements ClaudeChatEventSink {
     const routeGeneration = this.routeGenerationOf(projectId)
     const project = state.projects.find((candidate) => candidate.id === projectId)
     if (!project) throw new Error('project-chat-project-missing')
+    const availability = this.directoryAvailability.get(projectId)
+    const roots = project.space && new Set(project.space.folders.map(folder => folder.path))
+    const missing = (path: string) => {
+      if (!roots) return undefined
+      if (project.space?.folders[0]?.path !== project.path || !roots.has(path)) return true
+      const live = availability?.get(path)
+      return live === undefined ? undefined : !live
+    }
     return {
-      projectId, project: { id: project.id, name: project.name, pathMissing: project.pathMissing === true },
+      projectId, project: { id: project.id, name: project.name, pathMissing: missing(project.path) ?? project.pathMissing === true },
       workspaceRevision: state.workspaceRevision, sequence: this.sequences.get(projectId) ?? 0, routeGeneration,
-      threads: state.threads.filter((thread) => thread.projectId === projectId).map(projectThreadSnapshot),
+      threads: state.threads.filter((thread) => thread.projectId === projectId)
+        .map(thread => projectThreadSnapshot(thread, missing(thread.chatState.cwd || project.path))),
       runs: this.core.runSnapshots('project', projectId).map(projectRunSnapshot),
       pendingPrompts: this.core.promptSnapshots('project', projectId).map(projectPromptSnapshot),
       permissionMode, ...this.externalUnread(state, projectId),
@@ -721,11 +778,12 @@ function toRunnerAttachments(attachments?: ProjectChatAttachment[]): ClaudeChatS
 }
 
 /** Explicit durable-thread projection; snapshots never expose internal thread/chat state. */
-function projectThreadSnapshot(thread: WorkspaceThread): ProjectChatThreadSnapshot {
+function projectThreadSnapshot(thread: WorkspaceThread, directoryMissing?: boolean): ProjectChatThreadSnapshot {
   const tasks = thread.chatState.tasks
   return {
     id: thread.id,
     projectId: thread.projectId,
+    ...(directoryMissing === undefined ? {} : { directoryMissing }),
     title: thread.title,
     ...(thread.creationSource?.kind==='user' && (thread.creationSource.parentThreadId||thread.creationSource.originThreadId) ? {link:familyLink(thread.creationSource)} : {}),
     purpose: thread.purpose,

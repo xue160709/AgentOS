@@ -91,7 +91,7 @@ Runtime system prompt 不是所有有效项目聊天的默认上下文。它只�
 - 切换线程模型时支持清空旧 session，并用简短 handoff context 交接历史。
 - 运行时接入项目级 MCP server 配置、tool policy、状态探测和 `mcp__server__tool` 友好展示。
 - 全局搜索设置可决定 Claude Agent 使用原生 Web Search，或将 `WebSearch` 路由到 AgentOS 内部 `web_search` Provider；当前 Provider 包含 DuckDuckGo HTML Search、Brave Search 和 Tavily，并支持 Provider 连接测试、API Key 池顺序轮询与可恢复错误分类。
-- 支持 `show-widget` 形式的 Generative UI 沙箱渲染。
+- 助手可逐行生成可交互控件、计算结果、表格和图表。普通聊天可补充隔离 HTML 插图，原有 show-widget 仅可查看源码。
 
 ## 用户流程
 
@@ -111,7 +111,7 @@ Runtime system prompt 不是所有有效项目聊天的默认上下文。它只�
 
 - Revision 2 的 Main broker、独立项目 Chat 窗口、Website Binding、deep link/Ticket 与 Runtime edit settle 均已实现并默认开启，但**全部尚未正式验收**。
 - Revision 2 存在一处已确认的半迁移缺陷：thread 事实已迁给 Main 并关闭了 renderer 的 durable writer，项目生命周期与工作区偏好却仍留在 renderer，导致新建/移除/重定位项目与侧边栏归档/置顶不落盘。收口工单为 `FIX-WS-01` 与 `FIX-CHAT-01`（见 `changes/active/chg-20260818-agent-command-channel/`），完成前 M0 Gate 视为未通过。
-- 聊天运行时 acceptance 已完成正式验收状态同步；流式、取消、权限、Generative UI、MCP 与 WebSearch 核心路径均已有单测、source audit、selector audit 或 smoke 证据。
+- 聊天运行时 acceptance 已完成正式验收状态同步；流式、取消、权限、MCP 与 WebSearch 核心路径均已有单测、source audit、selector audit 或 smoke 证据。
 - 端到端 UI 流式走查、权限弹窗、Composer 语音交互和 Generative UI 截图证据仍需沉淀为全页面点击式 E2E 脚本。
 - WebSearch 的真实 Provider 可用性仍受第三方网络、额度和 bot challenge 影响；API Key 池用于在 Brave/Tavily 单个 Key 认证、配额、网络或服务失败时按顺序尝试后续 Key，真实外网成功搜索可作为 live smoke 后续补充。
 

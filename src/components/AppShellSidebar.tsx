@@ -41,7 +41,7 @@ import type {
 } from './types'
 import { getSettingsSidebarNav } from './app-shell-constants.ts'
 import { sortProjectsForSidebar } from './project-order'
-import { workspaceRuntimeScopeId, type RuntimeDevelopmentSnapshot } from '../runtime-development-contract'
+import { projectRuntimeScopeId, workspaceRuntimeScopeId, type RuntimeDevelopmentSnapshot } from '../runtime-development-contract'
 import { WorkbenchNotice } from './WorkbenchNotice'
 import { runtimeDevelopmentStatus, runtimeNeedsTroubleshooting, workbenchToolbar, type WorkbenchNotices } from './runtime-event-state'
 
@@ -102,6 +102,9 @@ type AppShellSidebarProps = {
   onViewWorkspaceRuntime: (tab: WorkspaceTab) => void
   onOpenSearch: () => void
   onOpenSettingsCategory: (category: SettingsCategoryId) => void
+  onNewProjectChat: (projectId: string) => void
+  onProjectSettings: (project: WorkspaceProject) => void
+  onDevelopProjectApp?: (project: WorkspaceProject, finish: boolean) => void
   onSelectProject: (projectId: string) => void
   onSelectThread: (threadId: string) => void
   onSelectProjectSkill: (projectId: string, skill: Omit<SelectedProjectSkill, 'projectId'>) => void
@@ -161,6 +164,9 @@ export function AppShellSidebar({
   onViewWorkspaceRuntime,
   onOpenSearch,
   onOpenSettingsCategory,
+  onNewProjectChat,
+  onProjectSettings,
+  onDevelopProjectApp,
   onSelectProject,
   onSelectThread,
   onSelectProjectSkill,
@@ -187,6 +193,8 @@ export function AppShellSidebar({
   const collaborationLabel = useLabels()
   const visibleWeixin = useWeixinVisible()
   const isSettingsSidebar = activeViewId === 'settings'
+  const isProjectHome = activeViewId === 'home' && !recent && !activeWorkspaceTabId && !activeThreadId &&
+    !!projects.find(project => project.id === activeProjectId)?.space?.home?.enabled
   const [confirmingArchiveThreadId, setConfirmingArchiveThreadId] = useState<string | null>(null)
   const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null)
   const [editingRuntimeTabId, setEditingRuntimeTabId] = useState<string | null>(null)
@@ -529,12 +537,35 @@ export function AppShellSidebar({
     event.stopPropagation()
     const isPinned = Boolean(project.pinnedAt)
     const canRemove = projects.length > 1
-    setContextMenu({
-      x: event.clientX,
-      y: event.clientY,
+    const en = locale === 'en'
+    const development = runtimeDevelopmentStates[projectRuntimeScopeId(project.id)]
+    const rect = event.currentTarget.getBoundingClientRect()
+    const actions: ContextMenuItem[] = []
+    if (window.desktop?.projectApp) {
+      actions.push({
+        id: 'project-settings-open', label: en ? 'Project settings' : '项目设置',
+        onSelect: () => { closeContextMenu(); onProjectSettings(project) },
+      })
+      if (onDevelopProjectApp) {
+        actions.push({
+          id: 'project-develop', label: en ? 'Develop interface' : '开发界面',
+          disabled: runtimeDevelopmentStatus(t, development).actionDisabled,
+          onSelect: () => { closeContextMenu(); onDevelopProjectApp(project, false) },
+        })
+        if (project.space?.home?.enabled && development?.canEnd) actions.push({
+          id: 'project-finish', label: t('runtime.endModification'),
+          onSelect: () => { closeContextMenu(); onDevelopProjectApp(project, true) },
+        })
+      }
+    }
+    openRuntimeMenu(event.currentTarget as HTMLElement, {
+      x: event.clientX || rect.left,
+      y: event.clientY || rect.bottom,
       items: [
+        ...actions,
         {
           id: 'pin-project',
+          separatorBefore: actions.length > 0,
           label: isPinned ? t('sidebar.menuUnpinProject') : t('sidebar.menuPinProject'),
           onSelect: () => {
             closeContextMenu()
@@ -755,7 +786,7 @@ export function AppShellSidebar({
                     </button>}
                   </div>
                 )}
-                <SemanticButton
+                {!projects.find(item => item.id === activeProjectId)?.space?.home?.enabled && <SemanticButton
                   type="button"
                   className="app-sidebar-new-thread"
                   id="btn-sidebar-new-thread"
@@ -770,7 +801,7 @@ export function AppShellSidebar({
                 >
                   <IconInline name="message" />
                   <span>{t('sidebar.newThread')}</span>
-                </SemanticButton>
+                </SemanticButton>}
                 <SemanticButton
                   type="button"
                   className="app-sidebar-search"
@@ -792,6 +823,7 @@ export function AppShellSidebar({
                   <SemanticButton
                     type="button"
                     className="app-sidebar-section-action"
+                    data-testid="project-add"
                     title={t('sidebar.addProject')}
                     aria-label={t('sidebar.addProject')}
                     semantic={{
@@ -810,6 +842,9 @@ export function AppShellSidebar({
                   {sortedProjects.map((project, projectIndex) => {
                     const projectThreads = threadsByProject.get(project.id) ?? []
                     const projectActive = activeProjectId === project.id
+                    const appEnabled = !!project.space?.home?.enabled
+                    const newChatLabel = `${project.name} · ${t('sidebar.newThread')}`
+                    const menuLabel = `${project.name} · ${t('sidebar.contextMenuAria')}`
                     const projectExpanded = !collapsedProjectIdSet.has(project.id)
                     const projectSkillState = projectSkillStates[project.id]
                     const projectSkills = projectSkillState?.skills ?? []
@@ -844,7 +879,8 @@ export function AppShellSidebar({
                         className={`app-project-group${projectActive ? ' is-active' : ''}${project.pinnedAt ? ' is-pinned' : ''}${draggingProjectId === project.id ? ' is-dragging' : ''}${projectDropPosition ? ` is-drop-${projectDropPosition}` : ''}`}
                       >
                         <div
-                          className="app-project-row"
+                          className={`app-project-row${appEnabled ? ' has-project-app' : ''}`}
+                          data-project-id={project.id}
                           draggable
                           onContextMenu={(event) => openProjectMenu(event, project)}
                           onDragStart={(event) => startProjectDrag(event, project.id)}
@@ -860,7 +896,7 @@ export function AppShellSidebar({
                           <SemanticButton
                             type="button"
                             className="app-project-select"
-                            aria-current={projectActive ? 'true' : undefined}
+                            aria-current={projectActive && (!appEnabled || !activeThreadId) ? 'true' : undefined}
                             semantic={{
                               id: `agentos.control.project.${project.id}.select`,
                               role: 'button',
@@ -886,6 +922,29 @@ export function AppShellSidebar({
                               ) : null}
                             </span>
                           </SemanticButton>
+                          {appEnabled && <SemanticButton
+                            type="button"
+                            className="app-project-toggle project-chat-trigger"
+                            data-testid="project-new-chat"
+                            title={newChatLabel}
+                            aria-label={newChatLabel}
+                            semantic={{
+                              id: `agentos.control.project.${project.id}.newThread`, role: 'button',
+                              label: newChatLabel, actions: ['press'],
+                              state: { projectId: project.id },
+                            }}
+                            onClick={() => { setConfirmingArchiveThreadId(null); onNewProjectChat(project.id) }}
+                          ><IconInline name="plus" /></SemanticButton>}
+                          {window.desktop?.projectApp && <button
+                            type="button"
+                            className="app-project-toggle project-menu-trigger"
+                            data-testid="project-menu"
+                            title={menuLabel}
+                            aria-label={menuLabel}
+                            aria-haspopup="menu"
+                            data-mm-label={menuLabel}
+                            onClick={event => openProjectMenu(event, project)}
+                          ><IconInline name="moreHorizontal" /></button>}
                           <SemanticButton
                             type="button"
                             className={`app-project-toggle${projectExpanded ? ' is-expanded' : ' is-collapsed'}`}
@@ -1390,44 +1449,46 @@ export function AppShellSidebar({
         >
           <IconInline name="sidebar" />
         </SemanticButton>
-        <SemanticButton
-          type="button"
-          className="btn btn-toolbar no-drag"
-          id="btn-back"
-          title={t('sidebar.back')}
-          aria-label={t('sidebar.back')}
-          disabled={!canBack}
-          semantic={{
-            id: 'agentos.control.history.back',
-            role: 'button',
-            label: t('sidebar.back'),
-            actions: ['press'],
-            state: { enabled: canBack },
-            hint: { aliases: semanticAliases(t, 'omni.aliases.back') },
-          }}
-          onClick={onGoBack}
-        >
-          <IconInline name="back" />
-        </SemanticButton>
-        <SemanticButton
-          type="button"
-          className="btn btn-toolbar no-drag"
-          id="btn-forward"
-          title={t('sidebar.forward')}
-          aria-label={t('sidebar.forward')}
-          disabled={!canForward}
-          semantic={{
-            id: 'agentos.control.history.forward',
-            role: 'button',
-            label: t('sidebar.forward'),
-            actions: ['press'],
-            state: { enabled: canForward },
-            hint: { aliases: semanticAliases(t, 'omni.aliases.forward') },
-          }}
-          onClick={onGoForward}
-        >
-          <IconInline name="forward" />
-        </SemanticButton>
+        {!isProjectHome && <>
+          <SemanticButton
+            type="button"
+            className="btn btn-toolbar no-drag"
+            id="btn-back"
+            title={t('sidebar.back')}
+            aria-label={t('sidebar.back')}
+            disabled={!canBack}
+            semantic={{
+              id: 'agentos.control.history.back',
+              role: 'button',
+              label: t('sidebar.back'),
+              actions: ['press'],
+              state: { enabled: canBack },
+              hint: { aliases: semanticAliases(t, 'omni.aliases.back') },
+            }}
+            onClick={onGoBack}
+          >
+            <IconInline name="back" />
+          </SemanticButton>
+          <SemanticButton
+            type="button"
+            className="btn btn-toolbar no-drag"
+            id="btn-forward"
+            title={t('sidebar.forward')}
+            aria-label={t('sidebar.forward')}
+            disabled={!canForward}
+            semantic={{
+              id: 'agentos.control.history.forward',
+              role: 'button',
+              label: t('sidebar.forward'),
+              actions: ['press'],
+              state: { enabled: canForward },
+              hint: { aliases: semanticAliases(t, 'omni.aliases.forward') },
+            }}
+            onClick={onGoForward}
+          >
+            <IconInline name="forward" />
+          </SemanticButton>
+        </>}
       </div>
       {contextMenu ? (
         <div
@@ -1445,7 +1506,7 @@ export function AppShellSidebar({
               role="menuitem"
               disabled={item.disabled}
               className={`app-sidebar-context-menu__item${item.danger ? ' is-danger' : ''}${item.accent ? ' is-accent' : ''}${item.separatorBefore ? ' has-separator' : ''}`}
-              data-testid={item.id === 'runtime-tab-rename' ? 'runtime-tab-menu-rename' : item.id === 'runtime-tab-close' ? 'runtime-tab-menu-close' : item.id === 'runtime-tab-view-runtime' ? 'runtime-tab-menu-details' : undefined}
+              data-testid={item.id === 'runtime-tab-rename' ? 'runtime-tab-menu-rename' : item.id === 'runtime-tab-close' ? 'runtime-tab-menu-close' : item.id === 'runtime-tab-view-runtime' ? 'runtime-tab-menu-details' : item.id.startsWith('project-') ? item.id : undefined}
               data-mm-label={item.label}
               data-mm-aliases={t('sidebar.contextMenuAria')}
               onClick={(event) => {

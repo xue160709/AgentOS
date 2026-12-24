@@ -18,6 +18,14 @@
 
 - [x] 文件、浏览器、终端、BTW 与协作。独立验收 5/5。[桌面测试](scripts/verify-side-tabs.cjs)
 
+## 聊天智能界面
+
+- [x] 内置组件优先，仅普通聊天支持受限 HTML 插图。开发自检通过，正式验收延后。[界面](changes/deferred/chg-20261224-chat-ui/view.html) · [自检](changes/deferred/chg-20261224-chat-ui/TODO.md)
+
+## 项目应用
+
+- [x] 多文件夹项目与原生自定义首页。点项目名打开应用，点 ＋ 进入聊天。运行日历、日报、写作和三个 Neon 示例已完成开发自检，正式验收延后。[实测](changes/deferred/chg-20261224-project-app/view.html) · [记录](changes/deferred/chg-20261224-project-app/TODO.md)
+
 ## 模型与工具
 
 - [~] [微信聊天](changes/active/chg-20261224-weixin/TODO.md) 全局扫码、当前 CLI 对话、主动发文字与附件、任务通知、日报和单选答题已自检。6 项回归已修复，微信分支 691 项通过，待真实账号联调。

@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict'
 import { existsSync, readFileSync } from 'node:fs'
+import { mkdtemp, mkdir, realpath, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
 import { createRequire } from 'node:module'
 import { dirname, resolve } from 'node:path'
 import test from 'node:test'
@@ -19,7 +21,7 @@ class FakeWindow {
   destroy() { if (this.destroyed) return; this.destroyed = true; this.emit('closed'); this.webListeners.get('destroyed')?.() }
 }
 
-function harness({ failLoad = false, activateGeneration = 4, loadGate, onRepair } = {}) {
+function harness({ failLoad = false, activateGeneration = 4, loadGate, onRepair, overrides = {} } = {}) {
   const { RuntimeDevelopmentWindowManager } = load(resolve(root, 'runtime-development-window-manager.ts')); const windows = []; const calls = []; const caps = new Map()
   const capabilities = { registerRuntimeDevelopmentWindow: (id, scope, routeGeneration, developmentGeneration) => { const capability = { kind: 'runtime-development', webContentsId: id, runtimeScopeId: scope, routeGeneration, developmentGeneration }; caps.set(id, capability); calls.push(`cap:${id}:${developmentGeneration}`); return capability }, unregister: (id) => { caps.delete(id); calls.push(`unregister:${id}`) } }
   const store = { state: new Map(), get: async (scope) => ({ schemaVersion: 1, runtimeScopeId: scope, draft: '', updatedAt: 0 }), resolveBounds: () => ({ x: 0, y: 0, width: 1000, height: 700 }), save: async (scope, input) => { calls.push(`save:${scope}`); return { schemaVersion: 1, runtimeScopeId: scope, draft: input.patch.draft ?? '', bounds: input.patch.bounds, updatedAt: 1 } }, flush: async () => { calls.push('flush') } }
@@ -27,8 +29,9 @@ function harness({ failLoad = false, activateGeneration = 4, loadGate, onRepair 
     createWindow: (options) => { const window = new FakeWindow(windows.length + 10, failLoad ? new Error('load-failed') : null, loadGate); window.options = options; windows.push(window); return window }, rendererEntry: 'http://renderer.test/index.html', preloadPath: '/preload.mjs', capabilities, viewStateStore: store,
     onRepair,
     prepare: async (scope) => ({ context: { runtimeScopeId: scope, runtimeName: scope === 'workspace:a' ? 'Alpha' : 'Beta', ownerLabel: '工作台', scopeAvailable: true }, authority: { runtimeScopeId: scope, routeGeneration: 2, developmentGeneration: 3 }, action: 'open' }),
-    activate: async (preparation) => { calls.push('activate'); return { runtimeScopeId: preparation.authority.runtimeScopeId, routeGeneration: 2, developmentGeneration: activateGeneration, phase: 'live', activeRunCount: 0, activeAgentLeaseCount: 0, waitingPromptCount: 0, hasChanges: false, canSubmit: true, canReopen: false, canEnd: true, exitRequested: false, autoSaveAttempted: false } },
+    activate: async (preparation) => { calls.push('activate'); return { runtimeScopeId: preparation.authority.runtimeScopeId, projectApp: preparation.authority.runtimeScopeId.startsWith('project:'), routeGeneration: 2, developmentGeneration: activateGeneration, phase: 'live', activeRunCount: 0, activeAgentLeaseCount: 0, waitingPromptCount: 0, hasChanges: false, canSubmit: true, canReopen: false, canEnd: true, exitRequested: false, autoSaveAttempted: false } },
     requestExit: (authority) => calls.push(`exit:${authority.runtimeScopeId}:${authority.developmentGeneration}`), onCapabilityRegistered: (capability) => calls.push(`presence:${capability.webContentsId}:${capability.developmentGeneration}`), onWindowState: () => {}, onWindowCleanup: (id) => { calls.push(`cleanup:${id}`); capabilities.unregister(id) },
+    ...overrides,
   })
   return { manager, windows, calls, caps }
 }
@@ -82,10 +85,88 @@ test('cleanup releases capability when native window is already destroyed', asyn
   assert.equal(h.calls.filter((value) => value === 'cleanup:10').length, 1)
 })
 
+test('AC-PAPP-002 renderer close without a cancellable native event must end its editor exactly once', async () => {
+  for (const webFirst of [true, false]) {
+    const h = harness()
+    const { window } = await h.manager.open('project:course')
+    if (webFirst) window.webListeners.get('destroyed')()
+    window.destroy()
+    assert.deepEqual(h.calls.filter(c => c.startsWith('exit:')), ['exit:project:course:4'])
+    assert.equal(h.calls.filter(c => c.startsWith('cleanup:')).length, 1)
+  }
+  const disposed = harness()
+  await disposed.manager.open('project:course')
+  disposed.manager.dispose()
+  assert.equal(disposed.calls.some(c => c.startsWith('exit:')), false)
+})
+
 test('close during load fences the late activation callback by window identity and generation', async () => {
   let releaseLoad; const gate = new Promise((resolve) => { releaseLoad = resolve }); const h = harness({ loadGate: gate })
   const opening = h.manager.open('workspace:a'); await new Promise((resolve) => setImmediate(resolve)); const window = h.windows[0]
   window.emit('close', { preventDefault() {} }); releaseLoad()
   await assert.rejects(opening, /stale-before-activation/); await new Promise((resolve) => setImmediate(resolve))
   assert.equal(h.calls.includes('activate'), false); assert.equal(h.calls.filter((value) => value.startsWith('exit:')).length, 1); assert.equal(h.manager.get('workspace:a'), undefined)
+})
+
+test('AC-PAPP-002 closing the developer after a manual edit publishes without any Agent run or diff event', { timeout: 20000 }, async t => {
+  const directory = await realpath(await mkdtemp(resolve(tmpdir(), 'agentos-app-manual-')))
+  t.after(() => rm(directory, { recursive: true, force: true }))
+  const source = resolve(directory, 'client/App.tsx')
+  await mkdir(resolve(directory, 'client'))
+  await writeFile(resolve(directory, 'agentos.json'), JSON.stringify({ api: 1, id: 'course', version: '1.0.0', name: 'Title', permissions: [] }))
+  await writeFile(source, 'export default function App() { return null }')
+  const cache = new Map()
+  const { RuntimeDevelopmentCoordinator } = load(resolve(root, 'runtime-development-coordinator.ts'), cache)
+  const { RuntimeDevelopmentRuntimeBridge } = load(resolve(root, 'runtime-development-runtime-bridge.ts'), cache)
+  const { RuntimeRootExecutionRegistry } = load(resolve(root, 'runtime-root-execution-registry.ts'), cache)
+  const registry = new RuntimeRootExecutionRegistry()
+  const scope = 'project:book'
+  let now = 0
+  let stop
+  const published = []
+  const coordinator = new RuntimeDevelopmentCoordinator({
+    fingerprint: id => bridge.fingerprint(id),
+    intent: async intent => {
+      await bridge.handle(intent)
+      if (intent.type === 'closed') stop()
+    },
+    now: () => now,
+    setTimer: (callback, delay) => delay < 30000 ? setImmediate(() => { now += delay; callback() }) : undefined,
+    clearTimer: task => clearImmediate(task),
+  })
+  const bridge = new RuntimeDevelopmentRuntimeBridge({
+    coordinator,
+    manager: { getRootExecutionRegistry: () => registry },
+    resolveDefinition: () => null, resolveProspectiveRoot: async () => directory,
+    isProjectApp: id => id === scope,
+    publishProjectApp: async (id, current) => {
+      assert.equal(id, scope)
+      assert.ok(current())
+      published.push(readFileSync(source, 'utf8'))
+    },
+  })
+  const h = harness({ overrides: {
+    prepare: async runtimeScopeId => ({
+      context: { runtimeScopeId, runtimeName: 'Book', ownerLabel: 'Project', scopeAvailable: true },
+      authority: { runtimeScopeId, routeGeneration: 2, developmentGeneration: coordinator.snapshot(scope)?.developmentGeneration ?? 1 },
+    }),
+    activate: prep => coordinator.snapshot(scope) ? bridge.reenter(scope) : bridge.open(prep.authority),
+    requestExit: authority => coordinator.requestExit(authority),
+  } })
+  t.after(() => { h.manager.dispose(); bridge.dispose(); coordinator.dispose() })
+  for (const mode of ['web-destroyed', 'closed', 'native-close', 'end-from-main']) {
+    const { window } = await h.manager.open(scope)
+    assert.equal((await h.manager.open(scope)).window, window)
+    const next = 'export default function App() { return "' + mode + '" }'
+    await writeFile(source, next)
+    const closed = new Promise(resolve => { stop = resolve })
+    if (mode === 'web-destroyed') window.webListeners.get('destroyed')()
+    else if (mode === 'closed') window.destroy()
+    else if (mode === 'native-close') window.emit('close', { preventDefault() {} })
+    else await h.manager.close(scope)
+    await closed
+    assert.equal(published.at(-1), next, mode)
+    assert.equal(registry.getByRoot(directory), null)
+  }
+  assert.equal(published.length, 4)
 })

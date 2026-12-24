@@ -3,6 +3,8 @@
  * In-app updates from GitHub Releases via electron-updater.
  */
 
+import { existsSync } from 'node:fs'
+import { join } from 'node:path'
 import { app, ipcMain, type BrowserWindow } from 'electron'
 import electronUpdater from 'electron-updater'
 import { DESKTOP_EVENT_CHANNELS, DESKTOP_INVOKE_CHANNELS } from '../src/desktop-seam'
@@ -44,11 +46,11 @@ class AppUpdaterService {
     currentVersion: app.getVersion(),
   }
 
-  /** 仅在打包环境注册；开发模式为 no-op / Register only when packaged */
+  /** 本地 --dir 构建没有发布源。仅配置过发布源的包才启用自动更新。 */
   install(getWindow: () => BrowserWindow | null, options?: { beforeQuitAndInstall?: () => void }) {
     this.getWindow = getWindow
     this.beforeQuitAndInstall = options?.beforeQuitAndInstall ?? (() => undefined)
-    if (!app.isPackaged) return
+    if (!app.isPackaged || !existsSync(join(process.resourcesPath, 'app-update.yml'))) return
 
     this.installed = true
     this.state.updatesSupported = true

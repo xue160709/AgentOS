@@ -653,7 +653,6 @@ const AssistantMessageContent = memo(function AssistantMessageContent({
   content: string
   status: ChatMessageItem['status']
 }) {
-  const { t } = useI18n()
   const isStreaming = status === 'streaming'
   const segments = useMemo(
     () => (containsGenerativeWidget(content) ? parseGenerativeUiSegments(content, isStreaming) : []),
@@ -677,23 +676,7 @@ const AssistantMessageContent = memo(function AssistantMessageContent({
             <AssistantMarkdown key={`text-${index}`} className="assistant-text-segment" content={segment.content} />
           )
         }
-        if (segment.type === 'pending') {
-          return (
-            <div key={`pending-${index}`} className="generative-widget-pending" role="status" aria-live="polite">
-              <span />
-              <strong>{t('chat.generativeUiPreparing')}</strong>
-            </div>
-          )
-        }
-        return (
-          <GenerativeWidget
-            key={`widget-${index}`}
-            widgetCode={segment.data.widgetCode}
-            title={segment.data.title}
-            streaming={isStreaming && segment.data.streaming}
-            showOverlay={segment.data.scriptTruncated}
-          />
-        )
+        return <GenerativeWidget key={`widget-${index}`} widget={segment} />
       })}
       {isStreaming ? <span className="typing-dot" /> : null}
     </>

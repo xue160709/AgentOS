@@ -18,6 +18,7 @@ export type RuntimeDevelopmentViewStateStoreOptions = {
   userDataPath: string
   now?: () => number
   displays?: RuntimeDevelopmentDisplayProvider
+  projectAppId?: (runtimeScopeId: RuntimeScopeId) => string | undefined
   threadBelongsToScope?: (runtimeScopeId: RuntimeScopeId, threadId: string) => boolean
   writeTextFile?: (filePath: string, contents: string) => Promise<void>
 }
@@ -35,6 +36,7 @@ export class RuntimeDevelopmentViewStateStore {
   readonly filePath: string
   private readonly now: () => number
   private readonly displays: RuntimeDevelopmentDisplayProvider
+  private readonly projectAppId?: RuntimeDevelopmentViewStateStoreOptions['projectAppId']
   private readonly threadBelongsToScope: (runtimeScopeId: RuntimeScopeId, threadId: string) => boolean
   private readonly writeTextFile: (filePath: string, contents: string) => Promise<void>
   private file: StoredFile | null = null
@@ -44,20 +46,24 @@ export class RuntimeDevelopmentViewStateStore {
     this.filePath = path.join(options.userDataPath, 'runtime-development-view-state.json')
     this.now = options.now ?? Date.now
     this.displays = options.displays ?? defaultDisplays
+    this.projectAppId = options.projectAppId
     this.threadBelongsToScope = options.threadBelongsToScope ?? (() => true)
     this.writeTextFile = options.writeTextFile ?? ((filePath, contents) => writeFile(filePath, contents, 'utf8'))
   }
 
   async get(runtimeScopeId: RuntimeScopeId): Promise<RuntimeDevelopmentWindowViewState> {
     assertScope(runtimeScopeId)
+    const key = this.stateKey(runtimeScopeId)
     await this.writeChain
-    const stored = (await this.load()).scopes[runtimeScopeId]
+    const stored = (await this.load()).scopes[key]
     return stored ? this.normalize(stored, runtimeScopeId) : this.empty(runtimeScopeId)
   }
 
   async save(runtimeScopeId: RuntimeScopeId, input: SaveRuntimeDevelopmentWindowViewStateInput): Promise<RuntimeDevelopmentWindowViewState> {
     assertScope(runtimeScopeId)
-    const operation = this.writeChain.then(() => this.saveSerialized(runtimeScopeId, input))
+    // Capture the binding before enqueueing. A delayed blur must never update the next app's draft.
+    const key = this.stateKey(runtimeScopeId)
+    const operation = this.writeChain.then(() => this.saveSerialized(runtimeScopeId, key, input))
     this.writeChain = operation.then(() => undefined, () => undefined)
     return operation
   }
@@ -76,12 +82,17 @@ export class RuntimeDevelopmentViewStateStore {
     return this.displays.workAreas().some((area) => intersects(normalized, area)) ? normalized : fallback
   }
 
-  private async saveSerialized(runtimeScopeId: RuntimeScopeId, input: SaveRuntimeDevelopmentWindowViewStateInput): Promise<RuntimeDevelopmentWindowViewState> {
+  private stateKey(runtimeScopeId: RuntimeScopeId): string {
+    const appId = this.projectAppId?.(runtimeScopeId)
+    return appId ? JSON.stringify([runtimeScopeId, appId]) : runtimeScopeId
+  }
+
+  private async saveSerialized(runtimeScopeId: RuntimeScopeId, key: string, input: SaveRuntimeDevelopmentWindowViewStateInput): Promise<RuntimeDevelopmentWindowViewState> {
     const patch = input?.patch
     if (!record(patch) || Object.keys(patch).some((key) => !['selectedThreadId', 'draft', 'bounds'].includes(key))) throw new Error('runtime-view-state-patch-invalid')
     if (Object.prototype.hasOwnProperty.call(patch, 'draft') && (typeof patch.draft !== 'string' || patch.draft.length > MAX_DRAFT_LENGTH)) throw new RangeError('runtime-view-state-draft-invalid')
     const file = await this.load()
-    const current = file.scopes[runtimeScopeId] ? this.normalize(file.scopes[runtimeScopeId], runtimeScopeId) : this.empty(runtimeScopeId)
+    const current = file.scopes[key] ? this.normalize(file.scopes[key], runtimeScopeId) : this.empty(runtimeScopeId)
     const next: RuntimeDevelopmentWindowViewState = {
       ...current,
       ...(typeof patch.draft === 'string' ? { draft: patch.draft } : {}),
@@ -99,7 +110,7 @@ export class RuntimeDevelopmentViewStateStore {
       else if (patch.bounds === undefined || patch.bounds === null) delete next.bounds
       else throw new Error('runtime-view-state-bounds-invalid')
     }
-    const nextFile: StoredFile = { schemaVersion: 1, scopes: { ...file.scopes, [runtimeScopeId]: next } }
+    const nextFile: StoredFile = { schemaVersion: 1, scopes: { ...file.scopes, [key]: next } }
     await this.write(nextFile)
     this.file = nextFile
     return next

@@ -41,3 +41,28 @@ test('Runtime view state atomically replaces corrupt files with an empty collect
   await store.save('workspace:a', { patch: { draft: 'recovered' } }); await store.flush()
   assert.equal(JSON.parse(await readFile(store.filePath, 'utf8')).scopes['workspace:a'].draft, 'recovered')
 })
+
+test('AC-PAPP-002 drafts and selected threads stay in their original application across replacement and restart', async () => {
+  const { RuntimeDevelopmentViewStateStore } = load(resolve(root, 'runtime-development-view-state-store.ts'))
+  const directory = await mkdtemp(resolve(tmpdir(), 'agentos-project-app-view-'))
+  let binding
+  const options = { userDataPath: directory, projectAppId: () => binding }
+  const store = new RuntimeDevelopmentViewStateStore(options)
+  const id = 'project:course'
+  await store.save(id, { patch: { selectedThreadId: 'legacy', draft: 'legacy draft' } })
+  binding = 'app-a'
+  assert.equal((await store.get(id)).draft, '')
+  const delayed = store.save(id, { patch: { selectedThreadId: 'a', draft: 'app a draft' } })
+  binding = 'app-b'
+  await delayed
+  assert.equal((await store.get(id)).selectedThreadId, undefined)
+  assert.equal((await store.get(id)).draft, '')
+  await store.save(id, { patch: { selectedThreadId: 'b', draft: 'app b draft' } })
+  const restart = new RuntimeDevelopmentViewStateStore(options)
+  assert.equal((await restart.get(id)).draft, 'app b draft')
+  binding = 'app-a'
+  assert.equal((await restart.get(id)).draft, 'app a draft')
+  assert.equal((await restart.get(id)).selectedThreadId, 'a')
+  binding = undefined
+  assert.equal((await restart.get(id)).draft, 'legacy draft')
+})

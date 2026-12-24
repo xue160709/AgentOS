@@ -1,0 +1,117 @@
+.wr-article {
+  margin: 0 auto;
+  width: 100%;
+  max-width: 46rem;
+  padding: clamp(16px, 3.2cqw, 40px) clamp(16px, 3.6cqw, 48px) 96px;
+  --wr-accent: #bb1b1b;
+  --wr-title: #2c2c2c;
+  --wr-link: #8b5a2b;
+  font: 15px/1.6 Geist, var(--font-sans);
+  color: #4a4a4a;
+  letter-spacing: .1em;
+  text-align: justify;
+  overflow-wrap: anywhere;
+  user-select: text;
+  -webkit-user-select: text;
+  cursor: text;
+}
+.wr-article > :first-child { margin-top: 0 }
+.wr-article :is(h1, h2, h3, h4, h5, h6) {
+  line-height: 1.45;
+  font-weight: 800;
+  text-align: left;
+  margin: 1.2em 0 .8em;
+  scroll-margin-top: 20px;
+  text-wrap: pretty;
+}
+.wr-article h1 { font-size: 1.5em; color: var(--wr-title); margin-block: 1.5em }
+.wr-article h2 { font-size: 1.3em; color: var(--wr-accent); margin: 1.5em 0 1em; padding-bottom: .3em }
+.wr-article h3 { font-size: 1.1em }
+.wr-article :is(h4, h5, h6) { font-size: 1em }
+.wr-article :is(p, ol, ul) { margin: 0 0 1.2em }
+.wr-article :is(ol, ul) { padding-left: 1.65em }
+.wr-article li { margin-bottom: .42em }
+.wr-article li > :is(ol, ul) { margin: .4em 0 }
+.wr-article .task-list-item { list-style: none }
+.wr-article .task-list-item > input { margin-inline: -1.45em .48em }
+.wr-article > p, .wr-article .wr-html > p { font-size: 16px; font-weight: 300 }
+.wr-article strong { color: var(--wr-accent); font-weight: 700 }
+.wr-article h4 { color: var(--wr-accent) }
+.wr-article a { color: var(--wr-link); font-size: 12px; font-style: italic; text-decoration: none; cursor: pointer }
+.wr-article a:hover { text-decoration: underline; text-underline-offset: .22em }
+.wr-article hr { border: none; border-top: 1px solid var(--color-token-border-default); margin: 2em 0 }
+.wr-article mark { background: color-mix(in srgb, var(--color-token-warning-foreground) 24%, transparent); color: inherit; border-radius: 2px }
+/* Match the MD-Reader output palette on the editable nodes themselves. */
+.wr-article blockquote {
+  position: relative;
+  box-sizing: border-box;
+  margin: 2.2em auto;
+  max-width: 800px;
+  padding: 38px 46px 40px 76px;
+  color: #374151;
+  background: linear-gradient(135deg,#fff7edfa,#fffcf8f5 52%,#fffffffa);
+  border: 0;
+  border-radius: 24px;
+  box-shadow: inset 0 0 0 1px #a68b6f2e, inset 0 1px 0 #ffffffb8;
+  font-weight: 600;
+  line-height: 2;
+  font-style: normal;
+}
+.wr-article blockquote > :is(p,ul,ol) { font-size: 30px; margin-bottom: .6em }
+.wr-article blockquote::before, .wr-article blockquote::after {
+  position: absolute; pointer-events: none; font: 600 74px/1 "Songti SC", STSong, serif; color: #b068303d;
+}
+.wr-article blockquote::before { content: "“"; top: 7px; left: 16px }
+.wr-article blockquote::after { content: "”"; bottom: 1px; right: 14px; font-size: 60px; opacity: .65 }
+.wr-article blockquote :is(blockquote,blockquote > p) { font-size: 16px }
+.wr-article blockquote blockquote { padding: 0 0 0 16px; margin: .6em 0; background: none; box-shadow: none; border-radius: 0; border-left: 2px solid currentColor }
+.wr-article blockquote blockquote::before, .wr-article blockquote blockquote::after { content: none }
+@container (max-width: 720px) {
+  .wr-editor .wr-article blockquote { padding: 28px 36px 28px 54px; margin-block: 1.6em }
+  .wr-editor .wr-article blockquote > :is(p,ul,ol) { font-size: clamp(18px, 4cqw, 26px); line-height: 1.8 }
+  .wr-editor .wr-article blockquote::before { font-size: 52px; left: 10px }
+  .wr-editor .wr-article blockquote::after { font-size: 42px; right: 8px }
+}
+@media screen and (prefers-color-scheme: dark) {
+  .wr-article { --wr-accent: #ff7b72; --wr-title: var(--color-token-text-primary); --wr-link: #d7a46a; color: var(--color-token-text-primary) }
+  .wr-article blockquote { color: #f3e9dc; background: linear-gradient(135deg,#523d2bf5,#372b21f0 52%,#25211df5); box-shadow: inset 0 0 0 1px #e2b7863d }
+  .wr-article blockquote::before, .wr-article blockquote::after { color: #e2b78661 }
+}
+.wr-article .wr-html { white-space: normal; overflow-wrap: anywhere }
+.wr-article div.wr-html { overflow-x: auto }
+.wr-article .wr-html summary { cursor: pointer; font-weight: 600 }
+.wr-article .wr-html details { padding: .7em 1em; border: 1px solid var(--color-token-border-default); border-radius: 10px }
+.wr-article .wr-html kbd { border: 1px solid var(--color-token-border-default); padding: .1em .35em; border-radius: 4px }
+.wr-article blockquote > :last-child { margin-bottom: 0 }
+.wr-article img { max-width: 100%; height: auto; display: block; margin: 1em auto; border-radius: 12px }
+.wr-image-error { display: inline-flex; align-items: center; gap: 6px; color: var(--color-token-text-secondary); font-size: var(--text-sm) }
+.wr-article .wr-table, .wr-article .katex-display { max-width: 100%; overflow: auto; margin: 1.25em 0 }
+.wr-article table { width: 100%; border-collapse: collapse; font-size: .9em; line-height: 1.55; overflow-wrap: normal }
+.wr-article th, .wr-article td { padding: 8px 12px; border: 1px solid var(--color-token-border-default); vertical-align: top; text-align: start }
+.wr-article th { background: var(--color-token-main-surface-secondary); font-weight: 600 }
+.wr-article :is(code, pre) { font-family: var(--font-mono); font-size: .88em; background: var(--color-token-main-surface-secondary) }
+.wr-article code { padding: .15em .32em; border-radius: var(--radius-xs) }
+.wr-article pre { padding: 16px; border-radius: var(--radius-lg); overflow: auto; line-height: 1.65; white-space: pre; tab-size: 2 }
+.wr-article pre code { background: transparent; padding: 0; font-size: inherit }
+.wr-article .wr-render-error pre { white-space: pre-wrap }
+.wr-article :is(.hljs-keyword,.hljs-selector-tag,.hljs-literal,.hljs-tag) { color: var(--color-token-info-foreground) }
+.wr-article :is(.hljs-string,.hljs-regexp,.hljs-attr) { color: var(--color-token-success-foreground) }
+.wr-article :is(.hljs-title,.hljs-number,.hljs-built_in,.hljs-name) { color: var(--color-token-warning-foreground) }
+.wr-article :is(.hljs-comment,.hljs-meta) { color: var(--color-token-text-secondary); font-style: italic }
+.wr-article .wr-diagram { margin-inline: 0 }
+.wr-article .wr-diagram img { max-width: 100%; height: auto }
+.wr-article :is(pre,code,.katex,.wr-diagram) { text-align: left; letter-spacing: normal }
+.wr-article :not(pre) > code { color: #e96900; background: #d3d3d380 }
+.wr-article pre:has(> code) { background: #282c34; color: #abb2bf; border-radius: 12px; font-size: 13px }
+.wr-article pre:has(> code)::before {
+  content: attr(data-language); display: block; padding-left: 56px; min-height: 14px; margin-bottom: 12px;
+  color: #abb2bf; font: 12px/14px var(--font-sans);
+  background: radial-gradient(circle at 5px 7px,#ff605c 4px,transparent 5px),radial-gradient(circle at 21px 7px,#ffbd44 4px,transparent 5px),radial-gradient(circle at 37px 7px,#00ca4e 4px,transparent 5px);
+}
+.wr-article pre .hljs-keyword, .wr-article pre .hljs-tag { color: #c678dd }
+.wr-article pre :is(.hljs-string,.hljs-regexp,.hljs-attr) { color: #98c379 }
+.wr-article pre :is(.hljs-title,.hljs-number,.hljs-literal,.hljs-built_in,.hljs-name) { color: #e5c07b }
+.wr-article pre :is(.hljs-comment,.hljs-meta) { color: #a0a9b9 }
+@media screen and (prefers-color-scheme: dark) {
+  .wr-article :not(pre) > code { color: #ffb86c; background: #ffffff20 }
+}

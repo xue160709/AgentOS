@@ -2,6 +2,16 @@
 export type ProjectFolder = { id: string; path: string; name: string }
 export type HomeBinding = { root: string; appId: string; enabled: boolean }
 export type ProjectSpace = { folders: ProjectFolder[]; home?: HomeBinding }
+export type ConfigureProject = {
+  type: 'project.configure'
+  projectId?: string
+  name: string
+  paths: string[]
+  /** Explicit relocation only, aligned with paths. null uses canonical path identity. */
+  folderIds?: (string | null)[]
+  home: 'default' | 'create' | 'use' | 'import' | 'detach'
+  source?: string
+}
 
 export function normalizeProjectSpace(value: unknown, primary: string): ProjectSpace | undefined {
   if (!value || typeof value !== 'object') return
@@ -21,3 +31,44 @@ export function normalizeProjectSpace(value: unknown, primary: string): ProjectS
   }
   return result
 }
+
+export const APP_CAPABILITIES = ['files.read', 'files.write', 'sqlite.read', 'sqlite.write', 'tasks', 'node', 'reading', 'writing'] as const
+export type AppCapability = typeof APP_CAPABILITIES[number]
+/** Shared by the SDK, the application bridge and the main-process permission check. */
+export const PROJECT_APP_METHODS = {
+  'project.get': null,
+  'storage.get': null,
+  'storage.set': null,
+  'files.list': 'files.read',
+  'files.readText': 'files.read',
+  'files.writeText': 'files.write',
+  'database.query': 'sqlite.read',
+  'database.updateCell': 'sqlite.write',
+  'tasks.capabilities': 'tasks',
+  'tasks.run': 'tasks',
+  'tasks.get': 'tasks',
+  'tasks.cancel': 'tasks',
+  'server.call': 'node',
+  'reading.call': 'reading',
+  'writing.call': 'writing',
+} as const satisfies Record<string, AppCapability | null>
+export type ProjectAppMethod = keyof typeof PROJECT_APP_METHODS
+export type AppManifest = { id: string; name: string; version: string; api: 1; permissions: AppCapability[] }
+export type AppMount = {
+  session: string
+  manifest: AppManifest
+  script: string
+  /** Trusted, shipped QuickJS Web Worker. Never concatenated with project code. */
+  worker: string
+  revision: string
+  previous?: string
+  warning?: string
+}
+export type AppCommand =
+  | { op: 'open'; projectId: string; resume?: boolean }
+  | { op: 'ready' | 'failed'; session: string; message?: string }
+  | { op: 'update' | 'rollback' | 'revoke' | 'stop'; projectId: string }
+  | { op: 'close'; session: string }
+  | { op: 'call'; session: string; method: string; args: unknown[] }
+export type AppResponse = { ok: true; mount?: AppMount; value?: unknown } | { ok: false; message: string }
+export type AppNotice = { projectId: string; error?: string; failed?: boolean; stopped?: boolean; changed?: boolean }

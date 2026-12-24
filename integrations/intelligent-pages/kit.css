@@ -1,0 +1,7 @@
+.ip-root{height:100%;width:100%;min-width:0;min-height:0;margin:0}
+.ip-root{overflow:hidden;position:relative}
+.ip-root[hidden]{display:none!important}
+.ip-attachment{height:100%;min-height:0;display:grid;grid-template-rows:auto minmax(0,1fr)}
+.ip-attachment>div:first-child{padding:var(--space-2) var(--space-4);border-bottom:1px solid var(--color-token-border)}
+.ip-attachment>div:last-child{min-height:0;overflow:auto}
+.ip-root :focus-visible{outline-color:var(--color-token-link)}

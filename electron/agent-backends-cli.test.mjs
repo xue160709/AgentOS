@@ -250,6 +250,7 @@ async function exercise(Adapter, server, overrides = {}, verify = () => {}) {
       const send = value => console.log(JSON.stringify(value))
       const answer = (id, result) => send({id,result})
       const notify = (method, params) => send({method,params})
+      require('node:fs').writeFileSync(__dirname + '/argv', JSON.stringify(process.argv.slice(2)))
       const receive = (${server.toString()})()
       require('node:readline').createInterface({input:process.stdin}).on('line', line => {
         require('node:fs').appendFileSync(__dirname + '/wire', line + '\\n')
@@ -267,7 +268,7 @@ async function exercise(Adapter, server, overrides = {}, verify = () => {}) {
     try { await adapter.runTurn(run.context) } finally { clearTimeout(timeout) }
     const wire = fs.readFileSync(path.join(dir,'wire'),'utf8').trim().split('\n').map(line => JSON.parse(line))
     assert.equal(getActiveStdioJsonRpcClientCount(),0)
-    verify(wire,run)
+    verify(wire,run,JSON.parse(fs.readFileSync(path.join(dir,'argv'),'utf8')))
     return run.events
   } finally { fs.rmSync(dir,{recursive:true, force:true}) }
 }
@@ -542,5 +543,39 @@ test('AC-CMP-02 DSH requests human approval for unsupported auto and refuses pla
       }
     },{effectivePermissionMode:mode},(_,run)=>assert.equal(run.approvals.length,count))
     assert.equal(events.at(-1).result,expected)
+  }
+})
+
+test('AC-PAPP-003 Codex explicitly forwards attached roots only for workspace-write turns, preserving read-only and Runtime fences', async () => {
+  const extra = ['/folder A', '/folder B']
+  for (const [effectivePermissionMode, runtimeRoot, expected] of [
+    ['auto', undefined, { type: 'workspaceWrite', writableRoots: [process.cwd(), ...extra] }],
+    ['plan', undefined, { type: 'readOnly' }],
+    ['default', undefined, { type: 'readOnly' }],
+    ['acceptEdits', process.cwd(), { type: 'workspaceWrite', writableRoots: [process.cwd()] }],
+  ]) {
+    const events = await exercise(CodexBackendAdapter, () => m => {
+      if (m.method === 'turn/start') {
+        answer(m.id, { turn: { id: 'turn' } })
+        notify('turn/completed', { turn: { status: 'completed' } })
+      }
+    }, { effectivePermissionMode, runtimeRoot, additionalDirectories: extra }, wire => {
+      const turn = wire.find(row => row.method === 'turn/start').params
+      assert.deepEqual(turn.sandboxPolicy, expected)
+      assert.equal(turn.approvalPolicy, 'on-request')
+    })
+    assert.equal(events.at(-1).type, 'result')
+  }
+})
+
+test('AC-PAPP-003 agy acp repeats --add-dir for independent paths, and does not extend a development workspace', async () => {
+  for (const runtimeRoot of [undefined, process.cwd()]) {
+    const events = await exercise(AntigravityBackendAdapter, () => m => {
+      if (m.method === 'session/prompt') answer(m.id, { stopReason: 'end_turn' })
+    }, { additionalDirectories: ['/folder A', '/folder B'], runtimeRoot }, (wire, _, argv) => {
+      assert.deepEqual(argv, runtimeRoot ? ['acp'] : ['acp','--add-dir','/folder A','--add-dir','/folder B'])
+      assert.equal(wire.find(row => row.method === 'session/new').params.cwd, process.cwd())
+    })
+    assert.equal(events.at(-1).type, 'result')
   }
 })

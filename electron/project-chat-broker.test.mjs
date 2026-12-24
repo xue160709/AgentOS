@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict'
+import * as fs from 'node:fs'
+import { tmpdir } from 'node:os'
 import { existsSync, readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { dirname, resolve } from 'node:path'
@@ -14,7 +16,7 @@ function loadTsModule(modulePath, cache = new Map()) {
   const cached = cache.get(resolvedPath)
   if (cached) return cached.exports
   const { outputText } = ts.transpileModule(readFileSync(resolvedPath, 'utf8'), {
-    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 }, fileName: resolvedPath,
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020, esModuleInterop: true }, fileName: resolvedPath,
   })
   const module = { exports: {} }
   cache.set(resolvedPath, module)
@@ -39,8 +41,9 @@ function workspace(threads = []) {
   }
 }
 
+const { ProjectChatBroker } = loadTsModule(resolve(testDir, './project-chat-broker.ts'))
+
 function makeHarness(initial = workspace(), options = {}) {
-  const { ProjectChatBroker } = loadTsModule(resolve(testDir, './project-chat-broker.ts'))
   let state = initial
   let now = 100
   let id = 0
@@ -541,7 +544,6 @@ test('concurrent thread mutations retain both updates and missing diff review is
 })
 
 test('broker queues snapshots behind saves, uses collision-resistant default ids, and rejects missing paths', async () => {
-  const { ProjectChatBroker } = loadTsModule(resolve(testDir, './project-chat-broker.ts'))
   let state = workspace()
   let releaseSave
   let saveStarted
@@ -871,4 +873,167 @@ test('AC-REC-6 project model snapshot, effort-only change and default reset do n
   assert.equal(h.runner.resets.length,before)
   assert.equal(h.runner.submitted[1].sessionId,'existing')
   assert.equal(h.runner.submitted[1].modelPick.reasoningEffort,'high')
+})
+
+function folderHarness(t) {
+  const root = fs.realpathSync(fs.mkdtempSync(resolve(tmpdir(), 'agentos-broker-folders-')))
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }))
+  const folders = ['源码', '素材 库'].map((name, index) => {
+    const path = resolve(root, name)
+    fs.mkdirSync(path)
+    fs.writeFileSync(resolve(path, 'readme.md'), name)
+    return { name, path, id: 'folder-' + index }
+  })
+  const state = workspace()
+  Object.assign(state.projects[0], { path: folders[0].path, space: { folders } })
+  return { h: makeHarness(state), project: state.projects[0], primary: folders[0].path, extra: folders[1].path, root }
+}
+
+test('AC-PAPP-003 project-window snapshots disclose only per-conversation directory availability', async t => {
+  const { h, primary, extra, root } = folderHarness(t)
+  const original = await createThread(h, 'Original')
+  const project = h.state().projects[0]
+  project.path = extra
+  project.space.folders.reverse()
+  const fresh = await createThread(h, 'Fresh')
+  const revision = h.state().workspaceRevision
+  const status = snapshot => ({
+    primary: snapshot.project.pathMissing,
+    original: snapshot.threads.find(thread => thread.id === original).directoryMissing,
+    fresh: snapshot.threads.find(thread => thread.id === fresh).directoryMissing,
+  })
+  const read = async () => {
+    const result = await h.broker.getSnapshot('project-1')
+    assert.equal(result.ok, true)
+    assert.ok(!JSON.stringify(result.value).includes(root))
+    assert.ok(!JSON.stringify(result.value).includes('"cwd"'))
+    return status(result.value)
+  }
+  fs.renameSync(extra, extra + '.offline')
+  assert.deepEqual(await read(), { primary: true, original: false, fresh: true })
+  fs.renameSync(extra + '.offline', extra)
+  h.broker.broadcastProjectSnapshot('project-1')
+  assert.deepEqual(status(h.broadcasts.at(-1).snapshot), { primary: true, original: false, fresh: true })
+  assert.deepEqual(await read(), { primary: false, original: false, fresh: false })
+  fs.renameSync(primary, primary + '.offline')
+  assert.deepEqual(await read(), { primary: false, original: true, fresh: false })
+  fs.renameSync(primary + '.offline', primary)
+  h.state().projects[0].space.folders.pop()
+  assert.deepEqual(await read(), { primary: false, original: true, fresh: false })
+  assert.equal(h.state().workspaceRevision, revision)
+  assert.equal(h.state().threads.some(thread => 'directoryMissing' in thread), false)
+  const legacy = makeHarness()
+  await createThread(legacy, 'Legacy')
+  assert.equal('directoryMissing' in (await legacy.broker.getSnapshot('project-1')).value.threads[0], false)
+})
+
+test('AC-PAPP-003 existing conversations keep cwd, new conversations use the primary folder and ignore client paths', async t => {
+  const { h, primary, extra, root } = folderHarness(t)
+  const original = await createThread(h, 'Original')
+  assert.equal(h.state().threads[0].chatState.cwd, primary)
+  const project = h.state().projects[0]
+  project.path = extra
+  project.space.folders.reverse()
+  const fresh = await createThread(h, 'Fresh')
+  assert.equal(h.state().threads[0].chatState.cwd, extra)
+  assert.equal(h.broker.projectBusy('project-1'), false)
+  for (const [threadId, cwd, other] of [[original, primary, extra], [fresh, extra, primary]]) {
+    const started = await h.broker.submitRun({ projectId: 'project-1', threadId, text: 'Read readme.md',
+      cwd: root, additionalDirectories: [root], projectApp: true })
+    assert.equal(started.ok, true)
+    assert.equal(h.broker.projectBusy('project-1'), true)
+    const sent = h.runner.submitted.at(-1)
+    assert.equal(sent.cwd, cwd)
+    assert.deepEqual(sent.additionalDirectories, [other])
+    assert.equal(sent.projectApp, undefined)
+    const requestId = started.value.requestId
+    h.broker.publish({ type: 'session_start', requestId, sessionId: 'session', cwd: root })
+    h.broker.publish({ type: 'result', requestId, sessionId: 'session', result: 'done' })
+    await h.broker.idle()
+    assert.equal(h.broker.projectBusy('project-1'), false)
+    assert.equal(h.state().threads.find(t => t.id === threadId).chatState.cwd, cwd)
+  }
+  const old = h.state().threads.find(t => t.id === original)
+  const messageId = old.chatState.items.find(i => i.type === 'message' && i.role === 'user').id
+  const restart = makeHarness(structuredClone(h.state()))
+  const edited = await restart.broker.editAndSubmitRun({ projectId: 'project-1', threadId: original, messageId, text: 'retry', routeGeneration: 1 })
+  assert.equal(edited.ok, true)
+  assert.equal(restart.runner.submitted[0].cwd, primary)
+  assert.deepEqual(restart.runner.submitted[0].additionalDirectories, [extra])
+})
+
+test('AC-PAPP-003 a detached conversation fails closed on submit, edited replay and rewind, without changing history', async t => {
+  const { h, extra } = folderHarness(t)
+  const threadId = await createThread(h, 'Old')
+  const project = h.state().projects[0]
+  project.path = extra
+  project.space.folders.shift()
+  const input = { projectId: 'project-1', threadId, text: 'Never run', routeGeneration: 1 }
+  for (const method of ['submitRun','editAndSubmitRun','rewindFileDiff']) {
+    const refused = await h.broker[method](input)
+    assert.equal(refused.ok, false)
+    assert.equal(refused.error.code, 'project-path-missing')
+  }
+  assert.deepEqual(h.runner.submitted, [])
+  assert.deepEqual(h.runner.rewinds, [])
+  assert.deepEqual(h.state().threads[0].chatState.items, [])
+})
+
+test('AC-PAPP-003 offline or redirected folders never expand the CLI grant or resume a stale session', async t => {
+  const { h, primary, extra, root } = folderHarness(t)
+  const threadId = await createThread(h, 'Old')
+  const old = h.state().threads[0]
+  old.chatState.sessionId = 'stale'
+  fs.renameSync(extra, resolve(root, 'disk-offline'))
+  if (process.platform !== 'win32') fs.symlinkSync(root, extra, 'dir')
+  const result = await h.broker.submitRun({ projectId: 'project-1', threadId, text: 'another turn' })
+  assert.equal(result.ok, true)
+  assert.deepEqual(h.runner.resets,[threadId])
+  const sent = h.runner.submitted[0]
+  assert.equal(sent.sessionId, undefined)
+  assert.equal(sent.cwd, primary)
+  assert.deepEqual(sent.additionalDirectories, [])
+  assert.equal(sent.offlineDirectoryCount, 1)
+  fs.renameSync(primary, resolve(root, 'old'))
+  if (process.platform !== 'win32') fs.symlinkSync(root, primary, 'dir')
+  const stale = await h.broker.createThread({ projectId:'project-1',title:'No fallback',source:'user' })
+  assert.equal(stale.error.code, 'project-path-missing')
+})
+
+test('AC-PAPP-002/003 only an idle project can drop its CLI cache, and app projects never start website development in chat', async t => {
+  const { h, primary } = folderHarness(t)
+  const projectId = 'project-1'
+  h.state().projects[0].space.home = { enabled:true, appId:'app', root:resolve(primary,'.agentos') }
+  const threadId = await createThread(h, 'Plain conversation')
+  const run = await h.broker.submitRun({ projectId, threadId, text:'hello' }, { projectRuntimePrompt: true })
+  assert.equal(h.runner.submitted[0].projectRuntimePrompt, false)
+  await assert.rejects(h.broker.resetProjectSessions(projectId), /仍在运行/)
+  assert.equal(h.runner.resets.length, 0)
+  h.broker.publish({ type:'result', requestId:run.value.requestId, sessionId:'current', result:'ok' })
+  await h.broker.idle()
+  await h.broker.resetProjectSessions('another-project')
+  assert.equal(h.runner.resets.length, 0)
+  await h.broker.resetProjectSessions(projectId)
+  assert.deepEqual(h.runner.resets, [threadId])
+})
+
+test('AC-PAPP-003 rewind keeps the original cwd and fails closed when a change leaves the attached folders', async t => {
+  const { h, primary, extra, root } = folderHarness(t)
+  const projectId = 'project-1'
+  const threadId = await createThread(h, 'Old')
+  const project = h.state().projects[0]
+  project.path = extra
+  project.space.folders.reverse()
+  const { value:{requestId} } = await h.broker.submitRun({ projectId, threadId, text:'edit' })
+  for (const [id, directory] of [['inside', primary], ['outside', root]]) {
+    const files = [{ path:resolve(directory,'readme.md'),relativePath:'readme.md',status:'modified',additions:1,deletions:0,hunks:[] }]
+    h.broker.publish({ type:'file_diff', requestId, changeSetId:id, checkpointId:'c-' + id, files })
+  }
+  h.broker.publish({ type:'result', requestId, sessionId:'current', result:'ok' })
+  await h.broker.idle()
+  const rewind = changeSetId => h.broker.rewindFileDiff({ projectId, threadId, changeSetId, routeGeneration:1 })
+  assert.equal((await rewind('inside')).ok, true)
+  assert.equal((await rewind('outside')).ok, false)
+  assert.equal(h.runner.rewinds.length, 1)
+  assert.equal(h.runner.rewinds[0].cwd, primary)
 })

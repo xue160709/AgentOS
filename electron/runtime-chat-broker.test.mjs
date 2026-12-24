@@ -334,3 +334,83 @@ test('AC-REC-6 Runtime changes only reasoning effort, resumes the original sessi
   assert.equal(h.runner.submitted[1].modelPick.reasoningEffort,'low')
   assert.equal(h.runner.submitted[1].handoffContext,undefined)
 })
+
+test('AC-PAPP-002 application development is pinned to the host binding and isolated from ordinary and legacy threads', async () => {
+  const h = harness()
+  const id = 'project:p1'
+  const caller = authority(id)
+  const legacy = await h.runtime.createThread(caller, { title: 'Legacy runtime' })
+  const bound = (projectAppId, root = '/bound/course.module') => scope(id, {
+    runtimeDefinitionId: undefined, projectAppId, cwd: root, runtimeRoot: root,
+  })
+  h.resolved.set(id, bound('calendar'))
+  assert.deepEqual((await h.runtime.getSnapshot(caller)).value.threads, [])
+  assert.equal((await h.runtime.submitRun(caller, { threadId: legacy.value.threadId, text: 'do not send' })).error.code, 'thread-not-found')
+  const creation = await h.runtime.createThread(caller, { title: 'Calendar' })
+  assert.equal(creation.ok, true)
+  const { threadId } = creation.value
+  const sent = await h.runtime.submitRun(caller, { threadId, text: 'build calendar' })
+  assert.equal(sent.ok, true)
+  assert.equal(h.runner.submitted[0].cwd, '/bound/course.module')
+  assert.equal(h.runner.submitted[0].runtimeRoot, '/bound/course.module')
+  assert.equal(h.runner.submitted[0].projectApp, true)
+  assert.equal(h.projects().threads.length, 0)
+  h.core.publish({ type: 'session_start', requestId: sent.value.requestId, backendId: 'claude-code', sessionId: 'resume-old', model: 'same' })
+  h.core.publish({ type: 'result', requestId: sent.value.requestId, sessionId: 'resume-old', result: 'ok' })
+  await h.core.idle()
+  h.resolved.set(id, bound('reports'))
+  assert.deepEqual((await h.runtime.getSnapshot(caller)).value.threads, [])
+  assert.deepEqual((await h.runtime.getSnapshot(caller)).value.runs, [])
+  assert.equal((await h.runtime.submitRun(caller, { threadId, text: 'wrong app' })).error.code, 'thread-not-found')
+  h.resolved.set(id, bound('calendar', '/reconnected/course.module'))
+  assert.deepEqual((await h.runtime.getSnapshot(caller)).value.threads.map(t => t.id), [threadId])
+  assert.equal((await h.runtime.submitRun(caller, { threadId, text: 'continue' })).ok, true)
+  assert.equal(h.runner.submitted[1].sessionId, undefined)
+  assert.equal(h.runner.submitted[1].cwd, '/reconnected/course.module')
+  assert.match(h.runner.submitted[1].handoffContext, /build calendar/)
+  assert.deepEqual(h.runner.reset, [threadId])
+})
+
+test('AC-PAPP-002 an app flag cannot widen a legacy or workspace development root', async () => {
+  const h = harness()
+  for (const [id, params] of [
+    ['project:p1', { projectAppId: 'a', runtimeDefinitionId: undefined, cwd: '/bound', runtimeRoot: '/other' }],
+    ['project:p1', { projectAppId: 'a', cwd: '/bound', runtimeRoot: '/bound' }],
+    ['project:p1', { projectAppId: '../escape', runtimeDefinitionId: undefined, cwd: '/bound', runtimeRoot: '/bound' }],
+    ['project:p1', { runtimeDefinitionId: undefined, cwd: '/bound', runtimeRoot: '/bound' }],
+    ['workspace:w1', { projectAppId: 'a' }],
+  ]) {
+    h.resolved.set(id, scope(id, params))
+    const result = await h.runtime.createThread(authority(id), { title: 'Rejected' })
+    assert.equal(result.error.code, 'runtime-root-invalid')
+  }
+  assert.equal(h.runner.submitted.length, 0)
+})
+
+test('AC-PAPP-002 project model follows the primary folder while developer reads stay inside the pinned application', async () => {
+  const { createRuntimeChatScopedReadCollaborator } = load(resolve(testDir, './project-chat-runtime-services.ts'))
+  const id = 'project:course'
+  const pinned = scope(id, { projectAppId: 'calendar', runtimeDefinitionId: undefined,
+    cwd: '/original/.agentos', runtimeRoot: '/original/.agentos', projectModelRoot: '/primary' })
+  const pick = { backendId: 'antigravity', providerId: 'antigravity', anthropicModel: 'gemini-4-neon-high' }
+  const scoped = createRuntimeChatScopedReadCollaborator({
+    runtimeWorkspace: { read: () => runtimeWorkspace([
+      { id: 'old', runtimeScopeId: id, projectAppId: 'old-calendar' },
+      { id: 'current', runtimeScopeId: id, projectAppId: 'calendar', chatState: { items: [] } },
+    ]) },
+    resolveScope: () => pinned,
+    readProjectDefault: path => { assert.equal(path, '/primary'); return pick },
+    settings: { getSnapshot: () => ({ settings: { providers: [] } }) },
+    runner: { getStatus: async payload => { assert.equal(payload.cwd, '/original/.agentos'); return {threadId: payload.threadId, active: false} } },
+    discoverAgentContext: async path => { assert.equal(path, '/original/.agentos'); return { skills: [], agents: [] } },
+    searchProjectFiles: async path => { assert.equal(path, '/original/.agentos'); return { ok: true, items: [] } },
+  })
+  assert.deepEqual((await scoped.getModelCatalog(id)).projectDefaultModelPick, pick)
+  await scoped.getAgentContext(id)
+  await scoped.searchFiles(id, { query: 'client' })
+  await scoped.getThreadStatus(id, {threadId: 'current'})
+  await assert.rejects(scoped.getThreadStatus(id, {threadId: 'old'}), /thread-unavailable/)
+  pinned.available = false
+  await assert.rejects(scoped.getAgentContext(id), /runtime-scope-unavailable/)
+  await assert.rejects(scoped.searchFiles(id, { query: 'client' }), /runtime-scope-unavailable/)
+})

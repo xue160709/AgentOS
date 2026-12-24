@@ -43,11 +43,12 @@ export type RuntimeDevelopmentErrorCode =
   | 'runtime-build-failed'
 
 /** `server`: the session ends by rebuilding and serving the bundle again (`C-RSM-501/502`). */
-export type RuntimeDevelopmentSaveCapability = 'static' | 'server' | 'development-only' | 'unavailable'
+export type RuntimeDevelopmentSaveCapability = 'static' | 'server' | 'development-only' | 'project-app' | 'unavailable'
 
 export type RuntimeDevelopmentSnapshot = {
   runtimeScopeId: RuntimeScopeId
   runtimeDefinitionId?: string
+  projectApp?: boolean
   routeGeneration: number
   developmentGeneration: number
   phase: RuntimeDevelopmentPhase
@@ -121,6 +122,8 @@ export type RuntimeDevelopmentThread = Omit<ChatThreadBase, 'creationSource'> & 
   purpose: 'runtime-development'
   runtimeScopeId: RuntimeScopeId
   runtimeDefinitionId?: string
+  /** Same project may switch between its original Runtime and several installed homes. */
+  projectAppId?: string
   runtimeOwner: RuntimeOwner
   creationSource: RuntimeDevelopmentCreationSource
 }
@@ -129,6 +132,9 @@ export type RuntimeDevelopmentThread = Omit<ChatThreadBase, 'creationSource'> & 
 export type ResolvedRuntimeChatScope = {
   runtimeScopeId: RuntimeScopeId
   runtimeDefinitionId?: string
+  projectAppId?: string
+  /** Main-only settings key. Never used for file access or command execution. */
+  projectModelRoot?: string
   runtimeOwner: RuntimeOwner
   cwd: string
   runtimeRoot: string

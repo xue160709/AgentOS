@@ -866,16 +866,22 @@ test('Controlled fixture slow mode stays alive without listening and exits clean
   writeFileSync(resolve(root, '.fixture-mode'), 'slow\n')
   const child = spawn(process.execPath, ['server.mjs'], { cwd: root, stdio: ['ignore', 'pipe', 'pipe'] })
   try {
+    // Start measuring liveness after the fixture has started. Under load the
+    // Node process itself can take longer than 100 ms to start.
+    const [ready] = await once(child.stdout, 'data', { signal: AbortSignal.timeout(PROCESS_WAIT_TIMEOUT_MS) })
+    assert.match(ready.toString(), /mode=slow: waiting without listening/)
     await new Promise((resolve) => setTimeout(resolve, 100))
     assert.equal(child.exitCode, null)
+    assert.equal(child.signalCode, null)
     child.kill('SIGTERM')
-    const [code, signal] = await once(child, 'exit')
-    assert.equal(code, 0)
-    assert.equal(signal, null)
+    await waitForChildExit(child)
+    assert.equal(child.exitCode, 0)
+    assert.equal(child.signalCode, null)
   } finally {
-    if (child.exitCode === null) {
-      child.kill('SIGTERM')
-      await once(child, 'exit').catch(() => undefined)
+    // A signal exit leaves exitCode null. Never wait a second time for it.
+    if (child.exitCode === null && child.signalCode === null) {
+      child.kill('SIGKILL')
+      await waitForChildExit(child)
     }
     rmSync(root, { recursive: true, force: true })
   }

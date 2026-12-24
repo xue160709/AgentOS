@@ -1,0 +1,9 @@
+{
+  "id": "example.reports",
+  "name": "日报原稿",
+  "version": "1.0.0",
+  "api": 1,
+  "permissions": [
+    "files.read"
+  ]
+}

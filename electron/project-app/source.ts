@@ -1,5 +1,17 @@
-import { realpathSync, statSync } from 'node:fs'
+import { createHash, randomUUID } from 'node:crypto'
+import {
+  closeSync, constants, existsSync, fstatSync, mkdirSync, openSync, readFileSync, readdirSync, realpathSync,
+  renameSync, rmSync, statSync, writeFileSync,
+} from 'node:fs'
 import path from 'node:path'
+import { Worker } from 'node:worker_threads'
+import type { WorkspaceProject } from '../../src/components/types'
+import { APP_CAPABILITIES, type AppManifest, type ConfigureProject, type ProjectSpace } from '../../src/project-app/contract'
+import { builderGuide, projectAppTypes, starterApp } from '../../src/project-app/catalog'
+
+export type SourceSnapshot = { files: Record<string, string>; manifest: AppManifest; revision: string }
+export type CompiledApp = { script: string; server?: string }
+export const digest = (data: unknown) => createHash('sha256').update(JSON.stringify(data)).digest('hex')
 
 export function canonicalDirectory(name: string) {
   if (!path.isAbsolute(name) || /[\x00-\x1f]/.test(name)) throw new Error('请选择本机的绝对目录路径')
@@ -10,4 +22,146 @@ export function canonicalDirectory(name: string) {
 
 export function folderAvailable(folder: string) {
   try { return canonicalDirectory(folder) === folder } catch { return false }
+}
+
+function checkManifest(text: string): AppManifest {
+  const value = JSON.parse(text)
+  const valid = (s: unknown, re: RegExp) => typeof s === 'string' && re.test(s)
+  if (!value || !valid(value.id, /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,79}$/) ||
+      !valid(value.name, /^[^\x00-\x1f\u202a-\u202e\u2066-\u2069]{1,100}$/) || !value.name.trim() ||
+      !valid(value.version, /^\d{1,6}\.\d{1,6}\.\d{1,6}(?:-[\w.-]{1,30})?$/) ||
+      value.api !== 1 || !Array.isArray(value.permissions) || new Set(value.permissions).size !== value.permissions.length ||
+      !value.permissions.every((permission: unknown) => (APP_CAPABILITIES as readonly unknown[]).includes(permission))) {
+    throw new Error('agentos.json 不兼容，请检查 id、name、version、api: 1 和 permissions')
+  }
+  const { id, name, version, permissions } = value
+  return { id, name, version, permissions, api: 1 }
+}
+
+function readSourceFile(file: string) {
+  const fd = openSync(file, constants.O_RDONLY | (constants.O_NOFOLLOW || 0) | (constants.O_NONBLOCK || 0))
+  try {
+    const stat = fstatSync(fd)
+    if (!stat.isFile() || stat.nlink !== 1 || stat.size > 2 * 1024 * 1024) throw new Error('只支持不大于 2 MB 的独立普通文件')
+    return readFileSync(fd, 'utf8')
+  } finally { closeSync(fd) }
+}
+
+export function snapshotApp(root: string, expected?: string): SourceSnapshot {
+  if (!folderAvailable(root)) throw new Error('应用源码目录不可用，请在项目设置中重新指定')
+  const files: Record<string, string> = {}
+  let bytes = 0
+  const add = (name: string) => {
+    const file = path.join(root, name)
+    if (realpathSync.native(file) !== file) throw new Error('应用源码不可通过链接引用')
+    const body = readSourceFile(file)
+    bytes += Buffer.byteLength(body)
+    if (bytes > 4 * 1024 * 1024 || Object.keys(files).length >= 120) throw new Error('项目应用超过 120 个文件或 4 MB')
+    files[name] = body
+  }
+  add('agentos.json')
+  const manifest = checkManifest(files['agentos.json'])
+  if (expected && manifest.id !== expected) throw new Error('应用标识已改变，请重新导入并检查权限')
+  const walk = (dir: string) => {
+    if (!folderAvailable(path.join(root, dir)) || dir.split('/').length > 8) throw new Error('应用源码目录或层级无效')
+    const entries = readdirSync(path.join(root, dir), { withFileTypes: true })
+    if (entries.length > 200) throw new Error('应用目录文件过多')
+    for (const entry of entries.sort((a, b) => a.name.localeCompare(b.name, 'en'))) {
+      if (entry.name === '.DS_Store' || entry.name === 'node_modules') continue
+      const key = dir + '/' + entry.name
+      if (entry.isDirectory() && dir !== 'server' && /^[\w-]+$/.test(entry.name)) walk(key)
+      else if (entry.isFile() && (dir === 'server' ? /^(?:index\.ts|package(?:-lock)?\.json)$/ : /^[\w.-]+\.tsx?$/).test(entry.name)) add(key)
+      else throw new Error('应用源码不支持该文件或链接 ' + key)
+    }
+  }
+  walk('client')
+  if (!files['client/App.tsx']) throw new Error('缺少前端入口 client/App.tsx')
+  if (existsSync(path.join(root, 'server'))) walk('server')
+  if (manifest.permissions.includes('node') !== !!files['server/index.ts'] ||
+      (!files['server/index.ts'] && files['server/package.json'])) throw new Error('Node 权限必须与 server/index.ts 同时声明')
+  if (!!files['server/package.json'] !== !!files['server/package-lock.json']) throw new Error('后端必须同时提供依赖清单与锁文件')
+  return { files, manifest, revision: digest(files) }
+}
+
+function createTemplate(primary: string, title: string) {
+  const preferred = path.join(primary, '.agentos')
+  const target = existsSync(preferred) && !existsSync(path.join(preferred, 'agentos.json')) ? path.join(primary, '.agentos-home') : preferred
+  if (existsSync(target)) return target
+  const temporary = path.join(primary, '.agentos-init-' + randomUUID())
+  mkdirSync(temporary, { mode: 0o700 })
+  try {
+    const manifest: AppManifest = { id: 'app-' + randomUUID(), api: 1, name: title.slice(0,100), version: '1.0.0', permissions: [] }
+    checkManifest(JSON.stringify(manifest))
+    mkdirSync(path.join(temporary, 'client'))
+    mkdirSync(path.join(temporary, '.agents/skills/agentos-app-builder'), { recursive: true })
+    for (const [file, text] of Object.entries({
+      'agentos.json': JSON.stringify(manifest, null, 2) + '\n', 'agentos.d.ts': projectAppTypes + '\n',
+      '.agents/skills/agentos-app-builder/SKILL.md': builderGuide + '\n', 'client/App.tsx': starterApp + '\n',
+    })) writeFileSync(path.join(temporary, file), text, { flag: 'wx' })
+    if (existsSync(target)) throw new Error('应用目录已存在，请重新选择')
+    renameSync(temporary, target)
+  } catch (err) {
+    rmSync(temporary, { recursive: true, force: true })
+    throw err
+  }
+  return target
+}
+
+export function prepareProjectSpace(command: ConfigureProject, old?: WorkspaceProject): ProjectSpace {
+  if (command.projectId && old?.id !== command.projectId) throw new Error('项目不存在')
+  const previous = old?.space
+  if (command.folderIds !== undefined && (!command.projectId || !Array.isArray(command.folderIds) ||
+    command.folderIds.length !== command.paths.length)) throw new Error('重新定位的文件夹列表无效')
+  // A pre-space project has only one implicit root. Its own project ID can identify that
+  // root during first-time relocation, but the persisted folder gets a fresh UUID.
+  const originals = previous?.folders ?? (old ? [{ id: old.id, path: old.path }] : [])
+  const used = new Set<string>()
+  const paths = new Set<string>()
+  const folders = command.paths.map((input, index) => {
+    let folder: string
+    try { folder = canonicalDirectory(input) } catch {
+      if (!index || !previous?.folders.some(f => f.path === input)) throw new Error('文件夹不可用，请重新选择 ' + input)
+      folder = input
+    }
+    if (paths.has(folder)) throw new Error('已添加同一文件夹 ' + folder)
+    paths.add(folder)
+    const existing = originals.find(f => f.path === folder)
+    const requested = command.folderIds?.[index]
+    const original = requested == null ? existing : originals.find(f => f.id === requested)
+    if (requested != null && !original) throw new Error('重新定位的文件夹不属于当前项目')
+    if (existing && original?.id !== existing.id) throw new Error('此路径已属于项目中的另一个文件夹')
+    if (original) {
+      if (used.has(original.id)) throw new Error('不能把同一个文件夹关联到两个位置')
+      used.add(original.id)
+    }
+    return { id: previous && original ? original.id : randomUUID(), path: folder, name: path.basename(folder) || folder }
+  })
+  if (!folders.length) throw new Error('至少保留一个文件夹')
+  if (command.home === 'detach') return { folders }
+  const home = previous?.home
+  if (command.home === 'default') return { folders, home: home && { ...home, enabled: false } }
+  if (command.home === 'use') {
+    if (!home) throw new Error('项目尚未绑定应用')
+    return { folders, home: { ...home, enabled: true } }
+  }
+  let root = command.home === 'create' ? createTemplate(folders[0].path, command.name) : canonicalDirectory(command.source!)
+  if (!existsSync(path.join(root,'agentos.json')) && existsSync(path.join(root,'.agentos','agentos.json'))) root = path.join(root,'.agentos')
+  const source = snapshotApp(root)
+  return { folders, home: { root, appId: source.manifest.id, enabled: true } }
+}
+
+export function compileApp(runtime: string, snapshot: SourceSnapshot): Promise<CompiledApp> {
+  return new Promise((resolve, reject) => {
+    const worker = new Worker(path.join(runtime, 'compiler.cjs'), {
+      workerData: { files: snapshot.files, declarations: projectAppTypes },
+      resourceLimits: { maxOldGenerationSizeMb: 384 },
+    })
+    const timeout = setTimeout(() => { reject(new Error('应用编译超时')); void worker.terminate() }, 30_000)
+    worker.once('error', reject)
+    worker.once('message', (result: CompiledApp & { error?: string }) => {
+      if (result.error) reject(new Error(result.error))
+      else resolve(result)
+    })
+    worker.once('exit', () => { clearTimeout(timeout); reject(new Error('编译器已退出')) })
+  })
 }

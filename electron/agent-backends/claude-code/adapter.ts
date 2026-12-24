@@ -1,6 +1,7 @@
 import { canRememberMcpTool, mcpRisk } from '../../../src/mcp-connections'
 import { reportUsage } from '../../activity/usage'
 import { withClaudeModel } from '../model-transport'
+import { cliExtraDirectories } from '../project-directories'
 import { ClaudeAutoUnavailableError, ClaudeCliSession } from './session'
 import type { CliMessage, ContextUsage, Permission, PermissionOptions, RewindFilesResult } from './protocol'
 import { resolveConfiguredCliBinary } from '../cli-shared'
@@ -184,7 +185,7 @@ export class ClaudeCodeBackendAdapter implements AgentBackendAdapter {
       buildWebSearchRuntimeOptions(webSearchSettings, process.env),
     )
 
-    const nextConfigSignature = JSON.stringify([signature, mcpRuntime.configSignature])
+    const nextConfigSignature = JSON.stringify([signature, mcpRuntime.configSignature, context.cwd, cliExtraDirectories(context)])
     let resumeSessionId = context.sessionId?.trim() || undefined
     if (cache.configSignature && cache.configSignature !== nextConfigSignature) {
       cache.sessionId = undefined
@@ -265,6 +266,7 @@ export class ClaudeCodeBackendAdapter implements AgentBackendAdapter {
 
           response = new ClaudeCliSession({
             executable, cwd: context.cwd, signal: cliAbortController.signal, env: cliEnv,
+            additionalDirectories: cliExtraDirectories(context),
             reasoningEffort: context.modelPick?.reasoningEffort,
             agents: context.agents, appendSystemPrompt: context.appendSystemPrompt,
             textOnly: context.textOnly, mcp: context.textOnly ? undefined : mcpRuntime, permissionMode, resume: resumeSessionId,

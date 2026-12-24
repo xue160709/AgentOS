@@ -1,0 +1,63 @@
+.reader-application {
+  position: relative; display: flex; flex-direction: column; width: 100%; height: 100%; min-height: 0;
+  background: var(--color-token-main-surface-primary); color: var(--color-token-text-primary);
+  font: var(--text-base)/var(--line-height-normal) var(--font-sans);
+}
+.reader-application > .agentos-reader { min-height: 0; flex: 1 1 auto; }
+.reader-application .reference-tools, .reader-application .issue-results {
+  display: flex; align-items: center; gap: var(--space-1); flex-wrap: wrap;
+}
+.reader-application .reference-tools button, .reader-application .issue-results button,
+.reader-application .reader-notes button, .reader-application .ref-confirm button, .reader-wait button {
+  display: inline-flex; align-items: center; justify-content: center; gap: var(--space-1); min-height: 28px;
+  font: var(--text-sm)/1.4 var(--font-sans); font-weight: var(--font-weight-medium);
+  background: none; border: 0; border-radius: var(--radius-md); padding: var(--space-1) var(--space-2);
+  text-decoration: none; cursor: pointer; color: var(--color-token-text-secondary);
+}
+.reader-application .reference-tools button:hover,
+.reader-application .issue-results button:hover, .reader-application .reader-notes button:hover, .reader-wait button:hover {
+  background: var(--color-token-list-hover-background); color: var(--color-token-text-primary);
+}
+.reader-application .reference-tools [aria-pressed=true],
+.reader-application .issue-results button[aria-pressed=true] {
+  background: var(--color-token-list-active-selection-background); color: var(--color-token-text-primary);
+}
+.reader-application .reference-tools { margin: var(--space-3) 0; }
+.reader-application .reference-tools button:nth-child(3) { margin-left: auto; }
+.reader-application .library-tools > input, .reader-application .reader-notes textarea {
+  border: 1px solid var(--color-token-border-heavy); border-radius: var(--radius-md); padding: 6px 10px;
+  background: var(--color-token-input-background); color: var(--color-token-input-foreground); font: var(--text-sm)/1.6 var(--font-sans);
+}
+.reader-application .reader-notes textarea { padding: 10px; width: 100%; resize: vertical; }
+.reader-application .reader-notes button[type=submit] { background: var(--color-token-button-background); color: var(--color-token-button-foreground); }
+.reader-wait { color: var(--color-token-text-secondary); }
+.reader-wait { padding: var(--space-8) var(--space-6); }
+.reader-application .issue-results { max-height: 180px; overflow: auto; margin-bottom: var(--space-4); }
+.reader-application .run-month select { font-weight: var(--font-weight-semibold); }
+.reader-application .reader-toast {
+  position: absolute; z-index: 50; right: var(--space-4); bottom: var(--space-4);
+  padding: var(--space-2) var(--space-3); max-width: min(480px,82vw); text-align: start;
+  font: var(--text-sm)/1.5 var(--font-sans); color: var(--color-token-button-foreground); cursor: pointer;
+  border: 0; border-radius: var(--radius-lg); background: var(--color-token-button-background);
+}
+.reader-application .report-prose .report-block { position: relative; }
+.reader-application .reader-copy { min-width: 0; overflow-wrap: anywhere; }
+.reader-application .local-report h1 { min-width: 0; }
+.reader-application .local-report .save { flex-shrink: 0; }
+.reader-application .agentos-reader .runbook .run-month select { min-width: 124px; max-width: 160px; }
+.reader-application .agentos-reader .runbook .run-month button { flex-shrink: 0; }
+.reader-application .reader-copy pre.original { overflow: auto; white-space: pre-wrap; }
+@media (max-width: 600px) {
+  .reader-application .reference-tools button:nth-child(3) { margin-left: 0; }
+}
+
+.reader-application .agentos-reader .reader-source {
+  max-width: min(186px, 42vw); min-width: 0; border: 1px solid var(--color-token-border);
+  border-radius: var(--radius-md); font: var(--text-sm)/1.4 var(--font-sans);
+  background: var(--color-token-input-background); color: var(--color-token-text-primary);
+  padding: var(--space-1) var(--space-2); text-overflow: ellipsis;
+}
+.reader-application .agentos-reader [data-reader-back] {
+  color: var(--color-token-text-secondary); font-size: var(--text-sm); white-space: nowrap;
+}
+.reader-application .agentos-reader [data-reader-back]:hover { color: var(--color-token-text-primary); }
