@@ -90,6 +90,23 @@
     "persistent": "持续"
   },
   "activity": {
+    "arrange": "分组与排序",
+    "group": "分组",
+    "sort": "排序",
+    "groupBy": {
+      "none": "不分组",
+      "time": "按时间",
+      "cli": "按 CLI"
+    },
+    "order": {
+      "newest": "最新优先",
+      "oldest": "最早优先",
+      "cliAsc": "CLI A–Z",
+      "cliDesc": "CLI Z–A"
+    },
+    "yesterday": "昨天",
+    "lastWeek": "近 7 天内",
+    "older": "更早",
     "recent": "最近",
     "find": "筛选最近的对话",
     "search": "搜索标题、项目或模型",

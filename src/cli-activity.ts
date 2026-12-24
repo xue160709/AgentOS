@@ -29,7 +29,10 @@ export type ActivityState = {
   unavailable: ToolId[]
   progress?: { complete: number; total: number }
 }
+export type RecentGroup = 'today' | 'yesterday' | 'lastWeek' | 'older' | ToolId | 'AgentOS'
 export type RecentQuery = {
+  group?: 'none' | 'time' | 'cli'
+  sort?: 'newest' | 'oldest' | 'cliAsc' | 'cliDesc'
   search?: string
   tool?: ToolId
   period?: ActivityPeriod
@@ -37,7 +40,7 @@ export type RecentQuery = {
   refresh?: boolean
 }
 export type RecentPage = ActivityState & {
-  rows: RecentChat[]
+  rows: (RecentChat & { group?: RecentGroup })[]
   more: boolean
 }
 export type TokenSummary = {

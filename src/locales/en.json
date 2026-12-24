@@ -90,6 +90,23 @@
     "persistent": "Persistent"
   },
   "activity": {
+    "arrange": "Group and sort",
+    "group": "Group by",
+    "sort": "Sort by",
+    "groupBy": {
+      "none": "None",
+      "time": "Time",
+      "cli": "CLI"
+    },
+    "order": {
+      "newest": "Newest first",
+      "oldest": "Oldest first",
+      "cliAsc": "CLI A–Z",
+      "cliDesc": "CLI Z–A"
+    },
+    "yesterday": "Yesterday",
+    "lastWeek": "Previous 5 days",
+    "older": "Older",
     "recent": "Recent",
     "find": "Filter recent chats",
     "search": "Search title, project or model",
