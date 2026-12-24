@@ -8,6 +8,7 @@ import { RecentReader } from './RecentChats'
 import { IconInline } from '../icon-inline'
 import { useI18n } from '../i18n/i18n'
 import { SemanticButton, semanticAliases } from '../multimodal/semantic-controls'
+import { mcpStatus, mcpSupported } from '../mcp-connections'
 import { sameModelPick } from '../model-pick'
 import type { AgentContextSlashItem, AgentKnowledgeSearchItem, ChatModelPick, ClaudeAgentStatusSnapshot, ProjectFileSearchItem } from '../claude-chat-types'
 import { CLAUDE_AGENT_MODEL_CATALOG_CHANGED_EVENT, CLAUDE_AGENT_SETTINGS_CHANGED_EVENT, OPEN_AGENT_STATUS_EVENT } from '../app-events'
@@ -64,29 +65,9 @@ function withProjectMcpProbeStatus(
 ): ClaudeAgentStatusSnapshot {
   if (!agentModeResult?.ok) return snapshot
   const enabledServers = agentModeResult.settings.mcpServers.filter((server) => server.enabled)
-  if (enabledServers.length === 0) return snapshot
-
   const runtimeByName = new Map((snapshot.mcpServers ?? []).map((server) => [server.name, server]))
-  const mcpServers = enabledServers.map((server) => {
-    const probe = agentModeResult.settings.mcpServerProbeCache[server.name]
-    if (probe) {
-      return {
-        name: server.name,
-        status: probe.status,
-        error: probe.error,
-        toolCount: probe.tools.length,
-      }
-    }
-    const runtimeStatus = runtimeByName.get(server.name)
-    if (runtimeStatus?.status === 'connected') return runtimeStatus
-    return {
-      name: server.name,
-      status: 'untested',
-      error: runtimeStatus?.error,
-      toolCount: runtimeStatus?.toolCount,
-    }
-  })
-
+  const mcpServers = enabledServers.map(server => mcpStatus(server,true,
+    agentModeResult.settings.mcpServerProbeCache[server.name],runtimeByName.get(server.name),mcpSupported(snapshot)))
   return {
     ...snapshot,
     health: statusHealthWithMcpServers(snapshot, mcpServers),
@@ -99,7 +80,7 @@ function statusHealthWithMcpServers(
   mcpServers: NonNullable<ClaudeAgentStatusSnapshot['mcpServers']>,
 ): ClaudeAgentStatusSnapshot['health'] {
   if (snapshot.health === 'unconfigured' || snapshot.health === 'running' || snapshot.health === 'error') return snapshot.health
-  const hasMcpIssue = mcpServers.some((server) => server.status !== 'connected' && server.status !== 'disabled')
+  const hasMcpIssue = mcpServers.some((server) => ['failed','needs-auth'].includes(server.status))
   if (hasMcpIssue) return 'partial'
   return snapshot.sessionId ? 'ready' : 'idle'
 }
@@ -331,6 +312,10 @@ export function AppShellWorkspace({
     setSearchOpen(true)
   }, [])
 
+  useEffect(() => {
+    if (activeViewId === 'settings') setAgentSettingsOpen(false)
+  }, [activeViewId])
+
   const openAgentSettings = useCallback((panel: AgentSettingsPanelId, options?: { showProjectHome?: boolean }) => {
     if (activeViewId !== 'home') {
       window.location.hash = ''
@@ -368,6 +353,9 @@ export function AppShellWorkspace({
 
   useEffect(() => {
     void refreshAgentStatus(false)
+    const update = () => void refreshAgentStatus(false)
+    window.addEventListener('agentos:project-agent-settings-changed',update)
+    return () => window.removeEventListener('agentos:project-agent-settings-changed',update)
   }, [activeThreadRunning, refreshAgentStatus])
 
   useEffect(() => {
@@ -714,13 +702,19 @@ export function AppShellWorkspace({
               <SettingsPage
                 hidden={false}
                 settingsCategory={settingsCategory}
+                mcpAgentStatus={agentStatusSnapshot?.cwd && agentStatusSnapshot.cwd !== activeProject.path ? null : agentStatusSnapshot}
+                onTryMcp={prompt=>{
+                  onCloseRecent?.()
+                  window.location.hash=''
+                  chatRef.current?.insertComposerText(prompt)
+                }}
                 activeProject={activeProject}
                 projects={projects}
                 showWorkbenchInSidebar={showWorkbenchInSidebar}
                 showProjectSkillsInSidebar={showProjectSkillsInSidebar}
                 onShowWorkbenchInSidebarChange={onShowWorkbenchInSidebarChange}
                 onShowProjectSkillsInSidebarChange={onShowProjectSkillsInSidebarChange}
-                onOpenAgentSettings={openAgentSettings}
+                onOpenAgentSettings={panel => openAgentSettings(panel, { showProjectHome: panel === 'mcp' })}
               />
             </Suspense>
           ) : null}

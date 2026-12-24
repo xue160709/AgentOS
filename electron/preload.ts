@@ -185,6 +185,12 @@ const desktopAdapter = {
   testGlobalMcpServer(server: unknown) {
     return ipcRenderer.invoke(DESKTOP_INVOKE_CHANNELS.testGlobalMcpServer, server)
   },
+  mcpAction(action,server,rootPath) {
+    return ipcRenderer.invoke(DESKTOP_INVOKE_CHANNELS.mcpAction,action,server,rootPath)
+  },
+  cancelMcpOperation(id) {
+    return ipcRenderer.invoke(DESKTOP_INVOKE_CHANNELS.cancelMcpOperation,id)
+  },
   getGlobalWebSearchSettings() {
     return ipcRenderer.invoke(DESKTOP_INVOKE_CHANNELS.getGlobalWebSearchSettings)
   },

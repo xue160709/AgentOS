@@ -1,0 +1,340 @@
+.mcp-center {
+  container: mcp / inline-size;
+  font-size: var(--text-sm);
+  color: var(--color-token-text-primary);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.mcp-center :where(button, summary, a, input[type='radio'], input[type='checkbox']):focus-visible {
+  outline: 2px solid var(--color-token-focus-border);
+  outline-offset: 2px;
+}
+
+.mcp-center .mcp-back {
+  margin: 0 0 12px -8px;
+  color: var(--color-token-text-secondary);
+}
+.mcp-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+}
+.mcp-header > div,
+.mcp-center :where(form, label, fieldset, details, .mcp-fields, .mcp-group) {
+  min-width: 0;
+}
+.mcp-header > button,
+.mcp-line > button {
+  flex: none;
+}
+.mcp-header h1 {
+  outline: 0;
+}
+.mcp-header p {
+  margin-top: 4px;
+}
+.mcp-center :where(form, .mcp-details, .mcp-feedback, .mcp-section, .mcp-warning) p {
+  margin: 0;
+}
+.mcp-center a {
+  color: inherit;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.mcp-center .mcp-note,
+.mcp-copy span,
+.mcp-center small {
+  color: var(--color-token-text-secondary);
+  font-size: var(--text-xs);
+}
+.mcp-center strong,
+.mcp-center legend {
+  font-weight: var(--font-weight-semibold);
+}
+.mcp-center fieldset {
+  padding: 0;
+  margin: 0;
+  border: 0;
+}
+.mcp-section + .mcp-section,
+.mcp-methods + .mcp-section {
+  margin-top: 24px;
+}
+.mcp-list,
+.mcp-group {
+  border: 1px solid var(--color-token-border-light);
+  border-radius: var(--radius-lg);
+  background: var(--settings-row-surface-soft);
+}
+.mcp-list {
+  margin-top: 10px;
+}
+.mcp-line {
+  display: flex;
+  gap: 14px;
+  align-items: center;
+}
+.mcp-list .mcp-line {
+  padding: 13px 16px;
+}
+.mcp-list .mcp-line + .mcp-line,
+.mcp-tools > .mcp-copy {
+  border-top: 1px solid var(--color-token-border-light);
+}
+.mcp-line > .mcp-copy {
+  flex: 1;
+}
+.mcp-copy {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+.mcp-mark {
+  flex: none;
+  display: grid;
+  height: 36px;
+  width: 36px;
+  place-items: center;
+  border-radius: var(--radius-md);
+  background: var(--color-token-main-surface-primary);
+  border: 1px solid var(--color-token-border-light);
+}
+.mcp-mark svg {
+  width: 22px;
+  height: 22px;
+}
+.mcp-mark.is-deepwiki {
+  color: var(--blue-500);
+}
+.mcp-presets button {
+  border: 1px solid var(--color-token-border);
+  padding-inline: 14px;
+}
+.mcp-method {
+  flex: none;
+}
+
+.mcp-methods,
+.mcp-actions,
+.mcp-feedback {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.mcp-methods button,
+.mcp-segment button {
+  cursor: pointer;
+  padding: 9px 12px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  font: inherit;
+  color: inherit;
+  background: transparent;
+  border: 1px solid var(--color-token-border-light);
+  border-radius: var(--radius-md);
+}
+.mcp-methods button {
+  flex: 1 1 auto;
+}
+.mcp-methods button svg {
+  width: 16px;
+  height: 16px;
+}
+.mcp-methods button:hover,
+.mcp-segment button:hover {
+  background: var(--color-token-list-hover-background);
+}
+.mcp-segment {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 3px;
+}
+.mcp-segment button {
+  padding: 5px 10px;
+  border-color: transparent;
+  color: var(--color-token-text-secondary);
+}
+.mcp-segment button[aria-pressed='true'] {
+  background: var(--settings-row-surface-strong);
+  color: var(--color-token-text-primary);
+}
+.mcp-feedback:not(:has(.is-idle:only-child)),
+.mcp-center > .mcp-warning {
+  margin-bottom: 16px;
+}
+.mcp-center [role='alert'],
+.mcp-center .mcp-remove {
+  color: var(--color-token-error-foreground);
+}
+.mcp-center .mcp-remove {
+  margin-left: auto;
+}
+
+.mcp-details,
+.mcp-form,
+.mcp-form .mcp-fields,
+.mcp-group,
+.mcp-scope,
+.mcp-projects,
+.mcp-warning,
+.mcp-source {
+  display: grid;
+  gap: 16px;
+  grid-template-columns: minmax(0, 1fr);
+}
+.mcp-group {
+  padding: 18px;
+}
+.mcp-group h2 {
+  margin: 0;
+}
+.mcp-source {
+  gap: 6px;
+}
+.mcp-center code,
+.mcp-form textarea {
+  font-family: var(--font-mono, monospace);
+  font-size: var(--text-xs);
+  line-height: 1.6;
+  white-space: pre-wrap;
+  word-break: break-word;
+  user-select: text;
+}
+.mcp-group code {
+  color: var(--color-token-text-secondary);
+}
+.mcp-form label:not(.mcp-choice) {
+  display: grid;
+  gap: 6px;
+}
+.mcp-form textarea {
+  resize: vertical;
+  min-height: 68px;
+}
+.mcp-center summary {
+  cursor: pointer;
+  width: fit-content;
+}
+.mcp-form summary {
+  font-size: var(--text-xs);
+  color: var(--color-token-text-secondary);
+}
+.mcp-form details .mcp-fields {
+  margin-top: 14px;
+}
+.mcp-scope,
+.mcp-projects {
+  gap: 10px;
+}
+.mcp-scope legend {
+  padding: 0;
+  margin-bottom: 8px;
+}
+.mcp-choice {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  cursor: pointer;
+  width: fit-content;
+}
+.mcp-choice input {
+  flex: none;
+  margin: 0;
+  width: 15px;
+  height: 15px;
+  accent-color: var(--color-token-text-primary);
+}
+.mcp-choice small {
+  display: block;
+}
+.mcp-projects {
+  max-height: 220px;
+  padding: 12px 4px 4px 26px;
+  overflow-y: auto;
+}
+.mcp-warning {
+  padding: 12px 14px;
+  gap: 8px;
+  border-radius: var(--radius-md);
+  background: color-mix(in oklab, var(--color-token-warning-foreground) 9%, transparent);
+}
+.mcp-result {
+  padding: 14px;
+  border-radius: var(--radius-md);
+  background: var(--settings-row-surface);
+}
+.mcp-result ol {
+  font: inherit;
+  max-height: 280px;
+  margin: 8px 0 0;
+  overflow-y: auto;
+}
+.mcp-tools > .mcp-copy {
+  padding-top: 12px;
+  margin-top: 12px;
+  user-select: text;
+}
+
+@container mcp (max-width: 550px) {
+  .mcp-header {
+    align-items: flex-start;
+    flex-wrap: wrap;
+    gap: 12px;
+  }
+  .mcp-line {
+    gap: 10px;
+  }
+  .mcp-list .mcp-line,
+  .mcp-group {
+    padding: 12px;
+  }
+  .mcp-presets .mcp-line {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    row-gap: 2px;
+  }
+  .mcp-presets .mcp-mark {
+    grid-row: 1 / 3;
+  }
+  .mcp-presets .mcp-method {
+    grid-column: 2;
+  }
+  .mcp-presets button {
+    grid-column: 3;
+    grid-row: 1 / 3;
+  }
+  .mcp-group .mcp-line {
+    flex-wrap: wrap;
+  }
+  .mcp-group .mcp-copy {
+    min-width: min(160px, 100%);
+  }
+  .mcp-methods {
+    gap: 6px;
+  }
+  .mcp-methods button {
+    font-size: var(--text-xs);
+    padding: 8px;
+  }
+}
+
+.mcp-center .mcp-feedback[hidden] {
+  display: none;
+}
+
+.mcp-result ol {
+  padding-left: 22px;
+  user-select: text;
+}
+.mcp-result li + li {
+  margin-top: 8px;
+}
+.mcp-result small {
+  display: block;
+  margin-top: 2px;
+}

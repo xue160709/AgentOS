@@ -1,0 +1,7 @@
+{
+  "deepLink": true,
+  "cancelKeepsRoute": true,
+  "selected": true,
+  "noAutomaticRequests": true,
+  "fixtureFolderPicker": true
+}

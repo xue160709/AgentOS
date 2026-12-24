@@ -1,0 +1,3 @@
+Verified approval, checkpoint, rewind, denial, fence, question, context and local MCP.
+Verified a single approval and real denial of an unverified MCP tool even with a legacy allow and bypass mode.
+Verified recovery, cancellation, real stdio MCP and tool-free intent resolver.

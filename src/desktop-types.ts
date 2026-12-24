@@ -263,6 +263,10 @@ export type AgentMcpServerProbeSnapshot = {
 
 export type AgentMcpServerProbeCache = Record<string, AgentMcpServerProbeSnapshot>
 
+export type McpAction = 'login' | 'logout' | 'example'
+export type McpExampleItem = { title:string; detail?:string; url?:string }
+export type McpActionResult = { ok:true; output?:McpExampleItem[] } | { ok:false; message:string; issue?:McpIssue }
+
 export type AgentMcpServerProbeResult =
   | {
       ok: true
@@ -290,6 +294,7 @@ export type AgentModeProjectSettings = {
   identity: string
   projectModelPick?: ChatModelPick
   skillModelOverrides: Record<string, ChatModelPick>
+  mcpRevision?: string
   /** Effective globally-defined MCP servers visible to this project. */
   mcpServers: AgentMcpServerConfig[]
   /** Project-local enabled overrides by MCP server name. */
@@ -300,6 +305,7 @@ export type AgentModeProjectSettings = {
 }
 
 export type AgentMcpGlobalSettings = {
+  revision?: string
   mcpServers: AgentMcpServerConfig[]
   mcpServerProbeCache: AgentMcpServerProbeCache
 }
@@ -396,7 +402,7 @@ export type AgentModeStatusResult =
 /** Agent Mode 设置读写结果 / Agent Mode settings read/write result */
 export type AgentModeSettingsPatch = Partial<Pick<AgentModeProjectSettings,
   'user' | 'identity' | 'projectModelPick' | 'skillModelOverrides' | 'mcpServers' | 'mcpServerOverrides' | 'mcpToolPolicies'
->> & { expectedMcpVersion?: string }
+>> & { expectedMcpVersion?: string; expectedMcpRevision?: string }
 
 export type AgentModeSettingsResult =
   | {

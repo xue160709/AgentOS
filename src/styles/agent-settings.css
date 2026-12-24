@@ -801,6 +801,18 @@
   background: color-mix(in oklab, var(--orange-500) 7%, transparent);
 }
 
+.settings-mcp-empty.mcp-project-entry {
+  gap: calc(var(--spacing) * 2);
+  padding: calc(var(--spacing) * 5);
+  background: var(--color-token-bg-secondary);
+  border-color: var(--color-token-border);
+}
+.mcp-project-entry > div {
+  display: flex;
+  gap: calc(var(--spacing) * 2);
+  flex-wrap: wrap;
+  margin-top: calc(var(--spacing) * 2);
+}
 .settings-mcp-empty strong {
   color: var(--color-token-text-primary);
   font-size: var(--text-sm);
@@ -1365,3 +1377,24 @@
   padding-bottom: calc(var(--spacing) * 3);
 }
 
+
+.agent-mcp-manual summary,
+.agent-mcp-installed .mcp-settings-link {
+  color: var(--color-token-text-secondary);
+  font-size: var(--text-xs);
+  cursor: pointer;
+  width: fit-content;
+}
+.agent-mcp-installed .mcp-settings-link {
+  display: inline-block;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.agent-mcp-manual[open] summary,
+.agent-mcp-manual > button {
+  margin-bottom: 12px;
+}
+.agent-mcp-manual summary:focus-visible,
+.agent-mcp-installed .mcp-settings-link:focus-visible {
+  outline: 2px solid var(--color-token-focus-border);
+}

@@ -11,8 +11,7 @@ const require = createRequire(import.meta.url)
 const ts = require('typescript')
 const testDir = dirname(fileURLToPath(import.meta.url))
 
-function loadStoreModule() {
-  const modulePath = resolve(testDir, 'agent-mode-settings-store.ts')
+function loadStoreModule(modulePath = resolve(testDir, 'agent-mode-settings-store.ts')) {
   const source = readFileSync(modulePath, 'utf8')
   const { outputText } = ts.transpileModule(source, {
     compilerOptions: {
@@ -23,7 +22,8 @@ function loadStoreModule() {
     fileName: modulePath,
   })
   const module = { exports: {} }
-  Function('exports', 'module', 'require', outputText)(module.exports, module, require)
+  Function('exports', 'module', 'require', outputText)(module.exports, module, id =>
+    id.startsWith('.') ? loadStoreModule(resolve(dirname(modulePath),id+'.ts')) : require(id))
   return module.exports
 }
 
@@ -33,7 +33,9 @@ function withStore(run) {
   const cleanup = () => rmSync(dir, { recursive: true, force: true })
   try {
     const { AgentModeSettingsStore } = loadStoreModule()
-    const result = run(new AgentModeSettingsStore(dir), root, dir)
+    const result = run(new AgentModeSettingsStore(dir, {
+      isEncryptionAvailable:()=>true,encryptString:s=>Buffer.from(s),decryptString:b=>b.toString(),
+    }), root, dir)
     if (result && typeof result.then === 'function') return result.finally(cleanup)
     cleanup()
     return result
@@ -192,8 +194,11 @@ test('agent mode settings cache MCP probe snapshots only for matching global con
     assert.equal(cached.ok, true)
     assert.deepEqual(cached.settings.mcpServerProbeCache.github.tools.map((tool) => tool.name), ['create_issue'])
 
+    const unsafe = await store.saveGlobalMcpSettings({ mcpServers: [{ ...server, command: 'node' }] })
+    assert.equal(unsafe.ok, false)
+    assert.match(unsafe.message, /环境变量/)
     const changed = await store.saveGlobalMcpSettings({
-      mcpServers: [{ ...server, command: 'node' }],
+      mcpServers: [{ ...server, command: 'node', env: {} }],
     })
 
     assert.equal(changed.ok, true)
@@ -216,7 +221,7 @@ test('a voice approval cannot switch a changed MCP config, target or project at 
   await withStore(async (store, root, dir) => {
     const server = { name: 'repo', command: 'runner', env: { WORKSPACE: 'alpha' }, alwaysLoad: false }
     const saveGlobal = async (fields) => {
-      assert.equal((await store.saveGlobalMcpSettings({ mcpServers: [{ ...server, ...fields }, { name: 'other' }] })).ok, true)
+      assert.equal((await store.saveGlobalMcpSettings({ mcpServers: [{ ...server, ...fields }, { name: 'other', command: 'fixture' }] })).ok, true)
     }
     const readVersion = async () => (await store.getResult(root)).mcpServerVersions.repo
     await saveGlobal()
@@ -253,7 +258,7 @@ test('a voice approval cannot switch a changed MCP config, target or project at 
 
 test('a guarded MCP write merges the latest unrelated project switches without storing approval metadata', async () => {
   await withStore(async (store, root, dir) => {
-    await store.saveGlobalMcpSettings({ mcpServers: [{ name: 'repo' }, { name: 'other' }] })
+    await store.saveGlobalMcpSettings({ mcpServers: [{ name: 'repo', command: 'fixture' }, { name: 'other', command: 'fixture' }] })
     const expectedMcpVersion = (await store.getResult(root)).mcpServerVersions.repo
     await store.saveSettings(root, { mcpServerOverrides: { other: { enabled: false } }, mcpToolPolicies: { mcp__other__read: 'ask' } })
     const patch = { expectedMcpVersion, mcpServerOverrides: { repo: { enabled: false } } }

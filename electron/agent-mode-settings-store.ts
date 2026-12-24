@@ -3,8 +3,10 @@
  * Persist Agent Mode per-project toggles with USER/IDENTITY.md fallbacks.
  */
 
-import { createHash } from 'node:crypto'
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { needsMcpRepair } from '../src/mcp-connections'
+import { materializeMcp, secureMcp, seal, unseal, type McpVault, type SealedMcp } from './mcp-secrets'
+import { createHash, randomUUID } from 'node:crypto'
+import { existsSync, mkdirSync, readFileSync, writeFileSync, renameSync, unlinkSync } from 'node:fs'
 import fs from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
@@ -40,6 +42,7 @@ type StoredAgentModeSettings = {
 }
 
 type AgentModeSettingsFile = {
+  mcpSecrets?: Record<string, SealedMcp>
   globalMcpServers?: AgentMcpServerConfig[]
   globalMcpServerProbeCache?: AgentMcpServerProbeCache
   globalWebSearchSettings?: AgentWebSearchSettings
@@ -52,7 +55,7 @@ const SETTINGS_FILE_NAME = 'agent-mode-settings.json'
 export class AgentModeSettingsStore {
   private readonly filePath: string
 
-  constructor(userDataPath: string) {
+  constructor(userDataPath: string, private readonly vault?: McpVault) {
     this.filePath = path.join(userDataPath, SETTINGS_FILE_NAME)
   }
 
@@ -71,7 +74,7 @@ export class AgentModeSettingsStore {
   }
 
   providerBindings(providerId: string, projects: {path:string; name:string}[]) {
-    const file = this.readFile()
+    const file = this.readFile(true)
     let skills = 0
     const affected: string[] = []
     for (const project of projects) {
@@ -86,12 +89,12 @@ export class AgentModeSettingsStore {
 
   // 刷新窗口的模型目录不需要读取 USER/IDENTITY 或暴露完整项目配置。
   getProjectModelPick(rootPath: string): ChatModelPick | undefined {
-    return this.readFile().projects[resolveWorkspacePath(rootPath)]?.projectModelPick
+    return this.readFile(true).projects[resolveWorkspacePath(rootPath)]?.projectModelPick
   }
 
   async resolve(rootPath: string): Promise<AgentModeProjectSettings> {
     const root = resolveWorkspacePath(rootPath)
-    const file = this.readFile()
+    const file = this.readFile(true)
     const stored = file.projects[root] ?? {}
     const globalServers = resolveGlobalMcpServers(file)
     const globalProbeCache = resolveGlobalMcpProbeCache(file, globalServers)
@@ -103,53 +106,161 @@ export class AgentModeSettingsStore {
         typeof stored.identity === 'string' ? stored.identity : await readOptionalText(path.join(root, 'IDENTITY.md')),
       projectModelPick: stored.projectModelPick,
       skillModelOverrides: stored.skillModelOverrides ?? {},
-      ...projectMcpSettings(globalServers, stored),
+      ...projectMcpSettings(globalServers, stored, root),
+      mcpRevision: projectMcpRevision(globalServers, stored, root),
       mcpServerProbeCache: globalProbeCache,
+    }
+  }
+
+  private globalView(file: AgentModeSettingsFile) {
+    const mcpServers = resolveGlobalMcpServers(file).map((server) => ({
+      ...server,
+      projectOverrides: Object.fromEntries(
+        Object.entries(file.projects).flatMap(([root, project]) => {
+          const override = project.mcpServerOverrides?.[server.name]
+          return override ? [[root, override.enabled]] : []
+        }),
+      ),
+    }))
+    return {
+      mcpServers,
+      revision: createHash('sha256').update(JSON.stringify(mcpServers)).digest('hex'),
+      mcpServerProbeCache: resolveGlobalMcpProbeCache(file, mcpServers),
     }
   }
 
   async getGlobalMcpSettings(): Promise<AgentMcpGlobalSettingsResult> {
     try {
-      const file = this.readFile()
-      const mcpServers = resolveGlobalMcpServers(file)
-      return {
-        ok: true,
-        settings: {
-          mcpServers,
-          mcpServerProbeCache: resolveGlobalMcpProbeCache(file, mcpServers),
-        },
-      }
+      return { ok: true, settings: this.globalView(this.readFile()) }
     } catch (error) {
-      return {
-        ok: false,
-        message: error instanceof Error ? error.message : '无法读取全局 MCP 设置',
-      }
+      return { ok: false, message: error instanceof Error ? error.message : '无法读取全局 MCP 设置' }
     }
   }
 
-  async saveGlobalMcpSettings(payload: { mcpServers?: unknown }): Promise<AgentMcpGlobalSettingsResult> {
+  async saveGlobalMcpSettings(payload: {
+    mcpServers?: unknown
+    revision?: string
+  }): Promise<AgentMcpGlobalSettingsResult> {
     try {
+      if (!Array.isArray(payload.mcpServers)) throw new Error('请检查工具列表。')
       const file = this.readFile()
-      file.globalMcpServers = normalizeMcpServers(payload.mcpServers)
-      file.globalMcpServerProbeCache = filterMcpProbeCache(file.globalMcpServerProbeCache, file.globalMcpServers)
+      const previous = this.globalView(file)
+      if (payload.revision !== undefined && previous.revision !== payload.revision)
+        throw new Error('配置已更新，请重新打开工具连接后再试。')
+      const seen = new Set<string>()
+      const secrets: Record<string, SealedMcp> = {}
+      const servers = normalizeMcpServers(payload.mcpServers).map((draft) => {
+        const prior = previous.mcpServers.find((s) =>
+          draft.id ? s.id === draft.id : payload.revision === undefined && s.name === draft.name,
+        )
+        if (draft.id && (!prior || seen.has(draft.id))) throw new Error('工具已变更，请重新打开设置。')
+        const next = secureMcp(draft, prior, prior?.id ? file.mcpSecrets?.[prior.id] : undefined, this.vault)
+        const id = next.server.id!
+        seen.add(id)
+        if (next.secrets.fields || next.secrets.oauth) secrets[id] = next.secrets
+        return next.server
+      })
+      if (servers.length !== payload.mcpServers.length) throw new Error('工具配置不完整。')
+      // 按稳定身份转移项目规则。删除、同名重建或更换来源时旧授权不能复活。
       for (const entry of Object.values(file.projects)) {
+        const overrides: AgentMcpServerOverrides = {}
+        const policies: AgentMcpToolPolicies = {}
+        for (const old of previous.mcpServers) {
+          const current = servers.find((s) => s.id === old.id)
+          if (!current) continue
+          const override = entry.mcpServerOverrides?.[old.name]
+          const sameConfig = buildAgentMcpServerConfigSignature(current) === buildAgentMcpServerConfigSignature(old)
+          const sameScope = JSON.stringify(old.projectPaths) === JSON.stringify(current.projectPaths)
+          if (override && sameScope && (sameConfig || !override.enabled)) overrides[current.name] = override
+          const prefix = 'mcp__' + old.name + '__'
+          for (const [key, value] of Object.entries(entry.mcpToolPolicies ?? {})) {
+            if ((sameConfig || value === 'deny') && key.startsWith(prefix))
+              policies['mcp__' + current.name + '__' + key.slice(prefix.length)] = value
+          }
+        }
+        entry.mcpServerOverrides = overrides
+        entry.mcpToolPolicies = policies
         delete entry.mcpServers
       }
-      mkdirSync(path.dirname(this.filePath), { recursive: true })
-      writeFileSync(this.filePath, `${JSON.stringify(file, null, 2)}\n`, 'utf8')
-      return {
-        ok: true,
-        settings: {
-          mcpServers: file.globalMcpServers,
-          mcpServerProbeCache: file.globalMcpServerProbeCache ?? {},
-        },
-      }
+      file.mcpSecrets = secrets
+      file.globalMcpServers = servers
+      file.globalMcpServerProbeCache = filterMcpProbeCache(file.globalMcpServerProbeCache, servers)
+      this.writeFile(file)
+      return { ok: true, settings: this.globalView(file) }
     } catch (error) {
-      return {
-        ok: false,
-        message: error instanceof Error ? error.message : '保存全局 MCP 设置失败',
+      return { ok: false, message: error instanceof Error ? error.message : '保存全局 MCP 设置失败' }
+    }
+  }
+
+  /** 仅主进程使用。按保存的身份与版本重新取值，不能执行 renderer 自带的命令。 */
+  private findServer(file: AgentModeSettingsFile, ref: Pick<AgentMcpServerConfig, 'id' | 'name' | 'configSignature'>) {
+    const server = resolveGlobalMcpServers(file).find((s) => s.id === ref.id && s.name === ref.name)
+    if (!server?.id || server.configSignature !== ref.configSignature) throw new Error('工具已更改，请重新打开设置。')
+    return { server, id: server.id, secrets: file.mcpSecrets?.[server.id] }
+  }
+
+  getMcpConnection(ref: AgentMcpServerConfig) {
+    const { server, secrets } = this.findServer(this.readFile(), ref)
+    return materializeMcp(server, secrets, this.vault)
+  }
+
+  getMcpGrant<T>(ref: AgentMcpServerConfig) {
+    const { secrets } = this.findServer(this.readFile(), ref)
+    return secrets?.oauth ? unseal<T>(this.vault, secrets.oauth) : undefined
+  }
+
+  setMcpGrant(ref: AgentMcpServerConfig, grant: unknown | undefined, refresh = false) {
+    const file = this.readFile()
+    const { server, id, secrets } = this.findServer(file, ref)
+    if (grant && !server.enabled) throw new Error('连接已停用。')
+    if (refresh && !secrets?.oauth) throw new Error('授权已更新。')
+    const entry = { ...secrets, oauth: grant ? seal(this.vault, grant) : undefined }
+    file.mcpSecrets ??= {}
+    file.mcpSecrets[id] = entry
+    const item = file.globalMcpServers!.find((s) => s.id === id)!
+    item.signedIn = !!grant
+    item.requiresLogin = true
+    if (!grant) item.enabled = false
+    if (refresh) {
+      this.writeFile(file)
+      return server
+    }
+    item.credentialVersion = randomUUID()
+    if (file.globalMcpServerProbeCache) delete file.globalMcpServerProbeCache[server.name]
+    for (const project of Object.values(file.projects)) {
+      // 重新登录可能切换了账号。移除临时扩大的项目范围和自动放行，保留明确停用和拒绝。
+      if (project.mcpServerOverrides?.[server.name]?.enabled) delete project.mcpServerOverrides[server.name]
+      for (const [key, policy] of Object.entries(project.mcpToolPolicies ?? {})) {
+        if (key.startsWith('mcp__' + server.name + '__') && policy === 'allow') delete project.mcpToolPolicies![key]
       }
     }
+    this.writeFile(file)
+    return this.globalView(file).mcpServers.find((s) => s.id === id)!
+  }
+
+  async resolveForRuntime(rootPath: string): Promise<AgentModeProjectSettings> {
+    const result = await this.resolve(rootPath)
+    if (!result.mcpServers.some((s) => s.enabled)) return result
+    const file = this.readFile()
+    result.mcpServers = result.mcpServers.map((view) => {
+      if (!view.enabled) return view
+      const { server, secrets } = this.findServer(file, view)
+      if (
+        !server.enabled ||
+        !applyProjectMcpOverrides(
+          [server],
+          file.projects[resolveWorkspacePath(rootPath)]?.mcpServerOverrides ?? {},
+          resolveWorkspacePath(rootPath),
+        )[0]?.enabled
+      )
+        return { ...view, enabled: false }
+      try {
+        return materializeMcp(server, secrets, this.vault)
+      } catch {
+        return { ...view, enabled: false, authFailed: true }
+      }
+    })
+    return result
   }
 
   async saveGlobalMcpProbeSnapshot(snapshot: AgentMcpServerProbeSnapshot): Promise<AgentMcpGlobalSettingsResult> {
@@ -158,13 +269,12 @@ export class AgentModeSettingsStore {
       const globalServers = resolveGlobalMcpServers(file)
       const matchingServer = globalServers.find((server) => server.name === snapshot.serverName)
       const nextCache = filterMcpProbeCache(file.globalMcpServerProbeCache, globalServers)
-      if (matchingServer && snapshot.configSignature === buildAgentMcpServerConfigSignature(matchingServer)) {
+      if (matchingServer?.enabled && snapshot.configSignature === buildAgentMcpServerConfigSignature(matchingServer)) {
         const normalizedSnapshot = normalizeMcpProbeSnapshot(snapshot)
         if (normalizedSnapshot) nextCache[snapshot.serverName] = normalizedSnapshot
       }
       file.globalMcpServerProbeCache = nextCache
-      mkdirSync(path.dirname(this.filePath), { recursive: true })
-      writeFileSync(this.filePath, `${JSON.stringify(file, null, 2)}\n`, 'utf8')
+      this.writeFile(file)
       return {
         ok: true,
         settings: {
@@ -182,7 +292,7 @@ export class AgentModeSettingsStore {
 
   async getGlobalWebSearchSettings(): Promise<AgentWebSearchSettingsResult> {
     try {
-      return { ok: true, settings: normalizeWebSearchSettings(this.readFile().globalWebSearchSettings) }
+      return { ok: true, settings: normalizeWebSearchSettings(this.readFile(true).globalWebSearchSettings) }
     } catch (error) {
       return {
         ok: false,
@@ -195,8 +305,7 @@ export class AgentModeSettingsStore {
     try {
       const file = this.readFile()
       file.globalWebSearchSettings = normalizeWebSearchSettings(payload)
-      mkdirSync(path.dirname(this.filePath), { recursive: true })
-      writeFileSync(this.filePath, `${JSON.stringify(file, null, 2)}\n`, 'utf8')
+      this.writeFile(file)
       return { ok: true, settings: file.globalWebSearchSettings }
     } catch (error) {
       return {
@@ -223,7 +332,7 @@ export class AgentModeSettingsStore {
         ? { mcpServerOverrides: normalizeMcpServerOverrides(payload.mcpServerOverrides) }
         : {}),
       ...(Object.prototype.hasOwnProperty.call(payload, 'mcpToolPolicies') ? { mcpToolPolicies: normalizeMcpToolPolicies(payload.mcpToolPolicies) } : {}),
-    })
+    }, undefined, payload.expectedMcpRevision)
   }
 
   async saveState(
@@ -237,16 +346,30 @@ export class AgentModeSettingsStore {
     rootPath: string,
     partial: StoredAgentModeSettings,
     approvedSwitch?: AgentModeSettingsPatch,
+    expectedRevision?: string,
   ): Promise<AgentModeSettingsResult> {
     const root = resolveWorkspacePath(rootPath)
     try {
       const file = this.readFile()
       const current = file.projects[root] ?? {}
+      if (
+        expectedRevision !== undefined &&
+        expectedRevision !== projectMcpRevision(resolveGlobalMcpServers(file), current, root)
+      )
+        return { ok: false, rootPath: root, code: 'mcp_changed', message: '工具配置已更改，请重新打开项目设置后再试。' }
+      if (partial.mcpServerOverrides) {
+        // Hidden connections have no switch on the project page. A save must preserve their exceptions.
+        for (const server of resolveGlobalMcpServers(file)) {
+          const previous = current.mcpServerOverrides?.[server.name]
+          if (!server.enabled && previous) partial.mcpServerOverrides[server.name] = previous
+        }
+      }
       // Compare and merge against the same read, without yielding before writeFileSync.
       if (approvedSwitch) {
-        const settings = projectMcpSettings(resolveGlobalMcpServers(file), current)
+        const settings = projectMcpSettings(resolveGlobalMcpServers(file), current, root)
         const overrides = applyApprovedMcpSwitch(root, settings, approvedSwitch)
-        if (!overrides) return { ok: false, rootPath: root, code: 'mcp_changed', message: '服务配置已变化，请重新核对。' }
+        if (!overrides)
+          return { ok: false, rootPath: root, code: 'mcp_changed', message: '服务配置已变化，请重新核对。' }
         partial = { mcpServerOverrides: overrides }
       }
       const next: StoredAgentModeSettings = {
@@ -254,8 +377,7 @@ export class AgentModeSettingsStore {
         ...partial,
       }
       file.projects[root] = next
-      mkdirSync(path.dirname(this.filePath), { recursive: true })
-      writeFileSync(this.filePath, `${JSON.stringify(file, null, 2)}\n`, 'utf8')
+      this.writeFile(file)
       return { ok: true, rootPath: root, settings: await this.resolve(root) }
     } catch (error) {
       return {
@@ -266,16 +388,36 @@ export class AgentModeSettingsStore {
     }
   }
 
-  private readFile(): AgentModeSettingsFile {
+  private writeFile(file: AgentModeSettingsFile) {
+    mkdirSync(path.dirname(this.filePath), { recursive: true })
+    const temporary = this.filePath + '.' + randomUUID() + '.tmp'
+    try {
+      writeFileSync(temporary, JSON.stringify(file, null, 2) + '\n', { mode: 0o600, flag: 'wx' })
+      renameSync(temporary, this.filePath)
+    } catch {
+      try {
+        unlinkSync(temporary)
+      } catch {
+        /* 文件尚未创建 */
+      }
+      throw new Error('无法保存设置，请检查目录权限与磁盘空间。')
+    }
+  }
+
+  private readFile(readOnlyWithoutLockedMcp = false): AgentModeSettingsFile {
     if (!existsSync(this.filePath)) return { projects: {} }
     try {
       const raw = JSON.parse(readFileSync(this.filePath, 'utf8')) as unknown
       if (!raw || typeof raw !== 'object') return { projects: {} }
       const globalMcpServers = normalizeMcpServers((raw as Record<string, unknown>).globalMcpServers)
-      const globalMcpServerProbeCache = normalizeMcpProbeCache((raw as Record<string, unknown>).globalMcpServerProbeCache)
-      const globalWebSearchSettings = normalizeWebSearchSettings((raw as Record<string, unknown>).globalWebSearchSettings)
-      const projectsRaw = (raw as Record<string, unknown>).projects
-      if (!projectsRaw || typeof projectsRaw !== 'object') return { globalMcpServers, globalMcpServerProbeCache, globalWebSearchSettings, projects: {} }
+      const globalMcpServerProbeCache = normalizeMcpProbeCache(
+        (raw as Record<string, unknown>).globalMcpServerProbeCache,
+      )
+      const globalWebSearchSettings = normalizeWebSearchSettings(
+        (raw as Record<string, unknown>).globalWebSearchSettings,
+      )
+      const projectsRaw = (raw as Record<string, unknown>).projects ?? {}
+      const mcpSecrets = (raw as AgentModeSettingsFile).mcpSecrets ?? {}
       const projects: Record<string, StoredAgentModeSettings> = {}
       for (const [key, value] of Object.entries(projectsRaw)) {
         if (!value || typeof value !== 'object') continue
@@ -287,14 +429,42 @@ export class AgentModeSettingsStore {
           identity: typeof entry.identity === 'string' ? entry.identity : undefined,
           projectModelPick: normalizeModelPick(entry.projectModelPick),
           skillModelOverrides: normalizeSkillModelOverrides(entry.skillModelOverrides),
-          mcpServers: normalizeMcpServers(entry.mcpServers),
-          mcpServerOverrides: normalizeMcpServerOverrides(entry.mcpServerOverrides),
+          mcpServers: Array.isArray(entry.mcpServers) ? normalizeMcpServers(entry.mcpServers) : undefined,
+          mcpServerOverrides: normalizeMcpServerOverrides(
+            entry.mcpServerOverrides ?? projectOverridesFromLegacyServers(entry.mcpServers),
+          ),
           mcpToolPolicies: normalizeMcpToolPolicies(entry.mcpToolPolicies),
         }
       }
-      return { globalMcpServers, globalMcpServerProbeCache, globalWebSearchSettings, projects }
-    } catch {
-      return { projects: {} }
+      const file = { globalMcpServers, globalMcpServerProbeCache, globalWebSearchSettings, projects, mcpSecrets }
+      // 首次读取旧版时原子迁移。旧签名含明文，不能把旧快照带入新版本。
+      if (
+        globalMcpServers.some((s) => !s.id || (s.enabled && needsMcpRepair(s))) ||
+        Object.values(projects).some((p) => p.mcpServers?.length) ||
+        Object.values(globalMcpServerProbeCache).some((p) => !/^[a-f0-9]{64}$/.test(p.configSignature))
+      ) {
+        try {
+          file.globalMcpServers = migrateMcpDefinitions(file).map((server) => {
+            if (needsMcpRepair(server)) server.enabled = false
+            if (server.id) return server
+            const next = secureMcp(server, undefined, undefined, this.vault)
+            if (next.secrets.fields) file.mcpSecrets[next.server.id!] = next.secrets
+            return next.server
+          })
+        } catch (error) {
+          // 旧版文件只在成功封存后替换。系统锁定时其他功能仍可读取非 MCP 的设置。
+          if (!readOnlyWithoutLockedMcp) throw error
+          for (const entry of Object.values(projects)) delete entry.mcpServers
+          return { projects, globalWebSearchSettings }
+        }
+        for (const entry of Object.values(projects)) delete entry.mcpServers
+        file.globalMcpServerProbeCache = filterMcpProbeCache(globalMcpServerProbeCache, file.globalMcpServers)
+        this.writeFile(file)
+      }
+      return file
+    } catch (error) {
+      if (error instanceof Error && error.message.startsWith('系统钥匙串')) throw error
+      throw new Error('无法读取设置，已保留原文件。请检查配置和文件权限。')
     }
   }
 }
@@ -305,10 +475,22 @@ export function normalizeAgentMcpServers(value: unknown): AgentMcpServerConfig[]
 
 type ProjectMcpSettings = Pick<AgentModeProjectSettings, 'mcpServers' | 'mcpServerOverrides' | 'mcpToolPolicies'>
 
-function projectMcpSettings(globalServers: AgentMcpServerConfig[], stored: StoredAgentModeSettings): ProjectMcpSettings {
-  const overrides = normalizeMcpServerOverrides(stored.mcpServerOverrides ?? projectOverridesFromLegacyServers(stored.mcpServers))
+function projectMcpRevision(servers: AgentMcpServerConfig[], stored: StoredAgentModeSettings, root: string) {
+  return createHash('sha256')
+    .update(JSON.stringify([root, servers, stored.mcpServerOverrides ?? {}, stored.mcpToolPolicies ?? {}]))
+    .digest('hex')
+}
+
+function projectMcpSettings(
+  globalServers: AgentMcpServerConfig[],
+  stored: StoredAgentModeSettings,
+  root: string,
+): ProjectMcpSettings {
+  const overrides = normalizeMcpServerOverrides(
+    stored.mcpServerOverrides ?? projectOverridesFromLegacyServers(stored.mcpServers),
+  )
   return {
-    mcpServers: applyProjectMcpOverrides(globalServers, overrides),
+    mcpServers: applyProjectMcpOverrides(globalServers, overrides, root),
     mcpServerOverrides: overrides,
     mcpToolPolicies: stored.mcpToolPolicies ?? {},
   }
@@ -336,15 +518,22 @@ export function applyApprovedMcpSwitch(root: string, settings: ProjectMcpSetting
 }
 
 export function buildAgentMcpServerConfigSignature(server: AgentMcpServerConfig): string {
-  return JSON.stringify({
-    transport: normalizeMcpTransport(server.transport),
-    command: server.command.trim(),
-    args: normalizeStringArray(server.args),
-    env: normalizeStringRecord(server.env),
-    cwd: server.cwd.trim(),
-    url: server.url.trim(),
-    headers: normalizeStringRecord(server.headers),
-  })
+  return createHash('sha256')
+    .update(
+      JSON.stringify({
+        id: server.id,
+        credentialVersion: server.credentialVersion,
+        requiresLogin: server.requiresLogin,
+        transport: normalizeMcpTransport(server.transport),
+        command: server.command.trim(),
+        args: normalizeStringArray(server.args),
+        env: normalizeStringRecord(server.env),
+        cwd: server.cwd.trim(),
+        url: server.url.trim(),
+        headers: normalizeStringRecord(server.headers),
+      }),
+    )
+    .digest('hex')
 }
 
 export function getDefaultWebSearchSettings(): AgentWebSearchSettings {
@@ -408,6 +597,13 @@ function normalizeMcpServers(value: unknown): AgentMcpServerConfig[] {
     const transport = normalizeMcpTransport(item.transport)
     out.push({
       name,
+      ...(typeof item.id === 'string' && /^[a-f0-9-]{36}$/.test(item.id) ? { id: item.id } : {}),
+      ...(typeof item.credentialVersion === 'string' ? { credentialVersion: item.credentialVersion } : {}),
+      signedIn: item.signedIn === true,
+      ...(item.requiresLogin === true && transport !== 'stdio' ? { requiresLogin: true } : {}),
+      ...(Array.isArray(item.projectPaths)
+        ? { projectPaths: [...new Set(normalizeStringArray(item.projectPaths).map(resolveWorkspacePath))] }
+        : {}),
       enabled: item.enabled !== false,
       transport,
       command: typeof item.command === 'string' ? item.command.trim() : '',
@@ -422,18 +618,72 @@ function normalizeMcpServers(value: unknown): AgentMcpServerConfig[] {
   return out
 }
 
-function resolveGlobalMcpServers(file: AgentModeSettingsFile): AgentMcpServerConfig[] {
-  const global = normalizeMcpServers(file.globalMcpServers)
-  const usedNames = new Set(global.map((server) => server.name))
-  const migrated: AgentMcpServerConfig[] = [...global]
-  for (const entry of Object.values(file.projects)) {
-    for (const server of normalizeMcpServers(entry.mcpServers)) {
-      if (usedNames.has(server.name)) continue
-      usedNames.add(server.name)
-      migrated.push(server)
+// 旧版项目可各自定义同名服务。迁移时先按来源区分，再分配全局名，不能仅按名称取首项。
+function migrateMcpDefinitions(file: AgentModeSettingsFile): AgentMcpServerConfig[] {
+  const result = normalizeMcpServers(file.globalMcpServers)
+  const groups = new Map<string, Map<string, AgentMcpServerConfig>>()
+  const reserved = new Set(result.map((server) => server.name))
+  const used = new Set(reserved)
+  const identity = (s: AgentMcpServerConfig) =>
+    buildAgentMcpServerConfigSignature({ ...s, id: undefined, credentialVersion: undefined })
+  for (const server of result) groups.set(server.name, new Map([[identity(server), server]]))
+  for (const entry of Object.values(file.projects))
+    for (const server of entry.mcpServers ?? []) reserved.add(server.name)
+  for (const [root, entry] of Object.entries(file.projects)) {
+    for (const server of entry.mcpServers ?? []) {
+      const original = server.name
+      const sources = groups.get(original) ?? new Map<string, AgentMcpServerConfig>()
+      groups.set(original, sources)
+      const key = identity(server)
+      let destination = sources.get(key)
+      if (!destination) {
+        let name = original
+        for (let suffix = 2; used.has(name); suffix++) {
+          const tail = '-' + suffix
+          name = original.slice(0, 64 - tail.length) + tail
+          if (reserved.has(name)) used.add(name)
+        }
+        used.add(name)
+        destination = {
+          ...server,
+          id: undefined,
+          credentialVersion: undefined,
+          signedIn: false,
+          name,
+          projectPaths: [],
+          enabled: false,
+        }
+        sources.set(key, destination)
+        result.push(destination)
+      }
+      const overrides = (entry.mcpServerOverrides ??= {})
+      const enabled = overrides[original]?.enabled ?? server.enabled
+      if (destination.name !== original) {
+        overrides[original] = { enabled: false }
+        const prefix = 'mcp__' + original + '__'
+        for (const [tool, rule] of Object.entries(entry.mcpToolPolicies ?? {})) {
+          if (!tool.startsWith(prefix)) continue
+          delete entry.mcpToolPolicies![tool]
+          entry.mcpToolPolicies!['mcp__' + destination.name + '__' + tool.slice(prefix.length)] = rule
+        }
+      }
+      if (!file.globalMcpServers?.some((s) => s.name === destination.name)) {
+        if (enabled) {
+          destination.enabled = true
+          destination.projectPaths!.push(root)
+        }
+      }
+      overrides[destination.name] = { enabled }
     }
   }
-  return migrated
+  return result
+}
+
+function resolveGlobalMcpServers(file: AgentModeSettingsFile): AgentMcpServerConfig[] {
+  return normalizeMcpServers(file.globalMcpServers).map((server) => ({
+    ...server,
+    configSignature: buildAgentMcpServerConfigSignature(server),
+  }))
 }
 
 function resolveGlobalMcpProbeCache(
@@ -461,12 +711,13 @@ function filterMcpProbeCache(
 function applyProjectMcpOverrides(
   globalServers: AgentMcpServerConfig[],
   overrides: AgentMcpServerOverrides,
+  root: string,
 ): AgentMcpServerConfig[] {
   return globalServers
     .filter((server) => server.enabled)
     .map((server) => ({
       ...server,
-      enabled: overrides[server.name]?.enabled !== false,
+      enabled: overrides[server.name]?.enabled ?? (server.projectPaths?.includes(root) ?? true),
     }))
 }
 
@@ -544,6 +795,7 @@ function normalizeMcpProbeSnapshot(value: unknown): AgentMcpServerProbeSnapshot 
     configSignature,
     tools: normalizeMcpToolDescriptors(record.tools),
   }
+  if (typeof record.issue === 'string') snapshot.issue = record.issue as AgentMcpServerProbeSnapshot['issue']
   if (record.serverInfo && typeof record.serverInfo === 'object' && !Array.isArray(record.serverInfo)) {
     const serverInfo = record.serverInfo as Record<string, unknown>
     const name = typeof serverInfo.name === 'string' ? serverInfo.name.trim() : ''

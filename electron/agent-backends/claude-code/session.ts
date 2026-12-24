@@ -129,12 +129,19 @@ export class ClaudeCliSession {
     const mcp = this.options.mcp
     const servers: McpStatus[] = Array.isArray(result?.mcpServers) ? result.mcpServers : []
     for (const server of servers) server.configSignature = mcp?.versions?.[server.name]
-    for (const name of mcp?.authFailures ?? []) servers.push({name, status:'needs-auth',configSignature:mcp?.versions?.[name]})
-    for (const name of new Set(mcp?.unresolvedEnv.map(ref=>ref.serverName))) {
-      servers.push({ name, status:'failed', configSignature:mcp?.versions?.[name],error:'未解析环境变量，请在工具连接中检查配置。' })
+    for (const name of mcp?.authFailures ?? [])
+      servers.push({ name, status: 'needs-auth', configSignature: mcp?.versions?.[name] })
+    for (const name of new Set(mcp?.unresolvedEnv.map((ref) => ref.serverName))) {
+      servers.push({
+        name,
+        status: 'failed',
+        configSignature: mcp?.versions?.[name],
+        error: '未解析环境变量，请在工具连接中检查配置。',
+      })
     }
     return servers
   }
+
   getContextUsage() { return this.request<ContextUsage>('get_context_usage') }
   async rewindFiles(checkpoint: string) {
     await this.ready

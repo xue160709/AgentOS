@@ -44,6 +44,8 @@ export const DESKTOP_INVOKE_CHANNELS = {
   getGlobalMcpSettings: 'desktop:get-global-mcp-settings',
   saveGlobalMcpSettings: 'desktop:save-global-mcp-settings',
   testGlobalMcpServer: 'desktop:test-global-mcp-server',
+  mcpAction: 'desktop:mcp-action',
+  cancelMcpOperation: 'desktop:cancel-mcp-operation',
   getGlobalWebSearchSettings: 'desktop:get-global-web-search-settings',
   saveGlobalWebSearchSettings: 'desktop:save-global-web-search-settings',
   testGlobalWebSearchProvider: 'desktop:test-global-web-search-provider',

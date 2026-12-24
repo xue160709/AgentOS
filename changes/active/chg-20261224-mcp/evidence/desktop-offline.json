@@ -1,0 +1,26 @@
+{
+  "exitCode": 0,
+  "passed": [
+    "Opening settings and previewing a service starts nothing, defaults to current project",
+    "Link preview preserves the input, manual validation is local and back cancels",
+    "JSON recovery, preview, explicit trust, real local startup and selected working directory",
+    "A different backend hides chat trial. A live failure is distinct from the last successful test",
+    "Single project and global switches, duplication without secrets",
+    "Settings opens the project permissions panel, manual unverified allows cannot be granted, deny persists",
+    "Reload never starts a saved process. Cancelled and confirmed removal, dark mode and narrow window",
+    "Leaving the project panel stops its in-flight local process without writing a late test result",
+    "Selective batch save and multi-project, cancel actually reaps the local process, repair a missing command",
+    "Import lists variable names and needs consent. A missing secret has a specific recovery hint without any network request",
+    "Batch import with only one selected item still saves without running. Explicit all-project scope covers future projects"
+  ],
+  "failures": [],
+  "brokerWrites": [],
+  "commands": [],
+  "results": [],
+  "decisions": [],
+  "urls": [],
+  "applications": [],
+  "chat": [],
+  "changes": [],
+  "intentCount": 0
+}

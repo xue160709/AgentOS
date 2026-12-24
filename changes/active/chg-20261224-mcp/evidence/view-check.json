@@ -1,0 +1,32 @@
+[
+  {
+    "size": [
+      1100,
+      1100
+    ],
+    "checks": [
+      true,
+      true,
+      true,
+      true
+    ],
+    "arrows": true,
+    "originals": 9,
+    "details": 8
+  },
+  {
+    "size": [
+      390,
+      390
+    ],
+    "checks": [
+      true,
+      true,
+      true,
+      true
+    ],
+    "arrows": true,
+    "originals": 9,
+    "details": 8
+  }
+]

@@ -5,6 +5,11 @@
 验证类别：正式验收（project-verify）
 验证范围：正式验收快照覆盖 `prd/*/acceptance.md` 全部 11 个模块、124 个场景；`multimodal-voice-control` 命令窗口混合入口与 BDD 路由审计已纳入本清单
 
+## 2026-12-24 · MCP 工具连接 P0 + P1 开发自检
+
+- [x] [AC-MCP-001 至 011](changes/active/chg-20261224-mcp/ExampleMapping.md) 修订 1 完成实现与开发自检。专项 28 项、隔离桌面 15 项、最终 Electron 回归 717 项通过。已实查 4 个公开服务。另做主进程重开、空项目、授权恢复、本机 Claude Code 允许与拒绝，以及深浅色和窄窗检查。[实机截图和问题修复](changes/active/chg-20261224-mcp/view.html) · [验证记录与中间失败](changes/active/chg-20261224-mcp/verification.md)
+- [ ] 正式验收待完整提交版本和独立桌面复验。第三方真实账号、系统钥匙串、真实聊天模型调用与独立新手体验未覆盖。授权和模型使用本机测试服务。
+
 ## 2026-12-24 · Gemini Live 开发自检
 
 - [x] [AC-LIVE-01 至 06](changes/active/chg-20261224-gemini-live/ExampleMapping.md) 在隔离环境完成自检。当前和兼容聊天接口各 8 组窗口检查通过，原语音窗口回归 42 组通过。隔离提交版本的类型检查、生产构建、677 项 Electron 测试和 540 句口语路由检查通过。前期另在开发工作区检查了未签名的 macOS arm64 目录包。

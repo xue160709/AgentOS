@@ -38,7 +38,7 @@ import type {
   AgentProjectDocumentsResult,
   AgentModeProjectSettings,
   AgentModeSettingsPatch,
-  AgentMcpServerProbeResult,
+  AgentMcpServerConfig, McpAction,
   AppUiLocale,
   DesktopPreferences,
   HomePluginRunOptions,
@@ -57,7 +57,7 @@ import type {
   VoiceCommandSubmitRequest,
 } from '../src/desktop-types'
 import { ensureAgentModeFiles, getAgentModeStatus, setAgentModeState } from './agent-mode-files'
-import { AgentModeSettingsStore, getDefaultWebSearchSettings, normalizeAgentMcpServers, normalizeWebSearchSettings } from './agent-mode-settings-store'
+import { AgentModeSettingsStore, getDefaultWebSearchSettings, normalizeWebSearchSettings } from './agent-mode-settings-store'
 import { discoverAgentContext, searchAgentKnowledge } from './agent-context'
 import { ClaudeAgentRunner } from './claude-agent-runner'
 import { createDshCheck, validateChatSelection, type ChatPreflight } from './chat-preflight'
@@ -84,7 +84,7 @@ import { AgentOSExternalTaskService } from './agentos-external-task'
 import { WebsiteBindingStore } from './website-binding-store'
 import { ExternalTaskReceiptStore } from './external-task-receipt-store'
 import { AgentOSPairingService } from './agentos-pairing'
-import { probeMcpServer } from './claude-agent-runner/mcp-probe'
+import { McpService } from './mcp-service'
 import { buildMcpExecutableEnv } from './claude-agent-runner/mcp'
 import { testWebSearchProviderSettings } from './claude-agent-runner/web-search'
 import { ClaudeAgentSettingsStore } from './claude-agent-settings'
@@ -248,6 +248,7 @@ let runtimeDevelopmentBroker: RuntimeChatBroker | null = null
 let claudeAgentSettingsStore: ClaudeAgentSettingsStore | null = null
 let cliTools: CliToolManager | undefined
 let agentBackendSettingsStore: AgentBackendSettingsStore | null = null
+let mcpService: McpService
 let agentModeSettingsStore: AgentModeSettingsStore | null = null
 let chatWorkspaceStore: ChatWorkspaceStore | null = null
 let chatWorkspaceCoordinator: ChatWorkspaceCoordinator | null = null
@@ -525,7 +526,7 @@ function createWindow() {
     claudeChatEventMultiplexer,
     process.env.APP_ROOT,
     (modelPick) => getClaudeAgentSettingsStore().resolve(modelPick),
-    (rootPath) => getAgentModeSettingsStore().resolve(rootPath),
+    (rootPath, backendId) => backendId && backendId !== 'claude-code' ? getAgentModeSettingsStore().resolve(rootPath) : mcpService.resolve(rootPath),
     async () => {
       const result = await getAgentModeSettingsStore().getGlobalWebSearchSettings()
       return result.ok ? result.settings : getDefaultWebSearchSettings()
@@ -1675,7 +1676,9 @@ if (gotSingleInstanceLock) {
       },
     })
     cliTools.start()
-    agentModeSettingsStore = new AgentModeSettingsStore(userDataPath)
+    agentModeSettingsStore = new AgentModeSettingsStore(userDataPath, safeStorage)
+    mcpService = new McpService(agentModeSettingsStore,url=>shell.openExternal(url))
+    app.once('will-quit',()=>mcpService.close())
     chatWorkspaceStore = new ChatWorkspaceStore(userDataPath)
     chatWorkspaceCoordinator = new ChatWorkspaceCoordinator()
     void runAttachmentThumbnailMigration()
@@ -3118,25 +3121,29 @@ if (gotSingleInstanceLock) {
     ipcMain.handle(DESKTOP_INVOKE_CHANNELS.getAgentModeSettings, (_event, rootPath: string) => {
       return getAgentModeSettingsStore().getResult(rootPath)
     })
-    ipcMain.handle(DESKTOP_INVOKE_CHANNELS.getGlobalMcpSettings, () => {
-      return getAgentModeSettingsStore().getGlobalMcpSettings()
+    // MCP 配置、登录、测试及示例均限主窗口。执行态只使用主进程已保存的配置。
+    const unavailableMcp = {ok:false,message:'工具连接请求无效，请重新打开设置。'}
+    ipcMain.handle(DESKTOP_INVOKE_CHANNELS.getGlobalMcpSettings, event => {
+      return event.sender===win?.webContents ? getAgentModeSettingsStore().getGlobalMcpSettings() : unavailableMcp
     })
-    ipcMain.handle(DESKTOP_INVOKE_CHANNELS.saveGlobalMcpSettings, (_event, payload: unknown) => {
-      return getAgentModeSettingsStore().saveGlobalMcpSettings(isRecord(payload) ? payload : {})
+    ipcMain.handle(DESKTOP_INVOKE_CHANNELS.saveGlobalMcpSettings, (event, payload: unknown) => {
+      if (event.sender!==win?.webContents) return unavailableMcp
+      return mcpService.save(payload)
     })
-    ipcMain.handle(DESKTOP_INVOKE_CHANNELS.testGlobalMcpServer, async (_event, payload: unknown): Promise<AgentMcpServerProbeResult> => {
-      const [server] = normalizeAgentMcpServers([payload])
-      if (!server) {
-        return { ok: false, message: 'MCP 服务配置无效' }
-      }
-      const result = await probeMcpServer(server)
-      if (result.snapshot) {
-        const saved = await getAgentModeSettingsStore().saveGlobalMcpProbeSnapshot(result.snapshot)
-        if (!saved.ok && result.ok) {
-          return { ok: false, snapshot: result.snapshot, message: saved.message }
-        }
-      }
+    ipcMain.handle(DESKTOP_INVOKE_CHANNELS.testGlobalMcpServer, async (event, server:AgentMcpServerConfig) => {
+      if (event.sender!==win?.webContents) return unavailableMcp
+      const result=await mcpService.test(server)
+      safeConsoleInfo('[MCP] test',{ok:result.ok,status:result.snapshot?.status,issue:result.snapshot?.issue,count:result.snapshot?.tools.length})
       return result
+    })
+    ipcMain.handle(DESKTOP_INVOKE_CHANNELS.mcpAction, async (event,action:McpAction,server:AgentMcpServerConfig,root:string)=>{
+      if(event.sender!==win?.webContents || !['login','logout','example'].includes(action)) return unavailableMcp
+      const result=await mcpService.action(action,server,root)
+      safeConsoleInfo('[MCP] action',{action,ok:result.ok,issue:result.ok?undefined:result.issue})
+      return result
+    })
+    ipcMain.handle(DESKTOP_INVOKE_CHANNELS.cancelMcpOperation,(event,id:string)=>{
+      if (event.sender===win?.webContents) mcpService.cancel(id)
     })
     ipcMain.handle(DESKTOP_INVOKE_CHANNELS.getGlobalWebSearchSettings, () => {
       return getAgentModeSettingsStore().getGlobalWebSearchSettings()

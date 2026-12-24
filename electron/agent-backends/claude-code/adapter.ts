@@ -216,6 +216,7 @@ export class ClaudeCodeBackendAdapter implements AgentBackendAdapter {
         context.emit(event)
       },
       (tid) => this.getThreadCache(tid),
+      mcpRuntime.versions,
     )
 
     const cliAbortController = new AbortController()
@@ -570,7 +571,11 @@ export class ClaudeCodeBackendAdapter implements AgentBackendAdapter {
   ): Promise<{
     continue: true
     suppressOutput: true
-    hookSpecificOutput?: { hookEventName: 'PreToolUse'; permissionDecision: 'deny'|'allow'; permissionDecisionReason: string }
+    hookSpecificOutput?: {
+      hookEventName: 'PreToolUse'
+      permissionDecision: 'deny' | 'allow'
+      permissionDecisionReason: string
+    }
   }> {
     if (isRecord(input) && typeof input.tool_use_id === 'string' && typeof input.tool_name === 'string') {
       const toolInput = isRecord(input.tool_input) ? input.tool_input : {}
@@ -589,27 +594,46 @@ export class ClaudeCodeBackendAdapter implements AgentBackendAdapter {
       // 外部 MCP 的权限不受 CLI 全局免确认模式影响。服务器自报的只读标志不足以跳过确认。
       const parsed = /^mcp__(.+?)__(.+)$/.exec(input.tool_name)
       if (parsed && !isAgentOsWebSearchServerName(parsed[1])) {
-        const [,name,tool] = parsed
-        const server=context.agentModeSettings?.mcpServers.find(s=>s.name===name && s.enabled)
-        const policy=context.agentModeSettings?.mcpToolPolicies[input.tool_name] ?? 'ask'
-        let allowed=false
-        if(server && policy!=='deny' && !context.abortSignal.aborted) {
-          if (policy==='allow' && canRememberMcpTool(server,tool)) allowed=true
+        const [, name, tool] = parsed
+        const server = context.agentModeSettings?.mcpServers.find((s) => s.name === name && s.enabled)
+        const policy = context.agentModeSettings?.mcpToolPolicies[input.tool_name] ?? 'ask'
+        let allowed = false
+        if (server && policy !== 'deny' && !context.abortSignal.aborted) {
+          if (policy === 'allow' && canRememberMcpTool(server, tool)) allowed = true
           else {
-            const descriptor=context.agentModeSettings?.mcpServerProbeCache?.[name]?.tools.find(t=>t.name===tool)
-            const risk=mcpRisk(descriptor ?? {name:tool})
-            const action={delete:'可能删除数据',write:'可能修改数据',send:'可能向外发送数据',read:'可能读取数据',unknown:'用途未核实'}[risk]
-            const decision=await context.requestPermission({
-              toolUseId:input.tool_use_id,toolName:input.tool_name,title:name+' · '+action,displayName:name+' · '+tool,
-              description:'将把以下参数交给 '+name+'。此次允许仅适用于这一次调用。',
-              input:toolInput,inputPreview:previewValue(toolInput),
+            const descriptor = context.agentModeSettings?.mcpServerProbeCache?.[name]?.tools.find(
+              (t) => t.name === tool,
+            )
+            const risk = mcpRisk(descriptor ?? { name: tool })
+            const action = {
+              delete: '可能删除数据',
+              write: '可能修改数据',
+              send: '可能向外发送数据',
+              read: '可能读取数据',
+              unknown: '用途未核实',
+            }[risk]
+            const decision = await context.requestPermission({
+              toolUseId: input.tool_use_id,
+              toolName: input.tool_name,
+              title: name + ' · ' + action,
+              displayName: name + ' · ' + tool,
+              description: '将把以下参数交给 ' + name + '。此次允许仅适用于这一次调用。',
+              input: toolInput,
+              inputPreview: previewValue(toolInput),
             })
-            allowed=decision.behavior==='allow' && !context.abortSignal.aborted
+            allowed = decision.behavior === 'allow' && !context.abortSignal.aborted
           }
         }
-        if(allowed)context.notifyBeforeTool(input.tool_use_id,input.tool_name,toolInput)
-        return { continue:true,suppressOutput:true,hookSpecificOutput:{hookEventName:'PreToolUse',
-          permissionDecision:allowed?'allow':'deny',permissionDecisionReason:allowed?'已批准该工具调用。':'项目策略或用户拒绝了此次调用。'} }
+        if (allowed) context.notifyBeforeTool(input.tool_use_id, input.tool_name, toolInput)
+        return {
+          continue: true,
+          suppressOutput: true,
+          hookSpecificOutput: {
+            hookEventName: 'PreToolUse',
+            permissionDecision: allowed ? 'allow' : 'deny',
+            permissionDecisionReason: allowed ? '已批准该工具调用。' : '项目策略或用户拒绝了此次调用。',
+          },
+        }
       }
       context.notifyBeforeTool(input.tool_use_id, input.tool_name, toolInput)
     }

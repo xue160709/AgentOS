@@ -18,7 +18,10 @@ export const MCP_PRESETS: McpPreset[] = [
     key: 'learn',
     title: 'Microsoft Learn',
     url: 'https://learn.microsoft.com/api/mcp',
-    demo: { name: 'microsoft_docs_search', input: { query: 'Excel 创建数据透视表 PivotTable' } },
+    demo: {
+      name: 'microsoft_docs_fetch',
+      input: { url: 'https://learn.microsoft.com/zh-cn/windows/powertoys/text-extractor' },
+    },
   },
   {
     key: 'deepwiki',
@@ -43,7 +46,13 @@ export const MCP_PRESETS: McpPreset[] = [
 ]
 
 export function presetFor(server: Server) {
-  return server.transport === 'http' ? MCP_PRESETS.find((p) => p.url === server.url) : undefined
+  if (server.transport !== 'http') return undefined
+  return MCP_PRESETS.find((p) => p.url === server.url || (p.key === 'aws' && p.url + '/' === server.url))
+}
+
+export function mcpDisplayName(server: Server) {
+  const preset = presetFor(server)
+  return preset && server.name === preset.key ? preset.title : server.name
 }
 
 export function newMcpServer(root: string, name: string, url = ''): Server {
@@ -82,6 +91,9 @@ export function validMcpName(name: string) {
 }
 export function validMcpUrl(address: string) {
   try {
+    // 主机必须是确认时看到的主机，不能在下一次启动时被环境变量换成另一个目的地。
+    const authority = /^https?:\/\/([^/?#]+)/i.exec(address.trim())?.[1]
+    if (!authority || authority.includes('${') || /[\r\n\\]/.test(address)) return false
     const url = new URL(address.replace(/\$\{\w+\}/g, 'variable'))
     return (
       !url.username &&
@@ -94,6 +106,13 @@ export function validMcpUrl(address: string) {
     return false
   }
 }
+// 旧版接受双下划线名称及非加密远端地址。保留原配置供单项修正，不自动运行。
+export function needsMcpRepair(server: Server) {
+  return (
+    !validMcpName(server.name) || (server.transport === 'stdio' ? !server.command.trim() : !validMcpUrl(server.url))
+  )
+}
+
 function record(v: unknown): v is Record<string, unknown> {
   return !!v && typeof v === 'object' && !Array.isArray(v)
 }
@@ -167,7 +186,7 @@ export function mcpStatus(
   const base = { name: server.name }
   if (!enabled) return { ...base, status: 'disabled' }
   if (!supported) return { ...base, status: 'unsupported' }
-  if (server.requiresLogin && !server.signedIn) return {...base,status:'needs-auth'}
+  if (server.requiresLogin && !server.signedIn) return { ...base, status: 'needs-auth' }
   if (
     runtime &&
     (!server.configSignature || runtime.configSignature === server.configSignature) &&
@@ -201,5 +220,11 @@ export function mcpRisk(tool: AgentMcpToolDescriptor) {
 export function canRememberMcpTool(server: Server, tool: string) {
   // 不依据不受信任的工具名或自报只读标记免审。
   const demo = presetFor(server)?.demo
-  return !!demo && demo.name === tool && !server.signedIn && !server.requiresLogin && Object.keys(server.headers).length === 0
+  return (
+    !!demo &&
+    demo.name === tool &&
+    !server.signedIn &&
+    !server.requiresLogin &&
+    Object.keys(server.headers).length === 0
+  )
 }

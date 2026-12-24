@@ -1,0 +1,135 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="change-status" content="implementing">
+<meta name="change-revision" content="1">
+<meta name="change-stage" content="实施中">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>工具连接 · MCP｜第一次使用走查</title>
+<style>
+:root{color-scheme:light;--ink:#182523;--muted:#526560;--accent:#075e52;--paper:#f5f6f3;--soft:#e3eee9;--line:#d6dfd9;--white:#fff}
+*{box-sizing:border-box}
+html{scroll-padding-top:20px}
+body{margin:0;background:var(--paper);color:var(--ink);font:16px/1.72 -apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft Yahei",sans-serif}
+main{max-width:1150px;margin:auto;padding:0 clamp(20px,4.2vw,58px) 64px}
+nav,footer,.line,.bar{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+nav{min-height:80px;border-bottom:1px solid var(--line);font-size:14px}
+nav strong{letter-spacing:.04em}nav span,footer span{display:flex;gap:20px;flex-wrap:wrap}
+a{color:var(--accent);text-decoration-thickness:1px;text-underline-offset:4px}
+nav a{text-decoration:none}a:hover{text-decoration:underline}
+.kicker{display:flex;align-items:center;gap:10px;font-size:13px;letter-spacing:.08em;color:var(--accent);font-weight:650}
+.kicker:before{content:"";height:8px;width:8px;border-radius:50%;background:#168572}
+header{padding:42px 0 24px}h1,h2,h3,p,figure{margin:0}
+h1{font-size:clamp(30px,4.2vw,49px);font-weight:700;line-height:1.26;letter-spacing:-.03em;margin:12px 0 17px;text-wrap:balance}
+header p{color:var(--muted);font-size:clamp(16px,1.8vw,19px);max-width:795px}
+h2{font-size:clamp(21px,2.35vw,27px);line-height:1.4;letter-spacing:-.02em}h3{font-size:17px}
+section{padding:32px 0;border-top:1px solid var(--line)}
+section.decision{padding:14px 18px;background:var(--soft);border-radius:12px;display:flex;align-items:baseline;gap:5px 20px;flex-wrap:wrap;border:0;margin:0 0 22px}
+section.decision h2{font-size:14px;color:var(--accent)}
+section.decision p{font-size:14px}section.main-flow{border-top:0;padding-top:8px}
+.small,.line span,figcaption,footer{font-size:14px;color:var(--muted)}
+.flow{margin:20px 0 0;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:9px}
+button{font:inherit;color:inherit;cursor:pointer;min-width:0}
+button:focus-visible,a:focus-visible,summary:focus-visible{outline:3px solid #c57c2c;outline-offset:3px}
+.flow button{padding:12px 15px;border:1px solid var(--line);border-radius:11px;text-align:left;background:var(--white);font-weight:600}
+.flow b{font-size:13px;opacity:.78;margin-right:10px;font-variant-numeric:tabular-nums}
+.flow button:hover{border-color:var(--accent)}
+.flow button[aria-pressed=true]{background:var(--accent);color:#fff;border-color:var(--accent)}
+.bar{margin:14px 0;min-height:42px}.bar p{flex:1;min-width:min(100%,280px)}
+.bar a,figcaption a{font-size:14px}
+.stage{display:block;border:1px solid var(--line);border-radius:14px;background:#fff;overflow:hidden;box-shadow:0 8px 23px #193e310a}
+.stage img,details img{display:block;width:100%;height:auto;background:#fff}
+figcaption{margin-top:12px}.text{margin:10px 0;max-width:800px;color:var(--muted)}
+.service{display:grid;grid-template-columns:1.05fr 2.15fr 1fr;gap:16px;padding:15px 0;align-items:baseline;border-bottom:1px solid var(--line)}
+.service:last-child{border:none;padding-bottom:4px}
+.service strong{font-size:15px}.service span{font-size:15px}.service em{font-size:14px;font-style:normal;color:var(--accent);text-align:right}.service em.gate{color:#81571c}
+.rows{display:grid;grid-template-columns:1fr 1fr;gap:10px 26px;margin-top:18px;align-items:start}
+details{border-top:1px solid var(--line);padding:12px 0;min-width:0}
+summary{font-weight:600;cursor:pointer}summary::marker{color:var(--accent)}
+details p{font-size:15px;color:var(--muted);margin:8px 0 12px}
+details img{border-radius:10px;border:1px solid var(--line);max-height:460px;object-fit:contain}
+details a{display:block}
+.notes{background:var(--white);border:1px solid var(--line);padding:22px 24px;border-radius:14px}
+.notes p{margin-top:10px}footer{margin-top:26px}
+@media(max-width:680px){.rows{grid-template-columns:1fr}.flow{grid-template-columns:1fr 1fr;gap:6px}.flow button{padding:10px 8px;font-size:14px}.flow b{margin-right:5px}
+nav{min-height:0;padding:14px 0;gap:6px}nav span{gap:14px}header{padding-top:28px}.service{grid-template-columns:1fr auto;gap:3px}.service span{grid-area:2/1/3/3}.service em{grid-area:1/2/2/3}
+.notes{padding:17px}.line{gap:5px}.bar{gap:3px}section{padding:23px 0}}
+@media print{.rows{display:block}details,figure{break-inside:avoid}nav,footer{display:none}}
+</style>
+</head>
+<body>
+<main>
+<nav><strong>AgentOS　/　工具连接 (MCP)</strong><span><a href="#walk">体验流程</a><a href="#findings">问题与修复</a><a href="TODO.md">11 项任务</a><a href="verification.md">测试记录</a></span></nav>
+<header>
+<div class="kicker">2026 年 12 月 24 日　·　桌面开发自检</div>
+<h1>第一次连接工具，三次点击看到结果</h1>
+<p>在已有项目的「工具连接」页，我选择 Microsoft Learn，确认只让当前项目使用，再点一次试用，就读到了微软的中文指南。全程无需打开终端、填写密钥或发送聊天消息。</p>
+</header>
+<section class="decision"><h2>需要你决定的事</h2><p>本轮没有待定项。P0 和 P1 已一起实现，待独立验收，尚未发布。</p></section>
+<section class="main-flow" id="walk">
+<div class="line"><h2>从选工具到第一次使用</h2><span>切换步骤，查看实际窗口</span></div>
+<div class="flow" role="group" aria-label="实机体验步骤">
+<button type="button" aria-pressed="true" data-shot="mcp-01-start" data-copy="在推荐列表里看用途和登录条件。点击 Microsoft Learn 右侧的「连接」。"><b>01</b>按用途选工具</button>
+<button type="button" aria-pressed="false" data-shot="mcp-02-confirm" data-copy="核对微软提供的地址，保留默认的「仅当前项目」，点击「确认并连接」。"><b>02</b>确认使用范围</button>
+<button type="button" aria-pressed="false" data-shot="mcp-04-result" data-copy="看到「测试通过」后，点击「查看从图片中复制文字的方法」。下方是工具实际返回的中文步骤和来源。"><b>03</b>试一次真实查询</button>
+<button type="button" aria-pressed="false" data-shot="mcp-05-chat" data-copy="还想追问时，再点「去聊天试用」。示例会进入输入框，能修改或删掉。这次没有发送消息。"><b>04</b>带到聊天（可选）</button>
+</div>
+<div class="bar"><p id="caption" aria-live="polite">在推荐列表里看用途和登录条件。点击 Microsoft Learn 右侧的「连接」。</p><a id="original" href="screenshots/mcp-01-start.png" target="_blank" rel="noopener">查看原图 ↗</a></div>
+<figure><a class="stage" id="viewer" href="screenshots/mcp-01-start.png" target="_blank" rel="noopener"><img id="screen" src="screenshots/mcp-01-start.png" alt="按用途选择免登录或需要凭据的工具" width="1100" height="720"></a>
+<figcaption>使用临时项目和真实 Electron 窗口。首次查询使用公开的 Windows PowerToys 文档。点开<a href="screenshots/production-guide.png">没有配置聊天模型时的界面</a>，也能看到查询结果。</figcaption></figure>
+</section>
+<section id="services">
+<h2>六个推荐工具，分别验证到哪一步</h2>
+<p class="text">四个公开服务都返回了工具列表，也都实际执行了一次固定的只读查询。另两个只做匿名连接，未读取私人数据。</p>
+<div class="service"><strong>Microsoft Learn</strong><span>查看 Windows 怎么从图片复制文字</span><em>取回中文指南</em></div>
+<div class="service"><strong>DeepWiki</strong><span>获取 React 公开仓库的文档目录</span><em>取回目录</em></div>
+<div class="service"><strong>AWS Knowledge</strong><span>列出可用区域和区域编号</span><em>取回区域列表</em></div>
+<div class="service"><strong>Cloudflare Docs</strong><span>检索 Pages 使用说明</span><em>取回文档摘要</em></div>
+<div class="service"><strong>Notion</strong><span>检测到需要浏览器登录，并识别到授权范围</span><em class="gate">未使用真实账号</em></div>
+<div class="service"><strong>GitHub</strong><span>检测到需要认证，提供令牌填写入口</span><em class="gate">未使用真实令牌</em></div>
+</section>
+<section id="findings">
+<h2>我在走查里遇到的卡点</h2>
+<p class="text">展开一项可以看修复后的实际界面。带有本机地址的图片来自隔离测试服务。</p>
+<div class="rows">
+<details><summary>还没建项目，入口被初始化页面挡住</summary><p>现在直接打开工具连接可以先选文件夹。取消会留在这里，选好就回到工具列表。新工具默认只给刚才选的项目使用。</p><a href="screenshots/production-empty.png"><img loading="lazy" src="screenshots/production-empty.png" alt="没有项目时可以直接选择文件夹"></a></details>
+<details><summary>看到测试成功，却不知道聊天能否使用</summary><p>聊天加载失败会优先显示，上一次测试带有时间。两者同时出现时，会说明下次如何重试。这里注入了会话失败状态。</p><a href="screenshots/mcp-13-status.png"><img loading="lazy" src="screenshots/mcp-13-status.png" alt="聊天加载失败与测试通过分别显示"></a></details>
+<details><summary>模型不支持工具，用户反复重连</summary><p>切换到不兼容的后端时，页面说明当前限制并提供模型设置入口。仍然可以测试服务，聊天试用入口会隐藏。</p><a href="screenshots/mcp-12-backend.png"><img loading="lazy" src="screenshots/mcp-12-backend.png" alt="不支持 MCP 的后端有单独引导"></a></details>
+<details><summary>令牌过期，更新按钮却只打开请求头</summary><p>现在点「更新访问令牌」直接进入空的密码框。测试中填入新令牌后恢复了连接，原值没有回显。</p><a href="screenshots/production-repair.png"><img loading="lazy" src="screenshots/production-repair.png" alt="令牌更新表单"></a></details>
+<details><summary>导入配置时，担心电脑会立即运行命令</summary><p>先展示程序、参数和访问范围，必须确认信任。批量添加即使最后只勾一项也只保存。取消慢速测试、离开项目面板时，检查了对应进程已退出。</p><a href="screenshots/mcp-07-trust.png"><img loading="lazy" src="screenshots/mcp-07-trust.png" alt="本地程序确认框和禁用的连接按钮"></a></details>
+<details><summary>导入别人给的配置，缺了环境变量</summary><p>先核对服务将获得哪些变量。缺失时给出变量名和修复办法，测试不会向外发请求。普通用户也可以改用令牌输入框。</p><a href="screenshots/mcp-11-variable.png"><img loading="lazy" src="screenshots/mcp-11-variable.png" alt="明确指出未配置的环境变量"></a></details>
+<details><summary>不知道某个工具能做什么</summary><p>默认每次询问。项目里能逐项禁止。未知工具即使自称只读也无法设成始终允许。用本机 Claude Code 和模拟模型验证了拒绝后的调用没有到达工具。</p><a href="screenshots/mcp-09-permissions.png"><img loading="lazy" src="screenshots/mcp-09-permissions.png" alt="按项目查看工具和管理调用权限"></a></details>
+<details><summary>窗口收窄，长地址挤占操作空间</summary><p>在 770 × 690 的深色窗口中，服务地址和时间可以换行，右侧仍保留管理入口。</p><a href="screenshots/mcp-08-narrow.png"><img loading="lazy" src="screenshots/mcp-08-narrow.png" alt="深色窄窗口中查看五个已添加的工具"></a></details>
+</div>
+</section>
+<section class="notes"><h2>新手能顺利用到哪一步</h2>
+<p>我的判断是，首次使用可从 Microsoft Learn 开始。选用途、确认项目、看结果，三步都有明确的下一步。外部账号的权限选择、本机依赖安装仍需要服务方说明。</p>
+<p>我按新手路径操作并检查了截图，没有邀请真实新手。聊天中的外部 MCP 调用目前只接入 Claude Code。浏览器登录回调和续期在本机服务上跑通，系统钥匙串和第三方账号实登仍需在真实环境复核。</p>
+<p class="small">这份记录对应当前工作区。已完成开发自检，未进行绑定提交版本的独立桌面验收。</p></section>
+<footer><span><a href="TODO.md">11 项任务</a><a href="ExampleMapping.md">验收场景</a><a href="verification.md">验证方法与边界</a></span><a href="#walk">返回体验流程 ↑</a></footer>
+</main>
+<script>
+const buttons=[...document.querySelectorAll('.flow button')]
+const screenImage=document.getElementById('screen')
+buttons.forEach((button,index)=>{
+  button.addEventListener('click',()=>{
+    for(const b of buttons)b.setAttribute('aria-pressed',String(b===button))
+    const src='screenshots/'+button.dataset.shot+'.png'
+    screenImage.src=src
+    screenImage.alt=button.dataset.copy
+    document.getElementById('caption').textContent=button.dataset.copy
+    document.getElementById('viewer').href=src
+    document.getElementById('original').href=src
+  })
+  button.addEventListener('keydown',e=>{
+    if(!['ArrowLeft','ArrowRight'].includes(e.key))return
+    e.preventDefault()
+    const next=buttons[(index+(e.key==='ArrowRight'?1:-1)+buttons.length)%buttons.length]
+    next.focus()
+    next.click()
+  })
+})
+</script>
+</body>
+</html>

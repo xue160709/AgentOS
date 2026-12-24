@@ -27,6 +27,8 @@
     "audit:voice-command-bdd": "node electron/voice-command-bdd-audit.mjs",
     "audit:voice-phrases": "node electron/voice-phrases-audit.mjs",
     "verify:gemini-live": "electron scripts/verify-voice-window.cjs --gemini-live",
+    "verify:mcp": "electron scripts/verify-voice-window.cjs --mcp",
+    "verify:mcp:main": "electron scripts/verify-mcp-main.cjs",
     "verify:voice-windows": "electron scripts/verify-voice-window.cjs",
     "verify:voice-windows:dev": "node scripts/build-voice-dev-fixture.mjs && electron scripts/verify-voice-window.cjs --dev-fixture",
     "verify:voice-origin": "electron scripts/verify-voice-window.cjs --voice-origin",

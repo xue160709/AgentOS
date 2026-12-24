@@ -360,6 +360,7 @@ function contextCategoryLabel(name: string, t: (path: string) => string): string
 function mcpTone(status: string): ClaudeAgentStatusHealth {
   const normalized = status.trim().toLowerCase()
   if (normalized === 'connected') return 'ready'
+  if (normalized === 'tested' || normalized === 'unsupported') return 'idle'
   if (normalized === 'pending' || normalized === 'untested') return 'partial'
   return 'error'
 }
@@ -372,6 +373,9 @@ function formatMcpServerStatus(
   if (normalized === 'connected') {
     return t('statusPanel.mcpConnectedTools', { count: server.toolCount ?? 0 })
   }
+  if (normalized === 'tested') return t('workspace.agentSettingsMcpStatusProjectAvailableTools',{count:server.toolCount??0})
+  if (normalized === 'unsupported') return t('settings.mcp.unsupported')
+  if (normalized === 'needs-auth') return t('workspace.agentSettingsMcpStatusNeedsAuth')
   if (normalized === 'pending' || normalized === 'untested') return t('statusPanel.mcpPending')
   return t('statusPanel.mcpDisconnected')
 }

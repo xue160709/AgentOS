@@ -1,6 +1,6 @@
 /**
  * Isolated Electron check. Only compiled renderer/preload bundles are loaded.
- * No system mic, global shortcuts, user projects or provider accounts.
+ * No system mic, global shortcuts, user projects or provider accounts. Only --mcp --live-mcp allows public demo traffic.
  */
 const { app, BrowserWindow, ipcMain, session } = require('electron')
 const assert = require('node:assert/strict')
@@ -14,14 +14,16 @@ const root = path.resolve(__dirname, '..')
 const liveChecks = process.argv.includes('--gemini-live')
 let liveFixture
 const websiteChecks = process.argv.includes('--website-bindings')
+const mcpChecks = process.argv.includes('--mcp')
+let mcpFixture
 const toolChecks = process.argv.includes('--cli-tools')
 let toolFixture
-const modelChecks = toolChecks || process.argv.includes('--shared-models')
+const modelChecks = mcpChecks || toolChecks || process.argv.includes('--shared-models')
 const sdkChecks = process.argv.includes('--sdk')
 const dev = sdkChecks || process.argv.includes('--dev-fixture')
 const sequenceChecks = process.argv.includes('--sequence')
 const originChecks = process.argv.includes('--voice-origin')
-const broker = (liveChecks && !process.argv.includes('--legacy-live')) || websiteChecks || originChecks || process.argv.includes('--project-chat')
+const broker = (liveChecks && !process.argv.includes('--legacy-live')) || mcpChecks || websiteChecks || originChecks || process.argv.includes('--project-chat')
 let rearrange
 const brokerWrites = [], applications = []
 const renderer = path.join(root, dev ? 'test-results/voice-reliability/dev' : 'dist')
@@ -29,7 +31,7 @@ const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'agentos-voice-test-'))
 app.setPath('userData', profile)
 app.setPath('sessionData', profile)
 app.commandLine.appendSwitch('disable-background-networking')
-const out = path.resolve(process.env.VOICE_TEST_OUTPUT || path.join(root, 'test-results/voice-reliability', websiteChecks ? 'website-connections' : liveChecks ? 'gemini-live' : sdkChecks ? 'sdk' : sequenceChecks ? 'sequence' : originChecks ? 'voice-origin-windows' : broker ? 'project-chat-windows' : dev ? 'dev-windows' : 'windows'))
+const out = path.resolve(process.env.VOICE_TEST_OUTPUT || (mcpChecks && path.join(root, 'test-results/mcp-connections')) || path.join(root, 'test-results/voice-reliability', websiteChecks ? 'website-connections' : liveChecks ? 'gemini-live' : sdkChecks ? 'sdk' : sequenceChecks ? 'sequence' : originChecks ? 'voice-origin-windows' : broker ? 'project-chat-windows' : dev ? 'dev-windows' : 'windows'))
 fs.mkdirSync(out, { recursive: true })
 
 function load(file) {
@@ -83,7 +85,7 @@ async function capture(win, name) {
   await wait(100)
   const image = await win.webContents.capturePage()
   assert.ok(!image.isEmpty())
-  fs.writeFileSync(path.join(out, name + '.png'), (toolChecks ? image.resize({width:win.getContentSize()[0]}) : image).toPNG())
+  fs.writeFileSync(path.join(out, name + '.png'), (toolChecks || mcpChecks ? image.resize({width:win.getContentSize()[0]}) : image).toPNG())
 }
 
 const fixtures = [
@@ -270,6 +272,7 @@ function handlers() {
   if (liveChecks) liveFixture = require('./verify-live-window.cjs').fixture({
     load, profile, adapter, events, gate, speech, commands, renderer, main: () => main, panel: () => voice,
   })
+  if (mcpChecks) mcpFixture = require('./verify-mcp-window.cjs').fixture({ load, profile, adapter, workspace })
   const registered = new Set()
   for (const [name, channel] of Object.entries(invoke)) {
     if (name === 'getAppVersion' || registered.has(channel)) continue
@@ -367,6 +370,7 @@ function handlers() {
     threadId: request?.threadId ?? '', health: 'ready', active: false, configSource: 'settings',
     authentication: 'api-key', baseUrl: '', endpointHost: '', configuredModel: 'MiniMax-M2', reportedModel: '',
     permissionMode: 'default', tools: [], skills: [], plugins: [], mcpServers: [],
+    ...(mcpChecks ? mcpFixture.status : {}),
   }))
   ipcMain.handle('claude-chat:submit', (_, request) => {
     chat.push(request)
@@ -859,6 +863,14 @@ async function run() {
   if (modelChecks) {
     await main.loadFile(path.join(renderer, 'index.html'))
     await until(()=>count(main,'textarea.chat-input'),'chat page')
+    if (mcpChecks) {
+      try {
+        await require('./verify-mcp-window.cjs').verify({ main, js, value, count, body, click, setValue, capture,
+          until, wait, pass, chat, mcpFixture, workspace })
+        assert.deepEqual(failures, [])
+      } finally { mcpFixture.close() }
+      return
+    }
     const verify=toolChecks ? require('./verify-tool-window.cjs').verify : require('./verify-model-window.cjs')
     await verify({main,js,value,count,body,click,setValue,capture,until,wait,settings,pass,workspace,agentSettings,toolFixture})
     await toolFixture?.manager.dispose()
@@ -1384,7 +1396,7 @@ function finish(exitCode) {
     chat: chat.map(({ threadId, text, modelPick, attachments }) => ({ threadId, text, modelPick, attachmentCount: attachments?.length })),
     changes: operations.map(({ patch }) => patch), intentCount: prompts.length,
   }, null, 2))
-  console.log(websiteChecks ? 'Website Electron checks:' : 'Voice Electron checks:', passed.length, 'output:', out)
+  console.log(mcpChecks ? 'MCP Electron checks:' : websiteChecks ? 'Website Electron checks:' : 'Voice Electron checks:', passed.length, 'output:', out)
   speech.dispose()
   for (const win of [main, voice]) if (win && !win.isDestroyed()) win.destroy()
   app.exit(exitCode)

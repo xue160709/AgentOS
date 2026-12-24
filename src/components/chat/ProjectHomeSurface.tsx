@@ -1,3 +1,4 @@
+import { mcpRisk, canRememberMcpTool, mcpDisplayName } from '../../mcp-connections'
 /**
  * Agent Mode card home surface rendered from per-card Home Plugins.
  */
@@ -315,13 +316,22 @@ export function ProjectHomeSurface({
   const [mcpServerProbeCache, setMcpServerProbeCache] = useState<AgentMcpServerProbeCache>({})
   const [mcpSettingsStatus, setMcpSettingsStatus] = useState('')
   const [mcpSettingsOperation, setMcpSettingsOperation] = useState<ProjectMcpOperation>('idle')
-  const autoTestedProjectMcpSignatureRef = useRef('')
   const agentSettingsLoadSeqRef = useRef(0)
   const [agentSettingsReady, setAgentSettingsReady] = useState(false)
   const [invalidPolicyRows, setInvalidPolicyRows] = useState<ManualMcpPolicyRow[] | null>(null)
   const projectDocsLoadSeqRef = useRef(0)
   const projectContextLoadSeqRef = useRef(0)
   const projectMcpProbeSeqRef = useRef(0)
+  const projectMcpProbeIdRef = useRef('')
+  const mcpConflict = useRef(false)
+  const cancelProjectMcpProbe = useCallback(() => {
+    ++projectMcpProbeSeqRef.current
+    const id = projectMcpProbeIdRef.current
+    projectMcpProbeIdRef.current = ''
+    if (id) void window.desktop?.cancelMcpOperation?.(id)
+  }, [])
+  useEffect(() => cancelProjectMcpProbe, [cancelProjectMcpProbe])
+  const mcpRevisionRef = useRef<string | undefined>(undefined)
   const projectPathRef = useRef(project.path)
   const agentSettingsOpenRef = useRef(agentSettingsOpen)
   const agentSettingsPanelRef = useRef(agentSettingsPanel)
@@ -346,18 +356,17 @@ export function ProjectHomeSurface({
   }, [agentStatusSnapshot, project.path])
 
   useEffect(() => {
-    autoTestedProjectMcpSignatureRef.current = ''
     agentSettingsLoadSeqRef.current += 1
-    projectMcpProbeSeqRef.current += 1
+    cancelProjectMcpProbe()
     setMcpSettingsOperation('idle')
     setMcpSettingsStatus('')
-  }, [project.path])
+  }, [project.path, cancelProjectMcpProbe])
 
   useEffect(() => {
     if (agentSettingsOpen && agentSettingsPanel === 'mcp') return
-    projectMcpProbeSeqRef.current += 1
+    cancelProjectMcpProbe()
     setMcpSettingsOperation((operation) => (operation === 'testing' ? 'idle' : operation))
-  }, [agentSettingsOpen, agentSettingsPanel])
+  }, [agentSettingsOpen, agentSettingsPanel, cancelProjectMcpProbe])
 
   const homeAreaRef = useRef<HTMLDivElement>(null)
   const loadHomePlugins = useCallback(async () => {
@@ -507,6 +516,7 @@ export function ProjectHomeSurface({
       const overrides = result.settings.skillModelOverrides ?? {}
       setSkillModelOverrides(overrides)
       setDraftSkillModelOverrides(overrides)
+      mcpRevisionRef.current = result.settings.mcpRevision
       const servers = result.settings.mcpServers ?? []
       setMcpServers(servers)
       setDraftMcpServers(servers)
@@ -858,21 +868,27 @@ export function ProjectHomeSurface({
     servers: AgentMcpServerConfig[]
     policies: AgentMcpToolPolicies
     policyError?: string
+    overrides?: AgentMcpServerOverrides
   }>({
     validate: ({ servers, policies, policyError }) => policyError || validateMcpSettings(servers, normalizeMcpPoliciesForSave(policies), t) || null,
-    save: async ({ projectPath: targetPath, servers, policies }) => {
+    save: async ({ projectPath: targetPath, overrides, policies }) => {
       const saveAgentModeSettings = window.desktop?.saveAgentModeSettings
       if (!saveAgentModeSettings) return { ok: false, error: t('settings.agentMode.bridgeUnavailable') }
-      projectMcpProbeSeqRef.current += 1
+      cancelProjectMcpProbe()
       setMcpSettingsOperation((operation) => (operation === 'testing' ? 'idle' : operation))
-      const nextOverrides = overridesFromMcpServers(servers)
       const nextPolicies = normalizeMcpPoliciesForSave(policies)
       const result = await saveAgentModeSettings(targetPath, {
-        mcpServerOverrides: nextOverrides,
+        ...(overrides ? {mcpServerOverrides:overrides} : {}),
+        expectedMcpRevision:mcpRevisionRef.current,
         mcpToolPolicies: nextPolicies,
       })
-      if (!result.ok) return { ok: false, error: result.message }
+      if (!result.ok) {
+        if (result.code === 'mcp_changed') mcpConflict.current = true
+        return { ok: false, error: result.message }
+      }
       if (projectPathRef.current !== targetPath) return { ok: true }
+      mcpConflict.current = false
+      mcpRevisionRef.current = result.settings.mcpRevision
       setMcpServers(result.settings.mcpServers ?? [])
       setMcpServerOverrides(result.settings.mcpServerOverrides ?? {})
       setMcpToolPolicies(result.settings.mcpToolPolicies ?? {})
@@ -898,9 +914,15 @@ export function ProjectHomeSurface({
 
   const wasOpen = useRef(agentSettingsOpen)
   useEffect(() => {
-    if (agentSettingsOpen && !wasOpen.current) refreshAgentSettings()
+    if (agentSettingsOpen && !wasOpen.current) {
+      if (mcpConflict.current) {
+        projectMcpAutoSave.reset()
+        mcpConflict.current = false
+      }
+      refreshAgentSettings()
+    }
     wasOpen.current = agentSettingsOpen
-  }, [agentSettingsOpen, refreshAgentSettings])
+  }, [agentSettingsOpen, refreshAgentSettings, projectMcpAutoSave.reset])
 
   const cardOrderAutoSave = useAutoSave<{
     projectPath: string
@@ -1026,19 +1048,19 @@ export function ProjectHomeSurface({
       setDraftMcpServers(nextServers)
       setDraftMcpServerOverrides(nextOverrides)
       void projectMcpAutoSave.saveNow(
-        { projectPath: project.path, servers: nextServers, policies: draftMcpToolPolicies },
+        { projectPath: project.path, servers: nextServers, overrides:nextOverrides, policies: draftMcpToolPolicies },
         {
-          previous: { projectPath: project.path, servers: prevServers, policies: draftMcpToolPolicies },
-          onRollback: ({ servers }) => {
+          previous: { projectPath: project.path, servers: prevServers, overrides:draftMcpServerOverrides, policies: draftMcpToolPolicies },
+          onRollback: ({ servers, overrides }) => {
             if (projectPathRef.current === project.path) {
               setDraftMcpServers(servers)
-              setDraftMcpServerOverrides(overridesFromMcpServers(servers))
+              setDraftMcpServerOverrides(overrides ?? {})
             }
           },
         },
       )
     },
-    [draftMcpServers, draftMcpToolPolicies, project.path, projectMcpAutoSave.saveNow],
+    [draftMcpServers, draftMcpToolPolicies, draftMcpServerOverrides, project.path, projectMcpAutoSave.saveNow],
   )
 
   const handleMcpPoliciesChange = useCallback(
@@ -1046,17 +1068,17 @@ export function ProjectHomeSurface({
       agentSettingsLoadSeqRef.current += 1
       setInvalidPolicyRows(policyError && rows ? rows : null)
       if (policyError) {
-        projectMcpAutoSave.scheduleSave({ projectPath: project.path, servers: draftMcpServers, policies: nextPolicies, policyError })
+        projectMcpAutoSave.scheduleSave({ projectPath: project.path, servers: draftMcpServers, overrides: draftMcpServerOverrides, policies: nextPolicies, policyError })
         return
       }
       setDraftMcpToolPolicies(nextPolicies)
       if (mode === 'immediate') {
-        void projectMcpAutoSave.saveNow({ projectPath: project.path, servers: draftMcpServers, policies: nextPolicies })
+        void projectMcpAutoSave.saveNow({ projectPath: project.path, servers: draftMcpServers, overrides: draftMcpServerOverrides, policies: nextPolicies })
       } else {
-        projectMcpAutoSave.scheduleSave({ projectPath: project.path, servers: draftMcpServers, policies: nextPolicies })
+        projectMcpAutoSave.scheduleSave({ projectPath: project.path, servers: draftMcpServers, overrides: draftMcpServerOverrides, policies: nextPolicies })
       }
     },
-    [draftMcpServers, project.path, projectMcpAutoSave.saveNow, projectMcpAutoSave.scheduleSave],
+    [draftMcpServers, draftMcpServerOverrides, project.path, projectMcpAutoSave.saveNow, projectMcpAutoSave.scheduleSave],
   )
 
   const handleCardOrderChange = useCallback(
@@ -1099,6 +1121,7 @@ export function ProjectHomeSurface({
   const refreshProjectMcpProbeStatus = useCallback(async (servers: AgentMcpServerConfig[]) => {
     const enabledServers = servers.filter((server) => server.enabled)
     if (enabledServers.length === 0) return
+    cancelProjectMcpProbe()
     const requestProjectPath = project.path
     const requestSeq = projectMcpProbeSeqRef.current + 1
     projectMcpProbeSeqRef.current = requestSeq
@@ -1121,7 +1144,9 @@ export function ProjectHomeSurface({
       for (const server of enabledServers) {
         if (!isCurrentProbe()) return
         setMcpSettingsStatus(t('settings.mcp.testing', { name: server.name }))
+        projectMcpProbeIdRef.current = server.id ?? ''
         const result = await testGlobalMcpServer(server)
+        if (isCurrentProbe()) projectMcpProbeIdRef.current = ''
         if (!isCurrentProbe()) return
         const snapshot = result.snapshot
         if (snapshot) {
@@ -1138,27 +1163,18 @@ export function ProjectHomeSurface({
       if (!isCurrentProbe()) return
       setMcpSettingsStatus(error instanceof Error ? error.message : String(error))
     } finally {
-      if (isCurrentProbe()) setMcpSettingsOperation('idle')
+      if (isCurrentProbe()) {
+        projectMcpProbeIdRef.current = ''
+        setMcpSettingsOperation('idle')
+      }
     }
-  }, [project.path, t])
+  }, [project.path, t, cancelProjectMcpProbe])
 
   const refreshMcpStatus = useCallback(() => {
-    void refreshProjectMcpProbeStatus(mcpServers)
-    onRefreshAgentStatus(true)
-  }, [mcpServers, onRefreshAgentStatus, refreshProjectMcpProbeStatus])
+    if(mcpServers.some(s=>s.enabled && s.transport==='stdio') && !window.confirm(t('settings.mcp.confirmLocalRefresh'))) return
+    void refreshProjectMcpProbeStatus(mcpServers).then(()=>onRefreshAgentStatus(false))
+  }, [mcpServers, refreshProjectMcpProbeStatus,t,onRefreshAgentStatus])
 
-  useEffect(() => {
-    if (!agentSettingsOpen || agentSettingsPanel !== 'mcp' || projectMcpAutoSave.status === 'invalid') return
-    const enabledServers = mcpServers.filter((server) => server.enabled)
-    const signature = enabledServers.map((server) => `${server.name}:${buildMcpServerConfigSignature(server)}`).join('|')
-    const signatureKey = `${project.path}:${signature}`
-    if (!signature || autoTestedProjectMcpSignatureRef.current === signatureKey) return
-    autoTestedProjectMcpSignatureRef.current = signatureKey
-    const uncached = enabledServers.filter((server) => !getMatchingMcpProbeSnapshot(server, mcpServerProbeCache))
-    if (uncached.length > 0) {
-      void refreshProjectMcpProbeStatus(uncached)
-    }
-  }, [agentSettingsOpen, agentSettingsPanel, mcpServerProbeCache, mcpServers, project.path, projectMcpAutoSave.status, refreshProjectMcpProbeStatus])
 
   const deleteCard = async (item: HomePluginRunItem) => {
     const deleteHomePlugin = window.desktop?.deleteHomePlugin
@@ -1414,7 +1430,6 @@ export function ProjectHomeSurface({
           skillSaveState={skillModelsAutoSave}
           onRetrySkillSettings={() => void skillModelsAutoSave.retry()}
           onDraftSkillModelOverridesChange={handleSkillModelOverridesChange}
-          mcpServers={mcpServers}
           draftMcpServers={draftMcpServers}
           draftMcpServerOverrides={draftMcpServerOverrides}
           draftMcpToolPolicies={draftMcpToolPolicies}
@@ -2451,7 +2466,6 @@ function AgentSettingsModal({
   skillSaveState,
   onRetrySkillSettings,
   onDraftSkillModelOverridesChange,
-  mcpServers,
   draftMcpServers,
   draftMcpServerOverrides,
   draftMcpToolPolicies,
@@ -2513,7 +2527,6 @@ function AgentSettingsModal({
   skillSaveState: AutoSaveState
   onRetrySkillSettings: () => void
   onDraftSkillModelOverridesChange: (overrides: Record<string, ChatModelPick>) => void
-  mcpServers: AgentMcpServerConfig[]
   draftMcpServers: AgentMcpServerConfig[]
   draftMcpServerOverrides: AgentMcpServerOverrides
   draftMcpToolPolicies: AgentMcpToolPolicies
@@ -2669,7 +2682,6 @@ function AgentSettingsModal({
               />
             ) : activePanel === 'mcp' ? (
               <McpSettingsPanel
-                savedServers={mcpServers}
                 draftServers={draftMcpServers}
                 draftOverrides={draftMcpServerOverrides}
                 draftPolicies={draftMcpToolPolicies}
@@ -3145,7 +3157,6 @@ function SkillsModelSettingsPanel({
 }
 
 function McpSettingsPanel({
-  savedServers,
   draftServers,
   draftOverrides,
   draftPolicies,
@@ -3161,7 +3172,6 @@ function McpSettingsPanel({
   onDraftPoliciesChange,
   onRefreshStatus,
 }: {
-  savedServers: AgentMcpServerConfig[]
   draftServers: AgentMcpServerConfig[]
   draftOverrides: AgentMcpServerOverrides
   draftPolicies: AgentMcpToolPolicies
@@ -3187,6 +3197,8 @@ function McpSettingsPanel({
       return snapshot.tools.map((tool) => ({
         serverName: server.name,
         toolName: tool.name,
+        risk:canRememberMcpTool(server, tool.name) ? 'read' : mcpRisk(tool),
+        canAllow:canRememberMcpTool(server,tool.name),
         fullName: `mcp__${server.name}__${tool.name}`,
         description: tool.description,
       }))
@@ -3238,6 +3250,7 @@ function McpSettingsPanel({
   }, [statusServers])
 
   const updateServer = (index: number, patch: Partial<AgentMcpServerConfig>) => {
+    if (draftServers[index]?.transport==='stdio' && patch.enabled===true && !window.confirm(t('settings.mcp.trustAgain'))) return
     const nextServers = draftServers.map((server, serverIndex) => (serverIndex === index ? { ...server, ...patch } : server))
     const target = nextServers[index]
     const nextOverrides =
@@ -3301,14 +3314,15 @@ function McpSettingsPanel({
               <span>{t('workspace.agentSettingsMcpRefreshStatus')}</span>
             </button>
           </div>
+          <a data-mm-label={t('settings.mcp.openGlobal')} className="mcp-settings-link" href="#settings/mcp">{t('settings.mcp.openGlobal')}</a>
           <div className="agent-mcp-installed-list" role="list" data-testid="mcp-installed-server-list">
             {draftServers.length === 0 ? (
               <p className="agent-context-empty">{t('workspace.agentSettingsMcpGlobalEmpty')}</p>
             ) : null}
             {draftServers.map((server, index) => {
-              const displayName = server.name.trim() || t('workspace.agentSettingsMcpUnnamed')
-              const savedName = savedServers[index]?.name?.trim() ?? ''
-              const runtimeStatus = statusByName.get(server.name.trim()) ?? (savedName ? statusByName.get(savedName) : undefined)
+              const displayName = mcpDisplayName(server) || t('workspace.agentSettingsMcpUnnamed')
+              const candidate = statusByName.get(server.name)
+              const runtimeStatus = candidate?.status==='unsupported' || candidate?.configSignature===server.configSignature ? candidate:undefined
               const probeSnapshot = getMatchingMcpProbeSnapshot(server, probeCache)
               const statusMeta = formatMcpSettingsServerStatus(server, runtimeStatus, probeSnapshot, t)
               const recoveryHint = formatMcpProjectRecoveryHint(server, runtimeStatus, probeSnapshot, t)
@@ -3366,10 +3380,7 @@ function McpSettingsPanel({
               <h4 id="agent-settings-mcp-policy-heading">{t('workspace.agentSettingsMcpPolicies')}</h4>
               <p>{t('workspace.agentSettingsMcpPoliciesHint')}</p>
             </div>
-            <button type="button" className="agent-card-secondary-button" data-mm-label={t('workspace.agentSettingsMcpAddPolicy')} onClick={addPolicy}>
-              <IconInline name="plus" />
-              <span>{t('workspace.agentSettingsMcpAddPolicy')}</span>
-            </button>
+
           </div>
           {discoveredToolGroups.length > 0 ? (
             <div className="agent-mcp-discovered-tools" role="list" data-testid="mcp-discovered-tool-policy-list">
@@ -3380,17 +3391,17 @@ function McpSettingsPanel({
               {discoveredToolGroups.map((group) => (
                 <div className="agent-mcp-discovered-tools__group" key={group.serverName}>
                   <div className="agent-mcp-discovered-tools__group-head">
-                    <strong>{group.serverName}</strong>
+                    <strong>{mcpDisplayName(draftServers.find(server=>server.name===group.serverName)!)}</strong>
                     <span>{t('workspace.agentSettingsMcpDiscoveredServerTools', { count: group.tools.length })}</span>
                   </div>
                   {group.tools.map((tool) => {
-                    const risk = formatMcpToolRisk(tool.toolName, tool.description, t)
+                    const risk = {tone:tool.risk==='read'?'low':tool.risk==='delete'?'high':'medium',label:t(`settings.mcp.risk.${tool.risk}`)}
                     const hasExplicitPolicy = Object.prototype.hasOwnProperty.call(draftPolicies, tool.fullName)
                     return (
                       <div className="agent-mcp-discovered-tool-row" role="listitem" key={tool.fullName}>
                         <span className="agent-mcp-discovered-tool-row__copy">
                           <strong>{tool.toolName}</strong>
-                          <small>{tool.description || tool.fullName}</small>
+                          <small>{tool.description || t('settings.mcp.noDescription')}</small>
                           <span className="agent-mcp-discovered-tool-row__meta">
                             <span className={`agent-mcp-risk agent-mcp-risk--${risk.tone}`} data-testid="mcp-tool-risk-annotation">
                               {risk.label}
@@ -3405,14 +3416,14 @@ function McpSettingsPanel({
                           <select
                             className="settings-input settings-select"
                             disabled={saveState.status === 'invalid'}
-                            value={draftPolicies[tool.fullName] ?? 'ask'}
+                            value={!tool.canAllow && draftPolicies[tool.fullName]==='allow'?'ask':draftPolicies[tool.fullName] ?? 'ask'}
                             data-mm-label={`${tool.toolName} ${t('workspace.agentSettingsMcpPolicy')}`}
                             data-mm-aliases={tool.fullName}
                             data-mm-exposure="value"
                             onChange={(event) => updateDiscoveredPolicy(tool.fullName, event.target.value as AgentMcpToolPolicy)}
                           >
                             <option value="ask">{t('workspace.agentSettingsMcpPolicyAsk')}</option>
-                            <option value="allow">{t('workspace.agentSettingsMcpPolicyAllow')}</option>
+                            <option value="allow" disabled={!tool.canAllow}>{t('workspace.agentSettingsMcpPolicyAllow')}</option>
                             <option value="deny">{t('workspace.agentSettingsMcpPolicyDeny')}</option>
                           </select>
                         </label>
@@ -3423,6 +3434,12 @@ function McpSettingsPanel({
               ))}
             </div>
           ) : null}
+          <details className="agent-mcp-manual" open={saveState.status==='invalid'||undefined}>
+            <summary data-mm-label={t('settings.mcp.manualPolicies')}>{t('settings.mcp.manualPolicies')} · {manualRows.length}</summary>
+            <button type="button" className="agent-card-secondary-button" data-mm-label={t('workspace.agentSettingsMcpAddPolicy')} onClick={addPolicy}>
+              <IconInline name="plus" />
+              <span>{t('workspace.agentSettingsMcpAddPolicy')}</span>
+            </button>
           <div className="agent-mcp-policy__list" role="list" data-testid="mcp-tool-policy-list">
             {manualRows.length === 0 ? (
               <p className="agent-context-empty">{t('workspace.agentSettingsMcpPolicyEmpty')}</p>
@@ -3450,11 +3467,10 @@ function McpSettingsPanel({
                     data-mm-label={`${row.toolName} ${t('workspace.agentSettingsMcpPolicy')}`}
                     data-mm-aliases={row.toolName}
                     data-mm-exposure="value"
-                    value={row.policy}
+                    value={row.policy === 'allow' ? 'ask' : row.policy}
                     onChange={(event) => updateManualRowPolicy(row.id, event.target.value as AgentMcpToolPolicy)}
                   >
                     <option value="ask">{t('workspace.agentSettingsMcpPolicyAsk')}</option>
-                    <option value="allow">{t('workspace.agentSettingsMcpPolicyAllow')}</option>
                     <option value="deny">{t('workspace.agentSettingsMcpPolicyDeny')}</option>
                   </select>
                   <small className="settings-field-row__hint" data-testid="mcp-policy-source-hint">
@@ -3475,6 +3491,7 @@ function McpSettingsPanel({
               </div>
             ))}
           </div>
+          </details>
         </section>
 
         {status && status !== t('settings.agentMode.loaded') ? (
@@ -3695,11 +3712,9 @@ function normalizeMcpPoliciesForSave(policies: AgentMcpToolPolicies): AgentMcpTo
   return next
 }
 
-function overridesFromMcpServers(servers: AgentMcpServerConfig[]): AgentMcpServerOverrides {
-  return Object.fromEntries(servers.map((server) => [server.name, { enabled: server.enabled }]))
-}
-
 type DiscoveredMcpToolOption = {
+  risk:ReturnType<typeof mcpRisk>
+  canAllow:boolean
   serverName: string
   toolName: string
   fullName: string
@@ -3716,21 +3731,6 @@ function groupMcpDiscoveredTools(tools: DiscoveredMcpToolOption[]): { serverName
     groups.set(tool.serverName, groupTools)
   }
   return [...groups.entries()].map(([serverName, groupTools]) => ({ serverName, tools: groupTools }))
-}
-
-function formatMcpToolRisk(
-  toolName: string,
-  description: string | undefined,
-  t: (path: string, params?: Record<string, string | number>) => string,
-): { tone: 'low' | 'medium' | 'high'; label: string } {
-  const text = `${toolName} ${description ?? ''}`.toLowerCase()
-  if (/(delete|remove|destroy|drop|reset|execute|exec|shell|bash|terminal|run|deploy|publish)/.test(text)) {
-    return { tone: 'high', label: t('workspace.agentSettingsMcpRiskHigh') }
-  }
-  if (/(write|create|update|edit|upload|send|post|commit|merge|move|rename|apply|patch)/.test(text)) {
-    return { tone: 'medium', label: t('workspace.agentSettingsMcpRiskMedium') }
-  }
-  return { tone: 'low', label: t('workspace.agentSettingsMcpRiskLow') }
 }
 
 function formatMcpProjectRecoveryHint(
@@ -3761,6 +3761,8 @@ function formatMcpSettingsServerStatus(
   if (!server.enabled) {
     return { tone: 'disabled', text: t('workspace.agentSettingsMcpStatusDisabled') }
   }
+  if(server.requiresLogin && !server.signedIn) return {tone:'error', text:t('workspace.agentSettingsMcpStatusNeedsAuth')}
+  if (runtimeStatus?.status === 'unsupported') return {tone:'pending',text:t('settings.mcp.unsupported')}
   if (runtimeStatus?.status === 'connected') {
     if (typeof runtimeStatus.toolCount === 'number') {
       return {
@@ -3799,8 +3801,8 @@ function formatMcpSettingsServerStatus(
   }
   if (probeSnapshot?.status === 'connected') {
     return {
-      tone: 'ready',
-      text: t('workspace.agentSettingsMcpStatusProjectAvailableTools', { count: probeSnapshot.tools.length }),
+      tone: 'pending',
+      text: t('workspace.agentSettingsMcpStatusProjectAvailableTools', { count: probeSnapshot.tools.length })+' · '+new Date(probeSnapshot.checkedAt).toLocaleString(),
     }
   }
   if (probeSnapshot?.status === 'needs-auth') {
@@ -3863,30 +3865,8 @@ function getMatchingMcpProbeSnapshot(
 ): AgentMcpServerProbeSnapshot | undefined {
   const snapshot = probeCache[server.name]
   if (!snapshot) return undefined
-  if (snapshot.configSignature !== buildMcpServerConfigSignature(server)) return undefined
+  if (snapshot.configSignature !== server.configSignature) return undefined
   return snapshot
-}
-
-function buildMcpServerConfigSignature(server: AgentMcpServerConfig): string {
-  return JSON.stringify({
-    transport: server.transport === 'http' || server.transport === 'sse' ? server.transport : 'stdio',
-    command: server.command.trim(),
-    args: server.args.map((arg) => arg.trim()).filter(Boolean),
-    env: cleanStringRecord(server.env),
-    cwd: server.cwd.trim(),
-    url: server.url.trim(),
-    headers: cleanStringRecord(server.headers),
-  })
-}
-
-function cleanStringRecord(record: Record<string, string>): Record<string, string> {
-  const output: Record<string, string> = {}
-  for (const [rawKey, rawValue] of Object.entries(record)) {
-    const key = rawKey.trim()
-    const value = rawValue.trim()
-    if (key && value) output[key] = value
-  }
-  return output
 }
 
 function collectMcpEnvReferences(servers: AgentMcpServerConfig[]): string[] {

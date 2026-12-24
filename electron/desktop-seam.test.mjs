@@ -363,7 +363,7 @@ test('Web search settings expose provider test seam and UI status hooks', () => 
 })
 
 test('Global MCP settings distinguish auto-test busy state from saving copy', () => {
-  const settingsPage = readFileSync(resolve(root, 'src/components/setting/ClaudeAgentSettingsPage.tsx'), 'utf8')
+  const settingsPage = readFileSync(resolve(root, 'src/components/setting/McpSettingsPage.tsx'), 'utf8')
   const zhLocale = readFileSync(resolve(root, 'src/locales/zh.json'), 'utf8')
   const enLocale = readFileSync(resolve(root, 'src/locales/en.json'), 'utf8')
 
@@ -409,7 +409,10 @@ test('Project MCP settings separate testing from saving and ignore stale async r
     /const isCurrentRequest = \(\) => agentSettingsLoadSeqRef\.current === requestSeq && projectPathRef\.current === requestProjectPath/,
   )
   assert.match(projectHomeSurface, /if \(!isCurrentRequest\(\)\) return[\s\S]{0,80}if \(!result\.ok\)/)
-  assert.match(saveMcpSettings, /projectMcpProbeSeqRef\.current \+= 1/)
+  assert.match(saveMcpSettings, /cancelProjectMcpProbe\(\)/)
+  assert.match(projectHomeSurface, /const cancelProjectMcpProbe = useCallback\([\s\S]{0,140}\+\+projectMcpProbeSeqRef\.current[\s\S]{0,220}cancelMcpOperation\?\.\(id\)/)
+  assert.match(projectHomeSurface, /useEffect\(\(\) => cancelProjectMcpProbe, \[cancelProjectMcpProbe\]\)/)
+  assert.match(projectHomeSurface, /projectMcpProbeIdRef\.current = server\.id \?\? ''\s+const result = await testGlobalMcpServer\(server\)/)
   assert.ok(saveMcpSettings.includes("setMcpSettingsOperation((operation) => (operation === 'testing' ? 'idle' : operation))"))
   assert.match(
     projectHomeSurface,

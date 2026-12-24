@@ -21,12 +21,14 @@ let steps = [],
   phase = '',
   abortDuringRequest
 const fixture = join(temp, 'mcp.cjs')
+const mcpCalls = join(cwd, 'mcp-calls.txt')
 writeFileSync(
   fixture,
   `
   require('node:readline').createInterface({input:process.stdin}).on('line', line=>{
     const q=JSON.parse(line)
     if (q.id==null) return
+    if (q.method==='tools/call') require('node:fs').appendFileSync('mcp-calls.txt','call;')
     const result=q.method==='initialize'?{protocolVersion:q.params.protocolVersion,serverInfo:{name:'sample',version:'1.0.0'},capabilities:{tools:{}}}
       :q.method==='tools/list'?{tools:[{name:'echo',description:'test only',inputSchema:{type:'object',properties:{}}}]}
       :q.method==='tools/call'?{content:[{type:'text',text:'MCP_OK_'+process.env.FIXTURE_ID}]}
@@ -175,14 +177,14 @@ try {
         appendSystemPrompt: 'HOST_CONTEXT',
         attachments: [],
         agents: {},
-        effectivePermissionMode: 'default',
+        effectivePermissionMode: name === 'mcp-refuse' ? 'bypassPermissions' : 'default',
         abortSignal: ctrl.signal,
         emit: (e) => events.push(e),
         requestPermission: async (p) => {
           approvals.push(p.toolName)
           return {
             behavior:
-              (p.toolName === 'Write' && p.input.file_path === file) || p.toolName === 'mcp__sample__echo'
+              (p.toolName === 'Write' && p.input.file_path === file) || (p.toolName === 'mcp__sample__echo' && name !== 'mcp-refuse')
                 ? 'allow'
                 : 'deny',
             message: 'Denied by test',
@@ -296,6 +298,8 @@ try {
         transport: 'stdio',
         command: process.execPath,
         args: [fixture],
+        cwd,
+        headers: {},
         env: { FIXTURE_ID: 'A' },
         enabled: true,
         alwaysLoad: true,
@@ -306,6 +310,15 @@ try {
   await turn('project-mcp', [['mcp__sample__echo', {}]], undefined, mcp)
   assert.ok(tools.includes('mcp__sample__echo'))
   assert.ok(requests.some((r) => r.phase === 'project-mcp' && JSON.stringify(r.last).includes('MCP_OK_A')))
+  assert.equal(approvals.filter(name=>name==='mcp__sample__echo').length,1,'only one approval per external call')
+  assert.equal(readFileSync(mcpCalls,'utf8'),'call;')
+  await turn('mcp-refuse', [['mcp__sample__echo', {}]], undefined, {
+    ...mcp, mcpToolPolicies: {mcp__sample__echo:'allow'},
+  })
+  assert.equal(approvals.filter(name=>name==='mcp__sample__echo').length,2,'unverified external tools still require approval')
+  assert.equal(readFileSync(mcpCalls,'utf8'),'call;', 'denied call must not reach the real stdio process')
+  assert.ok(!requests.some(r=>r.phase==='mcp-refuse'&&JSON.stringify(r.last).includes('MCP_OK_A')))
+  console.log('Verified a single approval and real denial of an unverified MCP tool even with a legacy allow and bypass mode.')
   assert.equal(readdirSync(temp).filter((s) => s.startsWith('agentos-cc-')).length, 0)
   const { ClaudeCliSession, resolveCliExecutablePath, buildCliEnv } = mod.exports
   phase = 'intent'

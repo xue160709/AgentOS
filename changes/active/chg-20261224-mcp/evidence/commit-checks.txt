@@ -1,0 +1,61 @@
+提交前隔离复跑 · 基线 8a601897161f4561c1dd834b24c8348bb7431e22
+
+4 并发，构建同时运行
+✖ Controlled fixture slow mode stays alive without listening and exits cleanly on SIGTERM (45003.518625ms)
+ℹ tests 717
+ℹ suites 0
+ℹ pass 716
+ℹ fail 0
+ℹ cancelled 1
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 60040.309583
+
+单独复跑 local-app-runtime.test.mjs
+ℹ tests 28
+ℹ suites 0
+ℹ pass 28
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 2119.296417
+
+3 并发，构建已结束
+ℹ tests 717
+ℹ suites 0
+ℹ pass 717
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 18062.787458
+
+(!) Some chunks are larger than 500 kB after minification. Consider:
+✓ built in 18.04s
+✓ built in 3.47s
+✓ built in 50ms
+
+typecheck exit 0
+> agentos@0.1.17 audit:omni-controls
+> node electron/omni-control-audit.mjs
+
+{
+  "tsxFileCount": 64,
+  "nativeControls": {
+    "total": 365,
+    "covered": 365,
+    "missing": 0,
+    "gaps": []
+  },
+  "customInteractiveControls": {
+    "total": 76,
+    "covered": 76,
+    "missing": 0,
+    "gaps": []
+  }
+}
+
+MCP Electron checks: 11
+MCP production main, settings navigation, link preview, IPC, SDK pagination, persistence, reload, login/cancel/refresh/logout, local trust and working directory PASSED
+MCP first-run empty project, cancel, select project and resume connection PASSED

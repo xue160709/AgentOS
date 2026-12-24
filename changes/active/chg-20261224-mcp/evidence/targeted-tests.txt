@@ -1,0 +1,36 @@
+✔ agent mode settings keep MCP definitions global and project switches local (99.198292ms)
+✔ agent mode settings persist global web search settings (38.452541ms)
+✔ agent mode settings cache MCP probe snapshots only for matching global configs (63.010667ms)
+✔ AC-SAVE-003: a scoped catalog reads only the current project default and observes reset (24.607875ms)
+✔ a voice approval cannot switch a changed MCP config, target or project at the write boundary (29.601833ms)
+✔ a guarded MCP write merges the latest unrelated project switches without storing approval metadata (28.933916ms)
+✔ MCP selected roots, global off, rename and recreation never transfer stale permissions (21.530667ms)
+✔ MCP credentials stay out of settings, renderer and cache, including legacy migration (10.518583ms)
+✔ MCP test snapshots use a non-reversible configuration digest and a changed config invalidates it (5.318959ms)
+✔ MCP import is a local allowlist preview, never imports identity, trust, scope or policy (1.755042ms)
+✔ MCP a matching cached test cannot disguise live failures, no support, or different config (0.847834ms)
+✔ MCP stale writes, changed launch arguments, dropped grants and disallowed projects stay isolated (8.143459ms)
+✔ MCP an unavailable vault never erases legacy config or blocks unrelated project reads (1.13375ms)
+✔ MCP long public hostnames keep their template while signed paths and query strings are protected (1.177208ms)
+✔ MCP a changed source drops extra project grants and implicit credential transfers but keeps denials (5.57625ms)
+✔ MCP a hidden server keeps its off switch when visible tools change, stale project writes fail closed (13.11675ms)
+✔ MCP conflicting legacy services migrate once with distinct IDs, scopes, secrets and policies (3.458542ms)
+✔ MCP incompatible old names pause without locking unrelated saves or applying a modified old record (12.431792ms)
+✔ MCP fixed examples show human-readable fields and keep arbitrary links out (10.038375ms)
+✔ MCP signing into a new account drops extra project grants and preserves stops while renewing the same account does not (10.134458ms)
+✔ MCP a malformed older URL cannot block migration or appear in plain settings (3.606917ms)
+✔ MCP http negotiates, lists all pages and closes (50.513834ms)
+✔ MCP sse negotiates, lists all pages and closes (19.267667ms)
+✔ MCP stdio test and chat use same cwd, paginated list and real tool (93.745833ms)
+✔ MCP no raw error echo, 401, cancellation and timeout are distinct (125.254375ms)
+✔ MCP OAuth dynamic client, state, PKCE, refresh and user cancellation (24.065417ms)
+✔ MCP echoed resolved environment credentials and signed-URL parameters stay out of probe and host response (17.595ms)
+✔ MCP service follows the explicit challenge, checks callback state, renews on 401 and blocks stale grants (102.725792ms)
+ℹ tests 28
+ℹ suites 0
+ℹ pass 28
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 604.862625

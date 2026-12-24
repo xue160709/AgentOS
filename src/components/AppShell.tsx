@@ -1861,7 +1861,7 @@ export function AppShell() {
   )
 
   const createProjectFromExistingPath = useCallback(
-    async (projectPath: string) => {
+    async (projectPath: string, destination: 'home' | 'mcp' = 'home') => {
       const value = projectPath.trim()
       if (!value) return
       const scratchDefault = t('project.scratchDefaultName')
@@ -1873,15 +1873,19 @@ export function AppShell() {
         { preserveSelection: false },
       )
       if (!result.ok) return result
-      goHome()
-      requestAnimationFrame(() => void chatRef.current?.focusComposer())
+      if (destination === 'mcp') {
+        window.location.hash = 'settings/mcp'
+      } else {
+        goHome()
+        requestAnimationFrame(() => void chatRef.current?.focusComposer())
+      }
       return result
     },
     [goHome, t, workspaceCommandClient],
   )
 
   const createProject = useCallback(
-    async (mode: 'scratch' | 'existing') => {
+    async (mode: 'scratch' | 'existing', destination: 'home' | 'mcp' = 'home') => {
       let value: string | undefined
       if (mode === 'scratch') {
         value = window.prompt(t('project.promptNewName'), t('project.scratchDefaultName'))?.trim()
@@ -1893,7 +1897,7 @@ export function AppShell() {
       if (!value) return
 
       if (mode === 'existing') {
-        await createProjectFromExistingPath(value)
+        await createProjectFromExistingPath(value, destination)
         return
       }
 
@@ -3039,7 +3043,8 @@ export function AppShell() {
     /> : null}
   </>
 
-  if (chatWorkspace.projects.length === 0 && chatWorkspace.workspaceTabs.length === 0) {
+  const openingMcp = activeViewId === 'settings' && settingsCategory === 'mcp'
+  if (chatWorkspace.projects.length === 0 && chatWorkspace.workspaceTabs.length === 0 && !openingMcp) {
     return (
       <div className="app-shell app-shell-empty" id="app-shell">
         {pairingDialog}
@@ -3372,9 +3377,15 @@ export function AppShell() {
                       <h1 className="app-main-heading">{t('settings.mcp.pageTitle')}</h1>
                       <p className="settings-lede">{t('settings.mcp.pageLede')}</p>
                     </header>
-                    <div className="settings-mcp-empty" data-testid="mcp-settings-no-project-empty" role="status">
+                    <div className="settings-mcp-empty mcp-project-entry" data-testid="mcp-settings-no-project-empty" role="status">
                       <strong>{t('settings.mcp.noActiveProjectTitle')}</strong>
                       <span>{t('settings.mcp.noActiveProjectBody')}</span>
+                      <div>
+                        <button type="button" className="btn btn-primary" data-mm-label={t('settings.mcp.openFolder')}
+                          onClick={() => void createProject('existing', 'mcp')}>{t('settings.mcp.openFolder')}</button>
+                        <button type="button" className="btn btn-ghost" data-mm-label={t('settings.mcp.backToApp')}
+                          onClick={() => goHome()}>{t('settings.mcp.backToApp')}</button>
+                      </div>
                     </div>
                   </section>
                 </main>

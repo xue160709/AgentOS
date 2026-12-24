@@ -1,0 +1,38 @@
+{
+  "calls": [
+    "initialize",
+    "notifications/initialized",
+    "tools/list",
+    "tools/list",
+    "initialize",
+    "notifications/initialized",
+    "tools/list",
+    "tools/list",
+    "initialize",
+    "notifications/initialized",
+    "tools/list",
+    "tools/list"
+  ],
+  "errors": [],
+  "liveGuideAndSetup": true,
+  "manualTokenRecovery": true,
+  "oauth": {
+    "grants": [
+      "authorization_code",
+      "refresh_token"
+    ],
+    "opened": 2,
+    "cancelled": true,
+    "loggedOut": true,
+    "fixtureBrowserAndVault": true
+  },
+  "local": {
+    "trustRequired": true,
+    "cwd": true,
+    "credentialsMasked": true
+  },
+  "tools": 2,
+  "reloaded": true,
+  "scope": "current",
+  "invalidReferenceRejected": true
+}

@@ -19,7 +19,7 @@ type ThreadRuntimeState = {
   tools?: string[]
   slashCommands?: string[]
   agents?: string[]
-  mcpServers?: { name: string; status: string }[]
+  mcpServers?: { name: string; status: string; configSignature?: string }[]
   plugins?: string[]
   lastUsage?: ClaudeAgentStatusUsage
   lastError?: string
@@ -55,6 +55,7 @@ export class ClaudeCliMessageRouter {
   constructor(
     private readonly emit: (event: ClaudeChatEvent) => void,
     private readonly getThreadRuntimeState: (threadId: string) => ThreadRuntimeState,
+    private readonly mcpVersions?: Record<string, string | undefined>,
   ) {}
 
   private readonly children = new Map<string, { router: ClaudeCliMessageRouter; request: ActiveRequest }>()
@@ -178,7 +179,9 @@ export class ClaudeCliMessageRouter {
       const skills = Array.isArray(message.skills) ? message.skills : []
       const slashCommands = Array.isArray(message.slash_commands) ? message.slash_commands : []
       const agents = Array.isArray(message.agents) ? message.agents : []
-      const mcpServers = Array.isArray(message.mcp_servers) ? message.mcp_servers : []
+      const mcpServers = (Array.isArray(message.mcp_servers) ? message.mcp_servers : []).map(({name,status}) => ({
+        name, status, ...(this.mcpVersions?.[name] ? {configSignature:this.mcpVersions[name]} : {}),
+      }))
       const plugins = Array.isArray(message.plugins) ? message.plugins.map((plugin) => plugin.name) : []
       threadState.cwd = message.cwd || activeRequest.cwd
       threadState.claudeCodeVersion = message.claude_code_version || ''

@@ -268,6 +268,8 @@ test('AC-SAVE-001..015 & DI-SAVE-01/03/04/05: all 10 settings surfaces wire shar
   const read = (rel) => readFileSync(resolve(root, rel), 'utf8')
 
   const claudePage = read('src/components/setting/ClaudeAgentSettingsPage.tsx')
+  const mcpPage = read('src/components/setting/McpSettingsPage.tsx')
+  const mcpForm = read('src/components/setting/McpConnectionForm.tsx')
   const backendsPage = read('src/components/setting/AgentBackendsSettingsPage.tsx')
   const cliPanel = read('src/components/setting/CliBackendSettingsPanel.tsx')
   const agentModePage = read('src/components/setting/AgentModeSettingsPage.tsx')
@@ -276,7 +278,8 @@ test('AC-SAVE-001..015 & DI-SAVE-01/03/04/05: all 10 settings surfaces wire shar
   // DI-SAVE-01: all settings surfaces reuse shared useAutoSave and SaveStatusIndicator
   assert.match(claudePage, /from '\.\.\/\.\.\/hooks\/useAutoSave'/)
   assert.match(claudePage, /testId="claude-models-save-status"/)
-  assert.match(claudePage, /testId="global-mcp-save-status"/)
+  assert.match(mcpPage, /useAutoSave<Server\[\]>/)
+  assert.match(mcpPage, /testId="global-mcp-save-status"/)
   assert.match(claudePage, /testId="global-web-search-save-status"/)
   assert.match(backendsPage, /from '\.\.\/\.\.\/hooks\/useAutoSave'/)
   assert.match(cliPanel, /testId=\{`cli-backend-save-status-\$\{backendId\}`\}/)
@@ -296,13 +299,15 @@ test('AC-SAVE-001..015 & DI-SAVE-01/03/04/05: all 10 settings surfaces wire shar
   assert.doesNotMatch(agentModePage, /t\('settings\.agentMode\.confirm'\)/)
 
   // DI-SAVE-04: Global MCP validates non-empty and unique names before save
-  assert.match(claudePage, /t\('settings\.mcp\.nameRequired'\)/)
-  assert.match(claudePage, /t\('settings\.mcp\.nameDuplicate'/)
+  assert.match(mcpForm, /t\('settings\.mcp\.nameRequired'\)/)
+  assert.match(mcpForm, /t\('settings\.mcp\.nameDuplicate'/)
 
   // DI-SAVE-05: New MCP Server and destructive actions retain explicit confirmation
-  assert.match(claudePage, /isNew \? \(/)
-  assert.match(claudePage, /window\.confirm\(t\('settings\.mcp\.deleteConfirm'/)
-  assert.match(claudePage, /deleteConfirmDialogRef/)
+  assert.match(mcpForm, /data-testid="mcp-connect"/)
+  assert.match(mcpPage, /window\.confirm\(t\('settings\.mcp\.deleteConfirm'/)
+  assert.match(mcpForm, /local && !trusted/)
+  assert.match(mcpForm, /data-testid="mcp-trust"/)
+  assert.match(mcpPage, /await save.saveNow\(next\)/)
 
   // DI-SAVE-03: Modal close, panel switch, Escape, and project switch flush pending edits
   assert.match(projectHome, /handleCloseAgentSettingsWithFlush/)

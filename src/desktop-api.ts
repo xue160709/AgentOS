@@ -32,6 +32,7 @@ import type {
 } from './runtime-development-contract'
 import type {
   AgentModeFilesResult,
+  McpAction, McpActionResult,
   AgentMcpGlobalSettings,
   AgentMcpGlobalSettingsResult,
   AgentMcpServerConfig,
@@ -223,6 +224,8 @@ export type DesktopAPI = import('./cli-activity').ActivityAPI & {
   getAgentModeSettings?: (rootPath: string) => Promise<AgentModeSettingsResult>
   getGlobalMcpSettings?: () => Promise<AgentMcpGlobalSettingsResult>
   saveGlobalMcpSettings?: (settings: Partial<AgentMcpGlobalSettings>) => Promise<AgentMcpGlobalSettingsResult>
+  mcpAction?: (action:McpAction,server:AgentMcpServerConfig,rootPath:string)=>Promise<McpActionResult>
+  cancelMcpOperation?: (id:string)=>Promise<void>
   testGlobalMcpServer?: (server: AgentMcpServerConfig) => Promise<AgentMcpServerProbeResult>
   getGlobalWebSearchSettings?: () => Promise<AgentWebSearchSettingsResult>
   saveGlobalWebSearchSettings?: (settings: Partial<AgentWebSearchSettings>) => Promise<AgentWebSearchSettingsResult>

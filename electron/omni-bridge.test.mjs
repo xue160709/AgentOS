@@ -159,7 +159,7 @@ test('AC-OMNI3-006: only visible confirmation fields are allowed, and the actual
   assert.ok((await describe('thread.archive', { threadId })).error)
   const original = globalThis.window
   ctx.after(() => { if (original === undefined) delete globalThis.window; else globalThis.window = original })
-  const { buildAgentMcpApprovalVersions } = await importTranspiledTsProject(root, 'electron/agent-mode-settings-store.ts')
+  const { buildAgentMcpApprovalVersions } = await importTranspiledTsProject(root, 'electron/agent-mode-settings-store.ts', ['src/reasoning-effort.ts', 'src/mcp-connections.ts', 'electron/mcp-secrets.ts'])
   const server = { name: 'repo-pro', command: '/private/repo', args: ['--fixed'], enabled: false, cwd: '', url: '',
     env: { WORKSPACE: 'secret-env' }, headers: { Authorization: 'secret-header' } }
   const settings = { mcpServers: [server], mcpServerOverrides: {}, mcpToolPolicies: {} }

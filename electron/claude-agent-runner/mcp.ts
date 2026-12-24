@@ -55,18 +55,23 @@ export function buildMcpRuntimeOptions(
   for (const server of settings?.mcpServers ?? []) {
     if (!server.enabled) continue
     const name = normalizeMcpServerName(server.name)
-    if (!name || name === 'agentos-web' || name==='__proto__') continue
+    if (!name || name === 'agentos-web' || name === '__proto__') continue
 
     if (server.transport === 'stdio') {
       const command = resolveMcpTemplate(server.command, executableEnv, unresolvedEnv, name, 'command').trim()
       if (!command) continue
-      const cwd = resolveMcpTemplate(server.cwd ?? '',executableEnv,unresolvedEnv,name,'cwd').trim()
-      const resolvedEnv = withExecutablePathEnv(resolveMcpRecord(server.env, executableEnv, unresolvedEnv, name, 'env'), executableEnv)
+      const cwd = resolveMcpTemplate(server.cwd ?? '', executableEnv, unresolvedEnv, name, 'cwd').trim()
+      const resolvedEnv = withExecutablePathEnv(
+        resolveMcpRecord(server.env, executableEnv, unresolvedEnv, name, 'env'),
+        executableEnv,
+      )
       mcpServers[name] = {
         type: 'stdio',
-        ...(cwd ? {cwd:expandHomePath(cwd,executableEnv)} : {}),
+        ...(cwd ? { cwd: expandHomePath(cwd, executableEnv) } : {}),
         command: resolveMcpExecutableCommand(command, executableEnv),
-        args: server.args.map((arg, index) => resolveMcpTemplate(arg, executableEnv, unresolvedEnv, name, `args[${index}]`)),
+        args: server.args.map((arg, index) =>
+          resolveMcpTemplate(arg, executableEnv, unresolvedEnv, name, `args[${index}]`),
+        ),
         env: Object.keys(resolvedEnv).length > 0 ? resolvedEnv : undefined,
         alwaysLoad: server.alwaysLoad || undefined,
       }
@@ -102,12 +107,16 @@ export function buildMcpRuntimeOptions(
     mcpServers: Object.keys(mcpServers).length > 0 ? mcpServers : undefined,
     allowedTools,
     disallowedTools: disallowedTools.length > 0 ? disallowedTools : undefined,
-    versions:Object.fromEntries((settings?.mcpServers??[]).map(s=>[s.name,s.configSignature])),
-    authFailures: (settings?.mcpServers??[]).filter(s=>s.authFailed).map(s=>s.name),
-    configSignature: createHash('sha256').update(JSON.stringify({
-      servers: settings?.mcpServers ?? [],
-      policies: settings?.mcpToolPolicies ?? {},
-    })).digest('hex'),
+    versions: Object.fromEntries((settings?.mcpServers ?? []).map((s) => [s.name, s.configSignature])),
+    authFailures: (settings?.mcpServers ?? []).filter((s) => s.authFailed).map((s) => s.name),
+    configSignature: createHash('sha256')
+      .update(
+        JSON.stringify({
+          servers: settings?.mcpServers ?? [],
+          policies: settings?.mcpToolPolicies ?? {},
+        }),
+      )
+      .digest('hex'),
     unresolvedEnv,
   }
 }
@@ -128,8 +137,8 @@ export function mergeMcpRuntimeOptions(...runtimes: McpRuntimeOptions[]): McpRun
     allowedTools: uniqueStrings(runtimes.flatMap((runtime) => runtime.allowedTools)),
     disallowedTools: uniqueStrings(runtimes.flatMap((runtime) => runtime.disallowedTools ?? [])),
     toolAliases: Object.keys(toolAliases).length > 0 ? toolAliases : undefined,
-    versions:Object.assign({},...runtimes.map(r=>r.versions)),
-    authFailures:runtimes.flatMap(r=>r.authFailures??[]),
+    versions: Object.assign({}, ...runtimes.map((r) => r.versions)),
+    authFailures: runtimes.flatMap((r) => r.authFailures ?? []),
     configSignature: JSON.stringify(runtimes.map((runtime) => runtime.configSignature)),
     unresolvedEnv,
   }

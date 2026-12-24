@@ -1,0 +1,95 @@
+Electron full (4 workers, initial)
+ℹ tests 717
+ℹ suites 0
+ℹ pass 717
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 19451.608083
+
+Electron full (4 workers, retry test intermittent)
+✖ terminal delivery retries automatically after transient outage and dispose cancels retry timers (95.709042ms)
+ℹ tests 717
+ℹ suites 0
+ℹ pass 716
+ℹ fail 1
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 31906.353125
+
+External Task retry file only
+ℹ tests 8
+ℹ suites 0
+ℹ pass 8
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 2165.774
+
+Electron full (1 worker, static preview intermittent, hung child stopped after assertion)
+✖ failed or cancelled builds retain the last-good artifact and ignore late events (10.148708ms)
+ℹ tests 717
+ℹ suites 0
+ℹ pass 716
+ℹ fail 1
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 229595.088584
+
+Static preview file only
+ℹ tests 23
+ℹ suites 0
+ℹ pass 23
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 785.52775
+
+Electron full (4 workers, final)
+ℹ tests 717
+ℹ suites 0
+ℹ pass 717
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 32985.561583
+
+> agentos@0.1.17 audit:omni-controls
+> node electron/omni-control-audit.mjs
+
+{
+  "tsxFileCount": 64,
+  "nativeControls": {
+    "total": 365,
+    "covered": 365,
+    "missing": 0,
+    "gaps": []
+  },
+  "customInteractiveControls": {
+    "total": 76,
+    "covered": 76,
+    "missing": 0,
+    "gaps": []
+  }
+}
+
+> agentos@0.1.17 typecheck
+> tsc
+exit 0
+
+Vite build
+vite v5.4.21 building for production...
+(!) Some chunks are larger than 500 kB after minification. Consider:
+✓ built in 5.16s
+vite v5.4.21 building for production...
+dist-electron/main.js             1,913.11 kB │ gzip: 509.34 kB
+✓ built in 1.71s
+vite v5.4.21 building for production...
+dist-electron/preload.mjs  29.85 kB │ gzip: 5.18 kB
+✓ built in 30ms

@@ -34,7 +34,7 @@ function entity(type, id, label, index, projectId) {
 }
 
 async function fixture(root) {
-  const { buildAgentMcpApprovalVersions, normalizeAgentMcpServers } = await importTranspiledTsProject(root, 'electron/agent-mode-settings-store.ts')
+  const { buildAgentMcpApprovalVersions, normalizeAgentMcpServers } = await importTranspiledTsProject(root, 'electron/agent-mode-settings-store.ts', ['src/reasoning-effort.ts', 'src/mcp-connections.ts', 'electron/mcp-secrets.ts'])
   const settings = { mcpServers: normalizeAgentMcpServers(mcpServers), mcpServerOverrides: {}, mcpToolPolicies: {} }
   const load = (entry, deps = []) => importTranspiledTsProject(root, 'src/multimodal/' + entry + '.ts',
     deps.map((dep) => 'src/multimodal/' + dep + '.ts'))
