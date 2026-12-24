@@ -8,6 +8,7 @@ import { AgentModeSettingsPage } from './AgentModeSettingsPage'
 import { AppUpdateSettingsPage } from './AppUpdateSettingsPage'
 import { DeveloperSettingsPage } from './DeveloperSettingsPage'
 import { AgentBackendsSettingsPage } from './AgentBackendsSettingsPage'
+import { WeixinPage } from '../WeixinPage'
 import { GlobalMcpSettingsPage } from './McpSettingsPage'
 import type { ClaudeAgentStatusSnapshot } from '../../claude-chat-types'
 import { GlobalWebSearchSettingsPage } from './ClaudeAgentSettingsPage'
@@ -48,6 +49,7 @@ export function SettingsPage({
     return null
   }
 
+  if (settingsCategory === 'weixin') return <WeixinPage settings />
   if (settingsCategory === 'skills') {
     return (
       <ProjectSkillsSettingsPage

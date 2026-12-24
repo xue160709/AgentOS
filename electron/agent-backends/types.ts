@@ -55,6 +55,8 @@ export type AgentBackendRuntimeMutationCheck = {
 }
 
 export type AgentBackendTurnContext = {
+  /** 仅限主进程隔离的文本请求；不继承会话、工具、技能或项目目录。 */
+  textOnly?: boolean
   requestId: string
   assistantMessageId: string
   threadId: string
@@ -200,7 +202,9 @@ export function resolveCliPermissionPolicy(
     case 'auto':
       return {
         readOnlyPlan: false,
-        autoApproveFileEdits: true,
+        // Native review already handles safe actions. Requests that reach the
+        // host still require a person unless automatic editing was explicit.
+        autoApproveFileEdits: effectiveMode === 'acceptEdits',
         autoApproveShell: false,
         autoApproveOther: false,
         codexApprovalPolicy: 'on-request',
@@ -225,7 +229,7 @@ export function resolveCliPermissionPolicy(
         autoApproveShell: false,
         autoApproveOther: false,
         codexApprovalPolicy: 'on-request',
-        codexSandboxMode: 'workspace-write',
+        codexSandboxMode: 'read-only',
         agyMode: 'default',
       }
   }
@@ -247,6 +251,9 @@ const FILE_MUTATION_TOOL_NAMES = new Set([
   'file_edit',
   'create_file',
   'delete_file',
+  'delete',
+  'move',
+  'replace',
   'fs_write',
   'str_replace_editor',
 ])
@@ -259,6 +266,9 @@ const SHELL_TOOL_NAMES = new Set([
   'execute',
   'command',
   'terminal',
+  'execute_command',
+  'powershell',
+  'pwsh',
   'run_shell_command',
   'local_shell',
   'commandexecution',

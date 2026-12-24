@@ -1,3 +1,9 @@
+import { chooseFiles, saveFile } from './weixin/dialogs'
+import { WeixinService } from './weixin/service'
+import { encryptedAccount } from './weixin/storage'
+import { resolveEffectiveModelPick as resolveWeixinModel } from '../src/model-pick'
+import { Collaboration, reason as collaborationReason } from './collaboration/service'
+import { textTurn } from './collaboration/turn'
 /**
  * Electron 主进程入口：BrowserWindow、托盘、IPC 与 Claude Agent。
  * Electron main entry: window lifecycle, tray menu, IPC bridges, and Claude Agent runner.
@@ -26,6 +32,8 @@ import fs from 'node:fs/promises'
 import path from 'node:path'
 import { ActivityService, workspaceRows } from './activity/service'
 import { reportUsage, type Receipt, type Sample } from './activity/usage'
+import { cliTransport } from './cli-tools/transport'
+import { useCliTransport } from './cli-tools/releases'
 import { CliToolManager } from './cli-tools/manager'
 import { CLI_AGENT_BACKEND_IDS, type CliAgentBackendId } from '../src/claude-chat-types'
 import { cliUsage } from './cli-tools/usage'
@@ -89,6 +97,7 @@ import { buildMcpExecutableEnv } from './claude-agent-runner/mcp'
 import { testWebSearchProviderSettings } from './claude-agent-runner/web-search'
 import { ClaudeAgentSettingsStore } from './claude-agent-settings'
 import { ChatWorkspaceStore } from './chat-workspace-store'
+import { validatedWorkspaceMirror } from './workspace-mirror-policy'
 import { migrateAttachmentThumbnails, shrinkAttachmentThumbnail } from './chat-attachment-thumbnail'
 import { ChatWorkspaceCoordinator } from './chat-workspace-coordinator'
 import { DesktopPreferencesStore } from './desktop-preferences-store'
@@ -238,6 +247,7 @@ let isQuitting = false
 let currentTrayLocale: TrayLocale = 'zh'
 let claudeAgentRunner: ClaudeAgentRunner | null = null
 let claudeChatEventMultiplexer: ClaudeChatEventMultiplexer | null = null
+let weixinChannel: WeixinService | undefined
 let projectChatBroker: ProjectChatBroker | null = null
 let projectChatCompositionDispose: (() => void) | null = null
 let runtimeDevelopmentCoordinator: RuntimeDevelopmentCoordinator | null = null
@@ -584,6 +594,8 @@ function createWindow() {
 
   win.on('closed', () => {
     void agentOSPairingService?.cancelAll()
+    collaboration?.close()
+    collaboration = undefined
     projectChatCompositionDispose?.()
     projectChatCompositionDispose = null
     speechRecognitionService?.dispose()
@@ -756,6 +768,28 @@ async function runAttachmentThumbnailMigration(): Promise<void> {
   }
 }
 
+let collaboration: Collaboration | undefined
+function collaborationService() {
+  const broker = projectChatBroker
+  const runner = claudeAgentRunner
+  if (!broker || !runner) throw new Error('unavailable')
+  return collaboration ??= new Collaboration({
+    dir: app.getPath('userData'),
+    workspace: () => chatWorkspaceStore?.current() ?? chatWorkspaceStore?.read() ?? null,
+    valid: modelPick => !preflightChat({modelPick, text:'discussion'}),
+    create: (source,seeds) => broker.createDiscussionThreads(source,seeds),
+    commitGroup: change => broker.commitGroup(change),
+    detach: id => broker.detachThread(id),
+    turn: request => textTurn(runner.getRegistry(),r => activityService().record(r),request).finally(()=>{
+      if (win && !win.isDestroyed()) win.webContents.send(DESKTOP_EVENT_CHANNELS.onActivityChanged)
+    }),
+    locale: () => normalizeUiLocale(getDesktopPreferencesStore().read().locale),
+    changed: notice => {
+      if (win && !win.isDestroyed()) win.webContents.send(DESKTOP_EVENT_CHANNELS.onCollaborationChanged,notice)
+    },
+  })
+}
+
 let activity: ActivityService | undefined
 function activityService() {
   return activity ??= new ActivityService(app.getPath('userData'), app.getPath('home'), path.join(__dirname,'activity-worker.js'),
@@ -900,7 +934,11 @@ function installProjectChatProductionComposition(): void {
     runExclusive: (operation) => runChatWorkspaceOperation(async () => operation()),
     permissionMode: () => getDesktopPreferencesStore().read().chatPermissionMode ?? 'auto',
     promptOwnerCandidates: (input) => presence.ownerCandidates(input),
-    broadcast: (event) => { broadcaster(event); agentOSExternalTaskService?.observe(event) },
+    broadcast: (event) => {
+      broadcaster(event)
+      agentOSExternalTaskService?.observe(event)
+      if (!mainWindow.isDestroyed()) weixinChannel?.notices?.observe(event, mainWindow.webContents.id)
+    },
     runtimeEditCoordinator: runtimeEditCoordinator ?? undefined,
     runtimeEditEligible: (projectId) => readProjectRuntimeDefinition(projectId) !== null,
     onProjectRunStarting: (projectId, projectRoot) => projectRuntimePlacementTracker?.beforeRun(projectId, projectRoot),
@@ -966,7 +1004,7 @@ function installProjectChatProductionComposition(): void {
     readProjectDefault,
     workspace, settings: getClaudeAgentSettingsStore(), backendSettings: { load: () => withCliInstallationStatus(getAgentBackendSettingsStore().load()) }, getBackendCapabilities, runner, discoverAgentContext, searchProjectFiles: async (rootPath, query) => searchProjectFiles(rootPath, query),
     pickAttachments: async (allowImages) => { const result = await dialog.showOpenDialog(mainWindow, { properties: ['openFile', 'multiSelections'] }); return result.canceled ? { attachments: [], skipped: [] } : readChatAttachments(result.filePaths, allowImages) },
-    readAttachments: readChatAttachments, realpath: (input) => fs.realpath(input),
+    readAttachments: (files, images) => readChatAttachments(files, images, true), realpath: (input) => fs.realpath(input),
   })
   const rendererEntry = VITE_DEV_SERVER_URL ?? pathToFileURL(path.join(RENDERER_DIST, 'index.html')).toString()
   const viewStateStore = new ProjectChatViewStateStore({ userDataPath: app.getPath('userData') })
@@ -1097,7 +1135,7 @@ function installProjectChatProductionComposition(): void {
     runtimeWorkspace: runtimeStore, resolveScope: resolveRuntimeChatScope, settings: getClaudeAgentSettingsStore(), backendSettings: { load: () => withCliInstallationStatus(getAgentBackendSettingsStore().load()) }, getBackendCapabilities, runner,
     discoverAgentContext, searchProjectFiles: async (rootPath, query) => searchProjectFiles(rootPath, query),
     pickAttachments: async (allowImages) => { const result = await dialog.showOpenDialog(mainWindow, { properties: ['openFile', 'multiSelections'] }); return result.canceled ? { attachments: [], skipped: [] } : readChatAttachments(result.filePaths, allowImages) },
-    readAttachments: readChatAttachments, realpath: (input) => fs.realpath(input),
+    readAttachments: (files, images) => readChatAttachments(files, images, true), realpath: (input) => fs.realpath(input),
   })
   const runtimeRouter = createRuntimeChatIpcRouter({
     broker: runtimeBroker, capabilities, rendererEntries: [rendererEntry], scopedRead: runtimeScopedRead,
@@ -1217,6 +1255,7 @@ async function removeIfExists(targetPath: string): Promise<void> {
 }
 
 function sendTaskHomePluginEvent(event: HomePluginTaskEvent): void {
+  weixinChannel?.notices?.task(event)
   if (!win || win.isDestroyed()) return
   win.webContents.send(DESKTOP_EVENT_CHANNELS.onHomePluginTaskEvent, event)
 }
@@ -1663,11 +1702,44 @@ if (gotSingleInstanceLock) {
     applyDockBranding()
     const userDataPath = app.getPath('userData')
     desktopPreferencesStore = new DesktopPreferencesStore(userDataPath)
+    const weixin = new WeixinService({
+      ...encryptedAccount(path.join(userDataPath, 'weixin.bin')),
+      choose: (screen, signal) => chooseFiles(win!, screen, signal),
+      saveFile: (name, read, signal) => saveFile(win!, name, read, signal),
+      async respond(input, signal) {
+        if (!projectChatBroker || !win || win.isDestroyed()) return false
+        const owner = win.webContents.id
+        const snapshot = await projectChatBroker.getSnapshot(input.projectId)
+        if (signal.aborted || !weixinChannel?.notices?.questionsEnabled || !snapshot.ok ||
+            !snapshot.value.pendingPrompts.some(p => p.ownerWebContentsId === owner &&
+          p.promptId === input.promptId && p.threadId === input.threadId && p.requestId === input.requestId &&
+          p.kind === 'question' && p.payload.kind === 'question' && p.createdAt + 600000 > Date.now())) return false
+        return (await projectChatBroker.answerPrompt(input, owner)).ok
+      },
+      change(state) {
+        if (win && !win.isDestroyed()) win.webContents.send('weixin:state', state)
+      },
+      resolve: pick => resolveWeixinModel(getClaudeAgentSettingsStore().getSnapshot().settings,
+        pick, withCliInstallationStatus(getAgentBackendSettingsStore().load({ forEditing: true }))),
+      async answer(pick, prompt, signal) {
+        const reply = await textTurn(getClaudeAgentRunner().getRegistry(), r => activityService().record(r),
+          { pick, prompt, signal, project: 'Weixin', locale: normalizeUiLocale(getDesktopPreferencesStore().read().locale) })
+        return reply.text
+      },
+    })
+    weixinChannel = weixin
+    app.once('before-quit', () => weixin.stop())
+    ipcMain.handle('weixin:action', (event, action) => {
+      if (!win || win.isDestroyed() || event.sender !== win.webContents || event.senderFrame !== win.webContents.mainFrame) throw Error('Denied')
+      return weixin.handle(action)
+    })
     claudeAgentSettingsStore = new ClaudeAgentSettingsStore(userDataPath, {
       safeStorage,
       allowEnvConfigSource: isDevRuntime,
     })
     agentBackendSettingsStore = new AgentBackendSettingsStore(userDataPath)
+    // 使用系统网络设置，安装下载与浏览器登录态隔离。
+    useCliTransport(cliTransport)
     cliTools = new CliToolManager({
       store: agentBackendSettingsStore, data:userDataPath, catalogChanged:notifyToolCatalogChanged,
       open: url => shell.openExternal(url),
@@ -2074,23 +2146,34 @@ if (gotSingleInstanceLock) {
       return testCliBackendAvailability(payload)
     })
     // 本机会话可能跨项目，禁止项目窗口、预览、语音、子框架或外部文档使用。
-    const requireActivity = (event: Electron.IpcMainInvokeEvent) => {
+    const requireMainDocument = (event: Electron.IpcMainInvokeEvent) => {
       const entry = new URL(VITE_DEV_SERVER_URL ?? pathToFileURL(path.join(RENDERER_DIST, 'index.html')).href)
       entry.hash = ''
       if (!isAuthorizedMainWindowInvoke(event) || event.senderFrame?.url.split('#')[0] !== entry.href)
         throw new Error('Activity access denied')
+    }
+    const requireActivity = (event: Electron.IpcMainInvokeEvent) => {
+      requireMainDocument(event)
       return activityService()
     }
+    ipcMain.handle(DESKTOP_INVOKE_CHANNELS.collaborate, async (event,input:unknown)=>{
+      requireActivity(event)
+      try { return {ok:true,value:await collaborationService().handle(input)} }
+      catch (error) { return {ok:false,error:collaborationReason(error)} }
+    })
     ipcMain.handle(DESKTOP_INVOKE_CHANNELS.listRecentChats, (event,query)=>requireActivity(event).list(query))
     ipcMain.handle(DESKTOP_INVOKE_CHANNELS.readRecentChat, (event,key)=>requireActivity(event).read(key))
     ipcMain.handle(DESKTOP_INVOKE_CHANNELS.getTokenOverview, (event,period,refresh)=>requireActivity(event).overview(period,refresh))
     ipcMain.handle(DESKTOP_INVOKE_CHANNELS.getThreadTokens, (event,id)=>requireActivity(event).thread(id))
-    ipcMain.handle(DESKTOP_INVOKE_CHANNELS.getChatWorkspace, () => {
+    ipcMain.handle(DESKTOP_INVOKE_CHANNELS.getChatWorkspace, (event) => {
+      requireMainDocument(event)
       return getChatWorkspaceStore().read()
     })
-    ipcMain.handle(DESKTOP_INVOKE_CHANNELS.saveChatWorkspace, (_event, state: unknown) => {
+    ipcMain.handle(DESKTOP_INVOKE_CHANNELS.saveChatWorkspace, (event, state: unknown) => {
+      requireMainDocument(event)
       return runChatWorkspaceOperation(async () => {
-        const saved = await getChatWorkspaceStore().save(state)
+        const checked = validatedWorkspaceMirror(state, getChatWorkspaceStore().read())
+        const saved = await getChatWorkspaceStore().save(checked)
         void taskHomePluginManager?.refreshFromWorkspace(saved)
         return saved
       })
@@ -3478,7 +3561,10 @@ function hashForLog(value: string): string {
 
 // --- Attachment ingest & file tree / 附件读取与文件树 ---
 
-async function readChatAttachments(filePaths: string[], allowImages: boolean): Promise<ClaudeChatAttachmentPickerResult> {
+// Source files are accepted only after the scoped reader resolves symlinks
+// and checks containment. Keep general attachment picker and IPC allowlists intact.
+const referenceSource = /\.(?:tsx?|jsx?|mjs|cjs|py|rb|php|vue|svelte|rs|go|swift|java|kt|cpp|c|h|hpp|cs|css|scss|less|html?|xml|toml|ya?ml|sql|sh|json|mdx|csv|dart|lua|m|mm)$/i
+async function readChatAttachments(filePaths: string[], allowImages: boolean, scopedReference = false): Promise<ClaudeChatAttachmentPickerResult> {
   const attachments: ClaudeChatAttachment[] = []
   const skipped: Array<{ name: string; path: string; reason: string }> = []
   const selected = filePaths.slice(0, CHAT_ATTACHMENT_MAX_FILES)
@@ -3499,7 +3585,8 @@ async function readChatAttachments(filePaths: string[], allowImages: boolean): P
     const name = path.basename(resolvedPath)
     const extension = path.extname(name).toLowerCase()
     const imageMimeType = CHAT_IMAGE_MEDIA_TYPES.get(extension)
-    const isTextAttachment = CHAT_TEXT_EXTENSIONS.has(extension)
+    const source = scopedReference && referenceSource.test(name) && !name.startsWith('.')
+    const isTextAttachment = CHAT_TEXT_EXTENSIONS.has(extension) || source
 
     if (!isTextAttachment && !imageMimeType) {
       skipped.push({ name, path: resolvedPath, reason: '仅支持 MD、TXT、PNG、JPG、GIF、WEBP' })
@@ -3528,11 +3615,15 @@ async function readChatAttachments(filePaths: string[], allowImages: boolean): P
           continue
         }
         const text = await fs.readFile(resolvedPath, 'utf8')
+        if (source && (text.includes('\0') || Buffer.byteLength(text) > CHAT_TEXT_ATTACHMENT_MAX_BYTES)) {
+          skipped.push({ name, path: resolvedPath, reason: '无法引用此文本文件' })
+          continue
+        }
         acceptedBytes += stat.size
         attachments.push({
           id: createAttachmentId(attachments.length),
           kind: 'text',
-          name,
+          name: source ? name + '.txt' : name,
           path: resolvedPath,
           mimeType: extension === '.md' || extension === '.markdown' ? 'text/markdown' : 'text/plain',
           size: stat.size,

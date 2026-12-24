@@ -7,13 +7,14 @@ import { dirname, join } from 'node:path'
 import { buildSync } from 'esbuild'
 const ids = ['claude-code', 'codex', 'deepseek-harness', 'antigravity']
 const npmUpdate = process.argv[2] === '--npm-update'
-if (!['--metadata', '--download', '--npm-update'].includes(process.argv[2]))
-  throw new Error('Choose --metadata, --download or --npm-update')
+if (!['--mirror', '--metadata', '--download', '--npm-update'].includes(process.argv[2]))
+  throw new Error('Choose --mirror, --metadata, --download or --npm-update')
 if (npmUpdate && process.platform === 'win32') throw new Error('This npm fixture uses POSIX links')
 const mod = { exports: {} }
 const out = buildSync({
   stdin: {
-    contents: "export * from './electron/cli-tools/installation';export * from './electron/cli-tools/releases'",
+    contents:
+      "export * from './electron/cli-tools/installation';export * from './electron/cli-tools/releases'",
     resolveDir: process.cwd(),
   },
   platform: 'node',
@@ -22,7 +23,12 @@ const out = buildSync({
   format: 'cjs',
   packages: 'external',
 })
-Function('module', 'exports', 'require', out.outputFiles[0].text)(mod, mod.exports, createRequire(import.meta.url))
+Function(
+  'module',
+  'exports',
+  'require',
+  out.outputFiles[0].text,
+)(mod, mod.exports, createRequire(import.meta.url))
 const { getRelease, installRelease, localVersion, locate, npmPackages } = mod.exports
 const temp = realpathSync(mkdtempSync(join(tmpdir(), 'agentos-install-')))
 process.env.HOME = temp
@@ -32,10 +38,19 @@ try {
     const signal = AbortSignal.timeout(2100000)
     try {
       if (npmUpdate && !['claude-code', 'codex'].includes(id)) continue
-      const release = await getRelease(id, npmUpdate ? 'npm' : 'missing', signal)
+      const release =
+        process.argv[2] === '--mirror'
+          ? mod.exports.mirrorRelease(id, 'missing')
+          : await getRelease(id, npmUpdate ? 'npm' : 'missing', signal)
+      if (!release) continue
       console.log(id, 'published', release.version)
       if (process.argv[2] === '--metadata') continue
-      const binary = { 'claude-code': 'claude', codex: 'codex', 'deepseek-harness': 'dsh', antigravity: 'agy' }[id]
+      const binary = {
+        'claude-code': 'claude',
+        codex: 'codex',
+        'deepseek-harness': 'dsh',
+        antigravity: 'agy',
+      }[id]
       const bin = join(temp, '.local', 'bin', binary)
       if (npmUpdate) {
         const name = npmPackages[id],

@@ -377,11 +377,14 @@ function handlers() {
     if (failSubmit) throw new Error('fixture: submission rejected')
     return { requestId: 'fixture-request-' + chat.length }
   })
+  ipcMain.handle('claude-chat:list-backends', () => Object.keys(backends.backends).map(id => ({
+    id, enabled:backends.backends[id].enabled, capabilities:{},
+  })))
   ipcMain.handle('claude-chat:new-thread', () => undefined)
   ipcMain.handle('claude-chat:cancel', () => undefined)
   let backends=load('electron/agent-backend-settings.ts').createDefaultCliAgentBackendSettings()
-  if (!modelChecks) ipcMain.handle('agent-tools:manage', () => ({ sequence: 0, tools: {} }))
   ipcMain.handle('agent-backend-settings:get', () => backends)
+  if (!modelChecks) ipcMain.handle('agent-tools:manage', () => ({ sequence: 0, tools: {} }))
   if (modelChecks) {
     for (const [id, config] of Object.entries(backends.backends)) config.installed = id !== 'antigravity'
     if (toolChecks) {
@@ -1020,7 +1023,11 @@ async function run() {
   await wait(150)
   assert.match((await sent('现在用的是哪个模型')).message, /MiniMax-M3/)
   await setValue(main, 'textarea.chat-input', '自己的草稿')
-  await click(main, '.composer-actions > .composer-icon-button:first-child')
+  const addTestAttachment = async () => {
+    await click(main, '.composer-add')
+    await click(main, '.composer-add-menu .composer-attach')
+  }
+  await addTestAttachment()
   await until(() => count(main, '.composer-attachment'), 'draft attachment')
   failSubmit = true
   assert.equal((await sent('普通问题', 'chat')).status, 'failed')
@@ -1052,7 +1059,7 @@ async function run() {
 
   const firstIntent = prompts.length
   await setValue(main, 'textarea.chat-input', '保密草稿，不能交给助手')
-  if (!await count(main, '.composer-attachment')) await click(main, '.composer-actions > .composer-icon-button:first-child')
+  if (!await count(main, '.composer-attachment')) await addTestAttachment()
   await until(() => count(main, '.composer-attachment'), 'assistant fixture attachment')
   resolveFixture = injected('thread.pin', '周报', { pinned: true })
   assert.equal((await sent('请把我写周报的那条放到最前面', 'command')).status, 'success')
@@ -1252,7 +1259,7 @@ async function run() {
   pass('AC-OMNI-007 assistant confirmation rechecks the bound service, applies exact params once and rejects replay')
 
   await setValue(main, 'textarea.chat-input', '保留的第二稿')
-  if (!await count(main, '.composer-attachment')) await click(main, '.composer-actions > .composer-icon-button:first-child')
+  if (!await count(main, '.composer-attachment')) await addTestAttachment()
   await until(() => count(main, '.composer-attachment'), 'second draft attachment')
   assert.equal((await sent('运行日报技能')).status, 'needs_confirmation')
   const daily = skills.pop()

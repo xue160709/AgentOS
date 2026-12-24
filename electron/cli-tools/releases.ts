@@ -1,3 +1,5 @@
+import pins from './download-pins.json'
+import dshLock from './dsh-lock.json'
 import { createHash } from 'node:crypto'
 import { createWriteStream } from 'node:fs'
 import { pipeline } from 'node:stream/promises'
@@ -26,7 +28,13 @@ export const npmPackages: Partial<Record<Id, string>> = {
   'deepseek-harness': '@deepseek-ai/dsh',
 }
 export type Artifact = { url: string; digest: string; algorithm: 'sha512' | 'sha256'; member?: string }
-export type Release = { version: string; artifact?: Artifact; npm?: string; engine?: string }
+export type Release = {
+  mirror?: boolean
+  version: string
+  artifact?: Artifact
+  npm?: string
+  engine?: string
+}
 export class ToolError extends Error {
   constructor(readonly problem: ToolProblem) {
     super(problem)
@@ -43,10 +51,14 @@ export function releaseVersion(value: unknown) {
 }
 
 // 只请求内建发行渠道。GitHub 二进制会转到专用 CDN，不允许任意跨域重定向或明文下载。
+let transport: typeof fetch = (...args) => fetch(...args)
+export function useCliTransport(request: typeof fetch) {
+  transport = request
+}
 async function get(url: string, signal: AbortSignal) {
   let address = new URL(url)
   for (let count = 0; count < 4; count++) {
-    const result = await fetch(address, {
+    const result = await transport(address, {
       signal,
       redirect: 'manual',
       headers: { 'user-agent': 'AgentOS-CLI-Manager' },
@@ -64,6 +76,10 @@ async function get(url: string, signal: AbortSignal) {
       next.password ||
       next.port ||
       (next.origin !== address.origin &&
+        !(
+          ['registry.npmmirror.com', 'npmmirror.com'].includes(address.hostname) &&
+          next.hostname === 'cdn.npmmirror.com'
+        ) &&
         !(address.hostname === 'github.com' && next.hostname === 'release-assets.githubusercontent.com'))
     ) {
       throw new ToolError('integrity')
@@ -75,13 +91,16 @@ async function get(url: string, signal: AbortSignal) {
 
 async function metadata(url: string, signal: AbortSignal) {
   const response = await get(url, AbortSignal.any([signal, AbortSignal.timeout(timeout)]))
-  if (!response.body) throw new ToolError('network')
+  if (!response.body || response.headers.get('content-type')?.includes('text/html'))
+    throw new ToolError('network')
   const reader = response.body.getReader()
   const chunks: Buffer[] = []
   let size = 0
   try {
     for (;;) {
-      const { done, value } = await reader.read()
+      const { done, value } = await reader.read().catch(() => {
+        throw new ToolError('network')
+      })
       if (done) return Buffer.concat(chunks).toString().trim()
       size += value.length
       if (size > 5 * 1024 * 1024) throw new ToolError('integrity')
@@ -113,9 +132,14 @@ export async function getRelease(
   const json = async (url: string) => JSON.parse(await metadata(url, signal))
   if (origin === 'brew') {
     const cask = id === 'claude-code' ? 'claude-code' : 'codex'
-    return { version: releaseVersion((await json('https://formulae.brew.sh/api/cask/' + cask + '.json')).version) }
+    return {
+      version: releaseVersion((await json('https://formulae.brew.sh/api/cask/' + cask + '.json')).version),
+    }
   }
-  if (origin === 'npm' || id === 'deepseek-harness') {
+  if (
+    (['npm', 'pnpm', 'bun', 'yarn', 'volta'].includes(origin) && npmPackages[id]) ||
+    id === 'deepseek-harness'
+  ) {
     const npm = npmPackages[id]
     if (!npm) throw new ToolError('unsupported')
     const pkg = await json('https://registry.npmjs.org/' + npm.replace('/', '%2f') + '/latest')
@@ -201,7 +225,8 @@ export async function download(
   progress: (percent: number) => void,
 ) {
   const response = await get(item.url, AbortSignal.any([signal, AbortSignal.timeout(1800000)]))
-  if (!response.body) throw new ToolError('network')
+  if (!response.body || response.headers.get('content-type')?.includes('text/html'))
+    throw new ToolError('network')
   const length = Number(response.headers.get('content-length'))
   const digest = createHash(item.algorithm)
   const reader = response.body.getReader()
@@ -210,7 +235,9 @@ export async function download(
       previous = -1
     try {
       for (;;) {
-        const { value, done } = await reader.read()
+        const { value, done } = await reader.read().catch(() => {
+          throw new ToolError('network')
+        })
         if (done) return
         bytes += value.length
         if (bytes > 1024 ** 3) throw new ToolError('integrity')
@@ -229,4 +256,52 @@ export async function download(
   await pipeline(data(), createWriteStream(file, { flags: 'wx', mode: 0o600 }), { signal })
   if (digest.digest('hex') !== item.digest) throw new ToolError('integrity')
   progress(100)
+}
+
+// 镜像只传输文件。版本与完整性来自构建时冻结的官方摘要，不能从 IPC 指定。
+export function mirrorRelease(
+  id: Id,
+  origin: ToolOrigin,
+  platform = process.platform,
+  arch = process.arch,
+): Release | undefined {
+  if (!['missing', 'managed'].includes(origin) || id === 'antigravity') return
+  if (id === 'deepseek-harness') {
+    const pkg = dshLock.packages['node_modules/@deepseek-ai/dsh']
+    if (!mirrorNode(pkg.engines.node, platform, arch)) return
+    return { version: pkg.version, mirror: true, npm: npmPackages[id], engine: pkg.engines.node }
+  }
+  const pin = pins.binaries[[id, platform, arch].join('-') as keyof typeof pins.binaries]
+  if (!pin) return
+  const target =
+    platform === 'darwin' ? 'apple-darwin' : platform === 'linux' ? 'unknown-linux-musl' : 'pc-windows-msvc'
+  const member =
+    id === 'claude-code'
+      ? 'claude'
+      : 'vendor/' + (arch === 'arm64' ? 'aarch64' : 'x86_64') + '-' + target + '/bin/codex'
+  return {
+    version: pin.version,
+    mirror: true,
+    artifact: artifact(
+      'https://registry.npmmirror.com' + pin.path,
+      pin.digest,
+      'sha512',
+      'package/' + member + (platform === 'win32' ? '.exe' : ''),
+    ),
+  }
+}
+export function mirrorNode(engine: string, platform = process.platform, arch = process.arch) {
+  const suffix =
+    '-' + (platform === 'win32' ? 'win' : platform) + '-' + arch + (platform === 'win32' ? '.zip' : '.tar.gz')
+  for (const [file, hash] of Object.entries(pins.node)) {
+    const version = file.split('-')[1]
+    if (file.endsWith(suffix) && satisfies(version, engine))
+      return {
+        folder: file.replace(/\.(zip|tar\.gz)$/, ''),
+        archive: artifact('https://npmmirror.com/mirrors/node/' + version + '/' + file, hash, 'sha256'),
+      }
+  }
+}
+export function pinnedDshLock() {
+  return dshLock
 }

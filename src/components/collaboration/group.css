@@ -1,0 +1,109 @@
+.group-composer,
+.group-speaker {
+  --group-soft: color-mix(in oklab, var(--color-token-foreground) 6%, transparent);
+  --group-accent: var(--color-token-text-primary);
+  color: var(--color-token-text-secondary);
+  font-size: var(--text-xs);
+  line-height: 1.48;
+}
+.group-composer {
+  max-height: min(34vh, 300px);
+  overflow: auto;
+  padding: 10px 14px 8px;
+  border-bottom: 1px solid var(--color-token-border);
+  overflow-wrap: anywhere;
+}
+.group-line,
+.group-speaker,
+.group-options .discussion-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  min-width: 0;
+}
+.group-speaker {
+  gap: 5px 10px;
+  margin: 4px 0 7px;
+  font-variant-numeric: tabular-nums;
+}
+.group-speaker strong,
+.group-line strong,
+.group-options strong {
+  color: var(--group-accent);
+  font-weight: var(--font-weight-medium);
+}
+.group-speaker strong {
+  font-size: var(--text-sm);
+}
+.group-role {
+  background: var(--group-soft);
+  border-radius: var(--radius-sm);
+  padding: 1px 6px;
+  color: var(--group-accent);
+}
+.group-composer :is(button, input, select) {
+  font: inherit;
+  color: inherit;
+  min-width: 0;
+  max-width: 100%;
+  border: 0;
+  background: transparent;
+  border-radius: var(--radius-md);
+  padding: 4px 7px;
+  min-height: 26px;
+  box-sizing: border-box;
+}
+.group-composer button {
+  cursor: pointer;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.group-composer button:disabled {
+  opacity: 0.48;
+  cursor: default;
+}
+.group-composer button:hover:not(:disabled),
+.group-composer :is(select, input, .group-guest) {
+  color: var(--group-accent);
+  background: var(--group-soft);
+}
+.group-composer button[aria-pressed='true'],
+.group-composer button.group-primary {
+  color: var(--color-token-input-background);
+  background: var(--color-token-text-primary);
+}
+.group-composer :is(button, input, select):focus-visible {
+  outline: 2px solid var(--color-token-focus-border);
+  outline-offset: 1px;
+}
+.group-composer .group-stop,
+.group-error {
+  color: var(--color-token-foreground);
+  font-weight: var(--font-weight-medium);
+}
+.group-composer .group-stop {
+  outline: 1px solid var(--color-token-border-heavy);
+}
+.group-parent button:first-child {
+  max-width: 65%;
+  padding-inline-start: 0;
+}
+.group-status,
+.group-error {
+  margin-top: 4px;
+}
+.group-options {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 7px;
+  padding-block: 8px;
+}
+.group-options .discussion-row select:first-child {
+  flex: 1 1 190px;
+}
+.family-branch {
+  color: var(--color-token-text-secondary);
+  margin-inline-end: 4px;
+}

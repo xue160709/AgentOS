@@ -806,3 +806,8 @@
 .model-choice small { display:block; }
 .model-choice input { margin:0; flex:none; }
 .model-tools { margin-top: 28px; }
+
+.model-copy-list { display:grid; gap:10px; margin-block:12px 18px; font-size:var(--text-sm); }
+.model-copy-list label { display:flex; align-items:flex-start; gap:8px; cursor:pointer; }
+.model-copy-list input { flex:none; margin:3px 0 0; accent-color:currentColor; }
+.model-copy-list small { display:block; margin-top:3px; color:var(--color-token-text-secondary); }

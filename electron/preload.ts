@@ -221,6 +221,14 @@ const desktopAdapter = {
   removeProjectContextEntry(rootPath: string, relativePath: string) {
     return ipcRenderer.invoke(DESKTOP_INVOKE_CHANNELS.removeProjectContextEntry, rootPath, relativePath) as Promise<ProjectContextResult>
   },
+  collaborate(input) {
+    return ipcRenderer.invoke(DESKTOP_INVOKE_CHANNELS.collaborate, input)
+  },
+  onCollaborationChanged(callback) {
+    const handler = (_event: Electron.IpcRendererEvent, notice: import('../src/collaboration').CollaborationNotice) => callback(notice)
+    ipcRenderer.on(DESKTOP_EVENT_CHANNELS.onCollaborationChanged, handler)
+    return () => { ipcRenderer.removeListener(DESKTOP_EVENT_CHANNELS.onCollaborationChanged, handler) }
+  },
   listRecentChats(query) {
     return ipcRenderer.invoke(DESKTOP_INVOKE_CHANNELS.listRecentChats, query)
   },
@@ -791,4 +799,12 @@ if (isRuntimeDevelopmentWindowProfile()) {
   contextBridge.exposeInMainWorld('desktop', desktopAdapter)
   contextBridge.exposeInMainWorld('claudeChat', claudeChatAdapter)
   contextBridge.exposeInMainWorld('projectChat', projectChatAdapter)
+  contextBridge.exposeInMainWorld('weixin', {
+    invoke: (action: import('../src/weixin').WxAction) => ipcRenderer.invoke('weixin:action', action),
+    subscribe(callback: (state: import('../src/weixin').WxState) => void) {
+      const listener = (_event: IpcRendererEvent, state: import('../src/weixin').WxState) => callback(state)
+      ipcRenderer.on('weixin:state', listener)
+      return () => { ipcRenderer.removeListener('weixin:state', listener) }
+    },
+  } satisfies NonNullable<Window['weixin']>)
 }

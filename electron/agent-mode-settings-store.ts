@@ -4,6 +4,7 @@
  */
 
 import { needsMcpRepair } from '../src/mcp-connections'
+import { effortField } from '../src/reasoning-effort'
 import { materializeMcp, secureMcp, seal, unseal, type McpVault, type SealedMcp } from './mcp-secrets'
 import { createHash, randomUUID } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, writeFileSync, renameSync, unlinkSync } from 'node:fs'
@@ -570,8 +571,8 @@ function normalizeModelPick(value: unknown): ChatModelPick | undefined {
   const anthropicModel = typeof pick.anthropicModel === 'string' ? pick.anthropicModel.trim() : ''
   if (!providerId || !anthropicModel) return undefined
   return rawBackendId && rawBackendId !== 'claude-code'
-    ? { backendId: rawBackendId, providerId, anthropicModel }
-    : { providerId, anthropicModel }
+    ? { backendId: rawBackendId, providerId, anthropicModel, ...effortField(pick.reasoningEffort) }
+    : { providerId, anthropicModel, ...effortField(pick.reasoningEffort) }
 }
 
 function normalizeSkillModelOverrides(value: unknown): Record<string, ChatModelPick> {

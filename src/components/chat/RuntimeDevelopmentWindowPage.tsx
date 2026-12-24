@@ -278,7 +278,7 @@ export function RuntimeDevelopmentWindowPage() {
         hidden={false} activeProject={owner} activeThread={isNewThread ? undefined : activeThread} projectChatSnapshots={brokerSnapshots} projectChatEnabled
         chatBridge={chatBridge} submitBlockedReason={submitBlockedReason} agentStatusSnapshot={null}
         threads={threads} projects={[owner]} projectOrderIds={[owner.id]} threadRunStates={threadRunStates} onStatusChange={setStatus}
-        onNewThread={() => undefined} onForkThread={() => undefined} onCreateProject={() => undefined} onSelectProject={() => undefined} onSelectThread={selectThread}
+        onNewThread={beginNewThread} onForkThread={() => undefined} onCreateProject={() => undefined} onSelectProject={() => undefined} onSelectThread={selectThread}
         onThreadChatStateChange={() => undefined} onThreadPromptSubmit={() => undefined} onThreadRunStateChange={() => undefined} onThreadCompletionStateChange={() => undefined}
         projectHomeModelPick={isNewThread ? newThreadModelPick : undefined} onProjectHomeModelPickChange={(_owner, pick) => setNewThreadModelPick(pick)}
         onRefreshAgentStatus={() => undefined} agentMode={inactiveAgentMode} agentModeEnabled={false} todoEnabled={false} agentModeLoading={false}

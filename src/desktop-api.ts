@@ -163,7 +163,7 @@ export type RuntimeBuildResult =
   | { ok: true; runtime: RuntimeSnapshot }
   | { ok: false; message: string; code?: string; runtime?: RuntimeSnapshot; conflict?: RuntimeRootConflictInfo }
 
-export type DesktopAPI = import('./cli-activity').ActivityAPI & {
+export type DesktopAPI = import('./collaboration').CollaborationAPI & import('./cli-activity').ActivityAPI & {
   onActivityChanged?: (callback: () => void) => () => void
   platform: NodeJS.Platform
   isDevRuntime?: boolean

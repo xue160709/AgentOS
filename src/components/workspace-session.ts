@@ -201,6 +201,9 @@ function sameProjectionExceptTimestamps(
     if (
       previous.id !== next.id ||
       previous.title !== next.title ||
+      (previous.creationSource?.kind === 'user' && next.creationSource?.kind === 'user' &&
+        (previous.creationSource.parentThreadId !== next.creationSource.parentThreadId ||
+        previous.creationSource.originThreadId !== next.creationSource.originThreadId)) ||
       previous.purpose !== next.purpose ||
       previous.homePluginSlug !== next.homePluginSlug ||
       previous.skillCommand !== next.skillCommand ||
@@ -228,7 +231,7 @@ function projectChatThreadToWorkspaceThread(thread: ProjectChatThreadSnapshot): 
     updatedAt: thread.updatedAt,
     pinnedAt: thread.pinnedAt,
     archivedAt: thread.archivedAt,
-    creationSource: { kind: 'user' },
+    creationSource: { kind: 'user', ...thread.link },
     chatState: {
       model: thread.chatState.model,
       modelPick: thread.chatState.modelPick,

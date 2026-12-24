@@ -22,6 +22,9 @@ import type { RecentChat } from '../cli-activity'
 import { RecentChats } from './RecentChats'
 import type { AppUpdaterState } from '../desktop-types'
 import type { AppLocale } from '../i18n/i18n'
+import { orderedFamily } from '../thread-family'
+import { useUnreadThreads } from './collaboration/unread'
+import { useLabels } from './collaboration/labels'
 import { useI18n } from '../i18n/i18n'
 import type {
   AppViewId,
@@ -61,7 +64,9 @@ type ContextMenuState = {
   items: ContextMenuItem[]
 }
 
+import { useWeixinVisible } from './WeixinPage'
 type AppShellSidebarProps = {
+  onOpenWeixin: () => void
   recent?: RecentChat
   onOpenRecent?: (item: RecentChat) => void
   activeViewId: AppViewId
@@ -120,6 +125,7 @@ type AppShellSidebarProps = {
 
 /** 可拖拽分割的可折叠侧栏 / Resizable collapsible sidebar with splitter affordance */
 export function AppShellSidebar({
+  onOpenWeixin,
   recent,
   onOpenRecent,
   activeViewId,
@@ -177,6 +183,9 @@ export function AppShellSidebar({
   // --- Local UI state: context menu, skill tooltip, drag-reorder, per-project list expansion / 本地 UI：右键菜单、技能浮层、拖拽排序、各项目列表折叠 ---
 
   const { locale, t } = useI18n()
+  const unreadThreads = useUnreadThreads()
+  const collaborationLabel = useLabels()
+  const visibleWeixin = useWeixinVisible()
   const isSettingsSidebar = activeViewId === 'settings'
   const [confirmingArchiveThreadId, setConfirmingArchiveThreadId] = useState<string | null>(null)
   const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null)
@@ -478,7 +487,7 @@ export function AppShellSidebar({
         return pinDiff || b.updatedAt - a.updatedAt
       })
     }
-    return threadsByProject
+    return new Map([...threadsByProject].map(([id,rows])=>[id,orderedFamily(rows)]))
   }, [threads])
 
   // --- Context menu factories (project / skill / thread rows) / 右键菜单构造（项目、技能、线程）---
@@ -688,6 +697,11 @@ export function AppShellSidebar({
               </>
             ) : (
               <>
+                {visibleWeixin && <button data-mm-label={t('wx.title')} type="button" data-testid="weixin-nav" onClick={onOpenWeixin}
+                  aria-current={activeViewId === 'weixin' ? 'page' : undefined}
+                  className={`app-nav-item${activeViewId === 'weixin' ? ' is-active' : ''}`}>
+                  <IconInline name="weixin" /><span>{t('wx.title')}</span>
+                </button>}
                 {showWorkbench && (
                   <div className="app-sidebar-section runtime-tabs-section" data-testid="runtime-tabs-section">
                     <div className="app-sidebar-section-heading">
@@ -810,7 +824,7 @@ export function AppShellSidebar({
                         ? visibleSkills.slice(0, SIDEBAR_SECTION_PREVIEW_LIMIT)
                         : visibleSkills
                     const threadsListOverflow = projectThreads.length > SIDEBAR_SECTION_PREVIEW_LIMIT
-                    const threadsListFullyExpanded = expandedThreadListByProject[project.id] ?? false
+                    const threadsListFullyExpanded = expandedThreadListByProject[project.id] ?? projectThreads.slice(SIDEBAR_SECTION_PREVIEW_LIMIT).some(r=>r.thread.id===activeThreadId)
                     const displayedThreads =
                       threadsListOverflow && !threadsListFullyExpanded
                         ? projectThreads.slice(0, SIDEBAR_SECTION_PREVIEW_LIMIT)
@@ -1078,8 +1092,8 @@ export function AppShellSidebar({
                               {projectThreads.length === 0 ? (
                                 <div className="app-thread-empty">{t('sidebar.noThreadHistory')}</div>
                               ) : null}
-                              {displayedThreads.map((thread, threadIndex) => {
-                                const isThreadActive = !recent && activeThreadId === thread.id
+                              {displayedThreads.map(({thread,depth}, threadIndex) => {
+                                const isThreadActive = activeViewId !== 'weixin' && !recent && activeThreadId === thread.id
                                 const isConfirming = confirmingArchiveThreadId === thread.id
                                 const isPinned = Boolean(thread.pinnedAt)
                                 const isHomePluginThread =
@@ -1105,6 +1119,7 @@ export function AppShellSidebar({
                                       running: isThreadRunning,
                                     }}
                                     indexBy="visible_order"
+                                    style={depth?{marginInlineStart:Math.min(depth,4)*12}:undefined}
                                     className={`app-thread-row${isThreadActive ? ' is-active' : ''}${isPinned ? ' is-pinned' : ''}${isThreadRunning ? ' is-running' : ''}${isConfirming ? ' is-confirming-archive' : ''}`}
                                     onContextMenu={(event) => openThreadMenu(event, thread)}
                                   >
@@ -1165,7 +1180,12 @@ export function AppShellSidebar({
                                         onSelectThread(thread.id)
                                       }}
                                     >
+                                      {depth>0&&<span className="family-branch" data-testid="child-thread" title={collaborationLabel('branch')} aria-hidden="true">↳</span>}
                                       <span className="app-thread-title">{thread.title}</span>
+                                      {unreadThreads.has(thread.id) && (
+                                        <span className="app-thread-completed-dot" data-testid="collaboration-unread"
+                                          title={collaborationLabel('unread')} aria-label={collaborationLabel('unread')} />
+                                      )}
                                       {isHomePluginThread || isTaskRunThread || isSkillRunThread ? (
                                         <IconInline name={isTaskRunThread ? 'play' : isSkillRunThread ? 'chip' : 'agent'} className="app-thread-purpose-icon" />
                                       ) : null}
@@ -1288,7 +1308,7 @@ export function AppShellSidebar({
                   })}
                   <RecentChats
                     threads={threads}
-                    current={recent?.key ?? (activeThreadId ? 'app:' + activeThreadId : undefined)}
+                    current={activeViewId === 'weixin' ? undefined : recent?.key ?? (activeThreadId ? 'app:' + activeThreadId : undefined)}
                     onOpen={openRecent}
                     formatTime={recentTime}
                   />

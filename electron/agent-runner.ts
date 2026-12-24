@@ -10,7 +10,6 @@ import { cliUsage } from './cli-tools/usage'
 import { randomUUID } from 'node:crypto'
 import * as path from 'node:path'
 import {
-  DEFAULT_AGENT_BACKEND_ID,
   type AgentBackendDescriptor,
   type AgentBackendId,
   type AgentContextCatalog,
@@ -27,6 +26,7 @@ import {
   type ClaudePermissionResponsePayload,
 } from '../src/claude-chat-types'
 import type { AgentModeProjectSettings, AppUiLocale } from '../src/desktop-types'
+import { effectiveChatPermission } from '../src/chat-permission'
 import { attachmentIssue, isCompactCommand } from '../src/chat-preflight'
 import { normalizeModelPick, resolveBackendId } from '../src/model-pick'
 import type { ClaudeChatEventSink } from '../src/project-chat-contract'
@@ -39,6 +39,7 @@ import type {
   AgentBackendStatusPatch,
   AgentBackendUserQuestionRequest,
 } from './agent-backends/types'
+import { isFileMutationToolName, isShellToolName } from './agent-backends/types'
 import { runtimeMutationTargetAllowed } from './chat-broker-core'
 import { ClaudeChatEventCoalescer } from './claude-agent-runner/event-coalescer'
 import {
@@ -188,12 +189,12 @@ export class AgentRunner {
     }
 
     const issue = attachmentIssue(attachments, adapter.capabilities.images)
-    if (issue || (targetBackendId !== DEFAULT_AGENT_BACKEND_ID && isCompactCommand(text))) {
+    if (issue || (attachments.length && isCompactCommand(text))) {
       this.emit({
         type: 'error', requestId, threadId,
         code: issue?.reason === 'unsupportedImage' ? 'image_input_disabled' : 'invalid_prompt',
         message: issue ? issue.name + ' · ' + (issue.reason === 'unsupportedImage' ? '此后端不支持图片输入。' : '附件为空或超过大小限制。')
-          : '此后端不支持 /compact。',
+          : '请单独发送 /compact，先移除附件。',
       })
       return { requestId }
     }
@@ -235,7 +236,7 @@ export class AgentRunner {
     const permissionMode = normalizeChatPermissionMode(payload.permissionMode)
     // Q-004 = A / AC-BACKEND-011: Runtime 专用开发线程禁止免审批
     const effectivePermissionMode: ClaudePermissionMode =
-      runtimeRoot && permissionMode === 'bypassPermissions' ? 'default' : permissionMode
+      effectiveChatPermission(permissionMode, adapter.capabilities, normalizedPick, Boolean(runtimeRoot))
 
     const activeRequest: ActiveHostRequest = {
       requestId,
@@ -546,14 +547,31 @@ export class AgentRunner {
         runtimeContext.appendSystemPrompt,
         projectRuntimePrompt,
       )
-      const resolvedPrompt = await resolvePromptWithContext(prompt, runtimeContext.catalog, {
-        forcedSkillCommand:
-          activeRequest.promptMode === 'home-plugin-customization' ||
-          activeRequest.promptMode === 'home-plugin-card-customization'
-            ? HOME_PLUGIN_CUSTOMIZATION_SKILL
-            : undefined,
-      })
-      const freshPrompt = withHandoffContext(resolvedPrompt, activeRequest.payload.retryHandoffContext ?? activeRequest.handoffContext)
+      const resumeSessionId =
+        threadState.sessionBackendId === adapter.id ? threadState.sessionId?.trim() || undefined : undefined
+
+      // Reserve /compact before skill expansion. Native adapters own their session.
+      const compact = isCompactCommand(prompt)
+      const summarize = compact && !(adapter.capabilities.nativeCompact && resumeSessionId)
+      const resolvedPrompt = compact
+        ? compactPrompt(prompt, summarize)
+        : await resolvePromptWithContext(prompt, runtimeContext.catalog, {
+            forcedSkillCommand:
+              activeRequest.promptMode === 'home-plugin-customization' ||
+              activeRequest.promptMode === 'home-plugin-card-customization'
+                ? HOME_PLUGIN_CUSTOMIZATION_SKILL
+                : undefined,
+          })
+      // Keep a project's own skill in charge if the name is taken. The two
+      // shared shortcuts are ordinary read-only prompts on every other CLI.
+      const shortcut = resolvedPrompt === prompt ? /^\/(plan|review)(?:\s+([\s\S]*))?$/i.exec(prompt.trim()) : null
+      const turnPrompt = shortcut ? [
+        shortcut[1].toLowerCase() === 'plan'
+          ? 'Prepare an implementation plan. Explain steps, dependencies, risks and how to verify it. Do not make changes.'
+          : 'Review the specified material or current changes. Report concrete bugs and regressions with file references, severity and missing tests. Do not make changes.',
+        shortcut[2]?.trim(),
+      ].filter(Boolean).join('\n\n') : resolvedPrompt
+      const freshPrompt = withHandoffContext(turnPrompt, activeRequest.payload.retryHandoffContext ?? activeRequest.handoffContext)
 
       if (attachments.length > 0) {
         const imageCount = attachments.filter((a) => a.kind === 'image').length
@@ -567,10 +585,11 @@ export class AgentRunner {
         )
       }
 
-      const resumeSessionId =
-        threadState.sessionBackendId === adapter.id ? threadState.sessionId?.trim() || undefined : undefined
-
+      if (compact && !resumeSessionId && !activeRequest.handoffContext && !activeRequest.payload.retryHandoffContext) {
+        throw new Error('当前没有可压缩的对话。')
+      }
       resumed = resumeSessionId ?? ''
+      if (summarize || shortcut) activeRequest.effectivePermissionMode = 'plan'
       await adapter.runTurn({
         requestId: activeRequest.requestId,
         assistantMessageId: activeRequest.assistantMessageId,
@@ -582,7 +601,7 @@ export class AgentRunner {
         modelPick: activeRequest.modelPick,
         sessionId: resumeSessionId,
         payload: activeRequest.payload,
-        prompt: resumeSessionId ? resolvedPrompt : freshPrompt,
+        prompt: resumeSessionId ? withHandoffContext(turnPrompt,activeRequest.payload.discussionDelta) : freshPrompt,
         freshPrompt,
         appendSystemPrompt,
         attachments,
@@ -594,11 +613,37 @@ export class AgentRunner {
         emit: event => {
           if (event.type === 'session_start' || event.type === 'result') session = event.sessionId || session
           if (event.type === 'session_start') model = event.model || model
+          if (summarize) {
+            // Only commit a complete summary. Keep the previous binding on failure/cancellation.
+            if (event.type === 'session_start' || event.type === 'assistant_delta' || event.type === 'thinking_delta') return
+            if (event.type === 'result') {
+              const summary = /^<handoff>([\s\S]+)<\/handoff>$/.exec(event.result.trim())?.[1].trim()
+              if (!summary || summary.length > 6000) {
+                this.handleAdapterEvent(activeRequest, adapter, {
+                  type: 'error', requestId: event.requestId, code: 'compact_failed',
+                  message: '未收到完整的压缩摘要，原对话已保留。请重试。',
+                })
+                return
+              }
+              event = { ...event, compactSummary: summary, result: '', sessionId: '' }
+            }
+          }
           this.handleAdapterEvent(activeRequest, adapter, event)
         },
-        requestPermission: (request) => this.enqueuePermissionRequest(activeRequest, request),
-        requestUserQuestion: (request) => this.enqueueUserQuestion(activeRequest, request),
+        requestPermission: (request) => summarize
+          ? Promise.resolve({ behavior: 'deny', message: '压缩上下文无需工具。' })
+          : this.enqueuePermissionRequest(activeRequest, request),
+        requestUserQuestion: (request) => summarize
+          ? Promise.resolve({ behavior: 'deny', message: '压缩上下文无需提问。' })
+          : this.enqueueUserQuestion(activeRequest, request),
         checkRuntimeMutation: async (toolName, input) => {
+          // Claude's pre-tool hook reaches this guard even when its native
+          // permission mode would skip a host approval request.
+          if (summarize) return { allowed: false, reason: '压缩上下文无需工具。' }
+          if (activeRequest.effectivePermissionMode === 'plan'
+            && (isFileMutationToolName(toolName) || isShellToolName(toolName) || toolName === 'ExitPlanMode')) {
+            return { allowed: false, reason: '本轮为只读模式，不允许修改文件、执行命令或更改权限。' }
+          }
           if (!activeRequest.runtimeRoot) return { allowed: true }
           const allowed = await runtimeMutationTargetAllowed(
             activeRequest.runtimeRoot,
@@ -683,7 +728,10 @@ export class AgentRunner {
       })
       return
     } else if (event.type === 'result') {
-      if (event.sessionId) {
+      if (event.compactSummary) {
+        threadState.sessionId = undefined
+        threadState.sessionBackendId = undefined
+      } else if (event.sessionId) {
         threadState.sessionId = event.sessionId
         threadState.sessionBackendId = adapter.id
       }
@@ -979,6 +1027,16 @@ function buildRequestAppendSystemPrompt(
     sections.push(HOME_PLUGIN_TASK_RUN_SYSTEM_PROMPT)
   }
   return sections.length > 0 ? sections.join('\n\n') : undefined
+}
+
+function compactPrompt(prompt: string, summarize: boolean): string {
+  const focus = prompt.slice('/compact'.length).trim()
+  if (!summarize) return focus ? '/compact ' + focus : '/compact'
+  return [
+    '请只生成当前对话的交接摘要，不执行任务，不调用工具。保留目标、用户约束、关键决定、文件路径、已完成工作、未决问题和下一步。用用户的语言，控制在 3000 字以内。',
+    focus ? '摘要侧重点：' + focus : '',
+    '只返回 <handoff>摘要正文</handoff>，不要添加其他内容。',
+  ].filter(Boolean).join('\n')
 }
 
 function withHandoffContext(prompt: string, handoffContext?: string): string {

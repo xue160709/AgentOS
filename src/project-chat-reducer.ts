@@ -64,6 +64,14 @@ export function foldChatRunEvent(prev: ChatState, event: ClaudeChatEvent, contex
   if (event.type === 'context_compaction') return foldCompaction(prev, event, now)
   if (event.type === 'file_diff') return foldDiff(prev, event)
   if (event.type === 'file_rewind_result') return foldRewind(prev, event)
+  if (event.type === 'result' && event.compactSummary) {
+    const items = prev.items.filter(item => !(item.type === 'message' && item.role === 'assistant' &&
+      (item.id === 'assistant-' + event.requestId || item.id === context.assistantMessageId) && !item.content.trim()))
+    return foldCompaction({ ...prev, items, sessionId: undefined, sessionBackendId: undefined }, {
+      type: 'context_compaction', requestId: event.requestId, compactionId: 'handoff-' + event.requestId,
+      status: 'done', trigger: 'manual', summary: event.compactSummary,
+    }, now)
+  }
   if (event.type === 'result') return { ...prev, sessionId: event.sessionId, items: completeAssistantMessage(prev.items, event.requestId, context.assistantMessageId, event.result, 'done', started, now) }
   if (event.type === 'error') { const shouldClearSession = event.code === 'session_missing' || ((event.code === 'cli_error' || event.code === 'sdk_error') && event.message.includes('No conversation found with session ID')); return { ...prev, sessionId: shouldClearSession ? undefined : prev.sessionId, sessionBackendId: shouldClearSession ? undefined : prev.sessionBackendId, items: completeAssistantMessage(prev.items, event.requestId, context.assistantMessageId, event.message, 'error', started, now) } }
   if (event.type === 'cancelled') return { ...prev, items: completeAssistantMessage(prev.items, event.requestId, context.assistantMessageId, context.stoppedBody ?? '', 'cancelled', started, now) }

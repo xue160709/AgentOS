@@ -118,11 +118,12 @@ type Id = CliAgentBackendId
 
 export function AgentBackendsSettingsPage() {
   const { t } = useI18n()
-  const requested = () => CLI_AGENT_BACKEND_IDS.find((id) => window.location.hash === '#settings/general/' + id)
+  const requested = () =>
+    CLI_AGENT_BACKEND_IDS.find((id) => window.location.hash === '#settings/general/' + id)
   const [active, setActive] = useState<Id | undefined>(requested)
   const [snapshot, setSnapshot] = useState<ToolsSnapshot>({ sequence: -1, tools: {} })
   const [unavailable, setUnavailable] = useState(false)
-  const [confirm, setConfirm] = useState<{ id: Id; action: 'install' | 'update' }>()
+  const [confirm, setConfirm] = useState<{ id: Id; action: 'install' | 'update'; mirror?: string }>()
   const [personal, setPersonal] = useState<Id>()
   const dialog = useRef<HTMLDialogElement>(null)
   const settings = useSyncExternalStore(subscribe, () => draft)
@@ -269,8 +270,20 @@ export function AgentBackendsSettingsPage() {
                   const missing = config.installed === false
                   const busy = Boolean(state && state.phase !== 'idle')
                   const updating = busy && Boolean(state?.operation)
-                  const canCancel = updating && !(state?.origin === 'brew' && state.phase === 'installing')
-                  const manual = state?.origin === 'manual'
+                  const canCancel =
+                    updating &&
+                    !(
+                      state &&
+                      ['brew', 'bun', 'pnpm', 'yarn'].includes(state.origin) &&
+                      state.phase === 'installing'
+                    )
+                  const manual = state?.guided || state?.origin === 'manual'
+                  const invalid = missing && Boolean(config.executablePath)
+                  const currentCopy = state?.copies?.find((copy) => copy.path === state.path)
+                  const pick = (path: string) =>
+                    applyCliUpdate(id, (prev) => ({ ...prev, executablePath: path }), 'immediate', {
+                      discreteRollback: true,
+                    })
                   const hasUpdate = state?.updateAvailable && !missing
                   const action = missing ? 'install' : 'update'
                   const version = missing ? '' : state?.version
@@ -279,13 +292,17 @@ export function AgentBackendsSettingsPage() {
                     busy && state
                       ? t(`settings.tools.${state.phase}`) +
                         (state.percent === undefined ? '' : ' ' + state.percent + '%')
-                      : missing
-                        ? t('settings.models.notInstalled')
-                        : hasUpdate
-                          ? t('settings.tools.available', { version: state.latest ?? '' })
-                          : state?.latest && version
-                            ? t('settings.tools.latest')
-                            : t(config.enabled ? 'settings.cli.enabled' : 'settings.cli.disabled')
+                      : invalid
+                        ? t('settings.tools.invalidPath')
+                        : currentCopy?.incompatible
+                          ? t('settings.tools.incompatible')
+                          : missing
+                            ? t('settings.models.notInstalled')
+                            : hasUpdate
+                              ? t('settings.tools.available', { version: state.latest ?? '' })
+                              : state?.latest && version
+                                ? t('settings.tools.latest')
+                                : t(config.enabled ? 'settings.cli.enabled' : 'settings.cli.disabled')
                   const matches = accounts.filter((a) =>
                     a.sharedModels
                       ? supportedTools(a.sharedModels).some((tool) => tool === id)
@@ -339,14 +356,16 @@ export function AgentBackendsSettingsPage() {
                             </button>
                           ) : (
                             !busy &&
-                            (missing || hasUpdate) && (
+                            ((missing && !invalid) || hasUpdate) && (
                               <button
                                 type="button"
                                 className="btn btn-secondary btn-compact model-tool-action"
                                 data-testid={action + '-' + id}
                                 data-mm-label={t(`settings.tools.${action}`) + ' ' + label}
                                 onClick={() =>
-                                  manual && !missing ? void command('website', id) : setConfirm({ id, action })
+                                  manual && !missing
+                                    ? void command('website', id)
+                                    : setConfirm({ id, action })
                                 }
                               >
                                 {t(!missing && manual ? 'settings.tools.guide' : `settings.tools.${action}`)}
@@ -381,13 +400,27 @@ export function AgentBackendsSettingsPage() {
                       {reason && (
                         <div role="alert" className="model-tool-notice">
                           <span>{t(`settings.tools.error.${reason}`)}</span>
+                          {state?.mirrorVersion && !invalid && (
+                            <button
+                              type="button"
+                              className="model-tool-link"
+                              data-testid={'mirror-' + id}
+                              data-mm-label={t('settings.tools.mirror')}
+                              disabled={busy}
+                              onClick={() => setConfirm({ id, action, mirror: state.mirrorVersion })}
+                            >
+                              {t('settings.tools.mirror')}
+                            </button>
+                          )}
                           <button
                             type="button"
                             className="model-tool-link"
                             data-mm-label={t('settings.autoSave.retry')}
-                            onClick={() => void command('check', id)}
+                            onClick={() =>
+                              missing && !invalid ? setConfirm({ id, action }) : void command('check', id)
+                            }
                           >
-                            {t('settings.tools.detect')}
+                            {t(missing && !invalid ? 'settings.autoSave.retry' : 'settings.tools.detect')}
                           </button>
                           <button
                             type="button"
@@ -451,7 +484,9 @@ export function AgentBackendsSettingsPage() {
                               })}
                             </p>
                           )}
-                          {manual && !missing && <p className="model-hint">{t('settings.tools.manualHint')}</p>}
+                          {manual && !missing && (
+                            <p className="model-hint">{t('settings.tools.manualHint')}</p>
+                          )}
                           {!missing && state?.path && (
                             <p className="model-hint model-tool-path">
                               {t(`settings.tools.origin.${state.origin}`)} · {state.path}
@@ -477,6 +512,50 @@ export function AgentBackendsSettingsPage() {
                               {t('settings.models.advanced')}
                             </summary>
                             <fieldset disabled={updating}>
+                              {Boolean(state?.copies?.length || config.executablePath) && (
+                                <div
+                                  className="model-copy-list"
+                                  role="group"
+                                  aria-label={t('settings.tools.copies')}
+                                >
+                                  <strong>{t('settings.tools.copies')}</strong>
+                                  <label>
+                                    <input
+                                      type="radio"
+                                      name={'copy-' + id}
+                                      data-testid={'auto-' + id}
+                                      data-mm-label={t('settings.tools.auto')}
+                                      checked={!config.executablePath}
+                                      onChange={() => pick('')}
+                                    />
+                                    {t('settings.tools.auto')}
+                                  </label>
+                                  {state?.copies?.map((copy) => (
+                                    <label key={copy.path}>
+                                      <input
+                                        type="radio"
+                                        name={'copy-' + id}
+                                        checked={config.executablePath === copy.path}
+                                        data-mm-label={label + ' ' + copy.path}
+                                        disabled={!copy.version || copy.incompatible}
+                                        onChange={() => pick(copy.path)}
+                                      />
+                                      <span>
+                                        {[
+                                          copy.version || t('settings.tools.broken'),
+                                          t(`settings.tools.origin.${copy.origin}`),
+                                          copy.incompatible && t('settings.tools.incompatible'),
+                                          copy.recommended && t('settings.tools.recommended'),
+                                          state.path === copy.path && t('settings.tools.current'),
+                                        ]
+                                          .filter(Boolean)
+                                          .join(' · ')}
+                                        <small className="model-tool-path">{copy.path}</small>
+                                      </span>
+                                    </label>
+                                  ))}
+                                </div>
+                              )}
                               <CliBackendSettingsPanel
                                 backendId={id}
                                 config={config}
@@ -510,13 +589,19 @@ export function AgentBackendsSettingsPage() {
                 <h3 className="settings-restart-dialog__title" id="tool-confirm-title">
                   {t(`settings.tools.${confirm.action}`)} {backendDisplayName(confirm.id)}
                 </h3>
+                {confirm.mirror && (
+                  <p className="settings-restart-dialog__body">
+                    {t('settings.tools.mirrorHint', { version: confirm.mirror })}
+                  </p>
+                )}
                 <p className="settings-restart-dialog__body">{t(`settings.tools.${confirm.action}Hint`)}</p>
                 {confirm.id === 'deepseek-harness' && confirm.action === 'install' && (
                   <p className="model-hint">{t('settings.tools.runtime')}</p>
                 )}
                 {confirm.action === 'update' && (
                   <p className="model-hint model-tool-path">
-                    {snapshot.tools[confirm.id]?.version} → {snapshot.tools[confirm.id]?.latest} ·{' '}
+                    {snapshot.tools[confirm.id]?.version} →{' '}
+                    {confirm.mirror ?? snapshot.tools[confirm.id]?.latest} ·{' '}
                     {snapshot.tools[confirm.id]?.path}
                   </p>
                 )}
@@ -536,7 +621,14 @@ export function AgentBackendsSettingsPage() {
                     className="btn btn-primary"
                     onClick={() => {
                       setConfirm(undefined)
-                      void command(confirm.action, confirm.id)
+                      void command(
+                        confirm.mirror
+                          ? confirm.action === 'install'
+                            ? 'mirrorInstall'
+                            : 'mirrorUpdate'
+                          : confirm.action,
+                        confirm.id,
+                      )
                     }}
                   >
                     {t(`settings.tools.${confirm.action}`)}

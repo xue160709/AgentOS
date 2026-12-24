@@ -1,6 +1,9 @@
 import { execFile } from 'node:child_process'
 import {
   chmodSync,
+  openSync,
+  readSync,
+  closeSync,
   lstatSync,
   mkdirSync,
   mkdtempSync,
@@ -16,12 +19,26 @@ import {
 import { homedir } from 'node:os'
 import { dirname, join, relative, resolve, sep } from 'node:path'
 import { promisify } from 'node:util'
-import { satisfies, valid } from 'semver'
+import { prerelease, rcompare, satisfies, valid } from 'semver'
 import type { CliAgentBackendId as Id } from '../../src/claude-chat-types'
-import type { ToolOrigin, ToolPhase } from '../../src/cli-tools'
+import type { ToolCopy, ToolOrigin, ToolPhase } from '../../src/cli-tools'
 import { CLI_BACKEND_BINARY_NAMES as binaries } from '../agent-backend-settings'
-import { buildCliExecutableEnv, cliInvocation, resolveCliExecutablePath } from '../agent-backends/cli-env'
-import { download, nodeRuntime, npmPackages, ToolError, type Release } from './releases'
+import {
+  buildCliExecutableEnv,
+  cliInvocation,
+  discoverExecutablePaths,
+  recommendExecutable,
+  resolveCliExecutablePath,
+} from '../agent-backends/cli-env'
+import {
+  download,
+  mirrorNode,
+  pinnedDshLock,
+  nodeRuntime,
+  npmPackages,
+  ToolError,
+  type Release,
+} from './releases'
 
 const exec = promisify(execFile)
 const windows = process.platform === 'win32'
@@ -32,6 +49,9 @@ export type Installation = {
   origin: ToolOrigin
   identity?: string
   packageRoot?: string
+  managerEntry?: string
+  manager?: string
+  guideOnly?: boolean
 }
 type Progress = (phase: ToolPhase, percent?: number) => void
 function root(home: string, id: Id) {
@@ -46,6 +66,29 @@ function entry(prefix: string, id: Id) {
   return join(prefix, 'bin', fileName(id))
 }
 
+// 默认安装路径本身不能证明文件归属。包装脚本或未知文件只提供指引。
+function nativeBinary(path: string) {
+  const fd = openSync(path, 'r')
+  try {
+    const magic = Buffer.alloc(4)
+    if (readSync(fd, magic, 0, 4, 0) !== 4) return false
+    if (windows) return magic.readUInt16BE() === 0x4d5a
+    return process.platform === 'darwin'
+      ? [0xcffaedfe, 0xfeedfacf, 0xcafebabe, 0xcafebabf].includes(magic.readUInt32BE())
+      : magic.readUInt32BE() === 0x7f454c46
+  } finally {
+    closeSync(fd)
+  }
+}
+
+export function recommendedCopy(rows: ToolCopy[]) {
+  // 同等可用时优先正式版、独立安装，只有预览版时仍能推荐。
+  const rank = (row: ToolCopy) => (prerelease(row.version!) ? 2 : 0) + (row.origin === 'app' ? 1 : 0)
+  return rows
+    .filter((row) => row.version && !row.incompatible)
+    .sort((a, b) => rank(a) - rank(b) || rcompare(a.version!, b.version!))[0]
+}
+
 // 检测、复核、聊天共用同一路径优先级。手填路径失效时保留故障，禁止覆盖其他安装。
 export function locate(id: Id, custom: string, home = homedir(), env = process.env): Installation {
   const found = resolveCliExecutablePath(binaries[id], custom, { homeDir: home, env })
@@ -58,7 +101,24 @@ export function locate(id: Id, custom: string, home = homedir(), env = process.e
   const base = { id, path, real, identity }
   if (real.startsWith(managed + sep) && realpathSync(entry(managed, id)) === real)
     return { ...base, origin: 'managed' }
+  if (real.includes('.app/Contents/')) return { ...base, origin: 'app', guideOnly: true }
   const pkg = npmPackages[id]
+  if (pkg && windows && path.toLowerCase().endsWith('.cmd')) {
+    try {
+      const dir = join(dirname(path), 'node_modules', pkg)
+      const info = JSON.parse(readFileSync(join(dir, 'package.json'), 'utf8'))
+      const launch = cliInvocation(path, [])
+      const target = id === 'claude-code' ? launch.command : launch.args[0]
+      if (
+        target &&
+        info.name === pkg &&
+        realpathSync(resolve(dir, info.bin[binaries[id]])) === realpathSync(target)
+      )
+        return { ...base, origin: 'npm', guideOnly: true }
+    } catch {
+      /* 仅识别已知启动器 */
+    }
+  }
   if (pkg && !windows) {
     const prefix = dirname(dirname(path))
     const packageRoot = join(prefix, 'lib', 'node_modules', pkg)
@@ -84,10 +144,64 @@ export function locate(id: Id, custom: string, home = homedir(), env = process.e
     return { ...base, origin: 'brew' }
   if (
     path === join(home, '.local', 'bin', fileName(id)) &&
-    ((id === 'antigravity' && real === path) ||
+    ((id === 'antigravity' && real === path && nativeBinary(path)) ||
       (id === 'claude-code' && real.startsWith(join(home, '.local', 'share', 'claude', 'versions') + sep)))
   ) {
     return { ...base, origin: 'native' }
+  }
+  // 仅有 shim 目录线索时给出渠道指引。能核实包名、入口与原管理器才允许原地更新。
+  const location = path.split('\\').join('/')
+  const origin =
+    /\/(?:\.pnpm|pnpm)\/(?:bin\/)?[^/]+$/.test(location) || dirname(path) === env.PNPM_HOME
+      ? 'pnpm'
+      : /\/\.bun\/bin\//.test(location) || dirname(dirname(path)) === env.BUN_INSTALL
+        ? 'bun'
+        : /\/\.yarn\/bin\//.test(location)
+          ? 'yarn'
+          : /\/(?:\.volta|Volta)\/bin\//.test(location)
+            ? 'volta'
+            : undefined
+  if (origin) {
+    if (pkg && !windows && origin !== 'volta' && path.endsWith('/' + binaries[id])) {
+      try {
+        const manager = resolveCliExecutablePath(origin, '', { homeDir: home, env }).path
+        // pnpm 也生成以 $basedir 为根的脚本。只接受固定全局目录中的已声明入口。
+        let managerEntry = real
+        if (origin === 'pnpm' && real === path && stat.size < 65536) {
+          const script = readFileSync(path, 'utf8')
+          const target = script.match(
+            /\$basedir\/(global\/\d+\/node_modules\/@[\w-]+\/[\w-]+\/[\w.\/-]+)"/,
+          )?.[1]
+          if (!target || target.includes('..')) return { ...base, origin }
+          managerEntry = realpathSync(join(dirname(path), target))
+        }
+        const index = managerEntry.lastIndexOf('/node_modules/' + pkg + '/')
+        if (index < 0) return { ...base, origin }
+        const packageDir = managerEntry.slice(0, index) + '/node_modules/' + pkg
+        const info = JSON.parse(readFileSync(join(packageDir, 'package.json'), 'utf8'))
+        if (
+          manager &&
+          info.name === pkg &&
+          resolve(packageDir, info.bin[binaries[id]]) === managerEntry &&
+          (real !== path || managerEntry !== real)
+        ) {
+          const m = statSync(manager)
+          const file = statSync(managerEntry)
+          return {
+            ...base,
+            origin,
+            manager,
+            managerEntry,
+            identity: [identity, manager, m.dev, m.ino, m.mtimeMs, managerEntry, file.ino, file.mtimeMs].join(
+              '|',
+            ),
+          }
+        }
+      } catch {
+        /* 无法确认包归属时保留渠道指引 */
+      }
+    }
+    return { ...base, origin }
   }
   return { ...base, origin: 'manual' }
 }
@@ -132,9 +246,71 @@ export async function localVersion(path: string, signal: AbortSignal, home = hom
     env: environment(home),
     maxBuffer: 256 * 1024,
   })
-  const raw = (stdout.trim() || stderr.trim()).match(/(?:^|\s)v?(\d+\.\d+\.\d+(?:-[a-zA-Z0-9.-]+)?)(?=$|\s)/)?.[1]
+  const raw = (stdout.trim() || stderr.trim()).match(
+    /(?:^|\s)v?(\d+\.\d+\.\d+(?:-[a-zA-Z0-9.-]+)?)(?=$|\s)/,
+  )?.[1]
   if (!raw || !valid(raw)) throw new ToolError('version')
   return raw
+}
+
+// 探测不发模型请求。无法启动的候选保留在列表中供诊断。
+export async function discoverCopies(
+  id: Id,
+  custom: string,
+  signal: AbortSignal,
+  home = homedir(),
+  env = process.env,
+) {
+  const binary = binaries[id]
+  const paths = discoverExecutablePaths(binary, { homeDir: home, env })
+  const candidates = new Map<string, Installation>()
+  for (const file of custom ? [custom, ...paths] : paths) {
+    try {
+      const copy = locate(id, file, home, env)
+      if (!copy.real || !copy.path) continue
+      const prior = candidates.get(copy.real)
+      if (!prior || (prior.origin === 'manual' && copy.origin !== 'manual' && prior.path !== custom))
+        candidates.set(copy.real, copy)
+    } catch {
+      /* 正在卸载的程序不影响其他候选 */
+    }
+  }
+  const rows: ToolCopy[] = []
+  const queue = [...candidates.values()]
+  async function worker() {
+    while (queue.length) {
+      signal.throwIfAborted()
+      const copy = queue.shift()!
+      const path = copy.path!
+      const row: ToolCopy = { path, origin: copy.origin }
+      rows.push(row)
+      try {
+        row.version = await localVersion(path, signal, home)
+        if (id === 'claude-code') {
+          row.incompatible = true
+          const launch = cliInvocation(path, ['--help'])
+          const { stdout } = await exec(launch.command, launch.args, {
+            signal,
+            cwd: home,
+            timeout: 8000,
+            killSignal: 'SIGKILL',
+            windowsHide: true,
+            env: environment(home),
+          })
+          row.incompatible = !stdout.includes('--forward-subagent-text')
+        }
+        if (locate(id, path, home, env).identity !== copy.identity) row.version = undefined
+      } catch {
+        /* 无法验证的程序不参与推荐 */
+      }
+    }
+  }
+  await Promise.all([worker(), worker(), worker()])
+  signal.throwIfAborted()
+  const best = recommendedCopy(rows)
+  if (best) best.recommended = true
+  recommendExecutable(binary, best?.path)
+  return rows
 }
 
 export async function login(installation: Installation, signal: AbortSignal, home = homedir()) {
@@ -177,19 +353,38 @@ function unpack(file: string, destination: string, signal: AbortSignal, member?:
 async function stagePackage(
   stage: string,
   release: Release,
-  existingGlobal: boolean,
+  existingGlobal: string | undefined,
   home: string,
   signal: AbortSignal,
   progress: Progress,
 ) {
   const env = environment(home)
+  if (existingGlobal) env.PATH = dirname(existingGlobal) + ':' + env.PATH
   const engine = release.engine ?? '*'
   let node = resolveCliExecutablePath('node', '', { env, homeDir: home }).path
   let npm = resolveCliExecutablePath('npm', '', { env, homeDir: home }).path
-  if (!node || !npm || !satisfies(await localVersion(node, signal, home), engine) || windows) {
+  const compatible = async () => {
+    if (!node || !npm || windows) return false
+    try {
+      return (
+        satisfies(await localVersion(node, signal, home), engine) &&
+        Boolean(await localVersion(npm, signal, home))
+      )
+    } catch {
+      signal.throwIfAborted()
+      return false
+    }
+  }
+  if (!node || !npm || !(await compatible())) {
     // 外部 npm 包需要保持原环境，不擅自更换全局 Node。
-    if (existingGlobal) throw new ToolError('node')
-    const runtime = await nodeRuntime(engine, signal)
+    if (
+      existingGlobal &&
+      release.npm !== '@anthropic-ai/claude-code' &&
+      (!node || !satisfies(await localVersion(node, signal, home).catch(() => ''), engine))
+    )
+      throw new ToolError('node')
+    const runtime = release.mirror ? mirrorNode(engine) : await nodeRuntime(engine, signal)
+    if (!runtime) throw new ToolError('node')
     const file = join(stage, 'node.archive')
     await download(runtime.archive, file, signal, (n) => progress('downloading', n))
     await unpack(file, stage, signal)
@@ -202,23 +397,38 @@ async function stagePackage(
   }
   progress('installing')
   // 固定包名、版本和隔离目录，忽略依赖的生命周期脚本，保留原 npm 安装直到复核成功。
+  const local = windows ? stage : join(stage, 'lib')
+  if (release.mirror) {
+    const lock = pinnedDshLock()
+    mkdirSync(local, { recursive: true })
+    writeFileSync(join(local, 'package.json'), JSON.stringify(lock.packages['']))
+    writeFileSync(join(local, 'package-lock.json'), JSON.stringify(lock))
+  }
   const args = [
     realpathSync(npm),
-    'install',
-    '--global',
-    '--prefix',
-    stage,
-    '--registry=https://registry.npmjs.org',
+    ...(release.mirror
+      ? ['ci', '--registry=https://registry.npmmirror.com', '--replace-registry-host=npmjs']
+      : [
+          'install',
+          '--global',
+          '--prefix',
+          stage,
+          '--registry=https://registry.npmjs.org',
+          release.npm + '@' + release.version,
+        ]),
     '--ignore-scripts',
     '--no-audit',
     '--no-fund',
     '--no-update-notifier',
     '--fetch-retries=1',
-    release.npm + '@' + release.version,
   ]
   const options = {
-    env: { ...env, npm_config_userconfig: join(stage, 'empty.npmrc') },
-    cwd: stage,
+    env: {
+      ...env,
+      npm_config_userconfig: join(stage, 'empty.npmrc'),
+      npm_config_globalconfig: join(stage, 'empty-global.npmrc'),
+    },
+    cwd: release.mirror ? local : stage,
     signal,
     windowsHide: true,
     timeout: 600000,
@@ -227,12 +437,20 @@ async function stagePackage(
   }
   try {
     await exec(node, args, options)
+    if (release.mirror && !windows) {
+      mkdirSync(join(stage, 'bin'), { recursive: true })
+      symlinkSync('../lib/node_modules/@deepseek-ai/dsh/lib/bin.js', join(stage, 'bin', 'dsh'))
+    }
     if (release.npm === '@anthropic-ai/claude-code') {
       // 官方 npm 包仅在自身目录安装平台二进制。其余依赖继续禁用脚本。
       const pkg = join(stage, 'lib', 'node_modules', release.npm)
       await exec(node, [join(pkg, 'install.cjs')], { ...options, cwd: pkg })
     }
-  } catch {
+  } catch (error) {
+    const detail = String((error as { stderr?: string }).stderr ?? '')
+    if (/EINTEGRITY|integrity checksum/i.test(detail)) throw new ToolError('integrity')
+    if (/E403|EAI_AGAIN|ECONN|ENOTFOUND|ETIMEDOUT|EHOST|ENET|E50\d|FETCH_ERROR|network/i.test(detail))
+      throw new ToolError('network')
     throw new ToolError('failed')
   }
 }
@@ -251,7 +469,65 @@ type InstallOptions = {
 export async function installRelease(options: InstallOptions) {
   const { installation: old, release, home = homedir(), signal, progress, current, commit } = options
   const { id, origin } = old
-  if (origin === 'manual') throw new ToolError('unsupported')
+  if (origin === 'native' && id === 'antigravity') {
+    if (!old.path || !nativeBinary(old.path)) throw new ToolError('unsupported')
+    const help = await exec(old.path, ['--help'], {
+      env: environment(home),
+      cwd: home,
+      signal,
+      timeout: 8000,
+      killSignal: 'SIGKILL',
+    })
+    const text = help.stdout + help.stderr
+    if (!/Usage of agy:/i.test(text) || !/update\s+Update CLI/i.test(text) || !text.includes('--model'))
+      throw new ToolError('unsupported')
+  }
+  if (old.guideOnly) throw new ToolError('unsupported')
+  if (
+    old.manager &&
+    old.path &&
+    old.real &&
+    release.npm &&
+    release.npm === npmPackages[id] &&
+    ['bun', 'pnpm', 'yarn'].includes(origin)
+  ) {
+    const env = environment(home)
+    if (origin === 'pnpm') env.PNPM_HOME = dirname(old.path)
+    if (origin === 'bun') env.BUN_INSTALL = dirname(dirname(old.path))
+    const check = async (args: string[]) =>
+      (await exec(old.manager!, args, { env, cwd: home, signal, timeout: 8000 })).stdout.trim()
+    const dir =
+      origin === 'pnpm'
+        ? await check(['root', '-g'])
+        : origin === 'yarn'
+          ? join(await check(['global', 'dir']), 'node_modules')
+          : join(env.BUN_INSTALL!, 'install', 'global', 'node_modules')
+    const bin =
+      origin === 'pnpm'
+        ? await check(['bin', '-g'])
+        : origin === 'yarn'
+          ? await check(['global', 'bin'])
+          : join(env.BUN_INSTALL!, 'bin')
+    if (
+      realpathSync(bin) !== realpathSync(dirname(old.path)) ||
+      !old.managerEntry?.startsWith(realpathSync(join(dir, release.npm)) + sep)
+    )
+      throw new ToolError('unsupported')
+    if (current().identity !== old.identity) throw new ToolError('changed')
+    signal.throwIfAborted()
+    progress('installing')
+    const args = origin === 'yarn' ? ['global', 'add'] : ['add', '-g']
+    await exec(old.manager, [...args, release.npm + '@' + release.version, '--ignore-scripts'], {
+      env,
+      cwd: home,
+      timeout: 600000,
+    })
+    progress('verifying')
+    if ((await localVersion(old.path, signal, home)) !== release.version) throw new ToolError('version')
+    await commit(old.path)
+    return
+  }
+  if (['manual', 'bun', 'pnpm', 'yarn', 'volta'].includes(origin)) throw new ToolError('unsupported')
   if (origin === 'brew' && old.path) {
     const brew = old.real?.startsWith('/opt/homebrew/') ? '/opt/homebrew/bin/brew' : '/usr/local/bin/brew'
     if (current().identity !== old.identity) throw new ToolError('changed')
@@ -289,10 +565,10 @@ export async function installRelease(options: InstallOptions) {
     mkdirSync(prefix, { mode: 0o700 })
     if (release.npm) {
       if (release.npm !== npmPackages[id]) throw new ToolError('integrity')
-      await stagePackage(prefix, release, Boolean(old.packageRoot), home, signal, progress)
+      await stagePackage(prefix, release, old.packageRoot ? old.path : undefined, home, signal, progress)
     } else if (release.artifact) {
       const artifact = release.artifact
-      const file = join(stage, 'package')
+      const file = join(stage, 'artifact.archive')
       await download(artifact, file, signal, (n) => progress('downloading', n))
       progress('installing')
       const executable = entry(prefix, id)
@@ -317,7 +593,8 @@ export async function installRelease(options: InstallOptions) {
     ) {
       throw new ToolError('unsupported')
     }
-    if ((await localVersion(entry(prefix, id), signal, home)) !== release.version) throw new ToolError('version')
+    if ((await localVersion(entry(prefix, id), signal, home)) !== release.version)
+      throw new ToolError('version')
     signal.throwIfAborted()
     const now = current()
     if (now.identity !== old.identity || now.origin !== old.origin) throw new ToolError('changed')

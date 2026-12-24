@@ -1,5 +1,11 @@
 import type { ClaudeChatAttachment } from './claude-chat-types'
 
+// Store only display metadata in the workspace. The full payload is passed
+// straight to the current turn, never copied into a second project's transcript.
+export function attachmentMetadata({ id, kind, name, path, mimeType, size, preview, dataUrl }: ClaudeChatAttachment) {
+  return { id, kind, name, path, mimeType, size, preview, dataUrl }
+}
+
 export type AttachmentIssue = { name: string; reason: 'unsupportedImage' | 'attachmentLimit' | 'attachmentEmpty' }
 
 // 和主进程附件解码限制一致。预检不能靠截断或丢弃附件“修复”请求。

@@ -1,17 +1,37 @@
 import type { CliAgentBackendId } from './claude-chat-types'
 
-export type ToolOrigin = 'managed' | 'native' | 'npm' | 'brew' | 'manual' | 'missing'
+export type ToolOrigin =
+  | 'managed'
+  | 'native'
+  | 'npm'
+  | 'brew'
+  | 'pnpm'
+  | 'bun'
+  | 'yarn'
+  | 'volta'
+  | 'app'
+  | 'manual'
+  | 'missing'
 export type ToolAction =
   | 'inspect'
   | 'check'
   | 'install'
   | 'update'
+  | 'mirrorInstall'
+  | 'mirrorUpdate'
   | 'cancel'
   | 'login'
   | 'website'
   | 'releaseNotes'
   | 'node'
-export type ToolPhase = 'idle' | 'checking' | 'waiting' | 'downloading' | 'installing' | 'verifying' | 'signingIn'
+export type ToolPhase =
+  | 'idle'
+  | 'checking'
+  | 'waiting'
+  | 'downloading'
+  | 'installing'
+  | 'verifying'
+  | 'signingIn'
 export type ToolProblem =
   | 'network'
   | 'integrity'
@@ -22,7 +42,18 @@ export type ToolProblem =
   | 'changed'
   | 'login'
   | 'failed'
+export type ToolCopy = {
+  path: string
+  origin: ToolOrigin
+  version?: string
+  recommended?: boolean
+  incompatible?: boolean
+}
 export type ToolState = {
+  guided?: boolean
+  copies?: ToolCopy[]
+  mirrorVersion?: string
+
   id: CliAgentBackendId
   origin: ToolOrigin
   path?: string

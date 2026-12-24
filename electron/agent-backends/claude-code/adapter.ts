@@ -1,7 +1,7 @@
 import { canRememberMcpTool, mcpRisk } from '../../../src/mcp-connections'
 import { reportUsage } from '../../activity/usage'
 import { withClaudeModel } from '../model-transport'
-import { ClaudeCliSession } from './session'
+import { ClaudeAutoUnavailableError, ClaudeCliSession } from './session'
 import type { CliMessage, ContextUsage, Permission, PermissionOptions, RewindFilesResult } from './protocol'
 import { resolveConfiguredCliBinary } from '../cli-shared'
 import type { CliAgentBackendConfig } from '../../../src/claude-chat-types'
@@ -46,10 +46,12 @@ export const CLAUDE_CODE_CAPABILITIES: AgentBackendCapabilities = {
   thinking: true,
   toolCalls: true,
   permissionGating: true,
+  autoReview: 'classifier',
   askUserQuestion: true,
   fileDiff: true,
   fileRewind: true,
   sessionResume: true,
+  nativeCompact: true,
   contextUsage: true,
   mcpServers: true,
   images: true,
@@ -176,7 +178,7 @@ export class ClaudeCodeBackendAdapter implements AgentBackendAdapter {
     }
 
     const cliEnv = buildCliEnv(config)
-    const webSearchSettings = await this.getWebSearchSettings()
+    const webSearchSettings = context.textOnly ? undefined : await this.getWebSearchSettings()
     const mcpRuntime = mergeMcpRuntimeOptions(
       buildMcpRuntimeOptions(context.agentModeSettings, READ_ONLY_AUTO_ALLOWED_TOOLS, process.env),
       buildWebSearchRuntimeOptions(webSearchSettings, process.env),
@@ -240,6 +242,7 @@ export class ClaudeCodeBackendAdapter implements AgentBackendAdapter {
 
     try {
       let retriedWithoutResume = false
+      let permissionMode = context.effectivePermissionMode
 
       while (true) {
         let response: ClaudeCliSession | undefined
@@ -248,7 +251,7 @@ export class ClaudeCodeBackendAdapter implements AgentBackendAdapter {
             requestId: context.requestId,
             threadId: context.threadId,
             cwd: context.cwd,
-            permissionMode: context.effectivePermissionMode,
+            permissionMode,
             attachmentCount: attachments.length,
             imageAttachmentCount,
             resumeSessionIdPresent: Boolean(resumeSessionId),
@@ -264,7 +267,7 @@ export class ClaudeCodeBackendAdapter implements AgentBackendAdapter {
             executable, cwd: context.cwd, signal: cliAbortController.signal, env: cliEnv,
             reasoningEffort: context.modelPick?.reasoningEffort,
             agents: context.agents, appendSystemPrompt: context.appendSystemPrompt,
-            mcp: mcpRuntime, permissionMode: context.effectivePermissionMode, resume: resumeSessionId,
+            textOnly: context.textOnly, mcp: context.textOnly ? undefined : mcpRuntime, permissionMode, resume: resumeSessionId,
             approve: (name, input, opts) => this.handleCanUseTool(context, activeTurn, name, input, opts),
             hooks: {
               PreToolUse: input => this.handlePreToolUseHook(context, input),
@@ -274,6 +277,19 @@ export class ClaudeCodeBackendAdapter implements AgentBackendAdapter {
             },
           })
           activeTurn.query = response
+          try {
+            await response.ready
+          } catch (error) {
+            if (!(error instanceof ClaudeAutoUnavailableError) || permissionMode !== 'auto'
+              || activeTurn.cancelled || context.abortSignal.aborted) throw error
+            // No user frame has been written. Keep the same resume binding and
+            // fall back once. A failure after send must never replay a message.
+            permissionMode = 'default'
+            context.emit({ type: 'agent_activity', requestId: context.requestId,
+              activityId: 'permission-mode-' + context.requestId, status: 'done',
+              title: '此 Claude Code 会话未提供自动审查，本轮使用「询问」。' })
+            continue
+          }
           await response.send(buildCliPromptInput(resumeSessionId ? context.prompt : context.freshPrompt ?? context.prompt, attachments), message => {
             if (activeTurn.cancelled || context.abortSignal.aborted) return
             if (message.type === 'result') {
@@ -284,7 +300,7 @@ export class ClaudeCodeBackendAdapter implements AgentBackendAdapter {
             this.captureCheckpointFromCliMessage(context, message, activeTurn)
             messageRouter.handleCliMessage(message, activeTurn)
           })
-          await this.refreshQueryStatus(response, context.threadId)
+          if (!context.textOnly) await this.refreshQueryStatus(response, context.threadId)
           return
         } catch (error) {
           if (

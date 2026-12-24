@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import {
   mkdtempSync,
@@ -34,7 +35,12 @@ const out = buildSync({
       "\nexport * from './electron/agent-backend-settings'\nexport * from './electron/agent-backends/cli-env'",
   },
 })
-Function('require', 'exports', 'module', out.outputFiles[0].text)(createRequire(import.meta.url), mod.exports, mod)
+Function(
+  'require',
+  'exports',
+  'module',
+  out.outputFiles[0].text,
+)(createRequire(import.meta.url), mod.exports, mod)
 const {
   CliToolManager,
   cliUsage,
@@ -300,7 +306,10 @@ test('AC-CLI-005 verify platform, version, vendor, redirect, and digest before i
   await assert.rejects(get('claude-code'), ToolError)
   answer = () => Response.redirect('https://untrusted.example.com', 302)
   await assert.rejects(get('codex'), ToolError)
-  answer = { tag_name: 'rust-v1.0.0', assets: [{ name: 'codex-aarch64-apple-darwin.tar.gz', digest: 'invalid' }] }
+  answer = {
+    tag_name: 'rust-v1.0.0',
+    assets: [{ name: 'codex-aarch64-apple-darwin.tar.gz', digest: 'invalid' }],
+  }
   await assert.rejects(get('codex'), ToolError)
   await assert.rejects(getRelease('codex', 'managed', signal(), 'aix', 'ppc'), ToolError)
   answer = { version: '1.3.0' }
@@ -369,8 +378,14 @@ test(
     await assert.rejects(install(), /integrity/)
     assert.equal(current().identity, old)
     delete vendor.data
-    await assert.rejects(install(undefined, { release: { ...vendor.release(), version: '3.0.0' } }), /version/)
-    await assert.rejects(install(undefined, { current: () => ({ ...current(), identity: 'changed' }) }), /changed/)
+    await assert.rejects(
+      install(undefined, { release: { ...vendor.release(), version: '3.0.0' } }),
+      /version/,
+    )
+    await assert.rejects(
+      install(undefined, { current: () => ({ ...current(), identity: 'changed' }) }),
+      /changed/,
+    )
     await assert.rejects(
       install(async () => {
         throw new Error('disk full')
@@ -419,6 +434,38 @@ test(
       mkdirSync(dirname(bin), { recursive: true })
       if (bin !== old) symlinkSync(old, bin)
       const current = () => locate(id, bin, base)
+      if (id === 'antigravity') {
+        assert.equal(current().origin, 'manual')
+        await assert.rejects(
+          installRelease({
+            installation: current(),
+            home: base,
+            release: vendor.release(),
+            signal: signal(),
+            current,
+            commit: async () => {},
+            progress() {},
+          }),
+          /unsupported/,
+        )
+        assert.equal(readFileSync(bin, 'utf8'), script('1.0.0'))
+        const compile = (version, dest) =>
+          execFileSync('cc', ['-x', 'c', '-o', dest, '-'], {
+            input:
+              '#include <stdio.h>\n#include <string.h>\nint main(int argc,char**argv){puts(argc>1 && !strcmp(argv[1],"--help")?"Usage of agy: --model update Update CLI":"' +
+              version +
+              '");}\n',
+          })
+        compile('1.0.0', bin)
+        compile('2.0.0', join(base, 'new-agy'))
+        vendor.data = readFileSync(join(base, 'new-agy'))
+        const release = vendor.release
+        vendor.release = () => {
+          const item = release()
+          item.artifact.digest = createHash('sha256').update(vendor.data).digest('hex')
+          return item
+        }
+      }
       assert.equal(current().origin, 'native')
       vendor.version = '2.0.0'
       const install = (commit) =>
@@ -465,7 +512,10 @@ test(
     const real = join(pkg, 'lib/bin.js')
     writeExecutable(real, '0.2.2-rc.5')
     symlinkSync(real, bin)
-    writeFileSync(join(pkg, 'package.json'), JSON.stringify({ name: 'unverified', bin: { dsh: 'lib/bin.js' } }))
+    writeFileSync(
+      join(pkg, 'package.json'),
+      JSON.stringify({ name: 'unverified', bin: { dsh: 'lib/bin.js' } }),
+    )
     assert.equal(locate('deepseek-harness', bin, base).origin, 'manual')
     writeFileSync(
       join(pkg, 'package.json'),
@@ -477,3 +527,147 @@ test(
     assert.deepEqual(cliInvocation(bin, ['--version']), { command: node, args: [real, '--version'] })
   },
 )
+
+test(
+  'AC-CD-001/002 four tools: real paths, broken copies, required Claude flag and explicit selection',
+  { skip: process.platform === 'win32' },
+  async (t) => {
+    const { discoverCopies, resolveCliExecutablePath, recommendExecutable } = mod.exports
+    for (const [i, binary] of ['claude', 'codex', 'dsh', 'agy'].entries()) {
+      const base = home(t)
+      const first = join(base, 'first', binary),
+        good = join(base, '.nvm/versions/node/v24.0.0/bin', binary)
+      const shim = join(base, 'Library/pnpm', binary),
+        broken = join(base, '.bun/bin', binary)
+      writeExecutable(first, i === 0 ? '99.0.0' : '2.9.0')
+      writeExecutable(good, '2.10.0')
+      if (!i)
+        writeFileSync(
+          good,
+          '#!/bin/sh\nif [ "$1" = "--help" ]; then echo --forward-subagent-text; else echo 2.10.0; fi\n',
+        )
+      mkdirSync(dirname(shim), { recursive: true })
+      symlinkSync(good, shim)
+      writeExecutable(broken, 'corrupt')
+      const env = { PATH: dirname(first) }
+      const copies = await discoverCopies(ids[i], first, signal(), base, env)
+      assert.equal(copies.filter((c) => c.version === '2.10.0').length, 1)
+      assert.equal(copies.find((c) => c.recommended)?.path, shim)
+      assert.equal(copies.find((c) => c.path === shim)?.origin, 'pnpm')
+      assert.equal(copies.find((c) => c.origin === 'bun')?.version, undefined)
+      if (!i) assert.equal(copies.find((c) => c.path === first).incompatible, true)
+      assert.equal(resolveCliExecutablePath(binary, '', { homeDir: base, env }).path, shim)
+      assert.equal(locate(ids[i], first, base, env).path, first)
+      assert.equal(locate(ids[i], first + 'gone', base, env).origin, 'missing')
+      recommendExecutable(binary)
+    }
+  },
+)
+
+test(
+  'AC-CD-003 original Bun installation is verified and updated in place; arbitrary shim cannot authorize writes',
+  { skip: process.platform === 'win32' },
+  async (t) => {
+    const base = home(t),
+      bin = join(base, '.bun/bin/codex'),
+      manager = join(base, '.bun/bin/bun')
+    const root = join(base, '.bun/install/global/node_modules/@openai/codex'),
+      real = join(root, 'bin/codex.js')
+    writeExecutable(real, '1.0.0')
+    writeFileSync(
+      join(root, 'package.json'),
+      JSON.stringify({ name: '@openai/codex', bin: { codex: 'bin/codex.js' } }),
+    )
+    mkdirSync(dirname(bin), { recursive: true })
+    symlinkSync(real, bin)
+    writeFileSync(
+      manager,
+      '#!/bin/sh\n[ "$*" = "add -g @openai/codex@2.0.0 --ignore-scripts" ] || exit 2\nprintf "#!/bin/sh\\necho 2.0.0\\n" > "$BUN_INSTALL/install/global/node_modules/@openai/codex/bin/codex.js"\n',
+      { mode: 0o700 },
+    )
+    const current = () => locate('codex', bin, base, { PATH: dirname(manager) })
+    assert.equal(current().manager, manager)
+    await installRelease({
+      installation: current(),
+      release: { version: '2.0.0', npm: '@openai/codex' },
+      home: base,
+      signal: signal(),
+      current,
+      progress() {},
+      commit: async (path) => assert.equal(path, bin),
+    })
+    assert.equal(await localVersion(bin, signal(), base), '2.0.0')
+    writeFileSync(join(root, 'package.json'), '{}')
+    assert.equal(current().manager, undefined)
+  },
+)
+
+test('AC-CD-004/005 pinned mirror requires consent after network failure and cannot replace another installation', async (t) => {
+  const { mirrorRelease, mirrorNode, pinnedDshLock } = mod.exports
+  for (const id of ids.slice(0, 3)) {
+    const f = fixture(t, home(t), {
+      getRelease: async () => {
+        throw new ToolError('network')
+      },
+    })
+    delete f.files[id]
+    await f.run('mirrorInstall', id)
+    assert.equal(f.commits.length, 0)
+    await f.run('install', id)
+    assert.equal(f.row(id).problem, 'network')
+    assert.equal(f.row(id).mirrorVersion, mirrorRelease(id, 'missing').version)
+    await f.run('mirrorInstall', id)
+    assert.equal(f.commits.length, 1)
+    assert.equal(f.row(id).mirrorVersion, undefined)
+    assert.equal(f.row(id).latest, undefined)
+    assert.equal(mirrorRelease(id, 'brew'), undefined)
+    assert.equal(mirrorRelease(id, 'npm'), undefined)
+  }
+  const f = fixture(t, home(t), {
+    getRelease: async () => {
+      throw new ToolError('network')
+    },
+  })
+  f.files.codex.version = '0.0.1'
+  await f.run('check', 'codex')
+  assert.ok(f.row('codex').mirrorVersion)
+  f.files.codex.identity = 'changed'
+  await f.run('mirrorUpdate', 'codex')
+  assert.equal(f.row('codex').problem, 'changed')
+  assert.equal(mirrorRelease('antigravity', 'missing'), undefined)
+  const dsh = mirrorRelease('deepseek-harness', 'missing')
+  assert.equal(mirrorNode(dsh.engine).archive.digest.length, 64)
+  assert.ok(
+    Object.entries(pinnedDshLock().packages).every(([path, p]) => !path || p.integrity.startsWith('sha512-')),
+  )
+})
+
+test('AC-CD-005 no mirror on integrity failures, no insecure redirects or injected sources', async (t) => {
+  const f = fixture(t, home(t), {
+    getRelease: async () => {
+      throw new ToolError('integrity')
+    },
+  })
+  await f.run('check', 'codex')
+  assert.equal(f.row('codex').mirrorVersion, undefined)
+  await assert.rejects(
+    f.manager.command(true, { id: 'codex', action: 'mirrorInstall', url: 'https://other.test' }),
+  )
+  fakeFetch(t, async () => Response.redirect('https://wrong.test/pkg', 302))
+  await assert.rejects(
+    mod.exports.download(
+      mod.exports.mirrorRelease('codex', 'missing').artifact,
+      join(home(t), 'file'),
+      signal(),
+      () => {},
+    ),
+    /integrity/,
+  )
+})
+
+test('AC-CD-001 prefer a working stable CLI over a preview bundled with another application', () => {
+  const stable = { path: '/usr/local/bin/codex', origin: 'npm', version: '0.177.3' }
+  const preview = { path: '/Example.app/Contents/MacOS/codex', origin: 'app', version: '0.180.0-alpha.5.1' }
+  assert.equal(mod.exports.recommendedCopy([preview, stable]), stable)
+  assert.equal(mod.exports.recommendedCopy([preview]), preview)
+})

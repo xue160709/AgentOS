@@ -163,6 +163,7 @@ test('AC-BACKEND-008 & AC-BACKEND-010: AntigravityBackendAdapter handles ACP ses
       tmpDir,
       'mock-agy',
       `
+      if (process.argv.includes('--version')) { console.log('1.6.4'); process.exit(0) }
       const readline = require('node:readline');
       const rl = readline.createInterface({ input: process.stdin });
       const send = (obj) => process.stdout.write(JSON.stringify(obj) + '\\n');
@@ -180,9 +181,15 @@ test('AC-BACKEND-008 & AC-BACKEND-010: AntigravityBackendAdapter handles ACP ses
         if (msg.method === 'initialize') {
           send({ jsonrpc: '2.0', id: msg.id, result: { protocolVersion: 1 } });
         } else if (msg.method === 'session/new') {
+          send({ jsonrpc:'2.0', method:'session/update', params:{sessionId:'agy-sess-1',
+            update:{sessionUpdate:'available_commands_update',availableCommands:[{name:'goal'},{name:'/goal'},{name:'grill-me'},{name:'bad command'}]}} });
           send({ jsonrpc: '2.0', id: msg.id, result: { sessionId: 'agy-sess-1' } });
         } else if (msg.method === 'session/prompt') {
           promptReqId = msg.id;
+          send({ jsonrpc:'2.0', method:'session/update', params:{sessionId:'agy-sess-1',
+            update:{sessionUpdate:'available_commands_update',availableCommands:[{name:'goal'},{name:'learn'}]}} });
+          send({ jsonrpc:'2.0', method:'session/update', params:{sessionId:'another-session',
+            update:{sessionUpdate:'available_commands_update',availableCommands:[{name:'wrong-session'}]}} });
           send({ jsonrpc: '2.0', method: 'session/update', params: { update: { sessionUpdate: 'agent_thought_chunk', content: { type: 'text', text: 'agy-thought' } } } });
           send({ jsonrpc: '2.0', id: 777, method: 'session/request_permission', params: { toolCall: { toolCallId: 'tc-1', kind: 'bash', title: 'Run test' }, options: [{ optionId: 'reject_forever', kind: 'reject_always' }, { optionId: 'allow_once', kind: 'allow_once' }, { optionId: 'reject_once', kind: 'reject_once' }] } });
         }
@@ -202,6 +209,13 @@ test('AC-BACKEND-008 & AC-BACKEND-010: AntigravityBackendAdapter handles ACP ses
 
     assert.equal(approvals.length, 1)
     assert.ok(events.some((e) => e.type === 'session_start' && e.sessionId === 'agy-sess-1' && e.backendId === 'antigravity'))
+    assert.deepEqual(events.find(e=>e.type==='session_start').slashCommands, ['goal', 'grill-me'])
+    const query = { threadId: context.threadId, sessionId: 'agy-sess-1' }
+    assert.deepEqual((await adapter.getStatus(query)).slashCommands, ['goal', 'learn'])
+    assert.equal((await adapter.getStatus({...query,sessionId:'other'})).slashCommands, undefined)
+    assert.equal((await adapter.getStatus({...query,threadId:'other'})).slashCommands, undefined)
+    await adapter.resetThread(context.threadId)
+    assert.equal((await adapter.getStatus(query)).slashCommands, undefined)
     assert.ok(events.some((e) => e.type === 'thinking_delta' && e.text === 'agy-thought'))
     assert.ok(events.some((e) => e.type === 'result' && e.result.includes('opt=reject_once')))
     assert.equal(getActiveStdioJsonRpcClientCount(), 0)
@@ -441,4 +455,92 @@ test('AC-HARNESS-004/011 startup checks reject invalid profiles and oversized at
   const huge={...textFile,text:'文'.repeat(180000)}
   assert.match(validateChatSelection({modelPick:pick,attachments:[huge]}, {},read()),/file.txt/)
   assert.equal(validateChatSelection({modelPick:pick,attachments:[textFile]}, {},read()),undefined)
+})
+test('AC-CMP-02 Codex resets the reviewer and sandbox on start, resume and each turn', async () => {
+  for(const [mode,sessionId,runtime,reviewer,sandbox] of [
+    ['auto',undefined,false,'auto_review','workspace-write'],
+    ['auto','saved',false,'auto_review','workspace-write'],
+    ['default','saved',false,'user','read-only'],
+    ['plan','saved',true,'user','read-only'],
+    ['acceptEdits',undefined,true,'user','workspace-write'],
+  ]) {
+    const events=await exercise(CodexBackendAdapter,()=>m=>{
+      if(m.method==='thread/resume')answer(m.id,{thread:{id:'saved'}})
+      if(m.method==='turn/start'){
+        answer(m.id,{turn:{id:'turn'}})
+        notify('turn/completed',{turn:{status:'completed'}})
+      }
+    },{sessionId,effectivePermissionMode:mode,runtimeRoot:runtime?process.cwd():undefined},wire=>{
+      const open=wire.find(row=>row.method===(sessionId?'thread/resume':'thread/start')).params
+      const turn=wire.find(row=>row.method==='turn/start').params
+      assert.equal(open.approvalsReviewer,reviewer)
+      assert.equal(turn.approvalsReviewer,reviewer)
+      assert.equal(open.sandbox,sandbox)
+      assert.equal(turn.approvalPolicy,'on-request')
+      if(sandbox==='read-only')assert.deepEqual(turn.sandboxPolicy,{type:'readOnly'})
+      else if(runtime)assert.deepEqual(turn.sandboxPolicy,{type:'workspaceWrite',writableRoots:[process.cwd()]})
+    })
+    assert.equal(events.at(-1).type,'result')
+  }
+})
+
+test('AC-CMP-02 Antigravity restores the requested approval mode before a resumed prompt',async()=>{
+  for(const [desired,actual] of [['plan','plan'],['auto','default']]){
+    const events=await exercise(AntigravityBackendAdapter,()=>{
+      const modes=value=>({configOptions:[{id:'mode',currentValue:value,options:[{value:'plan'},{value:'default'},{value:'accept-edits'}]}]})
+      return m=>{
+        if(m.method==='session/load')answer(m.id,modes('accept-edits'))
+        if(m.method==='session/set_config_option')answer(m.id,modes(m.params.value))
+        if(m.method==='session/prompt')answer(m.id,{stopReason:'end_turn'})
+      }
+    },{sessionId:'restored',effectivePermissionMode:desired},wire=>{
+      const changed=wire.findIndex(r=>r.method==='session/set_config_option')
+      assert.ok(changed>=0 && changed<wire.findIndex(r=>r.method==='session/prompt'))
+      assert.deepEqual(wire[changed].params,{sessionId:'restored',configId:'mode',value:actual})
+    })
+    assert.equal(events.find(row=>row.type==='session_start').permissionMode,actual)
+    assert.equal(events.at(-1).type,'result')
+  }
+})
+
+test('AC-CMP-02 legacy ACP uses advertised modes and never keeps a restored Auto when asking', async () => {
+  for (const [requested, actual] of [['default','default'], ['auto','auto']]) {
+    const events = await exercise(AntigravityBackendAdapter, () => m => {
+      if (m.method === 'session/load') answer(m.id, { modes: {
+        currentModeId:'accept-edits', availableModes:[{id:'auto'}, {id:'default'}, {id:'accept-edits'}],
+      } })
+      if (m.method === 'session/set_mode') answer(m.id, {})
+      if (m.method === 'session/prompt') answer(m.id, { stopReason:'end_turn' })
+    }, { sessionId:'restored', effectivePermissionMode:requested }, wire => {
+      const changed = wire.findIndex(r => r.method === 'session/set_mode')
+      assert.ok(changed >= 0 && changed < wire.findIndex(r => r.method === 'session/prompt'))
+      assert.deepEqual(wire[changed].params, { sessionId:'restored', modeId:actual })
+    })
+    assert.equal(events.find(row=>row.type==='session_start').permissionMode, actual)
+    assert.equal(events.at(-1).type,'result')
+  }
+})
+
+test('AC-CMP-02 DSH requests human approval for unsupported auto and refuses plan mutations',async()=>{
+  for(const [mode,expected,count] of [['default','read-only:allowed-once',1],['auto','read-only:allowed-once',1],
+    ['plan','read-only:rejected',0],['acceptEdits','workspace-write:allowed-once',0]]){
+    const events=await exercise(DeepSeekHarnessBackendAdapter,()=>{
+      let wait,sid
+      return m=>{
+        if(m.method==='session/prompt'){sid=m.params.sessionId;answer(m.id,{messageId:'queued'})}
+        if(m.method==='session/wait'){
+          wait=m.id
+          send({id:99,method:'approval/request',params:{callId:'a',toolName:'write_file',sessionId:sid}})
+        }
+        if(m.id===99 && m.result){
+          const text=process.env.DSH_PERMISSION_MODE+':'+m.result.outcome
+          const emit=(type,data)=>notify('session.event',{sessionId:sid,event:{type,data}})
+          emit('assistant/message',{message:{content:[{type:'text',text}]}})
+          emit('turn/end',{reason:{kind:'completed'}})
+          answer(wait,{})
+        }
+      }
+    },{effectivePermissionMode:mode},(_,run)=>assert.equal(run.approvals.length,count))
+    assert.equal(events.at(-1).result,expected)
+  }
 })

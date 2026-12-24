@@ -17,6 +17,7 @@ import type {
   ProjectChatPromptPayload,
   ProjectChatResult,
   ProjectChatRunPhase,
+  ProjectChatThreadStatus,
   RewindProjectFileDiffResult,
 } from '../../project-chat-contract'
 
@@ -62,7 +63,9 @@ export type ChatBridge = {
   answerPrompt(input: ThreadRef & { requestId: string; promptId: string; response: ClaudePermissionResponsePayload }): BrokerCall<void>
   getModelCatalog(): BrokerCall<ProjectChatModelCatalog>
   getAgentContext(): BrokerCall<ProjectChatAgentContext>
+  getThreadStatus?(input: ThreadRef): BrokerCall<ProjectChatThreadStatus>
   searchFiles(input: { query: string }): BrokerCall<ProjectChatFileSearchItem[]>
+  readReferences?(input: { relativePaths: string[]; allowImages: boolean }): BrokerCall<ProjectChatAttachmentSelection>
   pickAttachments(options?: { allowImages?: boolean }): BrokerCall<ProjectChatAttachmentSelection>
   /** Runtime 开发对话跟随主窗口权限模式，因此没有这个能力。 */
   setPermissionMode?(mode: ClaudePermissionMode): BrokerCall<ClaudePermissionMode>
@@ -85,7 +88,9 @@ export function createProjectChatBridge(scope: ProjectChatBridgeScope): ChatBrid
     answerPrompt: async (input) => window.projectChat?.answerPrompt({ ...scope(), ...input }),
     getModelCatalog: async () => window.projectChat?.getModelCatalog(),
     getAgentContext: async () => window.projectChat?.getAgentContext(scope().projectId),
+    getThreadStatus: async ({ threadId }) => window.projectChat?.getThreadStatus({ projectId: scope().projectId, threadId }),
     searchFiles: async ({ query }) => window.projectChat?.searchProjectFiles({ projectId: scope().projectId, query }),
+    readReferences: async (input) => window.projectChat?.readProjectAttachments({ projectId: scope().projectId, ...input }),
     pickAttachments: async (options) => window.projectChat?.pickAttachments(options),
     setPermissionMode: async (mode) => window.projectChat?.setPermissionMode(mode),
   }

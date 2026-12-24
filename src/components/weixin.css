@@ -1,0 +1,29 @@
+.wx-chat {
+  display:flex; flex-direction:column; margin:0 auto; width:min(100%, 800px); height:100%;
+  min-height:0; padding:12px 24px 22px; box-sizing:border-box; font-size:var(--text-base);
+}
+.wx-login { display:flex; flex-direction:column; align-items:center; gap:14px; padding:24px; text-align:center; }
+.wx-chat .wx-login { margin:auto; overflow:auto; }
+.wx-login svg { border-radius:12px; flex:none; max-width:100%; }
+.wx-login small, .wx-meta, .wx-log small, .wx-empty { color:var(--color-text-muted); font-size:var(--text-sm); }
+.wx-login small { max-width:360px; line-height:1.6; }
+.wx-account, .wx-compose, .wx-login form { display:flex; align-items:center; justify-content:space-between; gap:12px; padding:14px 16px; }
+.wx-log { flex:1; overflow:auto; padding:20px 0; }
+.wx-line { margin:0 0 24px; white-space:pre-wrap; overflow-wrap:anywhere; line-height:1.65; }
+.wx-line small { display:block; margin-bottom:4px; }
+.wx-phone, .wx-desktop { background:var(--color-token-main-surface-secondary); width:fit-content; max-width:85%; margin-left:auto; padding:10px 16px; border-radius:16px; }
+.wx-empty { text-align:center; margin-top:20vh; }
+.wx-compose, .wx-login input { border:1px solid var(--color-border-subtle); border-radius:16px; }
+.wx-compose:focus-within { border-color:var(--color-text-muted); }
+.wx-compose textarea { resize:none; flex:1; min-width:0; background:transparent; font:inherit; color:inherit; outline:none; border:none; }
+.wx-login input { padding:10px; width:130px; }
+.wx-compose { flex-direction:column; align-items:stretch; gap:10px; }
+.wx-actions { display:flex; flex-wrap:wrap; align-items:center; gap:4px; }
+.wx-push { margin-left:auto; }
+.wx-actions .btn, .wx-line .btn { font-size:var(--text-sm); padding:6px 10px; }
+.wx-feedback { color:var(--color-text-muted); font-size:var(--text-sm); padding:8px 2px; }
+.wx-feedback:empty { display:none; }
+.wx-file { display:block; max-width:100%; overflow:hidden; text-overflow:ellipsis; }
+.wx-outbound, .wx-notice { border-left:2px solid var(--color-border-subtle); padding-left:12px; }
+.wx-outbound small { color:var(--color-text-muted); }
+.settings-section .wx-feedback + .settings-lede { margin-top:12px; line-height:1.55; }

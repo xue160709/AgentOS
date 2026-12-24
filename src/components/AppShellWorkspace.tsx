@@ -4,6 +4,10 @@
  */
 
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState, type RefObject } from 'react'
+import { useUnreadThreads } from './collaboration/unread'
+import { CollaborationPanel, type Fields, type Prefill } from './collaboration/Panel'
+import { useLabels } from './collaboration/labels'
+import { SelectionActions } from './collaboration/SelectionActions'
 import { RecentReader } from './RecentChats'
 import { IconInline } from '../icon-inline'
 import { useI18n } from '../i18n/i18n'
@@ -49,6 +53,7 @@ import type { AgentModeSettingsResult, HomePluginRunItem } from '../desktop-type
 import { projectContent } from '../project-content'
 import { RuntimeWorkspace } from './RuntimeWorkspace'
 import type { ChatBrokerSnapshotSource } from './chat/broker-snapshot-source'
+import { WeixinPage } from './WeixinPage'
 import { useThreadChatSelector } from './chat/thread-chat-state-store'
 import type { RuntimeDevelopmentSnapshot } from '../runtime-development-contract'
 import { runtimeDevelopmentStatus, workbenchToolbar } from './runtime-event-state'
@@ -246,7 +251,7 @@ export function AppShellWorkspace({
     activeThread?.purpose === 'task-run' ||
     activeThread?.purpose === 'skill-run'
   const showAgentModeToolbar = activeViewId === 'home' && !showConversationFlow
-  const showAgentStatusToolbar = activeViewId !== 'home' || showConversationFlow
+  const showAgentStatusToolbar = activeViewId !== 'weixin' && (activeViewId !== 'home' || showConversationFlow)
   const isRuntimeActive = Boolean(!recent && activeWorkspaceTab && activeRuntimeDefinition && activeViewId === 'home')
   const activeRuntimePreviewId = isRuntimeActive && activeWorkspaceTab && activeRuntime
     ? `preview-${activeWorkspaceTab.id}-${activeRuntime.generation}`
@@ -560,6 +565,18 @@ export function AppShellWorkspace({
     [chatRef],
   )
 
+  const label = useLabels()
+  const [prefill, setPrefill] = useState<Prefill>()
+  const unread = useUnreadThreads().has(activeThread?.id ?? '')
+  const drafts = useRef(new Map<string,Fields>())
+  const canDiscuss = !!(window.desktop?.collaborate && activeThread && !activeThread.purpose && !activeThread.archivedAt && !activeProject.pathMissing &&
+    !isRuntimeActive && !recent && activeViewId==='home' && activeThread.projectId===activeProject.id)
+  const discussionTab = sidePanel.open && sidePanel.tab!=='files' ? sidePanel.tab : undefined
+  const clearPrefill = useCallback(()=>setPrefill(undefined),[])
+  useEffect(()=>{
+    if (!canDiscuss) setSidePanel(v=>v.tab==='files'?v:{open:false,tab:'files'})
+    setPrefill(undefined)
+  },[canDiscuss,activeThread?.id])
   const folderToolbarActive = sidePanel.open && sidePanel.tab === 'files'
   const activePreviewPath = filePreview?.status === 'ready' ? filePreview.file.path : filePreview?.path ?? null
   // --- Layout: title bar (hidden in settings), routed `<main>`, right drawer / 布局：标题栏（设置页隐藏）、路由主区、右侧抽屉 ---
@@ -608,7 +625,13 @@ export function AppShellWorkspace({
               <IconInline name="message" />
               <span>{runtimeDevelopmentUi.actionLabel}</span>
             </button> : null}
-            {!recent && !isRuntimeActive ? <SemanticButton
+            {canDiscuss && (['btw','team'] as const).map(tab=><button data-mm-label={label(tab==='btw'?'btw':'teamTab')} type="button" key={tab}
+              className="btn btn-toolbar discussion-trigger" data-testid={'open-'+tab}
+              title={label(tab==='btw'?'btw':unread?'unread':'teamTab')} data-unread={tab==='team'&&unread}
+              aria-expanded={discussionTab===tab} onClick={()=>toggleSidePanelTab(tab)}>
+              {tab==='btw'?'BTW':label('teamTab')}
+            </button>)}
+            {!recent && !isRuntimeActive && activeViewId !== 'weixin' ? <SemanticButton
               type="button"
               className={`btn btn-toolbar${folderToolbarActive ? ' is-active' : ''}`}
               id="btn-toggle-file-panel"
@@ -669,6 +692,20 @@ export function AppShellWorkspace({
             threadRunStates={threadRunStates}
             onStatusChange={onStatusChange}
             onNewThread={onNewThread}
+            onMessageThread={canDiscuss&&activeThread?target=>{
+              setPrefill({threadId:activeThread.id,tab:'team',text:'',target:{threadId:target.id,projectId:target.projectId}})
+              setSidePanel({open:true,tab:'team'})
+            }:undefined}
+            allowGroup={canDiscuss || !!(!activeThread && window.desktop?.collaborate && !recent && !isRuntimeActive && activeViewId==='home' && !activeProject.pathMissing)}
+            onOpenAside={canDiscuss && activeThread ? (text) => {
+              if (text) {
+                const question = [drafts.current.get(activeThread.id)?.question, text].filter(Boolean).join('\n')
+                if (question.length > 6000) return false
+                setPrefill({ threadId: activeThread.id, tab: 'btw', text: question, asQuestion: true })
+              }
+              setSidePanel({ open: true, tab: 'btw' })
+              return true
+            } : undefined}
             onForkThread={onForkThread}
             onCreateProject={onCreateProject}
             onSelectProject={onSelectProject}
@@ -696,6 +733,7 @@ export function AppShellWorkspace({
             onRunProjectSkill={onRunProjectSkill}
             onStopProjectSkillRun={onStopProjectSkillRun}
           />
+          {activeViewId === 'weixin' && <WeixinPage />}
           {!isRuntimeActive ? <DocsPage hidden={activeViewId !== 'docs'} /> : null}
           {!isRuntimeActive && activeViewId === 'settings' ? (
             <Suspense fallback={null}>
@@ -722,8 +760,17 @@ export function AppShellWorkspace({
             <ProjectFilePreviewOverlay preview={filePreview} onClose={() => setFilePreview(null)} />
           ) : null}
         </main>
+        {canDiscuss && activeThread && <SelectionActions key={activeThread.id} open={(tab,text)=>{
+          setPrefill({threadId:activeThread.id,tab,text})
+          setSidePanel({open:true,tab})
+        }}/>}
         <AppWorkspaceSidePanel
-          open={!recent && sidePanel.open}
+          discussion={canDiscuss && activeThread && <CollaborationPanel key={activeThread.id} thread={activeThread}
+            threads={threads} projects={projects} model={activeThreadModelPick} active={discussionTab}
+            drafts={drafts.current} prefill={prefill} consumed={clearPrefill}
+            insert={text=>chatRef.current?.insertComposerText(text)}
+            navigate={id=>{onSelectThread(id);if(discussionTab==='btw')setSidePanel({open:false,tab:'btw'})}}/>}
+          open={activeViewId !== 'weixin' && !recent && sidePanel.open}
           activeTab={sidePanel.tab}
           onActiveTabChange={(tab) => setSidePanel((prev) => ({ ...prev, open: true, tab }))}
           onClose={() => setSidePanel((prev) => ({ ...prev, open: false }))}

@@ -1,3 +1,4 @@
+import { textOnlyAgent } from './text-only'
 import { agyVariant } from '../../../src/reasoning-effort'
 import { blocks, stringOf } from '../timeline'
 import { reportUsage } from '../../activity/usage'
@@ -38,6 +39,7 @@ export const ANTIGRAVITY_CAPABILITIES: AgentBackendCapabilities = {
   thinking: true,
   toolCalls: true,
   permissionGating: true,
+  autoReview: 'native',
   askUserQuestion: false,
   fileDiff: true,
   fileRewind: false,
@@ -48,12 +50,15 @@ export const ANTIGRAVITY_CAPABILITIES: AgentBackendCapabilities = {
   cancel: true,
 }
 
+class UnavailableOption extends Error {}
+
 export class AntigravityBackendAdapter implements AgentBackendAdapter {
   readonly id = 'antigravity' as const
   readonly displayName = 'Antigravity'
   readonly kind = 'cli' as const
   readonly capabilities: AgentBackendCapabilities = { ...ANTIGRAVITY_CAPABILITIES }
 
+  private readonly commandsByThread = new Map<string, { sessionId: string; names: string[] }>()
   private cachedAvailability?: AgentBackendAvailability
   private probeGeneration = 0
 
@@ -66,6 +71,15 @@ export class AntigravityBackendAdapter implements AgentBackendAdapter {
   invalidateAvailabilityCache(): void {
     this.probeGeneration++
     this.cachedAvailability = undefined
+    this.commandsByThread.clear()
+  }
+
+  async resetThread(threadId: string) {
+    this.commandsByThread.delete(threadId)
+  }
+
+  dispose() {
+    this.commandsByThread.clear()
   }
 
   async checkAvailability(): Promise<AgentBackendAvailability> {
@@ -84,6 +98,8 @@ export class AntigravityBackendAdapter implements AgentBackendAdapter {
     const generation = ++this.probeGeneration
     const { patch, availability } = await buildCliStatusPatch(this.id, config, context, this.cachedAvailability)
     if (generation === this.probeGeneration) this.cachedAvailability = availability
+    const commands = this.commandsByThread.get(context.threadId)
+    if (commands && commands.sessionId === context.sessionId) patch.slashCommands = [...commands.names]
     return patch
   }
 
@@ -107,9 +123,12 @@ export class AntigravityBackendAdapter implements AgentBackendAdapter {
 
     let resumeSessionId = context.sessionId?.trim() || undefined
     let retriedWithoutResume = false
+    let refreshedOptions = false
 
     while (true) {
-      const outcome = await this.executeSingleTurn(context, binary.executablePath, config, model, policy, resumeSessionId)
+      const outcome = await this.executeSingleTurn(context, binary.executablePath, config, model, policy, resumeSessionId, refreshedOptions)
+      // 临时 ACP 会话有时只返回部分选项。仅在发送任何正文前重取一次，绝不换模型或重发 prompt。
+      if(outcome.refreshOptions){refreshedOptions=true; continue}
       if (outcome.retryWithoutSession && resumeSessionId && !retriedWithoutResume) {
         resumeSessionId = undefined
         retriedWithoutResume = true
@@ -126,12 +145,20 @@ export class AntigravityBackendAdapter implements AgentBackendAdapter {
     model: string,
     policy: ReturnType<typeof resolveCliPermissionPolicy>,
     resumeSessionId?: string,
-  ): Promise<{ retryWithoutSession: boolean }> {
-    const args = ['acp', ...(config.extraArgs ?? [])]
+    refreshedOptions=false,
+  ): Promise<{ retryWithoutSession: boolean;refreshOptions?:boolean }> {
+    const args = context.textOnly ? textOnlyAgent(context.cwd) : ['acp', ...(config.extraArgs ?? [])]
     let didEmitOutput = false
     let accumulatedText = ''
     let activeSessionId = resumeSessionId || ''
     let accepting = false
+    let effectiveMode = context.effectivePermissionMode
+    let pendingCommands: { sessionId: string; names: string[] } | undefined
+    const publishCommands = () => {
+      if (pendingCommands?.sessionId === activeSessionId && !context.textOnly) {
+        this.commandsByThread.set(context.threadId, pendingCommands)
+      }
+    }
     let thought = ''
     let thoughtSource = ''
     let sequence = 0
@@ -150,11 +177,23 @@ export class AntigravityBackendAdapter implements AgentBackendAdapter {
       args,
       cwd: context.cwd,
       onNotification: (method, params) => {
-        if (!accepting || context.abortSignal.aborted || method !== 'session/update') return
+        if (context.abortSignal.aborted || method !== 'session/update') return
         const rec = asRecord(params)
-        if (rec.sessionId && rec.sessionId !== activeSessionId) return
+        if (activeSessionId && rec.sessionId && rec.sessionId !== activeSessionId) return
         const update = asRecord(rec.update ?? rec)
         const type = readString(update, 'sessionUpdate', 'type')
+        // ACP can announce commands during session/new or session/load, while
+        // replayed messages from the previous turn must still be ignored.
+        if (type === 'available_commands_update' && Array.isArray(update.availableCommands)) {
+          const sessionId = readString(rec, 'sessionId') || activeSessionId
+          if (!sessionId) return
+          const names = blocks(update.availableCommands).map(command => readString(command, 'name').trim().replace(/^\//, ''))
+            .filter(name => /^[\p{L}\p{N}_][\p{L}\p{N}_.:-]{0,100}$/u.test(name))
+          pendingCommands = { sessionId, names: [...new Set(names)].slice(0, 512) }
+          publishCommands()
+          return
+        }
+        if (!accepting) return
         const source = readString(update, 'messageId')
         const text = readString(asRecord(update.content), 'text') || readString(update, 'text', 'delta')
         if (type === 'agent_message_chunk' || type === 'message_chunk') {
@@ -239,7 +278,7 @@ export class AntigravityBackendAdapter implements AgentBackendAdapter {
             title: '此工具没有一次性授权选项，已取消请求。', status: 'error' })
           return { outcome: { outcome: 'cancelled' } }
         }
-        const decision = await evaluateCliApprovalRequest(context, {
+        const decision = await evaluateCliApprovalRequest({ ...context, effectivePermissionMode: effectiveMode }, {
           toolUseId, toolName, title: displayName, displayName,
           description: [readString(rec, 'description', 'reason') || displayName, note].filter(Boolean).join(' '),
           input: rawInput,
@@ -267,6 +306,7 @@ export class AntigravityBackendAdapter implements AgentBackendAdapter {
       await initializeCli(client, this.id, context.cwd, { signal: context.abortSignal })
 
       let sessionOptions: unknown
+      let sessionModes: unknown
       if (resumeSessionId) {
         const loaded = asRecord(
           await client.request(
@@ -280,6 +320,7 @@ export class AntigravityBackendAdapter implements AgentBackendAdapter {
           ),
         )
         sessionOptions = loaded.configOptions
+        sessionModes = loaded.modes
         activeSessionId = readString(loaded, 'sessionId') || resumeSessionId
       } else {
         const created = asRecord(
@@ -295,7 +336,39 @@ export class AntigravityBackendAdapter implements AgentBackendAdapter {
           ),
         )
         sessionOptions = created.configOptions
+        sessionModes = created.modes
         activeSessionId = readString(created, 'sessionId') || `agy-${context.requestId}`
+      }
+
+      // ACP restores the saved mode on load. Confirm the actual option before
+      // sending text, including when moving from auto to a stricter mode.
+      publishCommands()
+      const mode = blocks(sessionOptions).find(option => option.id === 'mode')
+      const legacy = asRecord(sessionModes)
+      const choices = mode ? blocks(mode.options).map(option => option.value)
+        : blocks(legacy.availableModes).map(option => option.id)
+      const desired = policy.agyMode === 'auto' && !choices.includes('auto') ? 'default' : policy.agyMode
+      if (desired !== policy.agyMode) {
+        effectiveMode = 'default'
+        context.emit({ type: 'agent_activity', requestId, activityId: 'permission-mode-' + requestId, status: 'done',
+          title: '此 Antigravity 会话未提供自动审查，本轮使用「询问」。' })
+      }
+      if (mode) {
+        if (mode.currentValue !== desired) {
+          if (!choices.includes(desired)) throw new Error('Antigravity 当前会话不支持所选权限。')
+          const updated = asRecord(await client.request('session/set_config_option',
+            { sessionId: activeSessionId, configId: 'mode', value: desired }, { signal: context.abortSignal }))
+          sessionOptions = updated.configOptions
+          if (!blocks(sessionOptions).some(option => option.id === 'mode' && option.currentValue === desired)) {
+            throw new Error('Antigravity 未确认权限切换，已停止发送。')
+          }
+        }
+      } else if (legacy.currentModeId !== desired && (resumeSessionId || choices.length || desired !== policy.agyMode)) {
+        // Older ACP implementations expose modes separately. A resumed
+        // session can still have a previously saved, more permissive mode.
+        if (choices.length && !choices.includes(desired)) throw new Error('Antigravity 当前会话不支持所选权限。')
+        await client.request('session/set_mode', { sessionId: activeSessionId, modeId: desired },
+          { signal: context.abortSignal })
       }
 
       // agy 的 --effort 仅适用于交互 CLI。ACP 中先确定模型，再按该模型返回的选项设置强度。
@@ -308,7 +381,7 @@ export class AntigravityBackendAdapter implements AgentBackendAdapter {
           const config = options.find(item=>item.id===configId)
           if (config?.currentValue===value) return
           if (!config || !blocks(config.options).some(option=>option.value===value)) {
-            throw new Error('Antigravity 当前模型不支持所选模型或思考强度，请刷新模型列表。')
+            throw new UnavailableOption('Antigravity 当前模型不支持所选模型或思考强度，请刷新模型列表。')
           }
           const updated = asRecord(await client.request('session/set_config_option',
             {sessionId:activeSessionId,configId,value},{signal:context.abortSignal}))
@@ -331,10 +404,10 @@ export class AntigravityBackendAdapter implements AgentBackendAdapter {
         cwd: context.cwd,
         tools: [],
         skills: [],
-        slashCommands: [],
+        slashCommands: pendingCommands?.sessionId === activeSessionId ? pendingCommands.names : [],
         agents: [],
         mcpServers: [],
-        permissionMode: context.effectivePermissionMode,
+        permissionMode: effectiveMode,
         plugins: [],
       })
 
@@ -346,8 +419,10 @@ export class AntigravityBackendAdapter implements AgentBackendAdapter {
       )
 
       // load 会回放旧轮次。到发起新 prompt 时才开始接收。
-      subagents = new AgySubagents(new Timeline(context), activeSessionId, context.abortSignal)
-      await subagents.prepare(context.cwd, Boolean(resumeSessionId))
+      if (!context.textOnly) {
+        subagents = new AgySubagents(new Timeline(context), activeSessionId, context.abortSignal)
+        await subagents.prepare(context.cwd, Boolean(resumeSessionId))
+      }
       accepting = true
       const promptResp = asRecord(
         await client.request(
@@ -366,7 +441,7 @@ export class AntigravityBackendAdapter implements AgentBackendAdapter {
       const vendor = asRecord(meta.antigravity)
       reportUsage(context.reportUsage, this.id, vendor.turnUsage ?? meta.turnUsage ?? promptResp.usage,
         activeSessionId, requestId, effectiveModel)
-      await subagents.finish()
+      await subagents?.finish()
       closeThought()
       if (promptResp.stopReason === 'cancelled') throw new Error('Antigravity 已中断本轮，请检查后重试。')
       if (!context.abortSignal.aborted) {
@@ -392,6 +467,9 @@ export class AntigravityBackendAdapter implements AgentBackendAdapter {
     } catch (error) {
       if (context.abortSignal.aborted) {
         return { retryWithoutSession: false }
+      }
+      if(context.textOnly && !refreshedOptions && error instanceof UnavailableOption){
+        return {retryWithoutSession:false,refreshOptions:true}
       }
       if (resumeSessionId && !didEmitOutput && isCliSessionMissingError(error)) {
         return { retryWithoutSession: true }

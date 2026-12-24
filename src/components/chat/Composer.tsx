@@ -4,10 +4,9 @@
  */
 
 import { agyVariant, isEffort, type ReasoningEffort } from '../../reasoning-effort'
-import { CLI_AGENT_BACKEND_IDS, DEFAULT_AGENT_BACKEND_ID } from '../../claude-chat-types'
 import { backendDisplayName, isNativeRow } from '../../model-pick'
 import { createPortal } from 'react-dom'
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import type {
   Dispatch,
   DragEvent,
@@ -25,9 +24,11 @@ import type {
 } from '../../claude-chat-types'
 import type { SpeechRecognitionStatus } from '../../desktop-types'
 import { IconInline } from '../../icon-inline'
+import { useLabels } from '../collaboration/labels'
 import { useI18n } from '../../i18n/i18n'
 import { SemanticButton, semanticAliases, useSemanticNodeRef } from '../../multimodal/semantic-controls'
 import { ContextUsageView } from '../AppAgentStatusPopover'
+import { ComposerReferenceDialog } from './ComposerReferenceDialog'
 import { AttachmentThumb } from './AttachmentThumb'
 import { formatBytes } from './format'
 import type { ChatModelMenuRow, ComposerSuggestion, ComposerTrigger, PermissionModeRow } from './local-types'
@@ -40,11 +41,18 @@ type PopoverBox = {
 }
 
 type ComposerProps = {
+  groupControls?: React.ReactNode
+  onInvite?:()=>void
+  onBranch?:()=>void
   backend: string
+  backendOptions: string[]
   switching: boolean
   pickerLocked: boolean
   permissionManaged: boolean
   submitIssue?: string
+  lookupPending: boolean
+  hint?: string
+  searching: boolean
   showSettings: boolean
   showHandoff: boolean
   onBackendChange: (id?: string) => void
@@ -114,8 +122,10 @@ type ComposerProps = {
 
 /** 主composer表单容器 / Primary composer form rendering portals */
 export function Composer({
-  backend, switching, pickerLocked, permissionManaged, submitIssue, showSettings, showHandoff,
-  onBackendChange, onConfigure, submitting, submitError, onReload, onRestoreFailed, retryWithAttachments,
+  backend, switching, pickerLocked, permissionManaged, submitIssue, hint, searching, lookupPending, showSettings, showHandoff,
+  onBackendChange,
+  backendOptions, onConfigure, submitting, submitError, onReload, onRestoreFailed, retryWithAttachments,
+  groupControls,onInvite,onBranch,
   inputValue,
   isRunning,
   disabled = false,
@@ -174,6 +184,32 @@ export function Composer({
   onPickChatMenuRow,
 }: ComposerProps) {
   const { t } = useI18n()
+  const [advanced, setAdvanced] = useState(false)
+  const [preview, setPreview] = useState<ClaudeChatAttachment>()
+  useLayoutEffect(() => {
+    if (preview && !pendingAttachments.includes(preview)) setPreview(undefined)
+  }, [preview, pendingAttachments])
+  useLayoutEffect(() => {
+    if (!composerAutocompleteOpen) return
+    composerAutocompleteSurfaceRef.current?.querySelector('[aria-selected=true]')?.scrollIntoView({ block: 'nearest' })
+  }, [composerAutocompleteOpen, composerSuggestionIndex, composerAutocompleteSurfaceRef])
+  const startLookup = (prefix: string) => {
+    const input = chatInputRef.current
+    if (!input) return
+    const cursor = prefix === '/' ? 0 : input.selectionStart
+    const before = inputValue.slice(0, cursor)
+    const after = inputValue.slice(cursor)
+    const inserted = before && !/\s$/.test(before) ? ' ' + prefix : prefix
+    const next = before.length + inserted.length
+    onInputChange(before + inserted + (after && !/^\s/.test(after) ? ' ' : '') + after, next, next)
+    requestAnimationFrame(() => { input.focus(); input.setSelectionRange(next, next) })
+  }
+  useEffect(() => {
+    if (permissionModeOpen) setAdvanced(permissionMode === 'acceptEdits' || permissionMode === 'bypassPermissions')
+  }, [permissionModeOpen, permissionMode])
+  const toolLabel = backendDisplayName(backend)
+  const effortLabel = !switching && (effort || defaultEffort) ? t(`effort.${effort || defaultEffort}`) : ''
+  const modelLabel = [toolLabel, displayModelName, effortLabel].filter(Boolean).join(' · ')
   const [dragDepth, setDragDepth] = useState(0)
   const hasSendText = inputValue.trim().length > 0
   const hasComposerAttachments = pendingAttachments.length > 0
@@ -241,7 +277,7 @@ export function Composer({
       state: {
         open: modelPickerOpen,
         model: displayModelName,
-        enabled: !pickerLocked && !disabled && modelMenuRows.length > 0,
+        enabled: !pickerLocked && !disabled,
       },
       hint: { aliases: semanticAliases(t, 'omni.aliases.modelPicker') },
     },
@@ -281,12 +317,15 @@ export function Composer({
           onDropComposerFiles(event)
         }}
       >
+        {groupControls}
+        {preview && <ComposerReferenceDialog preview={preview} onClose={() => setPreview(undefined)} />}
         {pendingAttachments.length > 0 ? (
           <div className="composer-attachments" aria-label={t('chat.attachmentsAria')}>
             {pendingAttachments.map((attachment) => (
               <ComposerAttachmentPreview
                 key={attachment.id}
                 attachment={attachment}
+                onPreview={() => setPreview(attachment)}
                 onRemove={() => onRemoveComposerAttachment(attachment.id)}
               />
             ))}
@@ -300,6 +339,9 @@ export function Composer({
           rows={1}
           placeholder={t('chat.composerPlaceholder')}
           autoComplete="off"
+          aria-autocomplete="list"
+          aria-controls={composerAutocompleteOpen ? 'composer-options' : undefined}
+          aria-activedescendant={composerAutocompleteOpen && composerSuggestions.length ? 'composer-option-' + composerSuggestionIndex : undefined}
           spellCheck={false}
           data-mm-label={t('omni.controls.composerInput')}
           data-mm-aliases={semanticAliases(t, 'omni.aliases.composerInput')}
@@ -319,6 +361,7 @@ export function Composer({
               <div
                 ref={composerAutocompleteSurfaceRef}
                 className="composer-autocomplete-popover"
+                id="composer-options"
                 role="listbox"
                 aria-label={activeComposerTrigger?.kind === 'slash' ? t('chat.autocompleteSlashAria') : t('chat.autocompleteMentionAria')}
                 style={{
@@ -329,9 +372,16 @@ export function Composer({
                   maxHeight: composerAutocompleteBox.maxHeight,
                 }}
               >
+                {!composerSuggestions.length && <div className="composer-model-empty" role="status">
+                  {t(searching ? 'chat.searchingReferences' : 'chat.noMentions')}
+                </div>}
                 {composerSuggestions.map((suggestion, index) => (
                   <button
                     key={suggestion.id}
+                    id={'composer-option-' + index}
+                    data-kind={suggestion.kind}
+                    tabIndex={-1}
+                    title={suggestion.title + ' · ' + suggestion.subtitle}
                     type="button"
                     role="option"
                     aria-selected={index === composerSuggestionIndex}
@@ -344,7 +394,10 @@ export function Composer({
                   >
                     <IconInline
                       name={
-                        suggestion.kind === 'file'
+                        suggestion.kind === 'chat' || suggestion.id === 'chat' ? 'message'
+                          : suggestion.id === 'file' ? 'file'
+                          : suggestion.id === 'agent' ? 'branch'
+                          : suggestion.kind === 'file'
                           ? suggestion.item.type === 'directory'
                             ? 'folder'
                             : 'file'
@@ -363,9 +416,10 @@ export function Composer({
               document.body,
             )
           : null}
-        {(submitIssue || submitError || switching || showHandoff || permissionManaged || onRestoreFailed) && (
+        {(submitIssue || submitError || hint || switching || showHandoff || onRestoreFailed) && (
           <div className="composer-notices" role="status">
             {submitIssue && <span>{submitIssue}</span>}
+            {hint && !submitIssue && <span>{hint}</span>}
             {switching && <button data-mm-label={t('chat.cancelBackend')} type="button" disabled={pickerLocked} onClick={() => onBackendChange()}>{t('chat.cancelBackend')}</button>}
             {submitError && !submitIssue && <span>{submitError}</span>}
             {onRestoreFailed && (
@@ -376,60 +430,36 @@ export function Composer({
             {onReload && <button data-mm-label={t('chat.retryLoad')} type="button" onClick={onReload}>{t('chat.retryLoad')}</button>}
             {showSettings && <button data-mm-label={t('chat.configureBackend')} type="button" onClick={()=>onConfigure()}>{t('chat.configureBackend')}</button>}
             {showHandoff && <span>{t('chat.handoffNotice')}</span>}
-            {permissionManaged && <span>{t('chat.permissionModeManagedElsewhere')}</span>}
           </div>
         )}
         <div className="composer-footer">
           <div className="composer-actions">
-            <SemanticButton
-              type="button"
-              className="composer-icon-button"
-              title={activeModelSupportsImages ? t('chat.addAttachmentTitle') : t('chat.addTextAttachmentTitle')}
-              aria-label={activeModelSupportsImages ? t('chat.addAttachmentAria') : t('chat.addTextAttachmentAria')}
-              disabled={isRunning || disabled}
-              semantic={{
-                id: 'agentos.control.composer.addAttachment',
-                role: 'button',
-                label: activeModelSupportsImages ? t('chat.addAttachmentAria') : t('chat.addTextAttachmentAria'),
-                actions: ['press'],
-                state: { enabled: !isRunning && !disabled, supportsImages: activeModelSupportsImages },
-                hint: { aliases: semanticAliases(t, 'omni.aliases.addAttachment') },
-              }}
-              onClick={() => onAddComposerAttachments()}
-            >
-              <IconInline name="paperclip" />
-            </SemanticButton>
-            <label className="composer-model-button composer-backend">
-              <span>{backendDisplayName(backend)}</span>
-              <IconInline name="chevron" />
-              <select data-mm-label={t('chat.backendPicker')} aria-label={t('chat.backendPicker')} value={backend} disabled={pickerLocked || disabled}
-                onChange={(event) => onBackendChange(event.currentTarget.value)}
-                onKeyDown={(event) => { if (event.key === 'Escape') onBackendChange() }}>
-                {[...new Set([DEFAULT_AGENT_BACKEND_ID, ...CLI_AGENT_BACKEND_IDS, backend])].map((id) => (
-                  <option key={id} value={id}>{backendDisplayName(id)}</option>
-                ))}
-              </select>
-            </label>
+            <ComposerAddMenu onInvite={onInvite} onBranch={onBranch} disabled={isRunning || disabled || submitting}
+              images={activeModelSupportsImages} onAttach={onAddComposerAttachments} onLookup={startLookup} />
             <div className="composer-model-picker" ref={modelPickerRef}>
               <button
                 ref={modelButtonRef}
                 type="button"
                 className={`composer-model-button${modelPickerOpen ? ' is-open' : ''}`}
                 id="composer-model-trigger"
-                title={t('chat.modelPickerTitle') + ' · ' + displayModelName}
-                aria-label={t('chat.modelPickerAria') + ' · ' + displayModelName}
+                data-backend={backend}
+                title={t('chat.modelPickerTitle') + ' · ' + modelLabel}
+                aria-label={t('chat.modelPickerAria') + ' · ' + modelLabel}
                 aria-expanded={modelPickerOpen}
                 aria-haspopup="menu"
-                disabled={pickerLocked || disabled || modelMenuRows.length === 0}
+                disabled={pickerLocked || disabled}
                 onClick={() => {
-                  if (pickerLocked || modelMenuRows.length === 0) return
+                  if (pickerLocked) return
+                  if (modelPickerOpen && switching) { onBackendChange(); return }
                   setModelPickerOpen((open) => !open)
                 }}
               >
+                <span className="composer-tool-label">{toolLabel}</span>
                 <span id="composer-model">{displayModelName}</span>
+                {effortLabel && <span className="composer-effort-label">{effortLabel}</span>}
                 <IconInline name="chevron" />
               </button>
-              {modelPickerOpen && modelMenuRows.length > 0 && modelPopoverBox
+              {modelPickerOpen && modelPopoverBox
                 ? createPortal(
                     <div
                       ref={modelPopoverSurfaceRef}
@@ -444,6 +474,37 @@ export function Composer({
                         maxHeight: modelPopoverBox.maxHeight,
                       }}
                     >
+                      <div className="composer-model-controls">
+                        <label className="composer-model-button composer-backend">
+                          <span>{backendDisplayName(backend)}</span>
+                          <IconInline name="chevron" />
+                          <select data-mm-label={t('chat.backendPicker')} aria-label={t('chat.backendPicker')} value={backend} disabled={pickerLocked || disabled}
+                            onChange={(event) => onBackendChange(event.currentTarget.value)}
+            >
+                            {backendOptions.map((id) => (
+                              <option key={id} value={id}>{backendDisplayName(id)}</option>
+                            ))}
+                          </select>
+                        </label>
+                        {(effortOptions.length > 0 || (effort && !switching)) && <label
+                          className="composer-model-button composer-backend composer-effort"
+                          title={t('effort.help')}>
+                          <span>{t('effort.short')} · {t(`effort.${effort || defaultEffort || 'default'}`)}</span>
+                          <IconInline name="chevron" />
+                          <select data-testid="composer-effort" data-mm-label={t('effort.label')} aria-label={t('effort.label')}
+                            disabled={pickerLocked || disabled || switching || !onEffortChange} value={effort ?? ''}
+                            onChange={event => {
+                              const next = event.currentTarget.value
+                              if (!next) onEffortChange?.()
+                              else if (isEffort(next)) onEffortChange?.(next)
+                            }}>
+                            <option value="">{t('effort.default')}{defaultEffort ? ' · ' + t(`effort.${defaultEffort}`) : ''}</option>
+                            {effort && !effortOptions.includes(effort) && <option disabled value={effort}>{t('effort.unavailable')}</option>}
+                            {effortOptions.map(level=><option key={level} value={level}>{t(`effort.${level}`)}</option>)}
+                          </select>
+                        </label>}
+                      </div>
+                      {!modelMenuRows.length && <div className="composer-model-empty">{t('chat.noBackendModels')}</div>}
                       {[false, true].map(native => {
                         const options = modelMenuRows.filter(row => isNativeRow(row) === native)
                         if (!options.length) return null
@@ -499,27 +560,11 @@ export function Composer({
                   )
                 : null}
             </div>
-            {(effortOptions.length > 0 || (effort && !switching)) && <label
-              className="composer-model-button composer-backend composer-effort"
-              title={t('effort.help')}>
-              <span>{t('effort.short')} · {t(`effort.${effort || defaultEffort || 'default'}`)}</span>
-              <IconInline name="chevron" />
-              <select data-testid="composer-effort" data-mm-label={t('effort.label')} aria-label={t('effort.label')}
-                disabled={pickerLocked || disabled || switching || !onEffortChange} value={effort ?? ''}
-                onChange={event => {
-                  const next = event.currentTarget.value
-                  if (!next) onEffortChange?.()
-                  else if (isEffort(next)) onEffortChange?.(next)
-                }}>
-                <option value="">{t('effort.default')}{defaultEffort ? ' · ' + t(`effort.${defaultEffort}`) : ''}</option>
-                {effort && !effortOptions.includes(effort) && <option disabled value={effort}>{t('effort.unavailable')}</option>}
-                {effortOptions.map(level=><option key={level} value={level}>{t(`effort.${level}`)}</option>)}
-              </select>
-            </label>}
             <div className="composer-mode-picker" ref={permissionModePickerRef}>
               <button
                 ref={permissionModeButtonRef}
                 type="button"
+                data-permission={permissionMode}
                 className={`composer-mode-button${permissionModeOpen ? ' is-open' : ''}`}
                 title={t(permissionManaged ? 'chat.permissionModeManagedElsewhere' : 'chat.permissionModeTitle')}
                 aria-label={t('chat.permissionModeAria') + ' · ' + permissionModeLabel}
@@ -550,13 +595,16 @@ export function Composer({
                         maxHeight: permissionModePopoverBox.maxHeight,
                       }}
                     >
-                      {permissionModeRows.map((row) => {
+                      {(['auto', 'default', 'plan', 'acceptEdits', 'bypassPermissions'] as const).map(mode => {
+                        const row = permissionModeRows.find(item => item.mode === mode)
+                        if (!row || (!advanced && (mode === 'acceptEdits' || mode === 'bypassPermissions'))) return null
                         const checked = row.mode === permissionMode
                         return (
                           <button data-mm-label={row.label} data-mm-aliases={row.description}
                             key={row.mode}
                             type="button"
                             role="menuitemradio"
+                            data-mode={row.mode}
                             className={`composer-mode-option${checked ? ' is-selected' : ''}`}
                             aria-checked={checked}
                             onClick={() => {
@@ -570,6 +618,12 @@ export function Composer({
                           </button>
                         )
                       })}
+                      <button type="button" className="composer-advanced"
+                        data-mm-label={t(advanced ? 'chat.lessPermissions' : 'chat.morePermissions')} role="menuitem" aria-expanded={advanced}
+                        onClick={() => setAdvanced(value => !value)}>
+                        {t(advanced ? 'chat.lessPermissions' : 'chat.morePermissions')}
+                        <IconInline name="chevron" />
+                      </button>
                     </div>,
                     document.body,
                   )
@@ -620,7 +674,7 @@ export function Composer({
               id="btn-send"
               title={isRunning ? t('chat.stop') : hasUnsupportedImageAttachment ? t('chat.imageInputDisabledTitle') : t('chat.send')}
               aria-label={isRunning ? t('chat.stop') : t('chat.send')}
-              disabled={disabled || (!isRunning && (submitting || Boolean(submitIssue) || (!hasSendText && !hasComposerAttachments) || hasUnsupportedImageAttachment))}
+              disabled={disabled || (!isRunning && (submitting || lookupPending || Boolean(submitIssue) || (!hasSendText && !hasComposerAttachments) || hasUnsupportedImageAttachment))}
               semantic={{
                 id: 'agentos.control.composer.send',
                 role: 'button',
@@ -858,21 +912,30 @@ function contextMeterColor(percentage: number): string {
 
 function ComposerAttachmentPreview({
   attachment,
+  onPreview,
   onRemove,
 }: {
   attachment: ClaudeChatAttachment
+  onPreview: () => void
   onRemove: () => void
 }) {
   const { t } = useI18n()
-  const label = attachment.kind === 'image' ? t('chat.attachmentImage') : t('chat.attachmentText')
+  const chat = attachment.id.startsWith('chat-ref-')
+  const file = attachment.id.startsWith('file-ref-')
+  const label = chat || file ? '' : attachment.kind === 'image' ? t('chat.attachmentImage') : t('chat.attachmentText')
+  const name = chat ? attachment.name.replace(/\.txt$/, '') : file ? attachment.preview?.split('/').pop() : attachment.name
+  const copy = <>
+    <span>{name}</span>
+    <span>{[label, attachment.preview || formatBytes(attachment.size)].filter(Boolean).join(' · ')}</span>
+  </>
 
   return (
     <div className={`composer-attachment composer-attachment--${attachment.kind}`}>
-      <AttachmentThumb attachment={attachment} />
-      <span className="composer-attachment__copy">
-        <span>{attachment.name}</span>
-        <span>{[label, attachment.preview || formatBytes(attachment.size)].filter(Boolean).join(' · ')}</span>
-      </span>
+      {chat ? <span className="attachment-thumb"><IconInline name="message" /></span> : <AttachmentThumb attachment={attachment} />}
+      {attachment.kind === 'text' && attachment.text ?
+        <button type="button" className="composer-attachment__copy" data-mm-label={t('chat.referencePreview')} onClick={onPreview}
+          title={t('chat.referencePreview') + ' · ' + name}>{copy}</button> :
+        <span className="composer-attachment__copy">{copy}</span>}
       <button
         type="button"
         className="composer-attachment__remove"
@@ -886,4 +949,79 @@ function ComposerAttachmentPreview({
       </button>
     </div>
   )
+}
+function ComposerAddMenu({ disabled, images, onAttach, onLookup,onInvite,onBranch }: {
+  onInvite?:()=>void
+  onBranch?:()=>void
+  disabled: boolean
+  images: boolean
+  onAttach: () => void
+  onLookup: (prefix: string) => void
+}) {
+  const { t } = useI18n()
+  const labels=useLabels()
+  const menuId = useId()
+  const menu = useRef<HTMLDivElement>(null)
+  const button = useRef<HTMLButtonElement>(null)
+  const [open, setOpen] = useState(false)
+  const label = t(images ? 'chat.addAttachmentAria' : 'chat.addTextAttachmentAria')
+  const positionMenu = () => {
+    if (!menu.current || !button.current) return
+    const box = button.current.getBoundingClientRect()
+    menu.current.style.left = Math.max(8, Math.min(box.left, window.innerWidth - 260)) + 'px'
+    menu.current.style.bottom = window.innerHeight - box.top + 6 + 'px'
+    menu.current.style.maxHeight = Math.max(80, box.top - 16) + 'px'
+  }
+  useEffect(() => {
+    const close = () => menu.current?.hidePopover()
+    if (disabled) close()
+    window.addEventListener('resize', close)
+    return () => window.removeEventListener('resize', close)
+  }, [disabled])
+  const choose = (action: () => void) => {
+    menu.current?.hidePopover()
+    button.current?.focus()
+    action()
+  }
+  return <>
+    <button type="button" className="composer-icon-button composer-add" ref={button}
+      aria-expanded={open} aria-haspopup="menu" disabled={disabled} popoverTarget={menuId} onClick={positionMenu}
+      data-mm-label={t('chat.addContext')} aria-label={t('chat.addContext')} title={t('chat.addContext')}>
+      <IconInline name="plus" />
+    </button>
+    <div ref={menu} id={menuId} className="composer-add-menu" data-mm-label={t('chat.addContext')} popover="auto" role="menu" aria-label={t('chat.addContext')}
+      onToggle={event => {
+        const shown = event.currentTarget.matches(':popover-open')
+        setOpen(shown)
+        if (shown) event.currentTarget.querySelector('button')?.focus()
+      }}
+      onKeyDown={event => {
+        if (event.key === 'Escape') { choose(() => {}); return }
+        if (event.key === 'Tab') { menu.current?.hidePopover(); return }
+        if (!['ArrowUp', 'ArrowDown', 'Home', 'End'].includes(event.key)) return
+        event.preventDefault()
+        const items = Array.from(event.currentTarget.querySelectorAll('button'))
+        const index = items.indexOf(document.activeElement as HTMLButtonElement)
+        const next = event.key === 'Home' ? 0 : event.key === 'End' ? items.length - 1 : index + (event.key === 'ArrowDown' ? 1 : -1)
+        items[(next + items.length) % items.length]?.focus()
+      }}>
+      <SemanticButton type="button" className="composer-attach" role="menuitem" disabled={disabled}
+        semantic={{
+          id: 'agentos.control.composer.addAttachment', role: 'button', label, actions: ['press'],
+          state: { enabled: !disabled, supportsImages: images }, hint: { aliases: semanticAliases(t, 'omni.aliases.addAttachment') },
+        }}
+        onClick={() => choose(onAttach)}>
+        <IconInline name="paperclip" />{label}
+      </SemanticButton>
+      {onInvite&&<button type="button" role="menuitem" data-mm-label={labels('groupChat')} data-testid="invite-models" onClick={()=>choose(onInvite)}>
+        <IconInline name="agent"/>{labels('groupChat')}</button>}
+      {onBranch&&<button type="button" role="menuitem" data-mm-label={labels('branch')} data-testid="branch-thread" onClick={()=>choose(onBranch)}>
+        <IconInline name="fork"/>{labels('branch')}</button>}
+      {([['file', '@file:', 'mention_file'], ['message', '@chat:', 'mention_chat'], ['chip', '/', 'browseCommands']] as const)
+        .map(([icon, prefix, key]) => <button type="button" role="menuitem" key={prefix}
+          data-prefix={prefix} data-mm-label={t(`chat.${key}`)} onClick={() => choose(() => onLookup(prefix))}>
+          <IconInline name={icon} />{t(`chat.${key}`)}<span>{prefix}</span>
+        </button>)}
+    </div>
+  </>
 }

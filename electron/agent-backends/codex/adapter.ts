@@ -22,6 +22,7 @@ import {
   resolveConfiguredCliBinary,
 } from '../cli-shared'
 import { initializeCli } from '../cli-handshake'
+import { textOnlyArgs, textOnlyOptions, textOnlyReady } from './text-only'
 import { StdioJsonRpcClient } from '../stdio-jsonrpc'
 import {
   resolveCliPermissionPolicy,
@@ -36,6 +37,7 @@ export const CODEX_CAPABILITIES: AgentBackendCapabilities = {
   thinking: true,
   toolCalls: true,
   permissionGating: true,
+  autoReview: 'native-account',
   askUserQuestion: true,
   fileDiff: true,
   fileRewind: false,
@@ -130,7 +132,7 @@ export class CodexBackendAdapter implements AgentBackendAdapter {
     launch?: CliModelLaunch,
     resumeSessionId?: string,
   ): Promise<{ retryWithoutSession: boolean }> {
-    const args = launch?.args ?? ['app-server', ...(config.extraArgs ?? [])]
+    const args = context.textOnly ? textOnlyArgs(launch?.args) : launch?.args ?? ['app-server', ...(config.extraArgs ?? [])]
     let didEmitOutput = false
     let didEmitTerminal = false
     let activeThreadId = resumeSessionId || ''
@@ -150,6 +152,8 @@ export class CodexBackendAdapter implements AgentBackendAdapter {
 
     // initialize 和 resume 期间进程就可能退出，立即接住 rejection，随后仍由 await 处理。
     void turnDone.catch(() => undefined)
+    const approvalsReviewer = context.effectivePermissionMode === 'auto' && !launch && !context.runtimeRoot
+      ? 'auto_review' : 'user'
     const client = new StdioJsonRpcClient({
       env: launch?.env,
       command: executablePath,
@@ -203,6 +207,7 @@ export class CodexBackendAdapter implements AgentBackendAdapter {
         }
       },
       onServerRequest: async (method, params) => {
+        if (context.textOnly) throw new Error('Tools disabled')
         const rec = asRecord(params)
         const itemId = readString(rec, 'itemId', 'callId', 'id') || `approval-${Date.now()}`
         didEmitOutput = true
@@ -305,6 +310,7 @@ export class CodexBackendAdapter implements AgentBackendAdapter {
               cwd: context.cwd,
               ...(model ? { model } : {}),
               ...(launch ? {modelProvider:launch.provider} : {}),
+              approvalsReviewer,
               approvalPolicy: policy.codexApprovalPolicy,
               sandbox: policy.codexSandboxMode,
             },
@@ -317,9 +323,11 @@ export class CodexBackendAdapter implements AgentBackendAdapter {
           await client.request(
             'thread/start',
             {
+              ...(context.textOnly ? await textOnlyOptions(client, context.cwd, context.abortSignal) : {}),
               cwd: context.cwd,
               ...(model ? { model } : {}),
               ...(launch ? {modelProvider:launch.provider} : {}),
+              approvalsReviewer,
               approvalPolicy: policy.codexApprovalPolicy,
               sandbox: policy.codexSandboxMode,
             },
@@ -327,6 +335,7 @@ export class CodexBackendAdapter implements AgentBackendAdapter {
           ),
         )
         activeThreadId = readString(asRecord(started.thread), 'id') || readString(started, 'threadId') || `codex-${context.requestId}`
+        if (context.textOnly) await textOnlyReady(client, activeThreadId, context.abortSignal)
       }
 
       context.emit({
@@ -336,7 +345,7 @@ export class CodexBackendAdapter implements AgentBackendAdapter {
         backendId: this.id,
         model: model || 'codex',
         cwd: context.cwd,
-        tools: ['command_execution', 'file_change'],
+        tools: context.textOnly ? [] : ['command_execution', 'file_change'],
         skills: [],
         slashCommands: [],
         agents: [],
@@ -364,8 +373,11 @@ export class CodexBackendAdapter implements AgentBackendAdapter {
             ...(model ? { model } : {}),
             ...(context.modelPick?.reasoningEffort ? { effort: context.modelPick.reasoningEffort } : {}),
             cwd: context.cwd,
+            approvalsReviewer,
             approvalPolicy: policy.codexApprovalPolicy,
-            sandboxPolicy: context.runtimeRoot
+            sandboxPolicy: policy.codexSandboxMode === 'read-only'
+              ? { type: 'readOnly' }
+              : context.runtimeRoot
               ? { type: 'workspaceWrite', writableRoots: [path.resolve(context.runtimeRoot)] }
               : undefined,
           },

@@ -1,0 +1,72 @@
+{
+  "node": {
+    "node-v24.24.0-darwin-arm64.tar.gz": "a729e07b7a04780eaf657544ab0a6d6c25a64a06f835cbc4caf50d9fe4126e14",
+    "node-v24.24.0-darwin-x64.tar.gz": "584e8ea7a28ae61bd74d550c23883026b6febf7c0def35588a0ff62128875272",
+    "node-v24.24.0-linux-arm64.tar.gz": "b6f6681e3560e4d61ffbcd6686e25640624276f4b6b28015647bbeee0fb9a5a8",
+    "node-v24.24.0-linux-x64.tar.gz": "dde10a3a9dc4b3a942ecd0aef322dd9ed3ad869eebe7988cfba8101efd6ea937",
+    "node-v24.24.0-win-arm64.zip": "e182bd1026a6811c5ef22d8380dcc0bbb78006f752ee911f830f9b418e0da22f",
+    "node-v24.24.0-win-x64.zip": "97cde0e6f2bfc44422cdb37ea507ca06f257b8bd70852ee532d44684e46561fc"
+  },
+  "binaries": {
+    "claude-code-darwin-arm64": {
+      "version": "2.1.358",
+      "path": "/@anthropic-ai/claude-code-darwin-arm64/-/claude-code-darwin-arm64-2.1.358.tgz",
+      "digest": "ca00069f604f4a5aebde40028ae3c6e4fde47886f830425a50555621daae1f663eddc4eb23058a0a8c29d47a817d08b75144beab460230ad2fdcbaae70cd10d8"
+    },
+    "claude-code-darwin-x64": {
+      "version": "2.1.358",
+      "path": "/@anthropic-ai/claude-code-darwin-x64/-/claude-code-darwin-x64-2.1.358.tgz",
+      "digest": "e3e285877f51c69e6b5137ed194652e1a6cc6f4aed7f286f45577fe8d5a892d201b04fa599f30c54c9868a9ab534a4bea14211472be9a9f901339e0f600f6abb"
+    },
+    "claude-code-linux-arm64": {
+      "version": "2.1.358",
+      "path": "/@anthropic-ai/claude-code-linux-arm64/-/claude-code-linux-arm64-2.1.358.tgz",
+      "digest": "620a7a730050aee0e000124c1ae36a53dbf30647b4e936365e74ba4d6afeecb8107e2292070aabad3166282202755411648c35f99f0e4e8c4032abd4abe71a12"
+    },
+    "claude-code-linux-x64": {
+      "version": "2.1.358",
+      "path": "/@anthropic-ai/claude-code-linux-x64/-/claude-code-linux-x64-2.1.358.tgz",
+      "digest": "849ceaecafa85b02d901ee95969080be4d961376502b26f34af7811376bef550f920240792873e279c2ed5a89a6c9b9369f308987112f62f4241823a2df17528"
+    },
+    "claude-code-win32-arm64": {
+      "version": "2.1.358",
+      "path": "/@anthropic-ai/claude-code-win32-arm64/-/claude-code-win32-arm64-2.1.358.tgz",
+      "digest": "fb8f65d98901a2028b27c051243e15aa5108cafa271bbbe105bbe737838cd3d3e377c5e2228dff68f2fe9ea148246e135bd635f1bae0a7af801fc1f834d5f421"
+    },
+    "claude-code-win32-x64": {
+      "version": "2.1.358",
+      "path": "/@anthropic-ai/claude-code-win32-x64/-/claude-code-win32-x64-2.1.358.tgz",
+      "digest": "6fdc92e6012741319b36cbb714885baa5810f60ed8a6573d542656b8e1d1d98e1673df7a899feef3edc113c5b62243c69f4fa2aa7697ffb810f8d65b2f738718"
+    },
+    "codex-darwin-arm64": {
+      "version": "0.180.0",
+      "path": "/@openai/codex/-/codex-0.180.0-darwin-arm64.tgz",
+      "digest": "d7d206f1f3469b034fa9d90ff44bac7c324a08fd627b1afe5aaa6050c4810f97d2b2d2b6e69e06fa0e30e371b5325bb6f3a3c8fa71440d6c80d5b8d5493c4024"
+    },
+    "codex-darwin-x64": {
+      "version": "0.180.0",
+      "path": "/@openai/codex/-/codex-0.180.0-darwin-x64.tgz",
+      "digest": "01cb5ac96899d6c395402664644305cd1079784622f016a27ac6aff902d94a4c231fc6533cc45554cffd991907457bf42d876c8d8ac4afca242923cd8aa98708"
+    },
+    "codex-linux-arm64": {
+      "version": "0.180.0",
+      "path": "/@openai/codex/-/codex-0.180.0-linux-arm64.tgz",
+      "digest": "f1b881aa3e572eb8df0753ca079fd69598ca506850f24a110558b908847083ded95e571dd37f6f8b327780e7ebff7cffd2c51a23ef51c7c19512d4be7ec439b0"
+    },
+    "codex-linux-x64": {
+      "version": "0.180.0",
+      "path": "/@openai/codex/-/codex-0.180.0-linux-x64.tgz",
+      "digest": "27834356eb39a264c22bea2737e6bc28551c5e63f675d737141fc53e292b1907c8539789c8c67fe60bb96efa78f7ef696dbbf1d98c0ee950ccaa64fe6ab73242"
+    },
+    "codex-win32-arm64": {
+      "version": "0.180.0",
+      "path": "/@openai/codex/-/codex-0.180.0-win32-arm64.tgz",
+      "digest": "5e09bfc8bfda5e8c8fdc018c3ca0867fb9f430aeacbc08c4afd2990a3a1d6c69e11124cb129c60c35dd0a2d738b30c9c6ea99154b39332f02babf8eb54e15b73"
+    },
+    "codex-win32-x64": {
+      "version": "0.180.0",
+      "path": "/@openai/codex/-/codex-0.180.0-win32-x64.tgz",
+      "digest": "77696f2fcf4f1b622a50ea05eba11e18e50ff6cc215dc5c3ae370452a7f4a04c1aea35166c61a98baa67656ba0af852caac1cd70f80c940e499c720d447ea0d1"
+    }
+  }
+}

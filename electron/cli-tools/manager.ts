@@ -7,10 +7,15 @@ import {
   type CliAgentBackendSettings,
 } from '../../src/claude-chat-types'
 import type { ToolCommand, ToolProblem, ToolState, ToolsSnapshot } from '../../src/cli-tools'
-import { getRelease, sites, ToolError } from './releases'
-import { installRelease, localVersion, locate, login } from './installation'
+import { getRelease, mirrorRelease, sites, ToolError } from './releases'
+import { recommendedCopy, discoverCopies, installRelease, localVersion, locate, login } from './installation'
+import { recommendExecutable } from '../agent-backends/cli-env'
+import { CLI_BACKEND_BINARY_NAMES } from '../agent-backend-settings'
 import { cliUsage } from './usage'
 
+export { ToolError }
+const managerTransaction = (state: ToolState) =>
+  ['brew', 'bun', 'pnpm', 'yarn'].includes(state.origin) && state.phase === 'installing'
 const DAY = 24 * 60 * 60 * 1000
 type Store = {
   load(options?: { forEditing: boolean }): CliAgentBackendSettings
@@ -24,10 +29,22 @@ type Options = {
   open(url: string): Promise<void>
   runtime?: Partial<typeof defaults>
 }
-const defaults = { getRelease, installRelease, localVersion, locate, login, now: Date.now }
+const defaults = { discoverCopies, getRelease, installRelease, localVersion, locate, login, now: Date.now }
 type VersionCache = Partial<Record<Id, { at: number; origin: string; latest: string }>>
 
-const actions = ['inspect', 'check', 'install', 'update', 'cancel', 'login', 'website', 'releaseNotes', 'node']
+const actions = [
+  'mirrorInstall',
+  'mirrorUpdate',
+  'inspect',
+  'check',
+  'install',
+  'update',
+  'cancel',
+  'login',
+  'website',
+  'releaseNotes',
+  'node',
+]
 export function allowedCommand(value: unknown): value is ToolCommand {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return false
   const { action, id } = value as ToolCommand
@@ -40,7 +57,10 @@ export function allowedCommand(value: unknown): value is ToolCommand {
 
 function problem(error: unknown): ToolProblem {
   if (error instanceof ToolError) return error.problem
-  if (error instanceof Error && ['EACCES', 'EROFS', 'EPERM'].includes((error as NodeJS.ErrnoException).code ?? ''))
+  if (
+    error instanceof Error &&
+    ['EACCES', 'EROFS', 'EPERM'].includes((error as NodeJS.ErrnoException).code ?? '')
+  )
     return 'permission'
   return 'failed'
 }
@@ -52,6 +72,7 @@ export class CliToolManager {
   private cache: VersionCache = {}
   private readonly states: ToolsSnapshot['tools'] = {}
   private readonly jobs = new Map<Id, { controller: AbortController; done: Promise<void> }>()
+  private readonly fallback = new Map<Id, string | undefined>()
   private readonly inspected = new Map<Id, string | undefined>()
   private readonly inspectAgain = new Set<Id>()
   private readonly attemptedAt = new Map<Id, number>()
@@ -79,7 +100,7 @@ export class CliToolManager {
           this.begin(id, 'daily')
       }
     }
-    tick()
+    for (const id of CLI_AGENT_BACKEND_IDS) this.begin(id, 'inspect')
     this.timer = setInterval(tick, 3600000)
     this.timer.unref()
   }
@@ -128,7 +149,7 @@ export class CliToolManager {
       )
     } else if (action === 'cancel' && id) {
       const state = this.states[id]
-      if (state?.origin !== 'brew' || state.phase !== 'installing') this.jobs.get(id)?.controller.abort()
+      if (!state || !managerTransaction(state)) this.jobs.get(id)?.controller.abort()
     } else {
       for (const target of id ? [id] : CLI_AGENT_BACKEND_IDS) this.begin(target, action)
     }
@@ -148,14 +169,21 @@ export class CliToolManager {
     const done = Promise.resolve()
       .then(() => this.perform(id, action, controller.signal, previous))
       .catch((error) => {
-        const state = this.states[id] ?? { id, origin: 'missing' as const }
-        const stopped = controller.signal.aborted && !(state.origin === 'brew' && state.phase === 'installing')
+        const state: ToolState = this.states[id] ?? { id, origin: 'missing', phase: 'idle' }
+        const stopped = controller.signal.aborted && !managerTransaction(state)
+        const issue = stopped ? undefined : problem(error)
+        const mirror = issue === 'network' ? mirrorRelease(id, state.origin) : undefined
+        const canMirror =
+          mirror &&
+          this.fallback.has(id) &&
+          (!state.path || (state.version && gt(mirror.version, state.version)))
         this.publish({
           ...state,
+          mirrorVersion: canMirror ? mirror.version : undefined,
           phase: 'idle',
           percent: undefined,
           operation: undefined,
-          problem: stopped ? undefined : problem(error),
+          problem: issue,
           notice: stopped ? 'cancelled' : undefined,
         })
       })
@@ -180,12 +208,32 @@ export class CliToolManager {
       if (config.executablePath !== initial.executablePath) throw new ToolError('changed')
       return this.runtime.locate(id, config.executablePath)
     }
+    const mirror = action === 'mirrorInstall' || action === 'mirrorUpdate'
+    if (mirror) action = action === 'mirrorInstall' ? 'install' : 'update'
+    const inspecting = action === 'check' || action === 'inspect' || action === 'daily'
+    let copies = previous?.copies
+    if (inspecting && (!this.options.runtime?.locate || this.options.runtime.discoverCopies)) {
+      this.publish({
+        ...previous,
+        id,
+        origin: previous?.origin ?? 'missing',
+        phase: 'checking',
+        problem: undefined,
+        mirrorVersion: undefined,
+      })
+      const before = current()
+      copies = await cliUsage.use(id, () => this.runtime.discoverCopies(id, initial.executablePath, signal))
+      if (before.path !== current().path) this.options.catalogChanged()
+    }
     const found = current()
     const { origin, path } = found
     const same = previous && previous.path === path && previous.origin === origin
     const state: ToolState = {
       id,
       path,
+      copies,
+      guided:
+        found.guideOnly || (!found.manager && ['manual', 'bun', 'pnpm', 'volta', 'yarn'].includes(origin)),
       origin,
       phase: 'idle',
       ...(same
@@ -218,7 +266,7 @@ export class CliToolManager {
       }
     }
 
-    if (action === 'check' || action === 'inspect' || action === 'daily') {
+    if (inspecting) {
       this.inspected.delete(id)
       if (!path) {
         set({ phase: 'idle' })
@@ -228,13 +276,17 @@ export class CliToolManager {
       set({ phase: 'checking', problem: undefined, updateAvailable: undefined, latest: undefined })
       const installed = await cliUsage.use(id, version)
       if (!installed || current().identity !== found.identity) throw new ToolError('changed')
+      this.fallback.set(id, found.identity)
       set({ version: installed })
       if (previous && !same) this.options.catalogChanged()
       const cached = this.cache[id]
       this.attemptedAt.set(id, this.runtime.now())
-      const fresh = cached?.origin === origin && this.fresh(cached.at) && valid(cached.latest) === cached.latest
+      const fresh =
+        cached?.origin === origin && this.fresh(cached.at) && valid(cached.latest) === cached.latest
       const latest =
-        action !== 'check' && fresh ? cached.latest : (await this.runtime.getRelease(id, origin, signal)).version
+        action !== 'check' && fresh
+          ? cached.latest
+          : (await this.runtime.getRelease(id, origin, signal)).version
       signal.throwIfAborted()
       if (current().identity !== found.identity) throw new ToolError('changed')
       if (action === 'check' || !fresh) remember(latest)
@@ -251,16 +303,30 @@ export class CliToolManager {
       return
     }
     if (action !== 'install' && action !== 'update') return
+    const pinned = mirror ? mirrorRelease(id, origin) : undefined
+    if (
+      mirror &&
+      (!pinned ||
+        !same ||
+        previous?.mirrorVersion !== pinned.version ||
+        !this.fallback.has(id) ||
+        this.fallback.get(id) !== found.identity ||
+        (path && (!previous.version || !gt(pinned.version, previous.version))))
+    )
+      throw new ToolError('changed')
     if (
       (action === 'install' && (path || (initial.executablePath && this.runtime.locate(id, '').path))) ||
       (action === 'update' &&
-        (!path || !same || !previous?.updateAvailable || this.inspected.get(id) !== found.identity))
+        (!path ||
+          !same ||
+          (!mirror && (!previous?.updateAvailable || this.inspected.get(id) !== found.identity))))
     ) {
       set({ phase: 'idle' })
       this.options.catalogChanged()
       throw new ToolError('changed')
     }
-    if (origin === 'manual') throw new ToolError('unsupported')
+    if (state.guided) throw new ToolError('unsupported')
+    this.fallback.set(id, found.identity)
     set({ phase: 'checking', operation: action })
     await cliUsage.exclusive(
       id,
@@ -269,10 +335,10 @@ export class CliToolManager {
       async () => {
         signal.throwIfAborted()
         if (current().identity !== found.identity) throw new ToolError('changed')
-        const release = await this.runtime.getRelease(id, origin, signal)
+        const release = pinned ?? (await this.runtime.getRelease(id, origin, signal))
         if (
           action === 'update' &&
-          (release.version !== previous?.latest || (await version()) !== previous.version)
+          ((!mirror && release.version !== previous?.latest) || (await version()) !== previous?.version)
         ) {
           throw new ToolError('changed')
         }
@@ -296,17 +362,39 @@ export class CliToolManager {
             }
           },
         })
+        if (!this.options.runtime?.locate && action === 'update' && !initial.executablePath)
+          recommendExecutable(CLI_BACKEND_BINARY_NAMES[id], path)
         const next = this.runtime.locate(id, read().executablePath)
         this.inspected.set(id, next.identity)
-        remember(release.version, next.origin)
+        if (!mirror) remember(release.version, next.origin)
+        else {
+          delete this.cache[id]
+          try {
+            writeFileSync(this.cachePath, JSON.stringify(this.cache), { mode: 0o600 })
+          } catch {
+            /* 缓存可重建 */
+          }
+        }
+        const updated =
+          copies?.filter((row) => row.path !== next.path).map((row) => ({ ...row, recommended: false })) ?? []
+        if (next.path)
+          updated.unshift({
+            path: next.path,
+            origin: next.origin,
+            version: release.version,
+            recommended: false,
+          })
+        const best = recommendedCopy(updated)
+        if (best) best.recommended = true
         set({
           phase: 'idle',
           operation: undefined,
           percent: undefined,
           origin: next.origin,
+          copies: updated,
           path: next.path,
           version: release.version,
-          latest: release.version,
+          latest: mirror ? undefined : release.version,
           updateAvailable: false,
           notice: action === 'install' ? 'installed' : 'updated',
         })

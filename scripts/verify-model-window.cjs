@@ -35,7 +35,7 @@ module.exports = async function verify({main,js,value,count,body,click,setValue,
     return Response.json(path.pathname.endsWith('/messages') ? {type:'message',model,content:[]} : {output:[]})
   }
   const open = async()=>{
-    await press('.settings-page--models .settings-section-header button')
+    await press('#settings-section-providers-heading + button')
     await find('dialog[open] .settings-provider-preset-card')
   }
   const choose=async name=>{
@@ -130,21 +130,31 @@ module.exports = async function verify({main,js,value,count,body,click,setValue,
   await run('[...document.querySelectorAll(".composer-model-option")].find(b=>b.textContent.includes("deepseek-v4-pro")).click()')
   await see('deepseek-v4-pro')
   const tool='.composer-backend select'
+  const openTool=async()=>{
+    if(!await count(main,tool)) await press('#composer-model-trigger')
+    await find(tool+':enabled')
+  }
   for(const id of ['codex','deepseek-harness']) {
+    await openTool()
     await input(tool,id)
-    await until(()=>value(main,tool).then(v=>v===id),'switch '+id)
+    await find('#composer-model-trigger[data-backend="'+id+'"]:enabled')
     await wait(140)
-    await press('#composer-model-trigger')
+    await openTool()
+    assert.equal(await value(main,tool),id)
     await find('.composer-model-option.is-selected')
     assert.match(await run('document.querySelector(".composer-model-option.is-selected").innerText'),/DeepSeek/)
     await snap('08-'+id)
     await press('#composer-model-trigger')
   }
+  await openTool()
   await input(tool,'antigravity')
   await wait(120)
-  assert.equal(await run('document.querySelector("#composer-model-trigger").disabled'),true)
+  assert.equal(await count(main,'.composer-model-option'),0)
+  assert.equal(await count(main,'.composer-model-empty'),1)
+  assert.equal(await run('document.querySelector(".composer-send-button").disabled'),true)
   await input(tool,'deepseek-harness')
   await wait(140)
+  if(await count(main,tool)) await press('#composer-model-trigger')
   pass('AC-KEY-003/004 chat picker groups, same-account retention and incompatible switch')
   const current={providerId:saved.providers[1].id,backendId:'codex',anthropicModel:'deepseek-v4-pro'}
   const skillPath='/fixture/日报/SKILL.md'
@@ -245,6 +255,7 @@ module.exports = async function verify({main,js,value,count,body,click,setValue,
   assert.deepEqual(agentSettings.skillModelOverrides[skillPath],replacement)
   await backToChat()
   await see('改选模型')
+  await openTool()
   await input(tool,'codex')
   await wait(130)
   if(!await count(main,'.composer-model-option'))await press('#composer-model-trigger')

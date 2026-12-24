@@ -3,7 +3,7 @@ const assert = require('node:assert/strict')
 const { setTimeout: delay } = require('node:timers/promises')
 const ids = ['claude-code', 'codex', 'deepseek-harness', 'antigravity']
 exports.fixture = ({ profile, load, backends, catalogChanged, emit }) => {
-  const { CliToolManager } = load('electron/cli-tools/manager.ts')
+  const { CliToolManager, ToolError } = load('electron/cli-tools/manager.ts')
   const installed = {},
     versions = {},
     opened = [],
@@ -31,6 +31,12 @@ exports.fixture = ({ profile, load, backends, catalogChanged, emit }) => {
       opened.push(url)
     },
     runtime: {
+      async discoverCopies(id) {
+        const result = installed[id] ? [{ ...installed[id], recommended: true }] : []
+        if (id === 'claude-code' && result.length)
+          result.push({ path: '/Users/sample/.bun/bin/claude', origin: 'bun', version: '1.9.0' })
+        return result
+      },
       locate(id, custom) {
         const found = installed[id]
         return found && (!custom || custom === found.path)
@@ -44,7 +50,7 @@ exports.fixture = ({ profile, load, backends, catalogChanged, emit }) => {
         return Object.values(installed).find((entry) => entry.path === path).version
       },
       async getRelease(id) {
-        if (state.offline) throw new Error('fixture-no-real-key')
+        if (state.offline) throw new ToolError('network')
         return { version: versions[id] || '2.0.0' }
       },
       async installRelease({ installation, release, signal, commit, progress }) {
@@ -177,6 +183,15 @@ exports.verify = async ({ main, js, body, count, click, capture, until, wait, pa
   await press(details)
   await see('/Users/sample/.local/bin/claude')
   await press(row(cc) + ' details summary')
+  await find(row(cc) + ' .model-copy-list label:nth-of-type(3)')
+  await run('document.querySelector(".model-copy-list").scrollIntoView({block:"center"})')
+  await wait(170)
+  await capture(main, 'tools-copies')
+  await press(row(cc) + ' .model-copy-list label:nth-of-type(3) input')
+  await until(() => f.backends.backends[cc].executablePath === '/Users/sample/.bun/bin/claude', 'choose Bun')
+  await press('[data-testid=auto-claude-code]')
+  await until(() => f.backends.backends[cc].executablePath === '', 'recover automatic')
+  pass('AC-CD-002 advanced copy selection and return to automatic')
   await snap('08-advanced')
   await press(details)
   f.state.offline = true
@@ -184,6 +199,12 @@ exports.verify = async ({ main, js, body, count, click, capture, until, wait, pa
   await find(row(cc) + ' [role=alert]')
   assert.ok(!(await body(main)).includes('fixture-no-real-key'))
   await ready(cc)
+  await press('[data-testid=mirror-claude-code]')
+  await see('npmmirror')
+  await snap('mirror-confirm')
+  await press('dialog[open] .btn-ghost')
+  assert.equal(f.installed[cc].version, '2.1.0')
+  pass('AC-CD-005 optional mirror is clearly named and cancellation preserves the installation')
   f.state.offline = false
   await press('[data-testid=tools-check]:not(:disabled)')
   await until(async () => !(await count(main, '.model-tools [role=alert]')), 'online retry')
@@ -195,7 +216,9 @@ exports.verify = async ({ main, js, body, count, click, capture, until, wait, pa
     await ready(id)
     await find(row(id) + ' .model-tool-panel')
     if (id === 'antigravity')
-      assert.ok(!(await run('document.querySelector("#panel-antigravity").innerText')).includes('使用我的模型'))
+      assert.ok(
+        !(await run('document.querySelector("#panel-antigravity").innerText')).includes('使用我的模型'),
+      )
     await press(row(id) + ' .model-tool-more')
   }
   await snap('09-installed')
@@ -208,7 +231,9 @@ exports.verify = async ({ main, js, body, count, click, capture, until, wait, pa
   await snap('10-dark')
   nativeTheme.themeSource = 'system'
   assert.ok(
-    await run('[...document.querySelectorAll(".model-tool-heading")].every(el=>el.scrollWidth<=el.clientWidth+1)'),
+    await run(
+      '[...document.querySelectorAll(".model-tool-heading")].every(el=>el.scrollWidth<=el.clientWidth+1)',
+    ),
   )
   for (const id of ids) await press(toggle(id))
   await until(() => ids.every((id) => !f.backends.backends[id].enabled), 'disabled all')

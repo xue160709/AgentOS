@@ -14,7 +14,7 @@ import { CliBackendSettingsPanel } from '../src/components/setting/CliBackendSet
 
 localStorage.setItem(LOCALE_STORAGE_KEY,'zh')
 const root = createRoot(document.querySelector('#app'))
-const wait = () => new Promise(resolve => setTimeout(resolve,60))
+const wait = (ms=50) => new Promise(resolve => setTimeout(resolve,ms))
 const find = selector => document.querySelector(selector)
 const all = selector => [...document.querySelectorAll(selector)]
 const check = (ok, message) => { if (!ok) throw Error(message + ' · ' + document.body.innerText.slice(-240)) }
@@ -22,6 +22,14 @@ const click = async el => { check(el && !el.disabled, 'unavailable control'); el
 const change = async (el, value) => {
   Object.getOwnPropertyDescriptor(Object.getPrototypeOf(el),'value').set.call(el,value)
   el.dispatchEvent(new Event(el.tagName==='SELECT'?'change':'input',{bubbles:true}))
+  await wait()
+}
+const until = async (predicate, reason) => {
+  for(let step=0; step<50; step++) { if(predicate())return; await wait() }
+  check(false,reason)
+}
+const key = async (el, value, detail={}) => {
+  el.dispatchEvent(new KeyboardEvent('keydown',{key:value,bubbles:true,cancelable:true,...detail}))
   await wait()
 }
 const ok = value => ({ok:true,value})
@@ -38,12 +46,56 @@ async function chat(kind) {
   const responses=[]
   let enabled = true, dshEnabled = false, handshakeOk = false, includeImage = false, failPick = false
   const cli = (enabled,models)=>({enabled,models,defaultModel:models[0],executablePath:''})
+  const shot = name => kind === 'main' && window.takeShot?.(name)
+  const attach = async () => { await click(find('.composer-add')); await click(find('.composer-attach')) }
+  const opened=[]
+  let globalReads=0, nativeReads=0, releaseRead, newChats=0
+  const message=(id,content,role='user')=>({id,type:'message',role,content,status:'done'})
+  const other={id:'q',name:'产品设计',path:'/other'}
+  const related=[
+    {id:'empty',projectId:'p',title:'只有工具调用',updatedAt:100},
+    {id:'here',projectId:'p',title:'输入框方案',updatedAt:30},
+    {id:'there',projectId:'q',title:'权限设计讨论',updatedAt:50},
+    {id:'archived',projectId:'q',title:'归档的对话',updatedAt:90,archivedAt:100},
+  ]
+  const items=[message('ask','列出需要确认的操作。'),message('answer','跨项目引用需要手动选择。','assistant'),
+    {id:'raw',type:'tool',name:'Read',inputPreview:'private tool body',toolUseId:'tool',status:'done'}, {...message('partial','unfinished'),status:'streaming'}]
+  for(const row of related)threadChatStore.set(row.id,{model:'codex',modelPick,items:row.id==='empty'?items.slice(2):items})
+  window.desktop={
+    searchChatHistory:async (id,query)=>{
+      globalReads++
+      check(!id,'global search incorrectly scoped')
+      return {ok:true,items:query==='手动选择'?[{documentKind:'message',role:'assistant',threadId:'there',itemId:'answer'}]:query==='unfinished'?[{documentKind:'message',role:'user',threadId:'there',itemId:'partial'}]:[]}
+    },
+    listRecentChats:async ({search})=>{
+      globalReads++
+      return {rows:search?[]:[
+        {key:'linked',threadId:'here',title:'linked duplicate',tool:'codex',updatedAt:90,project:'Workspace'},
+        {key:'native',title:'终端中讨论的任务',tool:'antigravity',updatedAt:40,project:'Desktop'},
+      ]}
+    },
+    readRecentChat:async id=>{nativeReads++;check(id==='native','unexpected CLI body read');return {items:[message('native','native excerpt')],incomplete:true}},
+  }
+  const commands = ['native-cmd','/already','native-cmd','bad path']
   const bridge = {
-    getModelCatalog:async()=>ok({providers:[],activeProviderId:'',activeAnthropicModel:'',cliBackends:{backends:{
-      codex:cli(enabled,['same','only-codex']),antigravity:cli(true,['same','only-agy']),
+    getThreadStatus:async ({threadId})=>{
+      check(kind!=='main' && threadId==='t','status scope')
+      const backend=threadChatStore.read(threadId).modelPick?.backendId
+      return ok({threadId,slashCommands:backend==='codex'?commands:['other-command']})
+    },
+    kind: kind === 'runtime' ? 'runtime' : 'project',
+    getModelCatalog:async()=>ok({backendCapabilities:{codex:{autoReview:'native-account'},antigravity:{autoReview:'native'},'deepseek-harness':{}},providers:[],activeProviderId:'',activeAnthropicModel:'',cliBackends:{backends:{
+      codex:{...cli(enabled,['same','only-codex']),reasoningEfforts:{same:['low','high']}},antigravity:cli(true,['same','only-agy']),
       'deepseek-harness':cli(dshEnabled,['flash']),
     }}}),
-    getAgentContext:async()=>ok({skills:[],agents:[]}),
+    getAgentContext:async()=>ok({skills:[{kind:'skill',title:'/fixture',relativePath:'fixture.md',scope:'project',source:'agents',description:'自定义技能'}],
+      agents:[{kind:'agent',name:'writer',description:'文案',relativePath:'writer.md',scope:'project',source:'agents'}]}),
+    searchFiles:async ({query})=>ok('src/Input.tsx'.toLowerCase().includes(query.toLowerCase()) ? [{relativePath:'src/Input.tsx',type:'file',label:'Input.tsx'}]:[]),
+    readReferences:async ({relativePaths})=>{
+      check(relativePaths[0]==='src/Input.tsx','file path escaped scope')
+      if(releaseRead===true)await new Promise(resolve=>{releaseRead=resolve})
+      return ok({attachments:[{id:'src',name:'Input.tsx.txt',mimeType:'text/plain',kind:'text',size:8,text:'const input = 1'}],skipped:[]})
+    },
     setThreadModel:async({modelPick})=>{
       if(failPick) return {ok:false,error:{code:'invalid-argument',message:'selection rejected'}}
       picks.push(modelPick)
@@ -65,53 +117,188 @@ async function chat(kind) {
     ],skipped:[]}),
     ...kind==='runtime'?{}:{setPermissionMode:async mode=>{permissions.push(mode);return ok(mode)}},
   }
-  const props={activeProject:project,activeThread,threads:[activeThread],projects:[project],projectOrderIds:['p'],
+  const props={activeProject:project,activeThread,threads:[activeThread,...related],projects:[project,other],projectOrderIds:['p','q'],onNewThread:()=>{newChats++},
+    onOpenAside:kind==='main'?text=>opened.push(text):undefined,
+    agentStatusSnapshot:kind==='main'?{threadId:'t',backendId:'codex',slashCommands:commands}:null,
+
     threadRunStates:{},chatBridge:bridge,projectChatSnapshots:store,projectChatEnabled:true,agentMode:{enabled:false},
     onStatusChange:noop,onRefreshAgentStatus:noop,hiddenSkillPaths:[],onThreadChatStateChange:noop,
     projectWindow:kind==='main'?undefined:{draft:'',onDraftChange:noop}}
   threadChatStore.set('t',{model:'same',modelPick,items:[{id:'msg',type:'message',role:'user',status:'done',content:'old-history'}]})
-  root.render(<I18nProvider>
+  const render=()=>root.render(<I18nProvider>
     <MultimodalProvider config={agentOsMultimodalConfig} resolverMode="rule-first" language="zh-CN" device="desktop">
       <ChatPage key={kind} {...props}/>
     </MultimodalProvider>
   </I18nProvider>)
-  await wait();await wait()
-  const backend=find('.composer-backend select'), model=find('#composer-model-trigger'), permission=find('.composer-mode-button'), send=find('#btn-send'), text=find('#chat-form textarea')
-  check(backend?.value==='codex' && model.textContent.includes('same') && permission,kind+' missing separate controls')
+  render(); await wait();await wait()
+  const model=find('#composer-model-trigger'), permission=find('.composer-mode-button'), send=find('#btn-send'), text=find('#chat-form textarea')
+  const switchTool=async value=>{
+    if(!find('.composer-backend select'))await click(model)
+    await change(find('.composer-backend select'),value)
+  }
+  check(!find('.composer-footer select') && model.dataset.backend==='codex' && model.textContent.includes('same') && permission,kind+' missing grouped controls')
+  await shot('footer')
   check(permission.disabled===(kind==='runtime'),'wrong permission scope')
   if (kind!=='runtime') {
-    await click(permission);await click(all('.composer-mode-option')[3])
-    check(!picks.length && permissions.length===1,'permission changed model')
+    await click(permission)
+    check(all('.composer-mode-option').map(el=>el.dataset.mode).join(',')==='auto,default,plan','basic permissions')
+    await shot('permissions')
+    await click(find('.composer-advanced'))
+    check(all('.composer-mode-option').length===5,'advanced permissions')
+    await click(find('[data-mode="auto"]'))
+    check(!picks.length && permissions[0]==='auto','permission changed model')
   }
+  await click(model)
+  check(find('.composer-backend select').value==='codex' && find('[data-testid=composer-effort]'),'active tool / effort missing')
+  await shot('model')
+  await click(model)
+  const choice = (pattern,scope='.composer-autocomplete-option')=>all(scope).find(el=>pattern.test(el.textContent))
+  const dialogue='.composer-reference-dialog'
+  const selectSuggestion=async pattern=>{
+    await until(()=>choice(pattern),'missing suggestion '+pattern)
+    await click(choice(pattern))
+  }
+  await change(text,'/')
+  await shot('commands')
+  check(all('.composer-autocomplete-option').length<=7 && choice(/我的技能/) && !choice(/fixture/),'unbounded first page')
+  await selectSuggestion(/我的技能/)
+  check(text.value==='/skill:' && choice(/fixture/),'skills category empty')
+  await change(text,'/')
+  await selectSuggestion(/更多操作/)
+  await until(()=>choice(/native-cmd/),'missing scoped commands')
+  check(choice(/native-cmd/) && !choice(/bad path/) && Boolean(choice(/btw/))===(kind==='main'),'wrong session commands')
+  if(kind==='main'){
+    await change(text,'/btw 旁聊素材');await click(send)
+    check(!submitted.length && opened[0]==='旁聊素材' && !text.value,'aside sent to main')
+  }
+  await change(text,'/skill:no-such-skill')
+  await key(text,'Enter')
+  check(send.disabled && !submitted.length && text.value==='/skill:no-such-skill','lookup sent as a command')
+  await key(text,'Escape')
+  check(!send.disabled && !find('.composer-autocomplete-popover'),'Esc did not restore literal input')
+  await change(text,'/审查');await key(text,'Tab')
+  check(text.value==='/review ','review not discoverable')
+  await change(text,'/')
+  await key(text,'Enter',{isComposing:true})
+  check(text.value==='/' && submitted.length===0,'IME Enter changed draft')
+  await change(text,'/模型')
+  await key(text,'Enter')
+  check(text.value==='' && find('.composer-backend select') && !submitted.length,'model command not local')
+  await key(window,'Escape')
+  await change(text,'/permissions');await click(send)
+  check(!submitted.length && !text.value && (kind==='runtime'?find('.composer-notices'):find('.composer-mode-popover')),'permissions command scope')
+  await key(window,'Escape')
+  await change(text,'/new');await key(text,'Enter')
+  check(newChats===1 && !submitted.length && !text.value,'new command not local')
+  await change(text,'/')
+  check(all('.composer-autocomplete-option')[0].innerText.includes('最近') && choice(/\/new/),'recents missing')
+  await change(text,'/fix');await key(text,'Tab')
+  check(text.value==='/fixture ','skill completion regressed')
+  await change(text,'@agent:w');await key(text,'Enter')
+  check(text.value==='@agent-writer ','agent completion regressed')
+  await change(text,'docs@example.com');check(!find('.composer-autocomplete-popover'),'email interpreted as mention')
+  await change(text,'参考@')
+  await until(()=>choice(/输入框方案/),'missing project thread')
+  if(kind==='main')await until(()=>choice(/终端中/),'missing native thread')
+  check(!choice(/归档|只有工具调用|linked duplicate|Existing/) && !nativeReads && (kind==='main')===Boolean(choice(/权限设计/)),'history scope or eager read')
+  check(send.disabled,'unresolved mention can be submitted')
+  await shot('mentions')
+  await selectSuggestion(/输入框方案/)
+  check(find(dialogue+'[open]') && all(dialogue+' option').length===3 && !find(dialogue).innerText.includes('private tool body'),'unsafe preview')
+  await click(find(dialogue+' .btn-ghost'))
+  check(text.value==='参考@' && !find('.composer-attachment'),'cancel lost draft')
+  if(kind==='main'){
+    await change(text,'@chat:')
+    await selectSuggestion(/终端中/)
+    check(nativeReads===1 && find(dialogue+' pre').innerText.includes('native excerpt') && find(dialogue+' small'),'native preview')
+    await click(find(dialogue+' .btn-primary'))
+    await click(find('.composer-attachment__remove'))
+    await change(text,'@chat:unfinished')
+    await wait(180)
+    check(!choice(/权限设计讨论/),'unfinished result unexpectedly references the full conversation')
+    await change(text,'参考@手动选择')
+    await selectSuggestion(/权限设计讨论/)
+  }else{
+    await change(text,'参考@chat:手动选择')
+    await selectSuggestion(/输入框方案/)
+    check(!globalReads && !nativeReads,'global history accessed in scoped window')
+  }
+  check(find(dialogue+' select').value==='answer' && !find(dialogue+' pre').innerText.includes('列出需要'),'match must select only one message')
+  await shot('quote')
+  await change(find(dialogue+' select'),'')
+  check(find(dialogue+' pre').innerText.includes('列出需要'),'range switch ignored')
+  await change(find(dialogue+' select'),'answer')
+  const previewText=find(dialogue+' pre').innerText
+  await click(find(dialogue+' .btn-primary'))
+  check(text.value==='参考' && all('.composer-attachment').length===1,'quote draft')
+  await click(find('button.composer-attachment__copy'))
+  check(find(dialogue+' pre').innerText===previewText,'preview != payload')
+  await click(find(dialogue+' .btn-ghost'))
+  await click(find('.composer-add'))
+  check(find('.composer-add-menu:popover-open'),'add menu not open')
+  await click(find('.composer-add'))
+  check(!find('.composer-add-menu:popover-open'),'second click did not close add menu')
+  await click(find('.composer-add'))
+  await shot('add')
+  await click(find('.composer-add-menu [data-prefix="@file:"]'))
+  await selectSuggestion(/src\/Input.tsx/)
+  check(all('.composer-attachment').length===2 && !text.value.includes('@file:'),'file was not attached')
+  for (const copy of all('button.composer-attachment__copy')) {
+    const left=copy.nextElementSibling.getBoundingClientRect().left
+    check([...copy.children].every(el=>el.getBoundingClientRect().right<=left),'attachment overlaps remove')
+  }
+  await shot('attached')
+  await click(send)
+  const referenceRun=submitted.pop()
+  check(referenceRun.threadId==='t' && referenceRun.text.trim()==='参考' &&
+    referenceRun.attachments[0].text===previewText && referenceRun.attachments[1].text.includes('const input') &&
+    !JSON.stringify(referenceRun).includes('列出需要') && !referenceRun.text.includes('@'),'reference payload changed')
+  await change(text,'@Input')
+  releaseRead=true
+  await selectSuggestion(/src\/Input.tsx/)
+  check(send.disabled && typeof releaseRead==='function','pending reference was sendable')
+  props.activeThread=related[0];render();await wait()
+  releaseRead();await wait()
+  check(!find('.composer-attachment'),'late read leaked to another thread')
+  props.activeThread=activeThread;render();await wait()
   await change(text,'draft')
   text.focus(); text.setSelectionRange(2,4); text.click(); await wait()
-  await click(find('.composer-actions .composer-icon-button'))
+  await attach()
   check(all('.composer-attachment').length===2,'attachment collision')
-  await change(backend,'antigravity')
-  check(send.disabled && document.activeElement===model,'incomplete selection')
+  await switchTool('antigravity')
+  check(send.disabled && find('.composer-backend select').value==='antigravity' && !find('[data-testid=composer-effort]'),'incomplete selection')
   find('#chat-form').requestSubmit(); await wait()
   check(!picks.length && !submitted.length,'premature binding or submit')
-  await click(model)
   check(all('.composer-model-option').length===2 && !document.body.innerText.includes('only-codex'),'mixed catalog')
   window.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape'})); await wait()
   check(document.activeElement===text && text.selectionStart===2 && text.selectionEnd===4,'caret not restored')
-  await click(find('.composer-notices button'))
-  check(!send.disabled && backend.value==='codex' && !picks.length,'cancel did not restore')
+  check(!find('.composer-model-popover') && !send.disabled && model.dataset.backend==='codex' && !picks.length,'cancel did not restore')
   enabled=false; window.dispatchEvent(new Event(CLAUDE_AGENT_MODEL_CATALOG_CHANGED_EVENT)); await wait()
-  check(send.disabled && backend.value==='codex' && model.textContent.includes('same'),'silent fallback')
+  check(send.disabled && model.dataset.backend==='codex' && model.textContent.includes('same'),'silent fallback')
   enabled=true; window.dispatchEvent(new Event(CLAUDE_AGENT_MODEL_CATALOG_CHANGED_EVENT)); await wait()
   check(!send.disabled,'failed to restore')
-  await change(backend,'deepseek-harness')
-  check(send.disabled && model.disabled && all('.composer-notices button').length===2,'missing setup action')
-  await change(backend,'antigravity');await click(model);await click(find('.composer-model-option'))
+  await switchTool('deepseek-harness')
+  check(send.disabled && !model.disabled && all('.composer-notices button').length===2 && find('.composer-model-empty'),'missing setup action')
+  await switchTool('antigravity');await click(find('.composer-model-option'))
   check(picks.length===1 && picks[0].backendId==='antigravity' && text.value==='draft' && !send.disabled,'selection not applied')
-  await change(text,'/compact');check(send.disabled,'CLI command forwarded')
+  await change(text,'/native-cmd')
+  check(!choice(/native-cmd/),'stale CLI commands after model change')
+  if(kind!=='main'){
+    await change(text,'/other-command')
+    await until(()=>choice(/other-command/),'new CLI scoped commands missing')
+  }
+  await change(text,'/compact');check(send.disabled,'compact must not consume draft attachments')
   await change(text,'draft');await click(send)
   check(submitted.length===1 && submitted[0].attachments.length===2 && !submitted[0].handoffContext && text.value==='' && !find('.composer-attachment'),'payload or clearing')
+  await change(text,'/compact')
+  check(!send.disabled && document.body.innerText.includes('/compact'),'missing compact command on agy')
+  await click(send)
+  check(submitted.length===2 && submitted[1].text==='/compact' && submitted[1].modelPick.backendId==='antigravity','compact not submitted')
+  submitted.pop()
   store.set('p',{...initial,runs:[{threadId:'t',requestId:'r',phase:'waiting_permission'}],pendingPrompts:[
     {threadId:'t',requestId:'r',promptId:'pm',isOwnedByCaller:true,payload:{kind:'permission',permissionRequestId:'pm',toolUseId:'u',toolName:'Test'}}]})
   await wait()
-  check(backend.disabled && model.disabled && permission.disabled,'unlocked during approval')
+  check(!find('.composer-model-popover') && model.disabled && permission.disabled,'unlocked during approval')
   await click(find('[role=dialog] button'))
   check(cancelled[0]?.requestId==='r' && !find('[role=dialog]') && document.activeElement===text,'stop or focus failure')
   const waiting = (id, payload) => store.set('p',{...initial,
@@ -137,8 +324,9 @@ async function chat(kind) {
   store.set('p',initial)
   dshEnabled=true
   window.dispatchEvent(new Event(CLAUDE_AGENT_MODEL_CATALOG_CHANGED_EVENT)); await wait()
-  await change(backend,'deepseek-harness');await click(model);await click(find('.composer-model-option'))
-  await change(text,'retry draft'); await click(find('.composer-actions .composer-icon-button'))
+  await switchTool('deepseek-harness');await click(find('.composer-model-option'))
+  if(kind!=='runtime') check(permission.textContent.includes('询问'),'auto fallback hidden')
+  await change(text,'retry draft'); await attach()
   await click(send)
   check(submitted.length===1 && text.value==='retry draft' && all('.composer-attachment').length===2 &&
     find('.composer-notices')?.innerText.includes('invalid SDK profile') && find('.composer-notices button'),'startup failure lost input or recovery')
@@ -146,16 +334,16 @@ async function chat(kind) {
   check(submitted.length===2 && submitted[1].modelPick.backendId==='deepseek-harness' &&
     submitted[1].attachments.length===2 && text.value==='','unexpected retry')
   includeImage=true
-  await change(text,'attachment draft'); await click(find('.composer-actions .composer-icon-button'))
-  await change(backend,'codex');await click(model)
+  await change(text,'attachment draft'); await attach()
+  await switchTool('codex')
   failPick=true
   await click(find('.composer-model-option'))
   check(send.disabled && text.value==='attachment draft' && all('.composer-attachment').length===3 &&
     find('.composer-notices')?.innerText.includes('selection rejected'),'failed selection discarded input')
   failPick=false
   await click(find('.composer-notices button'))
-  check(backend.value==='deepseek-harness','failed selection changed binding')
-  await change(backend,'codex');await click(model);await click(find('.composer-model-option'))
+  check(model.dataset.backend==='deepseek-harness','failed selection changed binding')
+  await switchTool('codex');await click(find('.composer-model-option'))
   check(send.disabled && find('.composer-notices')?.innerText.includes('check.png'),'unsupported image not identified')
   await click(find('.composer-attachment--image .composer-attachment__remove'))
   check(!send.disabled && text.value==='attachment draft','removal lost text')
@@ -165,13 +353,13 @@ async function chat(kind) {
   threadChatStore.set('t',{model:'legacy-model',items:[{id:'old',type:'message',role:'user',status:'done',content:'legacy'}]})
   await wait()
   await change(text,'legacy-draft')
-  check(backend.value==='claude-code' && model.textContent.includes('legacy-model') && send.disabled,
+  check(model.dataset.backend==='claude-code' && model.textContent.includes('legacy-model') && send.disabled,
     'legacy Claude implicitly switched to current CLI default')
-  await change(backend,'codex');await click(model);await click(find('.composer-model-option'))
+  await switchTool('codex');await click(find('.composer-model-option'))
   check(!send.disabled && text.value==='legacy-draft','explicit selection did not recover legacy thread')
   threadChatStore.set('t',{model:'Claude Agent',items:[]})
   await wait()
-  check(backend.value==='codex' && !send.disabled,'unbound new thread lost CLI default')
+  check(model.dataset.backend==='codex' && !send.disabled,'unbound new thread lost CLI default')
   threadChatStore.set('t',{model:'same',modelPick,items:[
     {id:'q',type:'message',role:'user',status:'done',content:'recover me'},
     {id:'a',type:'message',role:'assistant',status:'error',content:'partial'},
@@ -184,7 +372,7 @@ async function chat(kind) {
   await click(find('.composer-restore'))
   check(retryInput.value==='recover me' && document.activeElement===retryInput && submitted.length===3 && !find('.composer-restore'),
     'retry should restore only the original text, without resending')
-  passed.push('PASS '+kind+' · '+innerWidth+'px · controls, focus, expiry, cancellation, handoff, attachments, direct command, question, denial, stop, late stop, dsh retry, failed selection, image correction, legacy isolation, restore failed prompt')
+  passed.push('PASS '+kind+' · '+innerWidth+'px · grouped controls, permissions, @ references, message range, scope, menus, IME, stale reader, local commands, focus, expiry, cancellation, handoff, attachments, direct command, question, denial, stop, late stop, dsh retry, failed selection, image correction, legacy isolation, restore failed prompt')
 }
 async function probe(){
   let resolve, writes=0
