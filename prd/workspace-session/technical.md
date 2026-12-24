@@ -15,6 +15,18 @@
 | `electron/chat-workspace-store.ts` | 主进程 JSON/SQLite/JSONL 持久化与搜索。 |
 | `electron/workspace-session.test.mjs` | 工作区状态不变量测试。 |
 
+## 分支关系和恢复
+
+主进程由 `ProjectChatBroker` 在创建时写入 `creationSource`。同一项目记录 `parentThreadId`，跨项目只记录 `originThreadId`。邀请成员和给现有对话投递消息不会改动这些字段。普通子对话与成员接手使用限定的公开文字，旁聊转正保留已完成问答，分叉保留分叉点前的记录。新会话不复制原生会话 ID。
+
+`src/thread-family.ts` 在恢复时按上游关系迭代检查，解除自指、循环及项目不符的关系，保留有效后代和聊天记录。项目树只对当前可见的同项目线程分层。已归档或缺失的父项不会隐藏子项。`electron/workspace-mirror-policy.ts` 在旧工作区写入口校验受保护的关系和群聊记录，主窗口外的调用不能改写这些内容。
+
+## 跨项目线程与只读历史
+
+`src/components/collaboration/` 处理选区、临时表单、模型选择、未读提示和记录展示。侧栏只订阅未读线程标识。协作 IPC 入口在 `electron/main.ts`，校验主窗口、来源框架与入口地址，并校验命令结构。临时上下文不会随协作记录落盘。
+
+`ProjectChatBroker.createDiscussionThreads` 通过既有写入队列一次保存目标线程，保留目标项目、模型和纯文字消息，不拷贝原生会话标识、附件或工具调用。首次续聊沿用已有对话交接规则。旁聊临时会话只登记用量归属，原生索引按归属排除临时项。
+
 ## 数据结构
 
 - `WorkspaceProject`：项目 id、名称、路径、时间戳、置顶和运行时缺失标记。

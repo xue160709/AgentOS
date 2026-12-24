@@ -1,9 +1,18 @@
 # AgentOS 全量验收清单
 
+- [x] 2026-12-24 群聊与子对话，修订 1，独立正式验收 `0d21844736466ce47f1e9397a0a641d2050c3985`。AC-GT-001 至 009 和 DI-GT-001 至 004 全部通过，串行回归 793/793。五组生产窗口使用模拟 CLI，另有四端真实回包与用量复算。[验收记录](changes/archive/2026/chg-20261224-group-threads/verification.md) · [完整报告](test-results/group-threads/attempt-3/report.md)
+
+- [x] 2026-12-24 四工具多版本与下载恢复，修订 1，独立复验 aa2e11e。AC-CD-001 至 005 和 DI-1、DI-2 通过，回归 770/770。[记录](changes/archive/2026/chg-20261224-cli-discovery/verification.md)
+
 全量快照为 2026-07-05，模型与聊天增量记录更新至 2026-12-24。
 主框架：Electron + React + Vite
 验证类别：正式验收（project-verify）
 验证范围：正式验收快照覆盖 `prd/*/acceptance.md` 全部 11 个模块、124 个场景；`multimodal-voice-control` 命令窗口混合入口与 BDD 路由审计已纳入本清单
+
+## 2026-12-24 · 旁聊与跨项目线程协作
+
+- [x] 修订 1 独立验收全部通过。AC-01 至 AC-07 共 7 项，DI-1 至 DI-4 共 4 项，受验版本 `f4ea176acdb73a54b6c266aa38ac3095ce5dc1c0`。[验收记录](changes/archive/2026/chg-20261224-thread-collaboration/verification.md) · [窗口与用法](changes/archive/2026/chg-20261224-thread-collaboration/view.html)
+- [x] 四个真实 CLI、单次授权求助、两名参与者协作和定向复核。另以临时配置及模拟 CLI 检查生产 Electron 窗口。协作专项 24/24，独立故障补测 6/6，串行全量 741/741。首次并发回归既有 Next 锁测试波动，单独与全量重跑通过。
 
 ## 2026-12-24 · MCP 工具连接 P0 + P1 开发自检
 
@@ -14,6 +23,23 @@
 
 - [x] [AC-LIVE-01 至 06](changes/active/chg-20261224-gemini-live/ExampleMapping.md) 在隔离环境完成自检。当前和兼容聊天接口各 8 组窗口检查通过，原语音窗口回归 42 组通过。隔离提交版本的类型检查、生产构建、677 项 Electron 测试和 540 句口语路由检查通过。前期另在开发工作区检查了未签名的 macOS arm64 目录包。
 - [ ] AC-LIVE-07 待真实账号和麦克风实拨。未做正式验收，未安装或发布。见[验证条件与证据](changes/active/chg-20261224-gemini-live/verification.md)。
+
+## 2026-12-24 · Claude Code 仅使用当前协议
+
+`chg-20261224-claude-current` 第 1 版，隔离提交 `ef8ec28398f85cd241083003935cbba9496b5bbe`。本节是用户补充要求后的最终结果，取代下方记录中旧版兼容和估算处理。原记录只描述当时的版本。
+
+- [x] [当前协议](changes/archive/2026/chg-20261224-claude-current/ExampleMapping.md) 3/3、约束 3/3，原四个工具回归 9/9、约束 4/4。使用当前本机 2.1.314。缺少必需参数时握手失败、不给程序发出用户正文，显示固定更新提示。原路径与账号保留。
+- [x] 语音隐私检查首次拦下异常消息返回。修复后测试 647/647、独立定向 111/111、工具及模型窗口 3/3 与 8/8，键盘和不支持版本的窗口扩展组分别 4/4。实际 macOS arm64 应用包仍不含 Claude SDK 或内置程序。
+- 真实工具连接模拟模型，安装、授权采用隔离夹具。详见[最终记录](changes/archive/2026/chg-20261224-claude-current/verification.md)和[窗口](changes/archive/2026/chg-20261224-claude-current/view.html)。
+
+## 2026-12-24 · 模型与工具
+
+`chg-20261224-cli-tools` 第 1 版按[9 个场景](changes/archive/2026/chg-20261224-cli-tools/ExampleMapping.md)和[4 项设计约束](changes/archive/2026/chg-20261224-cli-tools/design.md)独立正式验收。首轮 8/9，修复旧版 Claude Code 首轮退出后，在干净快照 `d3aeb63c4afb0996e7b6912ac829a79033849576` 复验通过 9/9、4/4，无跳过或阻塞。
+
+- [x] macOS arm64，Electron 30.5.1、Node 26.8.1。类型检查、Vite 生产构建、647 项回归和 92 项独立定向检查通过。应用包 13,463 个归档条目和 27 个外部资源均无 Claude SDK 或内置 Claude 程序。
+- [x] 工具窗口 3/3，模型窗口 8/8，键盘扩展组 4/4。核对中文深浅主题、英文窄窗口、空环境、安装重试、启停、历史和绑定恢复。受控发行源验证四工具安装与更新，审批中多次点击仅执行一次。
+- [x] 两版真实 Claude Code 分别与 Codex、DeepSeek Harness 连接本机模拟服务，每组 10/10 轮。验证权限、提问、文件撤销、MCP、搜索错误、子代理协议和语音路径。
+- 四个官方包下载和两种 npm 更新另计开发自检。没有执行用户登录、真实付费模型、真实 Homebrew 升级、发行签名或 Windows 和 Linux 实机检查。详见[验收记录](changes/archive/2026/chg-20261224-cli-tools/verification.md)和[界面](changes/archive/2026/chg-20261224-cli-tools/view.html)。
 
 ## 2026-12-24 · 聊天执行过程与子代理
 

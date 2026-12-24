@@ -1,16 +1,17 @@
 {
-  "lastPrdSyncCommit": "27851a1fcbd8e8a85b0892d8a5d30db5a17acc5f",
-  "lastPrdSyncAt": "2026-11-19",
+  "lastPrdSyncCommit": "1493afcd4bd6bef3fcceabfec6444eaf1605c724",
+  "lastPrdSyncAt": "2026-12-24",
   "module": "task-home-plugin",
   "lastChangedFiles": [
-    "electron/task-home-plugin-manager.ts",
-    "electron/home-plugin-runner.ts",
+    "electron/agent-runner.ts",
+    "electron/chat-preflight.ts",
     "electron/claude-agent-runner.ts",
-    "src/desktop-types.ts",
-    "src/components/chat/ProjectHomeSurface.tsx",
-    "src/components/workspace-session.ts",
-    "electron/main.ts"
+    "electron/main.ts",
+    "electron/project-chat-broker.test.mjs",
+    "electron/project-chat-broker.ts"
   ],
-  "notes": "同步每个 Skill 的会话方式和旧配置默认值。",
-  "lastChange": "chg-20261119-task-skill-sessions"
+  "notes": "任务执行前检查工具及模型可用性。包含未提交代码观察。主工作区基线和隔离验收提交分别记录。",
+  "lastChange": "chg-20261224-cli-tools",
+  "changeId": "chg-20261224-cli-tools",
+  "verifyCommit": "d3aeb63c4afb0996e7b6912ac829a79033849576"
 }

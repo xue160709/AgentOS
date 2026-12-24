@@ -25,7 +25,8 @@
 - [配置仓库](../../electron/agent-backend-settings.ts) 将四个工具的启用偏好、指定路径和候选保存在 `agent-backend-settings.json`。[程序解析](../../electron/agent-backends/cli-env.ts) 复用于检测、更新和运行。显式路径无效时停止，交给用户修改或清除。迁移保留 Claude Code 原有的默认启用偏好，实际可用还需要本机程序。
 - [主进程管理器](../../electron/cli-tools/manager.ts) 只接受主窗口发出的固定操作和工具标识。每个工具各自串行处理，界面按序号读取进度。版本信息存于 `cli-release-checks.json`，有效期 24 小时。启动和每小时检查到期项，手动检查绕过缓存。缺失时不查远端版本。只检查版本不会安装或更新。
 - Claude Code 测试连接和实际运行使用相同的必需启动参数。不能识别参数时，返回固定更新提示和实际路径。检测版本号成功不代表握手成功。
-- [发行来源](../../electron/cli-tools/releases.ts) 固定 Claude Code 官方下载、Codex 官方 GitHub Release、DeepSeek Harness 官方 npm 包、Antigravity 官方清单。直接下载校验 SHA-256 或 SHA-512。已识别的 npm、Homebrew 和官方原生安装跟随原渠道。其他来源只提供指引。
+- [发行来源](../../electron/cli-tools/releases.ts) 固定 Claude Code 官方下载、Codex 官方 GitHub Release、DeepSeek Harness 官方 npm 包、Antigravity 官方清单。直接下载校验 SHA-256 或 SHA-512。已识别的 npm、Homebrew 和官方原生安装跟随原渠道。可核对包、入口、管理器和全局安装目录的 pnpm、Bun、Yarn 交由原管理器更新。只有路径线索的启动脚本、其他应用内的程序和未知安装只提供指引。
+- [备用源校验清单](../../electron/cli-tools/download-pins.json)与 [DSH 锁文件](../../electron/cli-tools/dsh-lock.json) 由 [生成脚本](../../scripts/refresh-cli-pins.mjs) 读取官方 npm 锁文件和 Node LTS 摘要生成。仅在网络错误后经确认使用，固定版本不能降级。Electron 使用系统网络栈逐跳检查直接下载，DSH 使用独立 npm 配置和锁文件安装，禁用依赖脚本。
 - [安装器](../../electron/cli-tools/installation.ts) 在用户目录分阶段准备新版本。AgentOS 管理的安装放在 `~/.local/share/agentos/cli/<工具>/current`。macOS 在 `~/.local/bin` 建立入口，写入设置前再次核对实际版本。仅允许修复带本工具标记的残留目录。托管安装需要 Node.js 而本机环境不兼容时使用独立 LTS。外部 npm 安装缺兼容运行环境时提示用户处理。
 - [并发保护](../../electron/cli-tools/usage.ts) 让更新等待该工具在 AgentOS 中的运行和审批结束，期间阻止同一工具开启新任务。写入前复核程序、版本、路径和最新设置。托管、原生及 npm 切换失败时尝试恢复旧文件。Homebrew 升级由原包管理器处理，执行期间不能强制取消。应用无法替其他程序管理其运行中的任务。
 

@@ -2,7 +2,13 @@
 
 | Change ID | 标题 | 状态 | 路径 |
 |---|---|---|---|
+| `chg-20261224-weixin` | 微信聊天 | 开发自检通过，待真实账号联调 | [进度](active/chg-20261224-weixin/TODO.md) |
+| `chg-20261224-cli-discovery` | 多版本与下载恢复 | 已归档（verified · 5/5） | [界面](archive/2026/chg-20261224-cli-discovery/view.html) · [验收](archive/2026/chg-20261224-cli-discovery/verification.md) |
+| `chg-20261224-group-threads` | 群聊与子对话 | 已归档（verified · revision 1 · 9/9） | [使用说明](archive/2026/chg-20261224-group-threads/view.html) · [验收记录](archive/2026/chg-20261224-group-threads/verification.md) |
+| `chg-20261224-token-cache` | Token 用量增量统计 | 已归档（delivered · 开发自检） | [结果](archive/2026/chg-20261224-token-cache/view.html) · [自检](archive/2026/chg-20261224-token-cache/TODO.md) |
 | `chg-20261224-recent-navigation` | 最近会话分组、排序和侧栏性能 | 已自检，待独立验收 | [任务](active/chg-20261224-recent-navigation/TODO.md) |
+| `chg-20261224-composer-runtime` | 输入框、权限与四个 CLI 的压缩续聊 | 已归档（delivered · revision 1 · 开发自检） | [实测界面](archive/2026/chg-20261224-composer-runtime/view.html) · [验证记录](archive/2026/chg-20261224-composer-runtime/verification.md) |
+| `chg-20261224-thread-collaboration` | BTW 旁聊与跨项目线程协作 | 已归档（verified · revision 1 · 7/7） | [使用说明](archive/2026/chg-20261224-thread-collaboration/view.html) · [验收记录](archive/2026/chg-20261224-thread-collaboration/verification.md) |
 | `chg-20261224-gemini-live` | 全局密钥与命令窗实时语音 | 已实现，待实拨 | [任务](active/chg-20261224-gemini-live/TODO.md) · [自检记录](active/chg-20261224-gemini-live/verification.md) |
 | `chg-20261224-mcp` | MCP 工具连接 P0 + P1 | 已实现并自检，待独立验收 | [体验与验证](active/chg-20261224-mcp/view.html) · [任务](active/chg-20261224-mcp/TODO.md) |
 | `chg-20261224-recent-usage` | 最近对话、Token 用量与思考强度 | 已归档（verified · revision 2 · 6/6） | [汇报页](archive/2026/chg-20261224-recent-usage/view.html) · [验收记录](archive/2026/chg-20261224-recent-usage/verification.md) |

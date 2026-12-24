@@ -10,15 +10,14 @@
 - 2026-07-05 模块验收快照：11 个 prd 模块、124 个验收场景中 115 ✅ / 0 ❌ / 9 ⚠️ / 0 ⬜（`desktop-shell-settings-release` 的真实托盘/macOS 语音权限人工项；`multimodal-voice-control` 的 live Provider、真实语音悬浮窗、helper 异常恢复、真实打开应用与默认浏览器打开人工项）。
 - 本节主线为 **omni-ui 多模态组件融合和语音命令窗口**。第一阶段可靠性修复见 [验收记录](changes/archive/2026/chg-20261217-voice-reliability/verification.md) 和 [540 句口语报告](changes/archive/2026/chg-20261217-voice-reliability/view.html)。这批增量检查与原模块的人工项分开计数。
 
-## 聊天执行过程
-
-- [x] Claude Code、Codex、DeepSeek Harness 和 agy 已实跑，支持分段思考、工具结果和子代理独立输出。独立复验 6/6 通过。[四端截图](changes/archive/2026/chg-20261224-chat-timeline/view.html) · [验收记录](changes/archive/2026/chg-20261224-chat-timeline/verification.md)
-
-## 三工具共享个人模型
-
-- [x] Claude Code、Codex 和 DeepSeek Harness 共用个人模型，保留工具自带来源。独立复验 7/7 通过。[界面与用法](changes/archive/2026/chg-20261224-shared-models/view.html) · [验收记录](changes/archive/2026/chg-20261224-shared-models/verification.md)
-
 ## 模型与工具
+
+- [~] [微信聊天](changes/active/chg-20261224-weixin/TODO.md) 全局扫码、当前 CLI 对话、主动发文字与附件、任务通知、日报和单选答题已自检。6 项回归已修复，微信分支 691 项通过，待真实账号联调。
+
+- [x] 四工具多版本发现、原渠道更新与下载恢复。5 项独立验收通过。[界面](changes/archive/2026/chg-20261224-cli-discovery/view.html) · [验收](changes/archive/2026/chg-20261224-cli-discovery/verification.md)
+
+
+- [x] Token 用量复用本地缓存，刷新只解析新增或变化的会话。首次打开分批展示，刷新保留上次结果，修正 Codex 分支继承量。19 项开发自检通过，已核对本机近 7 天记录和 Electron 宽窄布局。[自检记录](electron/cli-activity.test.mjs)
 
 - [~] **Gemini Live** 已接入全局设置和命令窗口。密钥管理、实时通话和项目操作已完成开发自检，待真实 Google 账号和设备实拨。[任务](changes/active/chg-20261224-gemini-live/TODO.md) · [自检记录](changes/active/chg-20261224-gemini-live/verification.md)
 
@@ -30,6 +29,18 @@
 - [x] **当前交付** 仅使用支持完整运行参数的本机 Claude Code。缺少必需能力时引导更新，无参数降级或用量估算。新增 3/3 与四工具回归 9/9 独立通过，验收版本 `ef8ec28`。[界面与用法](changes/archive/2026/chg-20261224-claude-current/view.html) · [最终验收](changes/archive/2026/chg-20261224-claude-current/verification.md)
 
 - [x] 首轮交付已统一四个工具的检测、安装、启停与更新。已移除 Claude Code SDK，Claude 仅通过本机程序运行。独立正式复验 9/9，设计约束 4/4，验收版本 `d3aeb63`。[界面与用法](changes/archive/2026/chg-20261224-cli-tools/view.html) · [验收记录](changes/archive/2026/chg-20261224-cli-tools/verification.md)
+
+## 聊天执行过程
+
+- [x] **群聊与子对话** 当前模型主持跨 CLI 讨论，公开文字限量共享，同项目子对话能独立续聊和回信。四 CLI 真实测试通过，独立验收 9/9、设计约束 4/4。[使用说明](changes/archive/2026/chg-20261224-group-threads/view.html) · [验收记录](changes/archive/2026/chg-20261224-group-threads/verification.md)
+
+- [x] **旁聊和线程协作** 可选文后换 CLI 追问、追加草稿或转正式对话，支持跨项目传信、授权求助与自主讨论。独立验收 7/7，设计约束 4/4。[用法](changes/archive/2026/chg-20261224-thread-collaboration/view.html) · [四工具实测与验收](changes/archive/2026/chg-20261224-thread-collaboration/verification.md)
+
+- [x] Claude Code、Codex、DeepSeek Harness 和 agy 已实跑，支持分段思考、工具结果和子代理独立输出。独立复验 6/6 通过。[四端截图](changes/archive/2026/chg-20261224-chat-timeline/view.html) · [验收记录](changes/archive/2026/chg-20261224-chat-timeline/verification.md)
+
+## 三工具共享个人模型
+
+- [x] Claude Code、Codex 和 DeepSeek Harness 共用个人模型，保留工具自带来源。独立复验 7/7 通过。[界面与用法](changes/archive/2026/chg-20261224-shared-models/view.html) · [验收记录](changes/archive/2026/chg-20261224-shared-models/verification.md)
 
 ## §2 多模态开发任务
 
@@ -227,6 +238,8 @@
 > 勾选图例：`[x]` 已完成且有证据；`[~]` 实现已落盘并通过自动化检查，仅卡在正式验收证据，**不是待开工**；`[ ]` 未开工或未决。
 
 ## 新发现
+
+- [x] **输入框与 Runtime 权限**（2026-12-24）｜收纳 CLI、模型和思考强度。权限常用三档，保留高级选项。主窗口支持跨项目和本机 CLI 对话引用，独立窗口保留原作用域。四个 CLI 的 `/compact` 均完成真实压缩续聊。757 项回归通过，权限按协议自检，未做独立正式验收。[实测界面](changes/archive/2026/chg-20261224-composer-runtime/view.html) · [验证记录](changes/archive/2026/chg-20261224-composer-runtime/verification.md)
 
 - [~] 唯一工作台的「关闭工作台」点击失效（2026-12-24）｜侧栏菜单覆盖窗口拖拽区，已将菜单整体设为 no-drag。Vite 构建及 window-chrome、desktop-seam、chat-workspace-store 共 38 项测试通过。隔离 Electron 验证右键与「…」菜单的计算样式，从「…」点击后界面与主进程均为 0 个工作台。自动点击绕过系统拖拽判定，已安装应用的原生鼠标操作待复核。
 

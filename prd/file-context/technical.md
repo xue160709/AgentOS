@@ -22,10 +22,14 @@
 - `ClaudeChatAttachment`：聊天附件元数据、文本正文或图片 base64。
 - `ProjectContextEntry`：Context 面板条目。
 
+## 输入框文件引用
+
+`use-composer-mentions.ts` 按当前窗口绑定的 ChatBridge 搜索相对路径。项目窗口通过 `readProjectAttachments` 读取，Runtime 通过 `readAttachments` 读取。主进程先确认真实路径仍在指定根目录内，才允许把支持的源码文件转换为文本附件。该扩展不适用于通用文件选择器。文本包含相对路径，图片仍按模型能力检查。单次最多 8 项，共 24 MiB，每份文本最多 512 KiB，单张图片最多 5 MiB。
+
 ## 调用链路
 
 ```text
-文件树/预览/@ 搜索/附件
+文件树/预览/普通附件
   -> src/project-content.ts 或 ChatPage
   -> window.desktop.* file APIs
   -> electron/main.ts

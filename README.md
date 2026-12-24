@@ -6,7 +6,7 @@
 
 AgentOS 是一个面向本地项目与长期任务的桌面 Agent 工作台。它不是把大模型包装成一个聊天窗口，而是把「项目文件夹」变成 Agent 的运行空间：对话、技能、可视化卡片、任务编排、项目记忆和本地文件上下文，都围绕同一个文件夹组织起来。
 
-项目的后台运行层由 Electron 主进程中的 **Claude Agent SDK** 驱动，负责会话流式输出、会话恢复、权限请求、工具调用和任务执行；前端只负责呈现和交互。
+AgentOS 通过本机安装的 **Claude Code、Codex、DeepSeek Harness 或 Antigravity** 执行任务。Electron 主进程管理流式消息、会话恢复、权限和工具调用。首次使用只需装一个工具。
 
 我们的愿景是让每个项目都拥有自己的 Agent 操作系统。用户不需要先理解复杂的 Agent 框架，也不需要把项目资料搬到云端；只要选择一个本地文件夹，AgentOS 就可以围绕这个文件夹建立上下文、沉淀记忆、运行 Skills、展示数据面板，并逐步形成一个可以长期协作的智能工作区。
 
@@ -77,7 +77,7 @@ AgentOS 的核心不是「新建一个机器人」，而是「选择一个项目
 - 支持添加多个本地项目文件夹，每个文件夹都可以成为独立 Agent 工作区。
 - 支持每个项目下创建多个会话线程。
 - 支持会话置顶、归档、排序和持久化。
-- 支持恢复 Claude Agent SDK 的会话 `sessionId`，应用重启后可以继续上下文。
+- 支持用已保存的会话标识继续对话。工具不可用时仍可查看历史，重新安装、启用或改选后可以继续发送。
 - 侧边栏会按项目组织会话，并可显示项目级 Skills。
 
 ### 2. 多 Skills 定时 / 循环编排
@@ -131,7 +131,8 @@ AgentOS 的核心不是「新建一个机器人」，而是「选择一个项目
 
 ### 8. 模型配置与应用体验
 
-- 支持多模型提供商配置，可在设置页维护 API Key、Base URL、模型和模型档位映射。
+- 在「模型与工具」检测、安装、启停和更新四个工具。检查更新只查询版本，确认更新后会等待该工具在 AgentOS 的任务结束。自定义安装可查看原渠道的更新方式。
+- 一个 API 账号可以在兼容的 Claude Code、Codex 和 DeepSeek Harness 中使用。Antigravity 沿用自己的登录和模型。
 - 支持通过聊天输入框旁的模型菜单切换当前对话使用的配置。
 - 支持中文 / English 双语界面，默认中文。
 - 支持 macOS 隐藏标题栏、侧栏 vibrancy、托盘菜单、关闭到托盘和开机启动偏好。
@@ -147,7 +148,7 @@ AgentOS 的核心不是「新建一个机器人」，而是「选择一个项目
    - Windows：`AgentOS-Windows-x.y.z-Setup.exe`
    - Linux：`AgentOS-Linux-x.y.z.AppImage`，如果当前 Release 提供该文件
 3. 安装并启动 AgentOS。
-4. 在设置页配置模型服务，或使用默认环境配置。
+4. 打开「全局设置 → 模型与工具」。在「AI 工具」中选择一个工具，点「安装」或启用已有安装。用工具自带账号，或在「我的模型」添加兼容的 API 账号。
 5. 选择一个本地项目文件夹，开始创建会话、运行 Skill 或添加 Agent 卡片。
 
 ### Gemini Live 实时通话
@@ -225,7 +226,7 @@ cp .env.example .env.local
 | `ANTHROPIC_DEFAULT_OPUS_MODEL` | Opus 档位模型 |
 | `ANTHROPIC_AUTH_TOKEN` | 可选鉴权 Token |
 
-已安装应用的普通用户也可以直接在「设置」里维护模型配置。
+环境变量用于配置模型服务。使用 Claude Code 需安装并启用支持当前协议的本机版本。若程序不支持必需参数，可直接更新或在高级设置里指定新版路径。AgentOS 不附带 Claude Code 程序。详见[模型与工具](prd/model-settings/README.md)。
 
 ## 项目约定
 
@@ -255,7 +256,7 @@ your-project/
 - React
 - TypeScript
 - Vite
-- Claude Agent SDK
+- 本机 CLI 适配器与 Electron 进程通信
 - A2UI
 - electron-builder
 - marked + DOMPurify

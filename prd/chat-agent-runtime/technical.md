@@ -1,5 +1,21 @@
 # 聊天与 Agent 运行时技术文档
 
+## 同页讨论的调用与记录
+
+`src/group-intent.ts` 只解析用户草稿。界面用已配置的完整身份发送参与名单和本轮点名对象。主进程校验来源、任务类型、当前模型、成员去重和预算。`electron/collaboration/group-flow.ts` 只组织分工、回答与复核。它通过注入的接口读取快照、请求回答和发布消息，不直接导入 CLI 适配器。`group-runtime.ts` 负责线程、取消、用量和顺序，`turn.ts` 通过后端注册表发起独立的受限调用。
+
+`group-context.ts` 只提取已完成的对话文字与发言人，过滤已中断轮次，并遮盖常见凭据和本地路径。首轮成员使用同一份快照和各自任务。每次复核重新取公开发言。临时调用不复用原生会话。回到原主会话续聊时，通过消息增量补充未收到的公开发言。
+
+模型请求可以并行，消息写入通过项目聊天 broker 串行提交，提交时检查对话、当前主持、末条消息、轮次和取消信号。停止或重启后不重发。主持默认可定向复核 1 次，可设 0 至 2 次。默认用量停止线为 12 万 Token，并发批次可能越过停止线。单次请求最多 3 分钟，一轮最多 10 分钟。临时请求进入用量收据，正式对话复制发言时不重复结算。
+
+## 临时文本请求与有限协作
+
+`electron/collaboration/` 将命令校验、调度、持久化、单次调用和讨论协议分开。主进程校验来源、成员、项目、模型及思考强度。每次临时请求使用独立目录、会话和取消信号，复用后端注册表和 CLI 更新互斥机制。Claude Code 使用空工具集，Codex 逐个禁用继承的 MCP 并在发送前核对实际状态，DeepSeek Harness 使用进程内工具限制和就绪检查，Antigravity 使用本次的无工具代理。适配器仍需拒绝任何工具批准。会话开始时登记归属，结束时结算已报告用量。
+
+人工传信和回信以操作标识去重。求助最多 3 次调用。自主协作要求结构化分工和可核对的证据，首轮并发，追问按成员序号校验，每次最多选一个成员。最大调用次数为 2 加成员数再加追问上限的两倍。追问默认 1 次，可选 0 至 2 次。用量停止线可选 5 万、12 万或 25 万 Token，默认 12 万。并发中的调用可能超出停止线。单次调用超时 3 分钟，整次协作超时 10 分钟。
+
+协作记录和去重回执在用户数据目录内的 `thread-collaboration-v1.json` 保存，重新打开后中断状态交给用户决定。临时旁聊和成员各自的上下文快照不进入此文件。
+
 ## Runtime-scoped Chat Broker
 
 原始技术合同见 [`chg-20260818-agent-command-channel@3`](../../changes/active/chg-20260818-agent-command-channel/technical.md) 的 `T3.2`–`T3.12`。
@@ -66,6 +82,8 @@ Revision 2 已将 renderer-local Chat 写入路径迁移为 Main-owned `ProjectC
 | `src/components/chat/ChatPage.tsx` | Composer、模型/权限选择、Agent IPC 事件和线程状态同步。 |
 | `src/components/chat/chat-run.ts` | Chat Run 事件折叠、竞态处理和 transcript 更新。 |
 | `src/components/chat/Composer.tsx` | 输入框、命令、提及、附件和提交交互。 |
+| `src/components/chat/composer-suggestions.ts`、`use-composer-mentions.ts`、`composer-references.ts` | 触发词、分组、对话排序与引用范围。 |
+| `src/chat-permission.ts` | 根据适配器能力、模型来源与 Runtime 范围确定生效权限。 |
 | `src/components/chat/ChatThreadView.tsx`、`src/components/chat/Transcript.tsx` | 对话时间线渲染。 |
 | `src/components/chat/AgentInputPromptModal.tsx` | Agent 选择题/用户输入弹窗。 |
 | `src/components/chat/GenerativeWidget.tsx`、`src/components/chat/generative-ui.ts` | `show-widget` 沙箱渲染。 |
@@ -122,6 +140,14 @@ agy 在当前会话的生成目录内查找新增子代理描述。恢复会话�
 ### 如何核对
 
 `electron/chat-timeline.test.mjs` 覆盖分段与快照、复用编号、交错、终态和历史。实跑使用 `scripts/verify-chat-protocols.mjs`，需显式选择后端并开启在线验证。它只为临时双文件任务保存本地重放数据。`scripts/verify-chat-timeline.mjs` 可以实时接收上述事件，或从四份本地记录离线检查会话、恢复和项目窗口。实跑会消耗对应服务额度。[验证命令与各端实际能力](../../changes/archive/2026/chg-20261224-chat-timeline/verification.md)
+
+## 输入框与会话能力
+
+主窗口使用已有会话状态，独立窗口通过各自的 ChatBridge 读取当前线程状态。命令列表合并应用操作、项目技能和适配器实际返回的名称。Antigravity 从 ACP 的 `available_commands_update` 获取命令，按线程和会话隔离。只保留可用的命令名，界面负责合并同名项。
+
+渲染进程和主进程使用同一个权限映射。主进程以注册的适配器为准。Codex 在启动、恢复和每轮请求中都指定审查方与沙箱。Antigravity 根据会话模式列表重设权限。Claude Code 在启动握手明确拒绝 Auto 时可用询问模式重试一次，发送正文后不得因 Auto 重发。DeepSeek Harness 默认的 SDK 配置走人工确认。
+
+`/compact` 在技能展开前由 AgentRunner 处理。绑定的原生压缩会话沿用原路径，其他会话使用当前模型只读生成摘要。成功后记录交接摘要并清除旧会话绑定。下次会话从最近一份成功摘要及其后的消息构造上下文。取消、无效摘要和失败不提交该边界。
 
 ## 数据结构
 

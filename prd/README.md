@@ -13,10 +13,10 @@ AgentOS 是面向本地项目与长期任务的 Electron 桌面 Agent 工作台�
 | 模块 | 状态 | 产品文档 | 技术文档 |
 | --- | --- | --- | --- |
 | 产品总览 | 已实现，正式验收通过 | `agentos/README.md` | `agentos/technical.md` |
-| 工作区与会话 | 左侧栏项目下方汇集工作区与本机四工具的最近主对话 | [使用说明](workspace-session/README.md) · [交互](workspace-session/design.md) | [技术实现](workspace-session/technical.md) |
-| 聊天与 Agent 运行时 | 三种窗口共用四个后端，按模型选择思考强度，在聊天中查看工具结果、用量与子代理详情 | [使用说明](chat-agent-runtime/README.md) · [交互](chat-agent-runtime/design.md) | [技术实现](chat-agent-runtime/technical.md) |
-| 本地文件上下文 | 已实现，正式验收通过 | `file-context/README.md` | `file-context/technical.md` |
-| 模型与工具 | 设置首页查看总用量与分工具明细，管理四个本机工具的安装、版本与启停。Claude Code、Codex 和 DeepSeek Harness 支持兼容的个人模型，Antigravity 沿用自带模型 | [使用说明](model-settings/README.md) · [交互](model-settings/design.md) | [技术实现](model-settings/technical.md) |
+| 工作区与会话 | 侧栏管理项目、子对话和最近记录。父子与兄弟对话可以传信，跨项目创建保留来源 | [使用说明](workspace-session/README.md) · [交互](workspace-session/design.md) | [技术实现](workspace-session/technical.md) |
+| 聊天与 Agent 运行时 | 三种窗口共用模型与权限菜单、命令和压缩续聊，可查看执行过程。主窗口可直接邀请模型同页群聊，也可旁聊、跨项目引用或向其他对话求助 | [使用说明](chat-agent-runtime/README.md) · [交互](chat-agent-runtime/design.md) | [技术实现](chat-agent-runtime/technical.md) |
+| 本地文件上下文 | 在当前窗口范围内搜索和引用项目文件，支持发送前预览 | [使用说明](file-context/README.md) · [交互](file-context/design.md) | [技术实现](file-context/technical.md) |
+| 模型与工具 | 设置首页查看总用量与分工具明细，管理四个本机工具的安装、版本选择、启停与下载恢复。Claude Code、Codex 和 DeepSeek Harness 支持兼容的个人模型，Antigravity 沿用自带模型 | [使用说明](model-settings/README.md) · [交互](model-settings/design.md) | [技术实现](model-settings/technical.md) |
 | 持久化 | 已实现，正式验收通过 | `persistence/README.md` | `persistence/technical.md` |
 | Agent Mode | 已实现，正式验收通过 | `agent-mode/README.md` | `agent-mode/technical.md` |
 | Home Plugin 数据卡片 | 已实现，正式验收通过 | `home-plugin/README.md` | `home-plugin/technical.md` |

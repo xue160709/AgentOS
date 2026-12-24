@@ -1,56 +1,73 @@
 {
-  "lastPrdSyncCommit": "1493afcd4bd6bef3fcceabfec6444eaf1605c724",
+  "lastPrdSyncCommit": "739cc58b6229cbc9a88dd1e4f1e6e447f4d8c526",
   "lastPrdSyncAt": "2026-12-24",
-  "changeId": "chg-20261224-recent-usage",
-  "verifyCommit": "056b7412fae973c64cce0ff6e452dcb25a9065ab",
+  "changeId": "chg-20261224-cli-discovery",
+  "verifyCommit": "aa2e11e773e878c7b16b8b5304096d83c3fe3c42",
+  "notes": "同步四工具安装来源、版本推荐、路径选择和下载恢复。受验快照独立于未提交的主工作区。",
   "module": "model-settings",
   "lastChangedFiles": [
-    "src/cli-activity.ts",
-    "src/components/setting/ClaudeAgentSettingsPage.tsx",
-    "src/components/setting/TokenUsageSection.tsx",
-    "src/components/activity.tsx",
-    "src/styles/activity.css",
-    "electron/activity/usage.ts",
-    "electron/activity/summary.ts",
-    "electron/activity/catalog.ts",
-    "electron/activity/service.ts",
-    "electron/cli-activity.test.mjs",
-    "scripts/verify-activity-records.mjs",
-    "vite.config.ts"
+    "electron/agent-backends/cli-env.ts",
+    "electron/cli-tools/installation.ts",
+    "electron/cli-tools/manager.ts",
+    "electron/cli-tools/releases.ts",
+    "electron/cli-tools/transport.ts",
+    "src/cli-tools.ts",
+    "src/components/setting/AgentBackendsSettingsPage.tsx"
   ],
-  "notes": "同步最近主对话、聊天内子代理、本机 Token 统计和按模型选择的思考强度。包含未提交代码观察。主工作区起始基线与隔离验收提交分别记录。",
-  "mergedBranchSync": {
-    "lastPrdSyncCommit": "b0c3592fe55f2db1cfd70f3b8da0323fd4b6210b",
-    "lastPrdSyncAt": "2026-12-12",
-    "module": "model-settings",
-    "lastChangedFiles": [
-      "electron/agent-backend-settings.ts",
-      "electron/agent-backends/cli-handshake.ts",
-      "electron/agent-backends/types.ts",
-      "electron/model-pick.test.mjs",
-      "src/claude-chat-types.ts",
-      "src/components/chat/ChatPage.tsx",
-      "src/components/chat/Composer.tsx",
-      "src/components/chat/ProjectHomeSurface.tsx",
-      "src/components/setting/AgentBackendsSettingsPage.tsx",
-      "src/components/setting/CliBackendSettingsPanel.tsx",
-      "src/model-pick.ts"
-    ],
-    "notes": "三项独立控件、CLI 检测和同名候选。"
-  },
   "previousSync": {
     "lastPrdSyncCommit": "1493afcd4bd6bef3fcceabfec6444eaf1605c724",
     "lastPrdSyncAt": "2026-12-24",
-    "changeId": "chg-20261224-claude-current",
-    "verifyCommit": "ef8ec28398f85cd241083003935cbba9496b5bbe",
+    "changeId": "chg-20261224-recent-usage",
+    "verifyCommit": "056b7412fae973c64cce0ff6e452dcb25a9065ab",
     "module": "model-settings",
     "lastChangedFiles": [
-      "electron/agent-backend-settings.ts",
-      "electron/agent-backends/claude-code/session.ts",
-      "electron/cli-tools.test.mjs",
-      "src/locales/en.json",
-      "src/locales/zh.json"
+      "src/cli-activity.ts",
+      "src/components/setting/ClaudeAgentSettingsPage.tsx",
+      "src/components/setting/TokenUsageSection.tsx",
+      "src/components/activity.tsx",
+      "src/styles/activity.css",
+      "electron/activity/usage.ts",
+      "electron/activity/summary.ts",
+      "electron/activity/catalog.ts",
+      "electron/activity/service.ts",
+      "electron/cli-activity.test.mjs",
+      "scripts/verify-activity-records.mjs",
+      "vite.config.ts"
     ],
-    "notes": "连接测试与实际运行要求一致，不支持当前参数时提供更新入口。包含未提交代码观察。主工作区基线和独立验收版本分别记录。"
+    "notes": "同步最近主对话、聊天内子代理、本机 Token 统计和按模型选择的思考强度。包含未提交代码观察。主工作区起始基线与隔离验收提交分别记录。",
+    "mergedBranchSync": {
+      "lastPrdSyncCommit": "b0c3592fe55f2db1cfd70f3b8da0323fd4b6210b",
+      "lastPrdSyncAt": "2026-12-12",
+      "module": "model-settings",
+      "lastChangedFiles": [
+        "electron/agent-backend-settings.ts",
+        "electron/agent-backends/cli-handshake.ts",
+        "electron/agent-backends/types.ts",
+        "electron/model-pick.test.mjs",
+        "src/claude-chat-types.ts",
+        "src/components/chat/ChatPage.tsx",
+        "src/components/chat/Composer.tsx",
+        "src/components/chat/ProjectHomeSurface.tsx",
+        "src/components/setting/AgentBackendsSettingsPage.tsx",
+        "src/components/setting/CliBackendSettingsPanel.tsx",
+        "src/model-pick.ts"
+      ],
+      "notes": "三项独立控件、CLI 检测和同名候选。"
+    },
+    "previousSync": {
+      "lastPrdSyncCommit": "1493afcd4bd6bef3fcceabfec6444eaf1605c724",
+      "lastPrdSyncAt": "2026-12-24",
+      "changeId": "chg-20261224-claude-current",
+      "verifyCommit": "ef8ec28398f85cd241083003935cbba9496b5bbe",
+      "module": "model-settings",
+      "lastChangedFiles": [
+        "electron/agent-backend-settings.ts",
+        "electron/agent-backends/claude-code/session.ts",
+        "electron/cli-tools.test.mjs",
+        "src/locales/en.json",
+        "src/locales/zh.json"
+      ],
+      "notes": "连接测试与实际运行要求一致，不支持当前参数时提供更新入口。包含未提交代码观察。主工作区基线和独立验收版本分别记录。"
+    }
   }
 }

@@ -6,7 +6,7 @@
 
 AgentOS is a desktop Agent workspace for local projects and long-running tasks. It is not just another chat wrapper around a model. AgentOS turns a project folder into an Agent runtime where chat, skills, visual cards, task orchestration, project memory, and local file context live together.
 
-The backend runtime is powered by **Claude Agent SDK** inside the Electron main process, handling streaming chat, session resume, permission requests, tool calls, and task execution. The frontend focuses on presentation and interaction.
+AgentOS runs tasks with a local installation of **Claude Code, Codex, DeepSeek Harness, or Antigravity**. The Electron main process manages streaming, session recovery, permissions and tool calls. You only need one tool to get started.
 
 The vision is simple: every project should be able to grow its own Agent operating system. You choose a local folder, and AgentOS helps the Agent understand that folder, remember project context, run Skills, render interactive dashboards, and collaborate with you over time.
 
@@ -66,7 +66,7 @@ This is the main difference between AgentOS and a normal chat app: AgentOS is de
 - Add multiple local project folders as independent Agent workspaces.
 - Create multiple conversation threads under each project.
 - Pin, archive, sort, and persist threads.
-- Resume Claude Agent SDK sessions with persisted `sessionId`.
+- Resume conversations using saved session IDs. History stays available when a tool is missing or disabled.
 - Organize conversations and project Skills in the sidebar.
 
 ### Scheduled and Repeated Skill Orchestration
@@ -120,7 +120,8 @@ Current scheduling requires the Electron process to stay alive. It is not a syst
 
 ### Model Settings and Desktop Experience
 
-- Supports multiple model provider configurations.
+- Detect, install, enable and update local tools in Settings. Updates wait for that tool’s active AgentOS tasks. Custom installations keep their original update channel.
+- Use a compatible API account across Claude Code, Codex and DeepSeek Harness. Antigravity uses its own account and models.
 - Configure API Key, Base URL, model, and model-tier mappings in settings.
 - Switch the active chat model from the composer.
 - Chinese and English UI, with Chinese as the default.
@@ -137,7 +138,7 @@ Current scheduling requires the Electron process to stay alive. It is not a syst
    - Windows: `AgentOS-Windows-x.y.z-Setup.exe`
    - Linux: `AgentOS-Linux-x.y.z.AppImage`, if provided by the current Release
 3. Install and launch AgentOS.
-4. Configure your model provider in Settings, or use environment-based configuration.
+4. Open Settings → Models & tools. In AI tools, install one tool or enable an existing installation. Use its own account or add a compatible API account under My models.
 5. Pick a local project folder and start chatting, running Skills, or creating Agent cards.
 
 ### Gemini Live voice calls
@@ -215,7 +216,7 @@ Common variables:
 | `ANTHROPIC_DEFAULT_OPUS_MODEL` | Opus-tier model |
 | `ANTHROPIC_AUTH_TOKEN` | Optional auth token |
 
-Installed app users can also manage model providers directly from Settings.
+Environment variables configure the model service. Claude Code requires a local installation that supports the current CLI options. If prompted, update it or choose a newer executable in Advanced settings. AgentOS does not bundle the Claude Code executable.
 
 ## Project Convention
 
@@ -245,7 +246,7 @@ your-project/
 - React
 - TypeScript
 - Vite
-- Claude Agent SDK
+- Local CLI adapters and Electron process messaging
 - A2UI
 - electron-builder
 - marked + DOMPurify

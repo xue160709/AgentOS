@@ -6,7 +6,7 @@
 | --- | --- |
 | `electron/task-home-plugin-manager.ts` | 任务卡保存、读取、运行、停止、调度和 runtime 同步。 |
 | `electron/home-plugin-runner.ts` | 任务卡目录与删除协作。 |
-| `electron/claude-agent-runner.ts` | 任务运行实际提交到 Claude Agent SDK。 |
+| `electron/claude-agent-runner.ts` | 任务经运行器提交到本机工具。托管请求和直接提交均在执行前检查工具和模型是否可用。 |
 | `src/desktop-types.ts` | 任务配置、runtime、event、result 类型。 |
 | `src/components/chat/ProjectHomeSurface.tsx` | 任务卡 UI、创建/编辑/运行/停止入口。 |
 | `src/components/workspace-session.ts` | `task-run` 线程合并。 |

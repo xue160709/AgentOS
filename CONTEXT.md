@@ -91,9 +91,9 @@ _Avoid_：语音面板、听写窗（口语可用，文档统一用 Voice Comman
 
 ## Intent Resolve IPC
 
-主进程 `intent:resolve` channel：renderer 把 omni-ui resolver prompt 交给主进程，主进程用 Claude Agent SDK 执行一次性意图识别 query（复用模型设置激活 Provider，`maxTurns: 1`，不挂 MCP/文件/Bash 等业务工具，只返回意图 JSON）。API Key 只存在于主进程；日志记录 provider/模型/utterance 长度/耗时的脱敏摘要。
+主窗口通过 `intent:resolve` 将意图识别请求交给主进程。需要模型判断时，主进程核对 Claude Code 的安装、启用状态及可用个人模型，用本地 CLI 执行一次性请求，关闭工具、MCP、技能和会话保存。主进程代填服务密钥，记录脱敏摘要。
 
-_Avoid_：直调 Messages API（已改走 Claude Agent SDK）。
+_Avoid_：绕过工具启用偏好、调用内置执行器或将个人账号密钥传入命令行。
 
 ## Desktop Seam
 
