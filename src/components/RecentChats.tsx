@@ -133,7 +133,7 @@ export const RecentChats = memo(function RecentChats({ current, threads, onOpen,
                   setGroup(e.target.value as typeof group)
                   show(e.target.value === 'none' ? 8 : 3)
                 }}>
-                  {['none', 'time', 'cli'].map(id => <option key={id} value={id}>{t('activity.groupBy.' + id)}</option>)}
+                  {['none', 'time', 'cli'].map(id => <option key={id} value={id}>{t(`activity.groupBy.${id}`)}</option>)}
                 </select>
               </label>
               <label>{t('activity.sort')}
@@ -141,7 +141,7 @@ export const RecentChats = memo(function RecentChats({ current, threads, onOpen,
                   setSort(e.target.value as typeof sort)
                   show(initial)
                 }}>
-                  {['newest', 'oldest', 'cliAsc', 'cliDesc'].map(id => <option key={id} value={id}>{t('activity.order.' + id)}</option>)}
+                  {['newest', 'oldest', 'cliAsc', 'cliDesc'].map(id => <option key={id} value={id}>{t(`activity.order.${id}`)}</option>)}
                 </select>
               </label>
             </div>
@@ -149,7 +149,7 @@ export const RecentChats = memo(function RecentChats({ current, threads, onOpen,
           {data?.rows.map((item, index) => {
             const source = item.tool ? backendDisplayName(item.tool) : 'AgentOS'
             const startsGroup = item.group && item.group !== data.rows[index - 1]?.group
-            const heading = item.group === item.tool || item.group === 'AgentOS' ? source : t('activity.' + item.group)
+            const heading = item.group === item.tool || item.group === 'AgentOS' ? source : t(`activity.${item.group}`)
             const title = item.title || t('activity.untitled')
             const info = [source, item.project]
               .filter(Boolean)
