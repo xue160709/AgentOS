@@ -80,7 +80,7 @@ import type {
 } from './types'
 import type { RecentChat } from '../cli-activity'
 import { AppShellSidebar } from './AppShellSidebar'
-import { AppShellWorkspace, GeneralSettings } from './AppShellWorkspace'
+import { AppShellWorkspace, GeneralSettings, WorkbenchToolSettings } from './AppShellWorkspace'
 import { type ChatPageHandle } from './chat/ChatPage'
 import { WorkspaceCommandClient, adoptAuthoritativeWorkspace } from './workspace-command-client'
 import { ProjectChatThreadIntentClient, isProjectThreadBusy, type ProjectChatReadiness } from './project-chat-thread-intents'
@@ -95,11 +95,12 @@ import {
 } from './chat/thread-chat-state-store'
 import { BrokerSnapshotStore } from './chat/broker-snapshot-source'
 import type { ProjectChatSnapshot } from '../project-chat-contract'
+import { WorkbenchNotice } from './WorkbenchNotice'
 import { RuntimeOnboardingDialog } from './RuntimeOnboardingDialog'
 import { AgentOSPairingDialog } from './AgentOSPairingDialog'
 import { RuntimeWorkspace } from './RuntimeWorkspace'
 import { RuntimeDetailsDialog } from './RuntimeDetailsDialog'
-import { applyRuntimeDevelopmentSnapshot, applyRuntimeEvents, isStaleRuntimeSnapshot, RuntimeEventBatcher } from './runtime-event-state'
+import { applyRuntimeDevelopmentSnapshot, applyRuntimeEvents, isStaleRuntimeSnapshot, runtimePreviewReady, RuntimeEventBatcher, nextWorkbenchNotices, workbenchOpenAction, type WorkbenchNotices } from './runtime-event-state'
 import { projectContent } from '../project-content'
 import {
   projectRuntimeScopeId,
@@ -150,7 +151,8 @@ function mergeAcceptedRuntime(
     errorCode: incoming.errorCode,
     detail: incoming.detail,
     logs: incoming.logs,
-    previewStatus: incoming.previewStatus,
+    previewStatus: incoming.previewStatus ?? (current[runtimeDefinitionId]?.runtimeId === incoming.runtimeId ? current[runtimeDefinitionId]?.previewStatus : undefined),
+    sharedRootRuntime: incoming.sharedRootRuntime,
   }
   return { ...current, [runtimeDefinitionId]: neutralSnapshot }
 }
@@ -236,15 +238,21 @@ function runtimeDevelopmentErrorCopy(t: (path: string) => string, code: RuntimeD
 
 function RuntimeOnlySidebar({
   tabs,
+  notices,
   activeTabId,
   onNew,
+  onAddProject,
+  onDetails,
   onSelect,
   onClose,
   onRename,
 }: {
   tabs: WorkspaceTab[]
+  notices: WorkbenchNotices
   activeTabId: string
   onNew: () => void
+  onAddProject: () => void
+  onDetails: (id: string) => void
   onSelect: (tabId: string) => void
   onClose: (tabId: string) => void
   onRename: (tabId: string, title: string) => void | Promise<boolean>
@@ -300,11 +308,20 @@ function RuntimeOnlySidebar({
       <button data-mm-label={t('runtime.newTab')} type="button" className="app-sidebar-new-thread" data-testid="runtime-new-tab" onClick={onNew}><IconInline name="plus" /><span>{t('runtime.newTab')}</span></button>
       <div className="local-app-sidebar-list runtime-tabs-list">
         {tabs.map((item) => <div key={item.id} className={`local-app-sidebar-row runtime-tab-row${item.id === activeTabId ? ' is-active' : ''}`} data-testid="runtime-tab">
-          {editingId === item.id ? <input data-mm-label={t('runtime.rename')} autoFocus data-testid="runtime-tab-title-input" className="runtime-tab-title-input" value={editingTitle} maxLength={64} onChange={(event) => setEditingTitle(event.target.value)} onKeyDown={(event) => { if (event.key === 'Enter') { event.preventDefault(); void submitRename() } if (event.key === 'Escape') { event.preventDefault(); setEditingId(null) } }} /> : <button data-mm-label={item.title} type="button" className="local-app-sidebar-select runtime-tab-select" data-runtime-tab-id={item.id} aria-current={item.id === activeTabId ? 'page' : undefined} onClick={() => onSelect(item.id)} onContextMenu={(event) => openMenu(event, item)} onKeyDown={(event) => { if (event.key === 'ContextMenu' || (event.key === 'F10' && event.shiftKey)) { event.preventDefault(); const rect = event.currentTarget.getBoundingClientRect(); returnFocusRef.current = event.currentTarget; setMenu({ tabId: item.id, x: rect.left, y: rect.bottom }) } }}><IconInline name="folder" /><span><strong>{item.title}</strong></span></button>}
+          {editingId === item.id ? <input data-mm-label={t('runtime.rename')} autoFocus data-testid="runtime-tab-title-input" className="runtime-tab-title-input" value={editingTitle} maxLength={64} onChange={(event) => setEditingTitle(event.target.value)} onKeyDown={(event) => { if (event.key === 'Enter') { event.preventDefault(); void submitRename() } if (event.key === 'Escape') { event.preventDefault(); setEditingId(null) } }} /> : <button data-mm-label={item.title} type="button" className="local-app-sidebar-select runtime-tab-select" data-runtime-tab-id={item.id} aria-current={item.id === activeTabId ? 'page' : undefined} onClick={() => onSelect(item.id)} onContextMenu={(event) => openMenu(event, item)} onKeyDown={(event) => { if (event.key === 'ContextMenu' || (event.key === 'F10' && event.shiftKey)) { event.preventDefault(); const rect = event.currentTarget.getBoundingClientRect(); returnFocusRef.current = event.currentTarget; setMenu({ tabId: item.id, x: rect.left, y: rect.bottom }) } }}><IconInline name="folder" /><span><strong>{item.title}</strong></span><WorkbenchNotice notice={notices[item.id]} /></button>}
+          {editingId !== item.id && <button type="button" className="runtime-tab-menu-trigger"
+            data-mm-label={t('runtime.workbenchMenu', { title: item.title })} aria-label={t('runtime.workbenchMenu', { title: item.title })}
+            aria-haspopup="menu" aria-expanded={menu?.tabId === item.id} onClick={event => openMenu(event, item)}>
+            <IconInline name="moreHorizontal" />
+          </button>}
         </div>)}
       </div>
+      <button data-mm-label={t('shell.emptyWorkspaceAction')} type="button" className="app-sidebar-new-thread" data-testid="workbench-add-project" onClick={onAddProject}>
+        <IconInline name="folder" /><span>{t('shell.emptyWorkspaceAction')}</span>
+      </button>
     </div>
     {menu && tab ? <div ref={menuRef} className="app-sidebar-context-menu" data-testid="runtime-tab-menu" role="menu" style={{ left: menu.x, top: menu.y }}>
+      <button data-mm-label={t('runtime.viewRuntime')} type="button" role="menuitem" data-testid="runtime-tab-menu-details" className="app-sidebar-context-menu__item" onClick={() => { setMenu(null); onDetails(tab.id) }}>{t('runtime.viewRuntime')}</button>
       <button data-mm-label={t('runtime.rename')} type="button" role="menuitem" data-testid="runtime-tab-menu-rename" className="app-sidebar-context-menu__item" onClick={() => { setEditingId(tab.id); setEditingTitle(tab.title); setMenu(null) }}>{t('runtime.rename')}</button>
       <button data-mm-label={t('runtime.close')} type="button" role="menuitem" data-testid="runtime-tab-menu-close" className="app-sidebar-context-menu__item is-danger" onClick={() => { setMenu(null); onClose(tab.id) }}>{t('runtime.close')}</button>
     </div> : null}
@@ -353,6 +370,10 @@ export function AppShell() {
   const [chatWorkspace, setChatWorkspace] = useState<WorkspaceMetadataState | null>(null)
   const [localAppInspect, setLocalAppInspect] = useState<RuntimeInspectResult | null>(null)
   const [localAppChooserOpen, setLocalAppChooserOpen] = useState(false)
+  const [relocatingId, setRelocatingId] = useState<string | null>(null)
+  const localAppBusyRef = useRef(false)
+  const pendingLaunches = useRef(new Map<string, { requested: boolean }>())
+  const [workbenchNotices, setWorkbenchNotices] = useState<WorkbenchNotices>({})
   const [localAppDialogBusy, setLocalAppDialogBusy] = useState(false)
   const [localAppDialogError, setLocalAppDialogError] = useState('')
   const [workspaceSaveError, setWorkspaceSaveError] = useState('')
@@ -462,42 +483,70 @@ export function AppShell() {
     })
   }, [])
 
+  // 信任校验等失败可能发生在 Main 分配新 generation 之前。让错误就地可见，
+  // 同时保留仍能查看的旧页面，不用一份 generation=0 的快照覆盖新运行。
+  const reportWorkbenchFailure = useCallback((id: string, reason: unknown, code?: string) => {
+    const message = reason instanceof Error ? reason.message : String(reason ?? '')
+    const missing = code === 'path-missing' || message.includes('local-app-path-missing')
+    const trust = code === 'trust-required' || message.includes('local-app-trust-required')
+    const errorCode = missing ? 'path-missing' : trust ? 'trust-required' : code ?? 'start-failed'
+    console.warn('[workbench/open] failed', { code: errorCode })
+    setRuntimeStates(current => {
+      const previous = current[id]
+      const retained = !missing && !trust && runtimePreviewReady(previous)
+      const failure: RuntimeSnapshot = {
+        runtimeDefinitionId: id, runtimeId: previous?.runtimeId ?? 'none', generation: previous?.generation ?? 0,
+        status: missing ? 'path_missing' : 'failed', restartAttempt: 0, logs: previous?.logs,
+        ...(retained ? { ...previous, buildStatus: 'build_failed' as const } : {}),
+        updatedAt: Date.now(), phase: 'inspect', errorCode, detail: message,
+      }
+      return { ...current, [id]: failure }
+    })
+  }, [])
+
+  const [editFailure, setEditFailure] = useState<{ message: string; retry?: () => void }>()
+  const editRequests = useRef(new Set<string>())
   const runRuntimeDevelopmentAction = useCallback(async (
     target: RuntimeDevelopmentTarget,
     snapshot?: RuntimeDevelopmentSnapshot,
-  ) => {
+    repair?: import('../workbench-repair').RepairKind,
+  ): Promise<void> => {
     if (!runtimeDevelopmentEnabled) return
+    const end = !repair && snapshot?.canEnd
+    const key = JSON.stringify([target, end ? 'end' : repair ?? 'open'])
+    if (editRequests.current.has(key)) return
+    editRequests.current.add(key)
     setRuntimeDevelopmentConflict(null)
-    const request = snapshot?.canEnd
-      ? window.desktop?.endRuntimeDevelopment?.(target)
-      : window.desktop?.openRuntimeDevelopment?.(target)
-    if (!request) {
-      setWorkspaceSaveError(t('runtime.developmentLiveUnavailable'))
-      return
-    }
+    setEditFailure(undefined)
+    const fail = (message: string) => setEditFailure({ message, retry: () => void runRuntimeDevelopmentAction(target, snapshot, repair) })
     try {
-      const result = await request
+      const result = await (end
+        ? window.desktop?.endRuntimeDevelopment?.(target)
+        : repair ? window.desktop?.openRuntimeDevelopment?.(target, repair) : window.desktop?.openRuntimeDevelopment?.(target))
+      if (!result) return fail(t('runtime.developmentLiveUnavailable'))
       if (result.ok) return
       if (result.error.code === 'runtime-development-conflict' && 'conflictToken' in result.error) {
         setRuntimeDevelopmentConflict({ token: result.error.conflictToken, runtimeName: result.error.conflictingRuntimeName, ownerKind: result.error.conflictingOwnerKind })
         return
       }
-      setWorkspaceSaveError(runtimeDevelopmentErrorCopy(t, result.error.code))
+      if (target.kind === 'workspace-runtime' && (result.error.code === 'runtime-root-missing' || result.error.code === 'runtime-trust-required')) {
+        const tab = chatWorkspaceRef.current?.workspaceTabs.find(item => item.id === target.workspaceTabId)
+        if (tab) return reportWorkbenchFailure(tab.runtimeDefinitionId, '', result.error.code === 'runtime-root-missing' ? 'path-missing' : 'trust-required')
+      }
+      fail(runtimeDevelopmentErrorCopy(t, result.error.code))
     } catch {
-      setWorkspaceSaveError(t('runtime.developmentLiveUnavailable'))
+      fail(t('runtime.developmentLiveUnavailable'))
+    } finally {
+      editRequests.current.delete(key)
     }
-  }, [runtimeDevelopmentEnabled, t])
+  }, [reportWorkbenchFailure, runtimeDevelopmentEnabled, t])
 
   const focusRuntimeDevelopmentConflict = useCallback(async () => {
     const conflict = runtimeDevelopmentConflict
     if (!conflict) return
-    const result = await window.desktop?.focusRuntimeDevelopmentConflict?.(conflict.token)
-    if (result?.ok) {
-      setRuntimeDevelopmentConflict(null)
-      return
-    }
+    const result = await window.desktop?.focusRuntimeDevelopmentConflict?.(conflict.token).catch(() => undefined)
     setRuntimeDevelopmentConflict(null)
-    setWorkspaceSaveError(result ? runtimeDevelopmentErrorCopy(t, result.error.code) : t('runtime.developmentStale'))
+    if (!result?.ok) setEditFailure({ message: result ? runtimeDevelopmentErrorCopy(t, result.error.code) : t('runtime.developmentStale') })
   }, [runtimeDevelopmentConflict, t])
 
   // --- Main-owned workspace commands (`FIX-WS-01`) / 主进程权威工作区命令 ---
@@ -624,6 +673,12 @@ export function AppShell() {
   const activeThread = activeWorkspace.thread
   const activeWorkspaceTab = activeWorkspace.workspaceTab
   const activeRuntimeDefinition = activeWorkspace.runtimeDefinition
+  const visibleWorkbenchId = activeViewId === 'home' && !recent ? activeWorkspaceTab?.id : undefined
+  useEffect(() => { setEditFailure(undefined) }, [visibleWorkbenchId, activeProject?.id])
+  useEffect(() => {
+    setWorkbenchNotices(previous => nextWorkbenchNotices(previous, chatWorkspace?.workspaceTabs ?? [], runtimeStates, visibleWorkbenchId))
+  }, [chatWorkspace?.workspaceTabs, runtimeStates, visibleWorkbenchId])
+
   const activeWorkspaceRuntimeDevelopment = activeRuntimeDefinition
     ? runtimeDevelopmentStates[workspaceRuntimeScopeId(activeRuntimeDefinition.id)]
     : undefined
@@ -634,6 +689,8 @@ export function AppShell() {
   const runtimeDetailsDefinition = runtimeDetailsTab
     ? chatWorkspace?.runtimeDefinitions.find((item) => item.id === runtimeDetailsTab.runtimeDefinitionId)
     : undefined
+  const runtimeDetailsDevelopment = runtimeDetailsDefinition
+    ? runtimeDevelopmentStates[workspaceRuntimeScopeId(runtimeDetailsDefinition.id)] : undefined
   const projectHomeModelPick = activeProject
     ? projectHomeDraftModelPicks[activeProject.id] ?? projectDefaultModelPick
     : undefined
@@ -725,6 +782,18 @@ export function AppShell() {
     if (!activeProject?.id) return
     void refreshProjectChatSnapshot(activeProject.id)
   }, [activeProject?.id, refreshProjectChatSnapshot])
+
+  // 工作台可以先于第一个普通项目添加。用不需要项目身份的只读通道确认新版 Chat 可用。
+  useEffect(() => {
+    const api = window.projectChat
+    if (!api || activeProject || !activeWorkspaceTab || projectChatReadiness !== 'probing') return
+    let cancelled = false
+    void api.getModelCatalog().then(
+      () => { if (!cancelled) setProjectChatReadiness('enabled') },
+      () => { if (!cancelled) setProjectChatReadiness('legacy') },
+    )
+    return () => { cancelled = true }
+  }, [activeProject?.id, activeWorkspaceTab?.id, projectChatReadiness])
 
   useEffect(() => {
     const api = window.projectChat
@@ -992,6 +1061,8 @@ export function AppShell() {
     const definition = activeRuntimeDefinition
     const runtime = definition ? runtimeStates[definition.id] : undefined
     if (!tab || !definition || !runtime) return true
+    if (visible && (runtime.previewStatus === 'failed' || runtime.previewStatus === 'degraded' ||
+        document.querySelector('.local-app-dialog-backdrop, .runtime-details-backdrop, .agentos-pairing-backdrop'))) return false
     const previewId = `preview-${tab.id}-${runtime.generation}`
     let applied: boolean | undefined
     try {
@@ -1027,9 +1098,10 @@ export function AppShell() {
 
 
   useEffect(() => {
-    const open = Boolean(localAppInspect || localAppChooserOpen)
+    const open = Boolean(localAppInspect || localAppChooserOpen || runtimeDetailsTab)
     const wasOpen = localAppDialogOpenRef.current
     localAppDialogOpenRef.current = open
+    if (open !== wasOpen) window.dispatchEvent(new CustomEvent(RUNTIME_PREVIEW_MODAL_EVENT, { detail: { active: open } }))
     if (wasOpen && !open) {
       void setActiveLocalAppPreviewVisible(true)
       requestAnimationFrame(() => {
@@ -1042,7 +1114,7 @@ export function AppShell() {
         ;(tab ?? (localAppEntryRef.current?.isConnected ? localAppEntryRef.current : null) ?? document.querySelector<HTMLElement>('[data-testid="runtime-new-tab"]'))?.focus()
       })
     }
-  }, [localAppChooserOpen, localAppInspect, setActiveLocalAppPreviewVisible])
+  }, [localAppChooserOpen, localAppInspect, runtimeDetailsTab, setActiveLocalAppPreviewVisible])
 
   const loadProjectDefaultModelPick = useCallback(async (project = activeProject) => {
     const request = ++defaultLoad.current
@@ -1837,7 +1909,45 @@ export function AppShell() {
     [createProjectFromExistingPath, goHome, t, workspaceCommandClient],
   )
 
+  const startLocalApp = useCallback(async (localAppId: string, cause: 'user' | 'restore' = 'user', tabId?: string) => {
+    const state = chatWorkspaceRef.current
+    const tab = state?.workspaceTabs.find(item => item.id === (tabId ?? state.activeWorkspaceTabId) && item.runtimeDefinitionId === localAppId)
+    if (!tab) return
+    const pending = pendingLaunches.current.get(tab.id)
+    if (pending) {
+      if (cause === 'user') pending.requested = true
+      return
+    }
+    const attempt = { requested: cause === 'user' }
+    pendingLaunches.current.set(tab.id, attempt)
+    const current = () => pendingLaunches.current.get(tab.id) === attempt &&
+      chatWorkspaceRef.current?.workspaceTabs.some(item => item.id === tab.id && item.runtimeDefinitionId === localAppId)
+    try {
+      if (!window.desktop?.startRuntime) throw new Error('runtime-unavailable')
+      const consumer = `tab:${tab.id}`
+      let runtime = await window.desktop.startRuntime(localAppId, cause, consumer)
+      // 点击可能与逐个恢复标签重叠。仅补做恢复策略刻意跳过的首次准备。
+      if (current() && cause === 'restore' && attempt.requested && runtime.status === 'build_required') {
+        runtime = await window.desktop.startRuntime(localAppId, 'user', consumer)
+      }
+      if (current()) setRuntimeStates(previous => mergeAcceptedRuntime(previous, runtime))
+    } catch (error) {
+      if (!current()) return
+      const conflict = parseRuntimeRootConflict(error)
+      if (conflict) setRuntimeDevelopmentConflict(conflict)
+      reportWorkbenchFailure(localAppId, conflict ? '' : error, conflict ? 'root-busy' : undefined)
+    } finally {
+      if (pendingLaunches.current.get(tab.id) === attempt) pendingLaunches.current.delete(tab.id)
+    }
+  }, [reportWorkbenchFailure])
+
   const selectWorkspaceTab = useCallback((tabId: string) => {
+    const tab = chatWorkspaceRef.current?.workspaceTabs.find(item => item.id === tabId)
+    const definition = chatWorkspaceRef.current?.runtimeDefinitions.find(item => item.id === tab?.runtimeDefinitionId)
+    if (!tab || !definition || definition.owner.kind !== 'workspace') return
+    const action = workbenchOpenAction(runtimeStates[definition.id], definition.trustStatus === 'trusted', runtimeDevelopmentStates[workspaceRuntimeScopeId(definition.id)])
+    if (action === 'start') void startLocalApp(definition.id, 'user', tab.id)
+    if (action === 'locate' && !runtimeStates[definition.id]) reportWorkbenchFailure(definition.id, 'local-app-trust-required')
     if (activeWorkspaceTab?.id !== tabId) void setActiveLocalAppPreviewVisible(false)
     setSelectedProjectSkill(null)
     // Workspace selection is view state only. Legacy tab.projectId remains
@@ -1846,127 +1956,98 @@ export function AppShell() {
       ? { ...prev, activeWorkspaceTabId: tabId, activeLocalAppTabId: tabId, activeThreadId: '' }
       : prev)
     goHome()
-  }, [activeWorkspaceTab?.id, goHome, setActiveLocalAppPreviewVisible, updateChatWorkspace])
+  }, [activeWorkspaceTab?.id, goHome, reportWorkbenchFailure, runtimeDevelopmentStates, runtimeStates, setActiveLocalAppPreviewVisible, startLocalApp, updateChatWorkspace])
 
-  const inspectLocalApp = useCallback(async () => {
-    setLocalAppDialogError('')
-    const picked = await window.desktop?.pickProjectDirectory?.()
-    if (!picked?.trim()) return
-    if (!window.desktop?.inspectRuntimeDirectory) return
-    try {
-      setLocalAppInspect(await window.desktop.inspectRuntimeDirectory(picked.trim()))
-    } catch (error) {
-      setLocalAppInspect({ ok: false, rootPath: picked, code: 'invalid-root', message: error instanceof Error ? error.message : '目录检查失败' })
-    }
-  }, [])
-
-  const openLocalAppEntry = useCallback(async (event?: ReactMouseEvent<HTMLElement>) => {
-    localAppEntryRef.current = event?.currentTarget ?? (document.activeElement instanceof HTMLElement ? document.activeElement : null)
-    setLocalAppDialogError('')
-    await setActiveLocalAppPreviewVisible(false)
-    setLocalAppChooserOpen(true)
-  }, [setActiveLocalAppPreviewVisible])
-
-  const trustAndCreateLocalApp = useCallback(async (draft: RuntimeDefinition) => {
+  const busyDialog = useCallback(async (operation: () => Promise<void>) => {
+    if (localAppBusyRef.current) return
+    localAppBusyRef.current = true
     setLocalAppDialogBusy(true)
     setLocalAppDialogError('')
-    try {
-      if (!chatWorkspace || !window.desktop?.createWorkspaceTab || !window.desktop?.getChatWorkspace) {
-        setLocalAppDialogError('Runtime 服务暂不可用，请重试')
-        return
-      }
-      // Flush renderer-pending chat/project changes before taking the Main
-      // revision gate. A rejected flush keeps the dialog open and prevents
-      // both create and runtime start.
+    try { await operation() }
+    catch { setLocalAppDialogError(t('runtime.workspaceSaveFailed')) }
+    finally {
+      localAppBusyRef.current = false
+      setLocalAppDialogBusy(false)
+    }
+  }, [t])
+
+  const inspectLocalApp = useCallback(async (replaceId?: string) => {
+    await busyDialog(async () => {
+      let picked = ''
       try {
-        await workspaceSession.flush()
-        setWorkspaceSaveError('')
-      } catch (error) {
-        const message = error instanceof Error && error.message ? error.message : t('runtime.workspaceSaveFailed')
-        setWorkspaceSaveError(message)
-        setLocalAppDialogError(message)
+        if (!window.desktop?.pickProjectDirectory || !window.desktop.inspectRuntimeDirectory) throw new Error('runtime-unavailable')
+        picked = (await window.desktop.pickProjectDirectory())?.trim() ?? ''
+        if (!picked) return
+        if (replaceId) setRelocatingId(replaceId)
+        setLocalAppInspect(await window.desktop.inspectRuntimeDirectory(picked))
+      } catch {
+        if (replaceId) setRelocatingId(replaceId)
+        setLocalAppInspect({ ok: false, rootPath: picked, code: 'invalid-root', message: t('runtime.folderUnreadable') })
+      }
+    })
+  }, [busyDialog, t])
+
+  const openLocalAppEntry = useCallback(async (event?: ReactMouseEvent<HTMLElement>) => {
+    setRelocatingId(null)
+    localAppEntryRef.current = event?.currentTarget ?? (document.activeElement instanceof HTMLElement ? document.activeElement : null)
+    setLocalAppDialogError('')
+    // 没有历史工作台时，入口本身已经说明要选文件夹，无需再点一次相同的选项。
+    if (!chatWorkspaceRef.current?.runtimeDefinitions.some(item => item.owner.kind === 'workspace')) {
+      await inspectLocalApp()
+      return
+    }
+    await setActiveLocalAppPreviewVisible(false)
+    setLocalAppChooserOpen(true)
+  }, [inspectLocalApp, setActiveLocalAppPreviewVisible])
+
+  const trustAndCreateLocalApp = useCallback(async (draft: Pick<RuntimeDefinition, 'rootPath' | 'name'>) => {
+    await busyDialog(async () => {
+      const desktop = window.desktop
+      if (!desktop?.getChatWorkspace || !desktop.createWorkspaceTab) throw new Error('runtime-unavailable')
+      // 先保存其余工作区修改。只在主进程持久化并读回后发布，取消时不授权。
+      await workspaceSession.flush()
+      const authoritative = await desktop.getChatWorkspace()
+      if (!authoritative) throw new Error('workspace-unavailable')
+      const revision = workspaceRevisionOf(authoritative)
+      if (relocatingId) {
+        if (!desktop.relocateRuntime) throw new Error('runtime-unavailable')
+        const result: RuntimeRelocationResult = await desktop.relocateRuntime(relocatingId, draft.rootPath, revision)
+        if (!result.ok) { setLocalAppDialogError(t('runtime.locationFailed')); return }
+        flushSync(() => {
+          adoptAuthoritativeSnapshot(result.workspace)
+          setLocalAppInspect(null)
+          setLocalAppChooserOpen(false)
+          setRelocatingId(null)
+        })
+        persistChatWorkspaceStateToLocalStorage(result.workspace)
+        if (!result.workspace.workspaceTabs.some(tab => tab.runtimeDefinitionId === relocatingId)) {
+          const reopened = await desktop.openWorkspaceTab?.(relocatingId, workspaceRevisionOf(result.workspace))
+          if (!reopened?.ok) { setWorkspaceSaveError(t('runtime.workspaceSaveFailed')); return }
+          restoredLocalAppsRef.current.add(reopened.tab.id)
+          flushSync(() => { adoptAuthoritativeSnapshot(reopened.workspace); goHome() })
+          persistChatWorkspaceStateToLocalStorage(reopened.workspace)
+          void startLocalApp(relocatingId, 'user', reopened.tab.id)
+        } else if (result.runtime) setRuntimeStates(previous => mergeAcceptedRuntime(previous, result.runtime!))
+        else reportWorkbenchFailure(relocatingId, result.warning)
+        if (result.warning) setWorkspaceSaveError(result.warning)
         return
       }
-      let authoritative: ChatWorkspaceState | null
-      try {
-        authoritative = await window.desktop.getChatWorkspace()
-      } catch (error) {
-        const message = error instanceof Error && error.message ? error.message : t('runtime.workspaceSaveFailed')
-        setLocalAppDialogError(message)
-        return
-      }
-      if (!authoritative) {
-        setLocalAppDialogError(t('runtime.workspaceSaveFailed'))
-        return
-      }
-      let result: RuntimeCreationResult
-      try {
-        result = await window.desktop.createWorkspaceTab(draft.rootPath, workspaceRevisionOf(authoritative), draft.name)
-      } catch (error) {
-        setLocalAppDialogError(error instanceof Error ? error.message : 'Runtime 工作区保存失败，请重试')
-        return
-      }
-      if (!result.ok) {
-        setLocalAppDialogError(result.message)
-        return
-      }
+      const result: RuntimeCreationResult = await desktop.createWorkspaceTab(draft.rootPath, revision, draft.name)
+      if (!result.ok) { setLocalAppDialogError(t('runtime.addFailed')); return }
       setWorkspaceSaveError('')
-      // Main has verified JSON/SQLite persistence and registered the trusted
-      // definition. Publish the tab before asking Main to start its process.
       localAppFocusTabIdRef.current = result.tab.id
+      restoredLocalAppsRef.current.add(result.tab.id)
       flushSync(() => {
         adoptAuthoritativeSnapshot(result.workspace)
         setLocalAppInspect(null)
         setLocalAppChooserOpen(false)
+        goHome()
       })
       persistChatWorkspaceStateToLocalStorage(result.workspace)
-      if (window.desktop.startRuntime) {
-        try {
-          // A user start already runs the serve ladder, including the first
-          // build and the ③→② fallback (`C-RSM-501`); no second build call.
-          const runtime = await window.desktop.startRuntime(result.definition.id, 'user', `tab:${result.tab.id}`)
-          setRuntimeStates((current) => mergeAcceptedRuntime(current, runtime))
-        } catch (error) {
-          setRuntimeStates((current) => mergeAcceptedRuntime(current, {
-            runtimeDefinitionId: result.definition.id,
-            runtimeId: 'none',
-            generation: 0,
-            status: 'failed',
-            restartAttempt: 0,
-            updatedAt: Date.now(),
-            phase: 'start',
-            errorCode: 'start-failed',
-            detail: error instanceof Error ? error.message : '运行时启动失败',
-            logs: [],
-          }))
-        }
-      }
-    } finally {
-      setLocalAppDialogBusy(false)
-    }
-  }, [chatWorkspace, setChatWorkspace, t, workspaceSession])
-
-  const startLocalApp = useCallback(async (localAppId: string, cause: 'user' | 'restore' = 'user', consumerId?: string) => {
-    try {
-      const consumer = consumerId ?? chatWorkspace?.workspaceTabs.find((tab) => tab.id === chatWorkspace.activeWorkspaceTabId && tab.runtimeDefinitionId === localAppId)?.id
-      const normalizedConsumer = consumer ? (consumer.startsWith('tab:') ? consumer : `tab:${consumer}`) : undefined
-      const runtime = await window.desktop?.startRuntime?.(localAppId, cause, normalizedConsumer)
-      if (runtime) setRuntimeStates((current) => mergeAcceptedRuntime(current, runtime))
-    } catch (error) {
-      const conflict = parseRuntimeRootConflict(error)
-      if (conflict) {
-        setRuntimeDevelopmentConflict(conflict)
-        return
-      }
-      const pathMissing = error instanceof Error && error.message === 'local-app-path-missing'
-      setRuntimeStates((current) => mergeAcceptedRuntime(current, {
-          runtimeDefinitionId: localAppId,
-          runtimeId: 'none', generation: 0, status: pathMissing ? 'path_missing' : 'failed', restartAttempt: 0,
-          updatedAt: Date.now(), phase: pathMissing ? 'inspect' : 'start', errorCode: pathMissing ? 'path-missing' : 'start-failed',
-          detail: pathMissing ? 'Runtime 目录不存在' : error instanceof Error ? error.message : '运行时启动失败', logs: [],
-        }))
-    }
-  }, [chatWorkspace])
+      // 保存完成就释放弹窗，后续准备在后台进行，不阻止继续添加。
+      void startLocalApp(result.definition.id, 'user', result.tab.id)
+    })
+  }, [adoptAuthoritativeSnapshot, busyDialog, goHome, relocatingId, reportWorkbenchFailure, startLocalApp, t, workspaceSession])
 
   const openExistingLocalApp = useCallback(async (definition: RuntimeDefinition) => {
     if (!chatWorkspace) return
@@ -1982,47 +2063,28 @@ export function AppShell() {
       setLocalAppDialogError(t('runtime.workspaceSaveFailed'))
       return
     }
-    setLocalAppDialogBusy(true)
-    setLocalAppDialogError('')
-    try {
-      try {
-        await workspaceSession.flush()
-      } catch (error) {
-        const message = error instanceof Error && error.message ? error.message : t('runtime.workspaceSaveFailed')
-        setWorkspaceSaveError(message)
-        setLocalAppDialogError(message)
-        return
-      }
-      const authoritative = await window.desktop.getChatWorkspace()
-      if (!authoritative) {
-        setLocalAppDialogError(t('runtime.workspaceSaveFailed'))
-        return
-      }
-      let result: WorkspaceTabResult
-      try {
-        result = await window.desktop.openWorkspaceTab(definition.id, workspaceRevisionOf(authoritative))
-      } catch (error) {
-        setLocalAppDialogError(error instanceof Error ? error.message : t('runtime.workspaceSaveFailed'))
-        return
-      }
-      if (!result.ok) {
-        setLocalAppDialogError(result.message)
-        return
-      }
-      localAppFocusTabIdRef.current = result.tab.id
-      flushSync(() => {
-        adoptAuthoritativeSnapshot(result.workspace)
-        setLocalAppChooserOpen(false)
-        setLocalAppInspect(null)
-      })
-      persistChatWorkspaceStateToLocalStorage(result.workspace)
-      await startLocalApp(result.definition.id, 'user', `tab:${result.tab.id}`)
-    } catch (error) {
-      setLocalAppDialogError(error instanceof Error ? error.message : t('runtime.workspaceSaveFailed'))
-    } finally {
-      setLocalAppDialogBusy(false)
+    await workspaceSession.flush()
+    const authoritative = await window.desktop.getChatWorkspace()
+    if (!authoritative) throw new Error('workspace-unavailable')
+    const result: WorkspaceTabResult = await window.desktop.openWorkspaceTab(definition.id, workspaceRevisionOf(authoritative))
+    if (!result.ok) {
+      if (result.code === 'trust-required') {
+        setRelocatingId(definition.id)
+        setLocalAppInspect({ ok: false, rootPath: definition.rootPath, code: 'path-missing', message: result.message })
+      } else setLocalAppDialogError(t('runtime.workspaceSaveFailed'))
+      return
     }
-  }, [chatWorkspace, selectWorkspaceTab, setChatWorkspace, startLocalApp, t, workspaceSession])
+    localAppFocusTabIdRef.current = result.tab.id
+    restoredLocalAppsRef.current.add(result.tab.id)
+    flushSync(() => {
+      adoptAuthoritativeSnapshot(result.workspace)
+      goHome()
+      setLocalAppChooserOpen(false)
+      setLocalAppInspect(null)
+    })
+    persistChatWorkspaceStateToLocalStorage(result.workspace)
+    void startLocalApp(result.definition.id, 'user', result.tab.id)
+  }, [adoptAuthoritativeSnapshot, chatWorkspace, goHome, selectWorkspaceTab, startLocalApp, t, workspaceSession])
 
   const stopLocalApp = useCallback((localAppId: string) => {
     const request = window.desktop?.stopRuntime?.(localAppId, 'user')
@@ -2040,7 +2102,8 @@ export function AppShell() {
 
   const buildLocalApp = useCallback((localAppId: string) => {
     const request = window.desktop?.buildRuntime?.(localAppId)
-    void request?.then((result) => {
+    if (!request) { reportWorkbenchFailure(localAppId, 'runtime-unavailable'); return }
+    return request.then((result) => {
       if (result.ok) { setRuntimeStates((current) => mergeAcceptedRuntime(current, result.runtime)); return }
       if (result.runtime) setRuntimeStates((current) => mergeAcceptedRuntime(current, result.runtime!))
       if (result.conflict) {
@@ -2049,9 +2112,9 @@ export function AppShell() {
           runtimeName: result.conflict.conflictingRuntimeName,
           ownerKind: result.conflict.conflictingOwnerKind,
         })
-      }
-    }).catch(() => undefined)
-  }, [])
+      } else if (!result.runtime || !result.runtime.errorCode) reportWorkbenchFailure(localAppId, result.message, result.code)
+    }).catch(error => reportWorkbenchFailure(localAppId, error))
+  }, [reportWorkbenchFailure])
 
   const cancelLocalAppBuild = useCallback((localAppId: string, buildId?: string) => {
     const request = window.desktop?.cancelRuntimeBuild?.(localAppId, buildId)
@@ -2133,83 +2196,23 @@ export function AppShell() {
     void update.then((runtime) => {
       if (runtime) setRuntimeStates((current) => mergeAcceptedRuntime(current, runtime))
       if (!runtime || runtime.generation === runtimeStates[localAppId]?.generation) reload(runtime)
-    }).catch(() => reload())
-  }, [runtimeStates])
+    }).catch(error => {
+      const message = error instanceof Error ? error.message : ''
+      if (message.includes('local-app-path-missing') || message.includes('local-app-trust-required')) {
+        reportWorkbenchFailure(localAppId, error)
+      } else reload()
+    })
+  }, [reportWorkbenchFailure, runtimeStates])
 
   const navigateLocalAppPreview = useCallback((tabId: string, localAppId: string, direction: 'back' | 'forward') => {
     const runtime = runtimeStates[localAppId]
     if (runtime) void window.desktop?.navigateRuntimePreview?.(`preview-${tabId}-${runtime.generation}`, direction)
   }, [runtimeStates])
 
-  const relocateLocalApp = useCallback(async (localAppId: string) => {
-    const picked = await window.desktop?.pickProjectDirectory?.()
-    if (!picked?.trim() || !window.desktop?.inspectRuntimeDirectory) return
-    if (window.desktop.relocateRuntime && chatWorkspace && window.desktop.getChatWorkspace) {
-      let result: RuntimeRelocationResult
-      try {
-        await workspaceSession.flush()
-        setWorkspaceSaveError('')
-        const authoritative = await window.desktop.getChatWorkspace()
-        if (!authoritative) {
-          setLocalAppDialogError(t('runtime.workspaceSaveFailed'))
-          return
-        }
-        result = await window.desktop.relocateRuntime(localAppId, picked.trim(), workspaceRevisionOf(authoritative))
-      } catch (error) {
-        const message = error instanceof Error && error.message ? error.message : 'Runtime relocation failed'
-        setWorkspaceSaveError(message)
-        setLocalAppInspect({ ok: false, rootPath: picked, code: 'invalid-root', message })
-        return
-      }
-      if (!result.ok) {
-        setLocalAppDialogError(result.message)
-        setLocalAppInspect({ ok: false, rootPath: picked, code: result.code === 'path-missing' ? 'path-missing' : 'invalid-root', message: result.message })
-        return
-      }
-      // Main returned the authoritative committed snapshot. Publishing it
-      // avoids overwriting concurrent chat/project changes with stale React state.
-      flushSync(() => adoptAuthoritativeSnapshot(result.workspace))
-      persistChatWorkspaceStateToLocalStorage(result.workspace)
-      setLocalAppInspect(null)
-      if (result.warning) {
-        setLocalAppDialogError(result.warning)
-        setWorkspaceSaveError(result.warning)
-      }
-      if (result.runtime) {
-        setRuntimeStates((current) => mergeAcceptedRuntime(current, result.runtime!))
-      }
-      return
-    }
-    const inspected = await window.desktop.inspectRuntimeDirectory(picked.trim())
-    if (!inspected.ok) {
-      setLocalAppInspect(inspected)
-      return
-    }
-    const definition = chatWorkspace?.runtimeDefinitions.find((item) => item.id === localAppId)
-    if (!definition) return
-    const nextDefinition: RuntimeDefinition = { ...definition, rootPath: inspected.rootPath, canonicalRoot: inspected.canonicalRoot, name: inspected.name, updatedAt: Date.now(), trustStatus: 'trusted' }
-    const trusted = window.desktop.trustRuntimeDirectory ? await window.desktop.trustRuntimeDirectory(nextDefinition.rootPath) : null
-    if (trusted?.ok) {
-      const nextWorkspace = chatWorkspace
-        ? {
-            ...chatWorkspace,
-            runtimeDefinitions: chatWorkspace.runtimeDefinitions.map((item) =>
-              item.id === localAppId ? { ...nextDefinition, id: localAppId } : item,
-            ),
-          }
-        : null
-      if (!nextWorkspace) return
-      setChatWorkspace(nextWorkspace)
-      workspaceSession.stage(hydrateWorkspaceChatStates(nextWorkspace))
-      try {
-        await workspaceSession.flush()
-      } catch (error) {
-        setWorkspaceSaveError(error instanceof Error && error.message ? error.message : t('runtime.workspaceSaveFailed'))
-        return
-      }
-      void startLocalApp(localAppId)
-    }
-  }, [chatWorkspace, setChatWorkspace, startLocalApp, t, workspaceSession])
+  const relocateLocalApp = useCallback((id: string) => {
+    localAppEntryRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null
+    return inspectLocalApp(id)
+  }, [inspectLocalApp])
 
   useEffect(() => {
     if (!chatWorkspace || !window.desktop?.startRuntime) return
@@ -2228,7 +2231,7 @@ export function AppShell() {
     pending.sort((left, right) => Number(right.tabId === chatWorkspace.activeWorkspaceTabId) - Number(left.tabId === chatWorkspace.activeWorkspaceTabId))
     void (async () => {
       for (const item of pending) {
-        await startLocalApp(item.definitionId, 'restore', item.tabId)
+        if (!pendingLaunches.current.has(item.tabId)) await startLocalApp(item.definitionId, 'restore', item.tabId)
       }
     })()
   }, [chatWorkspace, startLocalApp])
@@ -2995,15 +2998,61 @@ export function AppShell() {
     },
   ]
 
+  const runtimeFeedback = runtimeDevelopmentConflict
+    ? <RuntimeDevelopmentConflictNotice conflict={runtimeDevelopmentConflict} onFocus={() => void focusRuntimeDevelopmentConflict()} />
+    : editFailure ? <div className="workspace-save-error workbench-action-error" data-testid="workbench-action-error" role="alert">
+      <span>{editFailure.message}</span>
+      {editFailure.retry ? <button type="button" data-mm-label={t('runtime.retry')} onClick={editFailure.retry}>{t('runtime.retry')}</button> : null}
+      <button type="button" data-mm-label={t('runtime.done')} onClick={() => setEditFailure(undefined)}>{t('runtime.done')}</button>
+    </div> : null
+
+  const workbenchDialogs = <>
+    <RuntimeOnboardingDialog
+      inspect={localAppInspect}
+      chooserOpen={localAppChooserOpen}
+      relocating={Boolean(relocatingId)}
+      existingDefinitions={chatWorkspace.runtimeDefinitions.filter((definition) => definition.owner.kind === 'workspace')}
+      busy={localAppDialogBusy}
+      error={localAppDialogError}
+      onCancel={() => { setLocalAppInspect(null); setLocalAppChooserOpen(false); setRelocatingId(null); setLocalAppDialogError('') }}
+      onChooseNew={() => { void inspectLocalApp() }}
+      onOpenExisting={(definition) => void busyDialog(() => openExistingLocalApp(definition))}
+      onTrust={(definition) => void trustAndCreateLocalApp(definition)}
+    />
+    {runtimeDetailsTab && runtimeDetailsDefinition ? <RuntimeDetailsDialog
+      tab={runtimeDetailsTab}
+      definition={runtimeDetailsDefinition}
+      editing={!!runtimeDetailsDevelopment && runtimeDetailsDevelopment.phase !== 'closed'}
+      runtime={runtimeStates[runtimeDetailsDefinition.id] ?? null}
+      onClose={() => setRuntimeDetailsTabId(null)}
+      onRestart={() => { setRuntimeDetailsTabId(null); restartLocalApp(runtimeDetailsDefinition.id) }}
+      onStop={() => { setRuntimeDetailsTabId(null); stopLocalApp(runtimeDetailsDefinition.id) }}
+      onServeOverrideChange={window.desktop?.setRuntimeServeOverride ? (next) => {
+        const definitionId = runtimeDetailsDefinition.id
+        void window.desktop?.setRuntimeServeOverride?.(definitionId, next)
+          .then((runtime) => { if (runtime) setRuntimeStates((current) => mergeAcceptedRuntime(current, runtime)) })
+          .catch((error: unknown) => {
+            const conflict = parseRuntimeRootConflict(error)
+            if (conflict) setRuntimeDevelopmentConflict(conflict)
+          })
+      } : undefined}
+    /> : null}
+  </>
+
   if (chatWorkspace.projects.length === 0 && chatWorkspace.workspaceTabs.length === 0) {
     return (
       <div className="app-shell app-shell-empty" id="app-shell">
         {pairingDialog}
+        {workbenchDialogs}
         <form className="app-shell-empty__panel no-drag" onSubmit={(event) => void startInitialSetup(event)}>
           <header className="app-shell-empty__header">
             <span className="app-shell-empty__eyebrow">{t('shell.initEyebrow')}</span>
             <h1>{t('shell.emptyWorkspaceHeading')}</h1>
             <p>{t('shell.emptyWorkspaceBody')}</p>
+            <button type="button" data-mm-label={t('runtime.firstOpen')} data-testid="workbench-first-open"
+              className="btn btn-ghost workbench-first-open" disabled={localAppDialogBusy || initialModelBusy} onClick={openLocalAppEntry}>
+              <IconInline name="folder" />{t('runtime.firstOpen')}
+            </button>
           </header>
 
           <div className="app-shell-empty__flow" aria-label={t('shell.initFlowAria')}>
@@ -3248,6 +3297,19 @@ export function AppShell() {
   }
 
   if (!activeProject) {
+    // A site opened before first-run setup still has a route back from the AI
+    // window's “Manage tools”. Settings and credentials stay in the main window.
+    if (activeWorkspaceTab && activeViewId === 'settings' && settingsCategory === 'general') {
+      return <div className="app-shell app-shell-empty is-shell-settings" id="app-shell">
+        <main className="app-shell-empty__panel no-drag workbench-tools">
+          <button type="button" className="btn btn-ghost" data-testid="workbench-tools-back"
+            data-mm-label={t('runtime.backToWorkbench')} onClick={goHome}>{t('runtime.backToWorkbench')}</button>
+          <Suspense fallback={<p role="status">{t('runtime.connecting')}</p>}>
+            <WorkbenchToolSettings />
+          </Suspense>
+        </main>
+      </div>
+    }
     if (activeWorkspaceTab && activeRuntimeDefinition && activeViewId === 'home') {
       const localTabs = chatWorkspace.workspaceTabs
       return (
@@ -3255,11 +3317,14 @@ export function AppShell() {
           {pairingDialog}
           <div className="app-body">
             <WorkspaceSaveErrorNotice error={workspaceSaveError} retrying={workspaceSaveRetrying} onRetry={() => void retryWorkspaceSave()} retryLabel={t('runtime.retryWorkspaceSave')} />
-            <RuntimeDevelopmentConflictNotice conflict={runtimeDevelopmentConflict} onFocus={() => void focusRuntimeDevelopmentConflict()} />
+            {runtimeFeedback}
             <RuntimeOnlySidebar
               tabs={localTabs}
+              notices={workbenchNotices}
               activeTabId={activeWorkspaceTab.id}
               onNew={() => { void openLocalAppEntry() }}
+              onAddProject={() => void createProject('existing')}
+              onDetails={setRuntimeDetailsTabId}
               onSelect={selectWorkspaceTab}
               onClose={(tabId) => { void closeLocalAppTab(tabId) }}
               onRename={renameLocalAppTab}
@@ -3269,29 +3334,20 @@ export function AppShell() {
                 tab={activeWorkspaceTab}
                 definition={activeRuntimeDefinition}
                 runtime={runtimeStates[activeRuntimeDefinition.id] ?? null}
-                onRetry={() => void startLocalApp(activeRuntimeDefinition.id)}
+                onRetry={() => startLocalApp(activeRuntimeDefinition.id)}
                 onRestart={() => restartLocalApp(activeRuntimeDefinition.id)}
                 onStop={() => stopLocalApp(activeRuntimeDefinition.id)}
                 onReload={() => reloadLocalAppPreview(activeWorkspaceTab.id, activeRuntimeDefinition.id)}
-                onRelocate={() => void relocateLocalApp(activeRuntimeDefinition.id)}
+                onRelocate={() => relocateLocalApp(activeRuntimeDefinition.id)}
                 onBuild={() => buildLocalApp(activeRuntimeDefinition.id)}
                 onCancelBuild={() => cancelLocalAppBuild(activeRuntimeDefinition.id, runtimeStates[activeRuntimeDefinition.id]?.buildId)}
                 runtimeDevelopment={activeWorkspaceRuntimeDevelopment}
+                onRepair={runtimeDevelopmentEnabled ? kind => runRuntimeDevelopmentAction({ kind: 'workspace-runtime', workspaceTabId: activeWorkspaceTab.id }, undefined, kind) : undefined}
                 onDevelopmentAction={runtimeDevelopmentEnabled ? () => void runRuntimeDevelopmentAction({ kind: 'workspace-runtime', workspaceTabId: activeWorkspaceTab.id }, activeWorkspaceRuntimeDevelopment) : undefined}
               />
             </main>
           </div>
-          <RuntimeOnboardingDialog
-            inspect={localAppInspect}
-            chooserOpen={localAppChooserOpen}
-            existingDefinitions={chatWorkspace.runtimeDefinitions.filter((definition) => definition.owner.kind === 'workspace')}
-            busy={localAppDialogBusy}
-            error={localAppDialogError}
-            onCancel={() => { setLocalAppInspect(null); setLocalAppChooserOpen(false); setLocalAppDialogError('') }}
-            onChooseNew={() => { void inspectLocalApp() }}
-            onOpenExisting={(definition) => void openExistingLocalApp(definition)}
-            onTrust={(definition) => void trustAndCreateLocalApp(definition)}
-          />
+          {workbenchDialogs}
         </div>
       )
     }
@@ -3301,7 +3357,7 @@ export function AppShell() {
           {pairingDialog}
           <div className="app-body">
             <WorkspaceSaveErrorNotice error={workspaceSaveError} retrying={workspaceSaveRetrying} onRetry={() => void retryWorkspaceSave()} retryLabel={t('runtime.retryWorkspaceSave')} />
-            <RuntimeDevelopmentConflictNotice conflict={runtimeDevelopmentConflict} onFocus={() => void focusRuntimeDevelopmentConflict()} />
+            {runtimeFeedback}
             <div className="app-workspace">
               <div className="app-workspace-top-drag draggable" aria-hidden />
               <div className="app-workspace-content">
@@ -3380,7 +3436,7 @@ export function AppShell() {
       >
         <div className="app-body" ref={appBodyRef}>
           <WorkspaceSaveErrorNotice error={workspaceSaveError} retrying={workspaceSaveRetrying} onRetry={() => void retryWorkspaceSave()} retryLabel={t('runtime.retryWorkspaceSave')} />
-          <RuntimeDevelopmentConflictNotice conflict={runtimeDevelopmentConflict} onFocus={() => void focusRuntimeDevelopmentConflict()} />
+          {runtimeFeedback}
           <AppShellSidebar
             recent={recent}
             onOpenRecent={item => {
@@ -3411,22 +3467,17 @@ export function AppShell() {
             onCreateProject={createProject}
             workspaceTabs={chatWorkspace.workspaceTabs}
             activeWorkspaceTabId={chatWorkspace.activeWorkspaceTabId}
+            workbenchNotices={workbenchNotices}
             runtimeStates={runtimeStates}
             runtimeDevelopmentStates={runtimeDevelopmentStates}
             onNewRuntime={openLocalAppEntry}
             onSelectWorkspaceTab={selectWorkspaceTab}
             onCloseWorkspaceTab={closeLocalAppTab}
             onRenameWorkspaceTab={renameLocalAppTab}
-            onRuntimeDevelopmentAction={(tab, snapshot) => {
-              if (!runtimeDevelopmentEnabled) {
-                setWorkspaceSaveError(t('runtime.developmentLiveUnavailable'))
-                return
-              }
+            onRuntimeDevelopmentAction={runtimeDevelopmentEnabled ? (tab, snapshot) => {
               void runRuntimeDevelopmentAction({ kind: 'workspace-runtime', workspaceTabId: tab.id }, snapshot)
-            }}
+            } : undefined}
             onViewWorkspaceRuntime={(tab) => setRuntimeDetailsTabId(tab.id)}
-            onRestartWorkspaceRuntime={(tab) => restartLocalApp(tab.runtimeDefinitionId)}
-            onStopWorkspaceRuntime={(tab) => stopLocalApp(tab.runtimeDefinitionId)}
             onOpenSearch={() => window.dispatchEvent(new CustomEvent('agentos:open-search', { detail: { scope: 'all' } }))}
             onOpenSettingsCategory={openSettingsCategory}
             onSelectProject={selectProject}
@@ -3460,15 +3511,16 @@ export function AppShell() {
             activeWorkspaceTab={activeWorkspaceTab}
             activeRuntimeDefinition={activeRuntimeDefinition}
             activeRuntime={activeRuntimeDefinition ? runtimeStates[activeRuntimeDefinition.id] ?? null : null}
-            onRetryRuntime={activeRuntimeDefinition ? () => void startLocalApp(activeRuntimeDefinition.id) : undefined}
+            onRetryRuntime={activeRuntimeDefinition ? () => startLocalApp(activeRuntimeDefinition.id) : undefined}
             onRestartRuntime={activeRuntimeDefinition ? () => restartLocalApp(activeRuntimeDefinition.id) : undefined}
             onStopRuntime={activeRuntimeDefinition ? () => stopLocalApp(activeRuntimeDefinition.id) : undefined}
             onReloadRuntime={activeWorkspaceTab && activeRuntimeDefinition ? () => reloadLocalAppPreview(activeWorkspaceTab.id, activeRuntimeDefinition.id) : undefined}
             onNavigateRuntime={activeWorkspaceTab && activeRuntimeDefinition ? (direction) => navigateLocalAppPreview(activeWorkspaceTab.id, activeRuntimeDefinition.id, direction) : undefined}
-            onRelocateRuntime={activeRuntimeDefinition ? () => void relocateLocalApp(activeRuntimeDefinition.id) : undefined}
+            onRelocateRuntime={activeRuntimeDefinition ? () => relocateLocalApp(activeRuntimeDefinition.id) : undefined}
             onBuildRuntime={activeRuntimeDefinition ? () => buildLocalApp(activeRuntimeDefinition.id) : undefined}
             onCancelBuildRuntime={activeRuntimeDefinition ? () => cancelLocalAppBuild(activeRuntimeDefinition.id, runtimeStates[activeRuntimeDefinition.id]?.buildId) : undefined}
             runtimeDevelopment={activeWorkspaceRuntimeDevelopment}
+            onRepairRuntime={activeWorkspaceTab && runtimeDevelopmentEnabled ? kind => runRuntimeDevelopmentAction({ kind: 'workspace-runtime', workspaceTabId: activeWorkspaceTab.id }, undefined, kind) : undefined}
             onRuntimeDevelopmentAction={activeWorkspaceTab ? (runtimeDevelopmentEnabled ? () => void runRuntimeDevelopmentAction({ kind: 'workspace-runtime', workspaceTabId: activeWorkspaceTab.id }, activeWorkspaceRuntimeDevelopment) : undefined) : undefined}
             onOpenRuntimeDevelopmentThread={runtimeDevelopmentEnabled ? (threadId) => { void window.desktop?.openRuntimeDevelopmentThread?.(threadId) } : undefined}
             projectDefaultModelPick={projectDefaultModelPick}
@@ -3503,33 +3555,8 @@ export function AppShell() {
             onShowWorkbenchInSidebarChange={updateShowWorkbenchInSidebar}
             onShowProjectSkillsInSidebarChange={updateShowProjectSkillsInSidebar}
           />
-          <RuntimeOnboardingDialog
-            inspect={localAppInspect}
-            chooserOpen={localAppChooserOpen}
-            existingDefinitions={chatWorkspace.runtimeDefinitions.filter((definition) => definition.owner.kind === 'workspace')}
-            busy={localAppDialogBusy}
-            error={localAppDialogError}
-            onCancel={() => { setLocalAppInspect(null); setLocalAppChooserOpen(false); setLocalAppDialogError('') }}
-            onChooseNew={() => { void inspectLocalApp() }}
-            onOpenExisting={(definition) => void openExistingLocalApp(definition)}
-            onTrust={(definition) => void trustAndCreateLocalApp(definition)}
-          />
+          {workbenchDialogs}
           {pairingDialog}
-          {runtimeDetailsTab && runtimeDetailsDefinition ? <RuntimeDetailsDialog
-            tab={runtimeDetailsTab}
-            definition={runtimeDetailsDefinition}
-            runtime={runtimeStates[runtimeDetailsDefinition.id] ?? null}
-            onClose={() => setRuntimeDetailsTabId(null)}
-            onServeOverrideChange={window.desktop?.setRuntimeServeOverride ? (next) => {
-              const definitionId = runtimeDetailsDefinition.id
-              void window.desktop?.setRuntimeServeOverride?.(definitionId, next)
-                .then((runtime) => { if (runtime) setRuntimeStates((current) => mergeAcceptedRuntime(current, runtime)) })
-                .catch((error: unknown) => {
-                  const conflict = parseRuntimeRootConflict(error)
-                  if (conflict) setRuntimeDevelopmentConflict(conflict)
-                })
-            } : undefined}
-          /> : null}
           <AgentOsMultimodalRuntime
             liveRuns={threadRunStates}
             activeViewId={activeViewId}

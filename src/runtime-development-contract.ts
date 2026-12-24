@@ -180,6 +180,7 @@ export type RuntimeChatSnapshot = {
 export type RuntimeChatInternalSnapshot = Omit<RuntimeChatSnapshot, 'pendingPrompts'> & { pendingPrompts: RuntimeChatOwnedPromptSnapshot[] }
 export type RuntimeChatInternalEvent = { type: 'snapshot'; runtimeScopeId: RuntimeScopeId; sequence: number; routeGeneration: number; developmentGeneration: number; runtimeThreadRevision: number; snapshot: RuntimeChatInternalSnapshot }
 export type RuntimeChatEvent =
+  | { type: 'repair'; runtimeScopeId: RuntimeScopeId; routeGeneration: number; developmentGeneration: number; brief: import('./workbench-repair').RepairBrief }
   | (Omit<RuntimeChatInternalEvent, 'snapshot'> & { snapshot: RuntimeChatSnapshot })
   | { type: 'development'; runtimeScopeId: RuntimeScopeId; routeGeneration: number; developmentGeneration: number; snapshot: RuntimeDevelopmentSnapshot }
 
@@ -201,6 +202,7 @@ export type RuntimeDevelopmentWindowContext = {
   runtimeName: string
   ownerLabel: string
   scopeAvailable: boolean
+  repair?: import('./workbench-repair').RepairBrief
   development?: RuntimeDevelopmentSnapshot
 }
 
@@ -265,7 +267,7 @@ export type OpenRuntimeDevelopmentResult =
     }
 
 export type RuntimeDevelopmentMainAPI = {
-  openRuntimeDevelopment(target: RuntimeDevelopmentTarget): Promise<OpenRuntimeDevelopmentResult>
+  openRuntimeDevelopment(target: RuntimeDevelopmentTarget, repair?: import('./workbench-repair').RepairKind): Promise<OpenRuntimeDevelopmentResult>
   focusRuntimeDevelopmentConflict(conflictToken: string): Promise<RuntimeDevelopmentResult<void>>
   endRuntimeDevelopment(target: RuntimeDevelopmentTarget): Promise<RuntimeDevelopmentResult<void>>
   openRuntimeDevelopmentThread(threadId: string): Promise<RuntimeDevelopmentResult<void>>

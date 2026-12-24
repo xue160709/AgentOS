@@ -1,0 +1,138 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>把一个网站放进工作台 · 交互演练</title>
+<style>
+:root{color-scheme:light dark;--bg:#f6f6f4;--paper:#fff;--soft:#f1f1ee;--line:#dfdfdb;--fg:#1e211e;--muted:#646963;--accent:#176553;--green:#e6f4ed;--amber:#825018;--wash:#fff2df;--shade:0 14px 48px #171c1710}
+@media(prefers-color-scheme:dark){:root{--bg:#161817;--paper:#212422;--soft:#2d312e;--line:#3e443f;--fg:#f1f2ed;--muted:#b7bfb8;--accent:#96d5be;--green:#223c33;--amber:#ffd393;--wash:#402f1b;--shade:none}}
+*{box-sizing:border-box}body{margin:auto;max-width:1110px;padding:30px 28px;color:var(--fg);background:var(--bg);font:15px/1.65 -apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif}
+a{color:var(--accent)}button,select{font:inherit;font-size:14px;color:var(--fg);cursor:pointer;background:var(--paper);padding:7px 14px;border-radius:9px;border:1px solid var(--line)}
+button:hover,select:hover{border-color:var(--accent)}:focus-visible{outline:3px solid var(--accent);outline-offset:3px}button.primary{background:var(--fg);color:var(--paper);border-color:transparent}
+button.text{border-color:transparent;background:transparent}h1,h2,p{margin:0}h1{font-size:clamp(25px,4vw,34px);letter-spacing:-.035em;margin:7px 0}h2{font-size:20px;letter-spacing:-.02em}p,small,summary,footer{color:var(--muted)}
+.bar,.actions,nav,.head{display:flex;flex-wrap:wrap;align-items:center;gap:8px}.bar,.head{justify-content:space-between}.bar,footer{font-size:13px}.bar b,.note strong{color:var(--accent);font-size:13px}
+.rules{display:grid;grid-template-columns:repeat(3,1fr);gap:16px;margin:12px 0 22px}.rules span{display:block;font-size:13px;color:var(--muted)}
+nav{margin-bottom:13px}nav button{border-radius:22px}nav button[aria-pressed=true]{border-color:var(--accent);background:var(--green);color:var(--accent)}
+nav label{margin-left:auto;color:var(--muted);font-size:13px}select{max-width:100%}
+.frame{border-radius:16px;border:1px solid var(--line);overflow:hidden;box-shadow:var(--shade);display:grid;grid-template-columns:212px minmax(0,1fr);background:var(--paper);min-height:400px}
+aside{background:var(--soft);padding:16px 12px;border-right:1px solid var(--line)}aside .head{padding-left:10px;color:var(--muted);font-size:13px;margin-bottom:8px}
+aside>button{display:flex;justify-content:space-between;align-items:center;text-align:left;gap:6px;width:100%;padding:10px;border-color:transparent;margin-bottom:4px;background:transparent}aside>button.active{background:var(--paper)}
+aside small{font-size:12px;color:var(--accent)}aside small.alert{color:var(--amber)}#canvas{display:flex;flex-direction:column;min-width:0}#canvas>.head{border-bottom:1px solid var(--line);padding:12px 18px}
+.center,.page{margin:auto;max-width:100%;padding:26px;width:480px}.center .actions{margin-top:20px}.center p{margin-top:6px}details{margin-top:13px;font-size:14px;overflow-wrap:anywhere}
+summary{cursor:pointer}.path{padding:11px 12px;border-radius:8px;background:var(--soft);margin-top:14px;overflow-wrap:anywhere}
+.page{width:100%;padding:44px;min-height:240px}.page h2{font-size:32px;margin-top:18px}.page p{margin-top:12px}.page small{font-weight:600;letter-spacing:2px;color:var(--accent)}.page hr{border:0;border-top:1px solid var(--line);margin:25px 0}
+.warning,.progress{margin:14px 14px 0;border-radius:10px;padding:12px 16px;font-size:14px;display:flex;flex-wrap:wrap;gap:10px;justify-content:space-between;align-items:center}
+.warning{background:var(--wash);color:var(--amber)}.progress{background:var(--green);color:var(--accent)}.warning .actions{gap:5px}.warning details{margin:0;width:100%}.message{border-radius:16px;padding:12px 16px;background:var(--soft);margin:15px 0}
+.note{margin:12px 0;display:flex;align-items:baseline;gap:14px;flex-wrap:wrap}.note button{margin-left:auto}.note p{font-size:14px;flex:1;min-width:200px}.history{padding:15px 0;border-top:1px solid var(--line);font-size:14px}.history p+p{margin-top:6px}.history span{display:inline-block;width:62px;font-weight:600;color:var(--fg)}footer{display:flex;flex-wrap:wrap;gap:12px}
+@media(max-width:760px){body{padding:17px}.frame{grid-template-columns:minmax(0,1fr)}aside{border-right:none;border-bottom:1px solid var(--line);padding:8px 10px;display:flex;flex-wrap:wrap;align-items:center}aside .head{padding:0;margin:0}aside>button{width:auto;margin:0;padding:6px}.rules{grid-template-columns:1fr;gap:5px}.rules span{display:inline;margin-left:5px}.rules b{font-size:13px}nav label{margin:0}.center,.page{padding:20px}#canvas{min-height:300px}.note{gap:6px}button,select{padding:8px 10px;font-size:13px}.note button{margin-left:0}}
+</style>
+</head>
+<body>
+<header class="bar"><b>方案 01　工作台 · 交互状态演练</b><small>沿用 AgentOS 的侧栏、弹窗、网站预览与独立对话</small></header>
+<h1>第一次打开自己的网站</h1>
+<div class="rules">
+  <div><b>只确认来源</b><span>WB-01 / 02　打开方式由系统判断。</span></div>
+  <div><b>需要帮忙再发消息</b><span>WB-03 / 04　修复摘要先给本人看。</span></div>
+  <div><b>准备时可以离开</b><span>WB-05 / 06　更新失败保留可用页面。</span></div>
+</div>
+<nav aria-label="选择演练场景" id="routes">
+  <button data-state="first">首次添加</button><button data-state="wrong">选错文件夹</button><button data-state="away">后台准备</button><button data-state="view">用 AI 修改</button><button data-state="kept">更新失败</button>
+  <label>全部场景　<select aria-label="全部场景" id="scenarios"></select></label>
+</nav>
+<div class="frame"><aside id="side" aria-label="模拟工作台"></aside><main id="canvas" tabindex="-1"></main></div>
+<div class="note" aria-live="polite"><strong id="ref"></strong><p id="reason"></p><div id="simulate"></div></div>
+<div class="history"><p><span>改动前</span>选文件夹 → 判断网站怎么运行 → 等待 → 遇到错误去看日志</p><p><span>现在</span>选文件夹 → 信任并打开 → 看页面。只有需要人处理时，才出现相应操作。</p></div>
+<footer><span>设计候选（agent_proposal）· 非最终视觉稿。所有操作均为本地模拟，未访问文件、运行网站或调用 AI。</span> <a href="design.md">设计说明</a> <a href="view.html">开发记录</a></footer>
+<script>
+const scenarios = {
+ first:['首次使用','01','没有普通项目和 AI 配置也能直接打开本地网站。'],
+ add:['再次添加','01','已经有记录时，允许从列表重新打开。'],
+ wrong:['选错文件夹','01','可以原地重选，展开详情才需要看文件名。'],
+ trust:['确认信任','01','先说明会在电脑上运行代码，用户确认前不执行脚本。'],
+ preparing:['准备中','02','可以切到读书清单。演练中用右侧按钮模拟准备完成。','模拟准备完成','view'],
+ away:['已切到别处','05','读书清单仍可使用。准备完成只改变侧栏提示。','模拟准备完成','ready'],
+ ready:['后台完成','05','点击侧栏的旅行相册，完成提示就会消失。'],
+ bgfailed:['后台失败','05','打开带提示的标签查看原因，系统不会静默重复失败的步骤。'],
+ view:['正常查看','02','页面可以直接使用。只有需要修改才打开 AI 对话。'],
+ edit:['修改窗口','04','这是专属对话。演练把独立窗口与主窗口的结束操作放在一起。'],
+ tools:['没启用 AI','04','用户可以去主窗口配置工具。浏览网站不依赖 AI。'],
+ settings:['工具设置','04','在主窗口管理工具。演练不安装或启用工具。'],
+ saving:['更新中','06','静态页面生成期间可以继续看上一版。','模拟更新完成','done'],
+ done:['已更新','06','结束修改后回到新页面。关闭工作台后也可以从已添加列表找回。'],
+ kept:['更新失败','06','保留上次可用页面。生成新版本失败时，用户有重试或请 AI 检查两种选择。'],
+ stopped:['已经停止','02','点击侧栏中已停止的工作台即可重新打开。'],
+ missing:['文件夹被移动','03','需要用户选出新位置，保留原工作台身份。'],
+ moved:['确认新位置','03','以前的授权不会无条件沿用到不同目录。'],
+ offline:['页面加载失败','03','系统先尝试重载一次，仍然失败时才请用户处理。'],
+ broken:['网站打不开','03','提示可能原因。只想自己再试一次也可以。'],
+ repair:['发送前确认','03','只发送固定类型的问题摘要。取消不提交，原有草稿保持不变。'],
+ sent:['修复对话','03','这是模拟对话。模型执行和修改授权沿用原有机制。','模拟修好并结束修改','done'],
+}
+const $=id=>document.getElementById(id)
+const btn=(label,target,cls='')=>'<button class="'+cls+'" data-state="'+target+'">'+label+'</button>'
+const block=(title,copy,actions,extra='')=>'<div class="center"><h2>'+title+'</h2><p>'+copy+'</p>'+extra+'<div class="actions">'+actions+'</div></div>'
+const detail=copy=>'<details><summary>技术详情</summary>'+copy+'</details>'
+const head=(title,action='')=>'<div class="head"><b>'+title+'</b><div class="actions">'+action+'</div></div>'
+const page=(reading=false,updated=false)=>'<div class="page"><small>'+(reading?'读书清单':'旅行相册')+'</small><h2>'+(reading?'三月的书单':updated?'冬日的苏州':'初夏的杭州')+'</h2><hr><p>'+(reading?'我想读的书　 ·　 3 本':updated?'平江路　 ·　 山塘街':'西湖　 ·　 龙井村')+'</p></div>'
+const booking=target=>btn('让 AI 修复','repair','primary')+btn('重试',target)+detail('示例诊断信息仅供在本机查看。')
+let previousProblem='kept', book='view', last='first'
+for(const [id,[label]] of Object.entries(scenarios))$('scenarios').add(new Option(label,id))
+function show(id,focus=false){
+ if(!scenarios[id])return
+ if(['offline','broken','kept'].includes(id))previousProblem=id
+ if(['done','view'].includes(id))book=id
+ const [label,ref,why,simulate,target]=scenarios[id]
+ const reading=['away','ready','bgfailed'].includes(id)
+ const badge=({preparing:'准备中',away:'准备中',ready:'已就绪',bgfailed:'需处理',saving:'更新中',kept:'需处理',offline:'需处理',broken:'需处理',missing:'需处理'})[id]
+ const first=['first','add','wrong','trust'].includes(id)
+ const open=({stopped:'preparing',away:'preparing',ready:'view',bgfailed:'broken',done:'done'})[id]||id
+ $('side').innerHTML=head('工作台',btn('＋','add','text'))+
+  (first?'':btn('旅行相册'+(badge?'<small class="'+(badge==='需处理'?'alert':'')+'">'+badge+'</small>':''),open,reading?'':'active'))+
+  (id==='first'?'':btn('读书清单',id==='preparing'?'away':id==='bgfailed'?'bgfailed':'ready',reading?'active':''))
+ const cancel=btn('取消','first'), select=btn('重新选择文件夹','trust','primary')
+ let body=''
+ switch(id){
+  case 'first':body=block('打开本地网站','',btn('直接打开本地网站','trust','primary'));break
+  case 'add':body=block('添加工作台','选择电脑里存放网站项目的文件夹，打开后就能在侧栏找到它。',btn('选择网页项目文件夹','trust','primary')+cancel,'<p>已添加的工作台</p>'+btn('旅行相册',book,'text'));break
+  case 'wrong':body=block('这里没有找到可打开的网站','请选择整个网站项目的文件夹。如果下载的是压缩包，请先解压，再选择里面的项目文件夹。',cancel+select,detail('缺少 package.json'));break
+  case 'trust':case 'moved':{
+   const moved=id==='moved'
+   body=block(moved?'将工作台连接到「我的相册」？':'添加「旅行相册」到工作台','AgentOS 会在这台电脑上运行项目代码，可能需要下载组件。请只打开你信任的项目。',btn('重新选择文件夹',moved?'missing':'wrong','text')+btn('取消',moved?'missing':'first')+btn(moved?'信任并重新打开':'信任并打开','preparing','primary'),'<div class="path">文稿 / '+(moved?'我的相册':'旅行相册')+'</div>'+detail('npm install · npm run build'))
+   break
+  }
+  case 'preparing':body=block('正在准备「旅行相册」','可以先去做别的事，准备好后侧栏会提示你。','');break
+  case 'away':case 'ready':case 'bgfailed':body=head('读书清单')+page(true);break
+  case 'stopped':body=block('打开「旅行相册」','项目已保留，打开时会自动准备页面。',btn('打开页面','preparing','primary'));break
+  case 'view':case 'done':body=head('旅行相册',btn('用 AI 修改','edit','primary')+btn('刷新预览',id))+page(false,id==='done');break
+  case 'edit':body=head('旅行相册　·　工作台',btn('结束修改','saving','primary'))+block('修改对话','',btn('演练未启用工具','tools','text'),'<div class="message">请把标题改为冬日的苏州。</div><p>已改好标题，结束修改后可以查看新页面。</p>');break
+  case 'tools':body=block('没有可用模型','请安装或启用工具，或选择其他工具。',btn('管理工具','settings','primary')+btn('结束修改','view'));break
+  case 'settings':body=block('模型与工具','在主窗口中管理 AI 工具。',btn('返回工作台','tools','primary'));break
+  case 'saving':body=head('旅行相册')+'<div class="progress">正在更新页面…</div>'+page();break
+  case 'kept':body=head('旅行相册')+'<div class="warning">更新没有成功，你仍然可以使用上一版。<div class="actions">'+booking('saving')+'</div></div>'+page();break
+  case 'missing':body=block('找不到项目文件夹','请重新选择「旅行相册」所在的文件夹。',btn('重新选择文件夹','moved','primary'));break
+  case 'offline':body=block('预览加载失败','网站已启动，但页面没有加载成功。请重新加载或让 AI 检查。',booking('view'));break
+  case 'broken':body=block('暂时打不开「旅行相册」','项目代码可能有误。',booking('preparing'));break
+  case 'repair':{
+   const issue=previousProblem==='offline'?'工作台已启动，但页面加载失败。系统已尝试重新加载页面。':previousProblem==='broken'?'这个工作台打不开。系统已尝试生成页面。':'工作台更新失败，仍在显示上一版。系统已尝试生成页面。'
+   body=head('旅行相册　·　工作台')+block('修复工作台','将用当前模型新建修复对话。只发送问题摘要，不附原始日志和草稿。',btn('取消',previousProblem)+btn('发送修复请求','sent','primary'),'<details><summary>查看将发送的内容</summary>'+issue+'请先在当前项目中只读排查，说明原因和最小修复方案。修改文件、安装组件或扩大权限前，先征得我同意。修复后检查网页是否能正常打开，并说明验证结果。</details>');break
+  }
+  case 'sent':body=block('修复工作台','已收到问题摘要。我会先查看项目并说明原因。','');break
+ }
+ $('canvas').innerHTML=body
+ $('canvas').dataset.current=id
+ $('canvas').setAttribute('aria-label',label)
+ $('ref').textContent='WB-'+ref+'　'+label
+ $('reason').textContent=why
+ $('simulate').innerHTML=(target?btn(simulate,target):'')+(id==='away'?btn('模拟准备失败','bgfailed','text'):id==='saving'?btn('模拟更新失败','kept','text'):'')
+ $('scenarios').value=id
+ document.querySelectorAll('nav [data-state]').forEach(el=>el.setAttribute('aria-pressed',String(el.dataset.state===id)))
+ last=id
+ if(focus)$('canvas').focus({preventScroll:true})
+}
+document.addEventListener('click',e=>{const el=e.target.closest('[data-state]');if(el)show(el.dataset.state,!el.closest('nav'))})
+$('scenarios').onchange=e=>show(e.target.value)
+document.addEventListener('keydown',e=>{if(e.key==='Escape'&&['add','wrong','trust','repair','moved'].includes(last))show(last==='repair'?previousProblem:last==='moved'?'missing':'first',true)})
+show('first')
+</script>
+</body></html>

@@ -1,5 +1,6 @@
 export const LOCAL_APP_RUNTIME_DEFAULTS = {
   prepareTimeoutMs: 120_000,
+  buildTimeoutMs: 300_000,
   readinessTimeoutMs: 60_000,
   probeIntervalMs: 250,
   probeTimeoutMs: 1_000,

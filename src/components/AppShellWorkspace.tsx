@@ -42,6 +42,7 @@ import { ProjectFilePreviewOverlay, type ProjectFilePreviewOverlayState } from '
 // navigation, so it must not sit in the first-paint bundle.
 const SettingsPage = lazy(async () => ({ default: (await import('./setting/SettingsPage')).SettingsPage }))
 export const GeneralSettings = lazy(async () => ({ default: (await import('./setting/SettingsPage')).ProjectSkillsSettingsPage }))
+export const WorkbenchToolSettings = lazy(async () => ({ default: (await import('./setting/SettingsPage')).AgentBackendsSettingsPage }))
 import { useWorkspaceAgentMode } from './useWorkspaceAgentMode'
 import type { AgentModeSettingsResult, HomePluginRunItem } from '../desktop-types'
 import { projectContent } from '../project-content'
@@ -49,7 +50,7 @@ import { RuntimeWorkspace } from './RuntimeWorkspace'
 import type { ChatBrokerSnapshotSource } from './chat/broker-snapshot-source'
 import { useThreadChatSelector } from './chat/thread-chat-state-store'
 import type { RuntimeDevelopmentSnapshot } from '../runtime-development-contract'
-import { runtimeDevelopmentStatus } from './runtime-event-state'
+import { runtimeDevelopmentStatus, workbenchToolbar } from './runtime-event-state'
 
 /** 右侧辅助抽屉开关与当前标签 / Auxiliary side panel open flag and active tab */
 type SidePanelState = {
@@ -122,6 +123,7 @@ type AppShellWorkspaceProps = {
   onReloadRuntime?: () => void
   onNavigateRuntime?: (direction: 'back' | 'forward') => void
   onRelocateRuntime?: () => void
+  onRepairRuntime?: (kind: import('../workbench-repair').RepairKind) => Promise<void>
   onBuildRuntime?: () => void
   onCancelBuildRuntime?: () => void
   runtimeDevelopment?: RuntimeDevelopmentSnapshot
@@ -181,6 +183,7 @@ export function AppShellWorkspace({
   onNavigateRuntime,
   onRelocateRuntime,
   onBuildRuntime,
+  onRepairRuntime,
   onCancelBuildRuntime,
   runtimeDevelopment,
   onRuntimeDevelopmentAction,
@@ -221,6 +224,7 @@ export function AppShellWorkspace({
 
   const { t } = useI18n()
   const runtimeDevelopmentUi = runtimeDevelopmentStatus(t, runtimeDevelopment)
+  const workbenchControls = workbenchToolbar(activeRuntime, runtimeDevelopment)
   const isSettingsChromeHidden = activeViewId === 'settings'
   const [sidePanel, setSidePanel] = useState<SidePanelState>(() => ({ open: false, tab: 'files' }))
   const [filePreview, setFilePreview] = useState<ProjectFilePreviewOverlayState | null>(null)
@@ -578,16 +582,16 @@ export function AppShellWorkspace({
         <div className="app-workspace-top-drag draggable" aria-hidden />
       ) : (
         <header className="app-workspace-header" role="banner">
-          {isRuntimeActive ? <nav className="runtime-preview-navigation no-drag" aria-label={t('runtime.previewNavigation')}>
+          {isRuntimeActive && workbenchControls.navigate ? <nav className="runtime-preview-navigation no-drag" aria-label={t('runtime.previewNavigation')}>
             <button data-mm-label={t('sidebar.back')} type="button" className="btn btn-toolbar" data-testid="runtime-preview-back" title={t('sidebar.back')} aria-label={t('sidebar.back')} onClick={() => onNavigateRuntime?.('back')} disabled={!onNavigateRuntime || !runtimeNavigation.canGoBack}>
               <IconInline name="back" />
             </button>
             <button data-mm-label={t('sidebar.forward')} type="button" className="btn btn-toolbar" data-testid="runtime-preview-forward" title={t('sidebar.forward')} aria-label={t('sidebar.forward')} onClick={() => onNavigateRuntime?.('forward')} disabled={!onNavigateRuntime || !runtimeNavigation.canGoForward}>
               <IconInline name="forward" />
             </button>
-            <button data-mm-label={t('runtime.refresh')} type="button" className="btn btn-toolbar" data-testid="runtime-preview-refresh" title={t('runtime.refresh')} aria-label={t('runtime.refresh')} onClick={onReloadRuntime} disabled={!onReloadRuntime}>
+            {workbenchControls.refresh ? <button data-mm-label={t('runtime.refresh')} type="button" className="btn btn-toolbar" data-testid="runtime-preview-refresh" title={t('runtime.refresh')} aria-label={t('runtime.refresh')} onClick={onReloadRuntime} disabled={!onReloadRuntime}>
               <IconInline name="refresh" />
-            </button>
+            </button> : null}
           </nav> : <span className="app-workspace-title no-drag" id="workspace-title" title={workspaceTitle}>
             {workspaceTitle}
           </span>}
@@ -612,7 +616,7 @@ export function AppShellWorkspace({
                 }}
               />
             ) : null}
-            {isRuntimeActive && onRuntimeDevelopmentAction ? <button data-mm-label={runtimeDevelopmentUi.actionLabel} type="button" className="btn btn-toolbar runtime-chat-window-action" data-testid={runtimeDevelopmentUi.action === 'end' ? 'runtime-end-development' : 'runtime-open-development'} aria-label={runtimeDevelopmentUi.actionLabel} onClick={onRuntimeDevelopmentAction} disabled={runtimeDevelopmentUi.actionDisabled}>
+            {isRuntimeActive && workbenchControls.edit && onRuntimeDevelopmentAction ? <button data-mm-label={runtimeDevelopmentUi.actionLabel} type="button" className="btn btn-toolbar runtime-chat-window-action" data-testid={runtimeDevelopmentUi.action === 'end' ? 'runtime-end-development' : 'runtime-open-development'} aria-label={runtimeDevelopmentUi.actionLabel} onClick={onRuntimeDevelopmentAction} disabled={runtimeDevelopmentUi.actionDisabled}>
               <IconInline name="message" />
               <span>{runtimeDevelopmentUi.actionLabel}</span>
             </button> : null}
@@ -642,7 +646,7 @@ export function AppShellWorkspace({
       <div className="app-workspace-content">
         <main className="app-main" role="main">
           {/* 三视图互斥：`hidden` 保留挂载以维持 Chat 内存态 / Mutually exclusive routes; `hidden` keeps Chat mounted */}
-          {isRuntimeActive && activeWorkspaceTab && activeRuntimeDefinition ? <RuntimeWorkspace
+          {isRuntimeActive && activeWorkspaceTab && activeRuntimeDefinition ? <RuntimeWorkspace key={activeWorkspaceTab.id}
             tab={activeWorkspaceTab}
             definition={activeRuntimeDefinition}
             runtime={activeRuntime ?? null}
@@ -653,6 +657,7 @@ export function AppShellWorkspace({
             onReload={onReloadRuntime ?? (() => undefined)}
             onRelocate={onRelocateRuntime ?? (() => undefined)}
             onBuild={onBuildRuntime}
+            onRepair={onRepairRuntime}
             onCancelBuild={onCancelBuildRuntime}
             onDevelopmentAction={onRuntimeDevelopmentAction}
             logsOpen={localAppLogsOpen}

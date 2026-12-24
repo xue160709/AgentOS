@@ -903,12 +903,14 @@ test('Controlled fixture default page exposes bridge and Preview security contro
   assert.doesNotMatch(source, /<img\s+[^>]*src=/i)
 })
 
-test('Running-process crash uses bounded recovery without changing generation', async () => {
+test('Running-process crash uses bounded recovery without changing generation', { timeout: 3000 }, async (t) => {
   const root = mkdtempSync(`${tmpdir()}/local-app-runtime-`)
   mkdirSync(resolve(root, 'node_modules'))
   writeFileSync(resolve(root, 'package.json'), JSON.stringify({ scripts: { dev: 'fixture' } }))
   const children = []
+  const events = new EventEmitter()
   const supervisor = new runtime.LocalAppRuntimeSupervisor({
+    onEvent: (event) => events.emit(event.type, event),
     allocatePort: async () => 45400 + children.length,
     fetch: async () => ({ status: 200 }),
     sleep: async () => {},
@@ -923,14 +925,19 @@ test('Running-process crash uses bounded recovery without changing generation', 
       return child
     },
   })
+  t.after(async () => {
+    await supervisor.stopAll('app-quit')
+    rmSync(root, { recursive: true, force: true })
+  })
   const first = await supervisor.start(definition(root))
+  const nextReady = once(events, 'ready')
   children[0].emit('exit', 1, null)
-  await new Promise((resolve) => setTimeout(resolve, 10))
+  await nextReady
   const recovered = supervisor.snapshot(first.localAppId)
   assert.equal(recovered.status, 'running')
   assert.equal(recovered.generation, first.generation)
+  assert.equal(recovered.port, 45401)
   assert.equal(children.length, 2)
-  await supervisor.stop(first.localAppId, 'user')
 })
 
 test('Runtime manager shares one same-root instance between a Workspace Tab and the project Runtime', async () => {

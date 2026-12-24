@@ -6,13 +6,19 @@ export function RuntimeDetailsDialog({
   tab,
   definition,
   runtime,
+  editing = false,
   onClose,
+  onRestart,
+  onStop,
   onServeOverrideChange,
 }: {
   tab: WorkspaceTab
   definition: RuntimeDefinition
   runtime: RuntimeSnapshot | null
+  editing?: boolean
   onClose: () => void
+  onRestart: () => void
+  onStop: () => void
   /** `C-RSM-404` / `Q-R5-01`: the view-mode override lives here, not on the workbench. */
   onServeOverrideChange?: (next: RuntimeServeOverride | null) => void
 }) {
@@ -22,22 +28,34 @@ export function RuntimeDetailsDialog({
     setServeOverride(next ?? undefined)
     onServeOverrideChange?.(next)
   }
+  const closeRef = useRef(onClose)
+  closeRef.current = onClose
   const dialogRef = useRef<HTMLElement>(null)
   const logs = runtime?.logs?.slice(-40) ?? []
 
   useEffect(() => {
     const frame = requestAnimationFrame(() => dialogRef.current?.querySelector<HTMLElement>('button')?.focus())
     const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Tab') {
+        const buttons = dialogRef.current?.querySelectorAll<HTMLButtonElement>('button:not(:disabled)')
+        if (!buttons?.length) return
+        const last = buttons[buttons.length - 1]
+        if (document.activeElement === (event.shiftKey ? buttons[0] : last)) {
+          event.preventDefault()
+          ;(event.shiftKey ? last : buttons[0]).focus()
+        }
+        return
+      }
       if (event.key !== 'Escape') return
       event.preventDefault()
-      onClose()
+      closeRef.current()
     }
     document.addEventListener('keydown', onKeyDown)
     return () => {
       cancelAnimationFrame(frame)
       document.removeEventListener('keydown', onKeyDown)
     }
-  }, [onClose])
+  }, [])
 
   return <div className="runtime-details-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose() }}>
     <section ref={dialogRef} className="runtime-details-dialog" role="dialog" aria-modal="true" aria-labelledby="runtime-details-title">
@@ -51,11 +69,18 @@ export function RuntimeDetailsDialog({
         <div><dt>{t('runtime.directory')}</dt><dd title={definition.rootPath}>{definition.rootPath}</dd></div>
         {runtime?.detail ? <div><dt>{t('runtime.detail')}</dt><dd>{runtime.detail}</dd></div> : null}
       </dl>
-      {onServeOverrideChange ? <div className="runtime-details-dialog__view-mode" role="group" aria-label={t('runtime.viewMode')} data-testid="runtime-details-view-mode">
+      {editing ? <p role="status">{t('runtime.waitForEdit')}</p> : null}
+      {!editing && onServeOverrideChange && runtime?.buildStatus !== 'building' ? <div className="runtime-details-dialog__view-mode" role="group" aria-label={t('runtime.viewMode')} data-testid="runtime-details-view-mode">
         <span>{t('runtime.viewMode')}</span>
         <button data-mm-label={t('runtime.viewModeArtifact')} type="button" className="btn btn-toolbar" aria-pressed={serveOverride === 'artifact'} onClick={() => chooseOverride('artifact')}>{t('runtime.viewModeArtifact')}</button>
         <button data-mm-label={t('runtime.viewModeDevelopment')} type="button" className="btn btn-toolbar" aria-pressed={serveOverride === 'server'} onClick={() => chooseOverride('server')}>{t('runtime.viewModeDevelopment')}</button>
         {serveOverride ? <button data-mm-label={t('runtime.viewModeAuto')} type="button" className="btn btn-ghost" onClick={() => chooseOverride(null)}>{t('runtime.viewModeAuto')}</button> : null}
+      </div> : null}
+      {runtime && !editing ? <div className="runtime-details-dialog__view-mode">
+        <button data-mm-label={t('runtime.restart')} type="button" className="btn btn-ghost" onClick={onRestart}
+          disabled={['starting', 'building', 'preparing', 'path_missing'].includes(runtime.status) || runtime.buildStatus === 'building'}>{t('runtime.restart')}</button>
+        <button data-mm-label={t('runtime.stop')} data-testid="runtime-stop" type="button" className="btn btn-ghost" onClick={onStop}
+          disabled={!['preparing', 'starting', 'running', 'development', 'degraded'].includes(runtime.status) || runtime.buildStatus === 'building'}>{t('runtime.stop')}</button>
       </div> : null}
       <section className="runtime-details-dialog__logs" aria-label={t('runtime.logs')}>
         <h3>{t('runtime.logs')}</h3>

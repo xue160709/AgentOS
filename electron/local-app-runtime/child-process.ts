@@ -145,15 +145,19 @@ export class RuntimeChildProcess {
     const child = this.process
     return new Promise((resolve) => {
       let settled = false
+      let stopping: RuntimeChildExit | undefined
       let timer: ReturnType<typeof setTimeout> | undefined
       const finish = (result: RuntimeChildExit) => {
-        if (settled) return
+        if (settled || (stopping && stopping !== result)) return
         settled = true
         if (timer !== undefined) clearTimeout(timer)
         options.signal?.removeEventListener('abort', onAbort)
         resolve(result)
       }
       const stopThenFinish = (result: RuntimeChildExit) => {
+        if (settled || stopping) return
+        // terminate() itself can cause exit before it resolves. Keep the original timeout/abort reason.
+        stopping = result
         void this.terminate().finally(() => finish(result))
       }
       const onAbort = () => stopThenFinish({ code: null, signal: 'SIGTERM', aborted: true })

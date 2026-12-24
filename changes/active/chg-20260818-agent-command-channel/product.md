@@ -1,14 +1,26 @@
 ---
 change_id: chg-20260818-agent-command-channel
-revision: 5
+revision: 6
 change_type: product
-status: implementing
+status: delivered
+outcome: "Revision 6 工作台新手流程 P0 / P1 已完成实现与 V2 开发自检。未执行真实新手试用或独立版本验收。"
+impl_commit: "uncommitted base f2bc9ffd9e6cc3974c5e219723d71262c1bbe35f + scoped diff sha256 a6e029be0ccb4191fe33b14e9e792ad9007f79496bc5853acc82b8b542806d2d"
 confirmation_source: explicit_user_statement
-aligned_at: 2026-09-28
+aligned_at: 2026-12-24
 verify_policy: none
 ---
 
 # Product — chg-20260818-agent-command-channel
+
+## Revision 6 · 工作台新手流程
+
+2026-12-24 用户要求按同轮建议的 P0、P1 和新手验收标准设计开发。仅改本地工作台。继承 R5 的自动判断与已授权目录边界，更新添加、恢复、修改与后台反馈。保留历次证据及原验收档位。
+
+完成定义：首次使用者不需要学习命令、端口、构建方式或复制日志，就能添加和打开本地项目、用 AI 修改、从一次故障中恢复，并在下次启动后找到原工作台。系统先做安全恢复，必要时才让用户选择目录或请求 AI。保留可看的旧版，区分更新失败与完全打不开。AI 使用原有模型和权限流程，不因后台出错自动发送信息。
+
+不含 P2 的网址、拖放、自然语言接入与从零生成工作台。场景见 [R6 清单](TODO.md)，早期任务仍见 [tasks.md](tasks.md)。
+
+本次交付只覆盖 WB-01 至 WB-06。共用目录的早期命令通道检查和正式验收仍按根 TODO 保留，未随本轮关闭或移动。上方版本记录绑定工作区差异，未创建 Git 提交。
 
 > 容器迁移说明（2026-08-31）：本 change 建立早于 `product.md` 容器约定，产品事实与确认记录原生保存在 [`proposal.md`](proposal.md)（frontmatter + 已确认范围表）。本文件由 `product-spec` 从该来源同步建立，**不新增任何产品事实**；`exploration.md` 为 2026-08-31 追加的证据附录（§5 用户证据，全部 `agent_proposal`），不属于对齐草稿、不改变已确认范围。
 

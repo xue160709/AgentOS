@@ -3,10 +3,10 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="change-status" content="implementing">
-<meta name="change-revision" content="5">
-<meta name="change-stage" content="实施中">
-<title>Runtime 开发会话与伺服探测 · 汇报</title>
+<meta name="change-status" content="delivered">
+<meta name="change-revision" content="6">
+<meta name="change-stage" content="完成">
+<title>工作台 · 从添加网站到再次打开</title>
 <style>
 :root{
   --bg:#faf9f6;--ink:#1d1d1f;--muted:#6e6e73;--line:#e3e1db;
@@ -54,14 +54,77 @@ svg .edge{stroke:var(--muted);fill:none;marker-end:url(#a)}
 footer{color:var(--muted);font-size:.8rem;margin-top:2rem;border-top:1px solid var(--line);padding-top:1rem}
 footer a{color:var(--accent);text-decoration:none}
 .p0{color:var(--warn);font-weight:700}
+
+main{max-width:900px;overflow-wrap:anywhere}
+.eyebrow{color:var(--ok);font-size:.8rem;font-weight:600;margin-bottom:.8rem}
+h1{font-size:clamp(1.7rem,4vw,2.4rem);letter-spacing:-.04em}
+h2{font-size:1.15rem}
+section{padding:1.35rem 1.55rem;margin-bottom:1rem;border-radius:14px}
+.links{display:flex;align-items:center;gap:1rem;flex-wrap:wrap;margin-top:1.2rem;font-size:.9rem}
+a{color:var(--accent);text-underline-offset:3px}
+.primary{padding:.6rem .9rem;border-radius:9px;text-decoration:none;background:var(--ink);color:var(--card)}
+.journey{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:1.3rem}
+.journey b,.results strong{color:var(--ok)}
+.journey p,.cases{font-size:.93rem}
+.cases{margin-bottom:0}.cases>div{border-top:1px solid var(--line);padding:.65em 0;display:grid;grid-template-columns:minmax(150px,30%) 1fr;gap:1em}
+dt{font-weight:600}dd{margin:0}
+.results{padding:.8rem .9rem;border-radius:10px;background:var(--soft)}
+.previous{margin-top:2.2rem;font-size:.87rem;overflow:auto}
+.previous summary{cursor:pointer;color:var(--muted);margin-bottom:1.2rem}
+.previous svg{max-width:100%;height:auto}.previous .figs figure{min-width:0}
+.previous>div{margin-top:1.5rem}
+@media(max-width:660px){body{padding:1.2rem .9rem 2rem}section{padding:1.05rem} .journey,.cases>div{grid-template-columns:1fr;gap:.4rem}.results strong{display:block}.previous{max-width:100%}}
 </style>
 </head>
 <body>
 <main>
-<h1>Runtime 开发会话与伺服探测</h1>
+<div class="eyebrow">AgentOS　／　工作台　／　P0 + P1</div>
+<h1>选好文件夹，就能看网站</h1>
+<p class="sub">2026 年 12 月 24 日　·　Revision 6　·　开发自检完成</p>
+<section class="decide">
+<h2>需要你决定什么</h2>
+<p><strong>本轮已按确认范围完成开发，没有待选方案。</strong> 可以重点看两个时刻。选错文件夹后，知道下一步点哪里吗？更新失败时，能分辨现在看到的是哪一版吗？</p>
+<div class="links"><a class="primary" href="mockup-r6.html">打开交互演练　↗</a><a href="TODO.md">查看测试和边界</a></div>
+</section>
+<section>
+<h2>新手容易卡在哪里</h2>
+<p>用户想看自己的网站，界面却要求他们先判断要不要生成页面、重启服务或切换开发模式。看到空白时，也很难分辨是网站没启动、页面加载失败，还是文件夹被挪走了。</p>
+</section>
+<section>
+<h2>现在怎么用</h2>
+<div class="journey">
+<div><b>01　选文件夹</b><p>首次打开应用可以直接选本地网站。先看清路径和运行说明，再决定是否信任。</p></div>
+<div><b>02　看网站</b><p>点击已添加的工作台即可打开。准备时间长时可以做别的事，侧栏会提示结果。</p></div>
+<div><b>03　用 AI 修改</b><p>在这个网站自己的对话中说出需求，完成后点“结束修改”看结果。浏览网站不要求配置 AI。</p></div>
+</div>
+<h3>打不开时，页面会告诉你下一步</h3>
+<dl class="cases">
+<div><dt>选错或移动了文件夹</dt><dd>直接重选，确认新位置后找回原工作台。</dd></div>
+<div><dt>网页没有加载出来</dt><dd>先自动重载一次。仍然失败时可以手动重试，不用重启整个项目。</dd></div>
+<div><dt>项目出错</dt><dd>重试或让 AI 修复。可先查看问题摘要，取消不会发送，原对话草稿仍在。</dd></div>
+<div><dt>新版本没有生成</dt><dd>静态网站继续显示可用的上一版。提示条在页面上方，保留修复与重试入口。</dd></div>
+</dl>
+</section>
+<section>
+<h2>实际改了什么，如何验证</h2>
+<p><strong>P0</strong> 简化添加和信任，合并打开入口，按问题给出恢复动作。目录与代码授权仍由主进程检查。</p>
+<p><strong>P1</strong> 让修改在独立对话中完成。后台准备只更新侧栏，更新失败可恢复，退出应用后能够找回已有工作台。</p>
+<p class="results"><strong>301 / 301</strong> 相关自动测试　　<strong>18 / 18</strong> 桌面场景　　<strong>4 / 4</strong> 最小窗口检查</p>
+<p>类型检查和隔离构建通过。实际运行了三个 Electron 进程，检查本地依赖只安装一次、页面断开重载、跨窗口修复、修改失败重试、文件夹移动和应用重新启动。主窗口缩至 640 × 480、修改窗口缩至 720 × 560 后，关键按钮都可以操作。</p>
+<p><a href="TODO.md">逐项查看 WB-01 至 WB-06</a>　<a href="design.md">设计说明</a>　<a href="../../../scripts/verify-workbench-window.cjs">桌面走查脚本</a></p>
+</section>
+<section>
+<h2>还需要验证什么</h2>
+<p>目录由脚本代选，AI 使用本机模拟工具。模拟工具经过真实对话接口，收到用户后续同意才写入临时项目。真实模型的排查效果仍取决于项目、工具和实际权限。需重启的本地服务在更新时可能短暂中断。</p>
+<p>未执行真实新手试用、独立版本验收、安装或发布。建议让第一次使用的人自己打开一个网站，改一次标题，处理一次故障，下次再找回来。记录需要求助的步骤。</p>
+<p>网址接入、拖入文件夹和从一句话新建网站均留在下一阶段。早期命令通道的未结事项仍保留在原清单中。</p>
+</section>
+
+<details class="previous"><summary>查看 2026 年 9 月的历史记录 · Revision 5</summary>
+<h2>Runtime 开发会话与伺服探测</h2>
 <p class="sub">chg-20260818-agent-command-channel · Revision 5 · 实施中 · 最近确认 2026-09-28</p>
 
-<section class="decide">
+<div class="decide">
 <h2>需要你决定什么</h2>
 <ul>
 <li><strong>已定（9-28）— Revision 5</strong>：你已确认——所有入口统一走四档探测；源码有更新自动重建（应用重启恢复、关闭后重开、重启运行时、↻ 时检查，AI 修改结束直接重建，切页不触发）；工作台正常态零按钮、菜单只留四项；局域网可访问是预期行为。实施顺序：预览自动出现 → 失败说真话 → 自动重建 → 按钮与菜单精简。</li>
@@ -71,15 +134,15 @@ footer a{color:var(--accent);text-decoration:none}
 <li><strong>决定 3 — 两个产品裁决</strong>：①构建进行中用户切走页面，构建应该<b>继续</b>还是<b>中止</b>？（现状：静默杀掉，用户以为成功了）②「停止」是否立即作废旧一代事件（结构性修复 R-07）？</li>
 <li><strong>决定 4 — 验收方式</strong>：全部发现与正式验收仍是 UNTESTED / 未执行。是否授权一轮真实 GUI 走查，同时覆盖正式验收与评审复核？</li>
 </ul>
-</section>
+</div>
 
-<section>
+<div>
 <h2>要解决什么问题（定稿）</h2>
 <p>你 8-30 实测确认的三个事实：导入的项目永远不会带 <code>agentos</code> 声明块，全部退化成常驻 dev；常驻 dev 使同目录两个 Runtime 争抢执行锁，<b>项目首页卡片因此无法运行</b>；普通用户不应接触 npm / build / 端口术语。</p>
 <p>目标：平时看的是构建产物，只有让 AI 改的时候才跑 dev——对自建 <code>.agentos</code> 和导入目录一视同仁。</p>
-</section>
+</div>
 
-<section>
+<div>
 <h2>打算怎么做（已收敛，R3+R4 已落码）</h2>
 <div class="figs">
 <figure>
@@ -114,9 +177,9 @@ footer a{color:var(--accent);text-decoration:none}
 <figcaption>普通用户全程不接触 npm 术语；收口只发生在会话结束。</figcaption>
 </figure>
 </div>
-</section>
+</div>
 
-<section>
+<div>
 <h2>要动哪些地方（进度 + 评审发现）</h2>
 <p>R3（开发会话）与 R4（四档探测）任务清单全部完成，Development Check 与 GUI smoke 通过<span class="badge ok">已落码</span>；正式 GUI 验收未全量执行<span class="badge warn">待验收</span>。</p>
 <h3>9-28 真实使用：工作台「构建 / 重启运行时」双入口</h3>
@@ -187,9 +250,9 @@ footer a{color:var(--accent);text-decoration:none}
 <tr><td>R-10〜R-21</td><td>取消后重建空操作、误报「预览更新失败」、失败态按钮全灰/死按钮、旧错误黏滞不清除、改源码永不提示可更新、失败红字被晚到事件冲掉等 12 组</td><td>P2/P3</td></tr>
 </table>
 <p class="inferred">全部为静态代码审查（有精确行号），未真机复现<span class="badge">未验证</span>；守住的底线：last-good 在一切失败路径下不丢、产物副本隔离、防旧构建覆盖新构建的栅栏完整。明细见 exploration.md §7。</p>
-</section>
+</div>
 
-<section>
+<div>
 <h2>代价和风险</h2>
 <h3>用户会怎么感受这些缺口<span class="badge">模拟心声 E4 · 非真实用户语录</span></h3>
 <div class="voice"><b>F1 失败不知因：</b>「它说『需要处理』，但没说要处理什么。我得重新点进去翻聊天记录才知道。」</div>
@@ -210,11 +273,15 @@ footer a{color:var(--accent);text-decoration:none}
 <li>评审全部为静态证据：真实耗时、时序（F11）、重启观感均 <b>未验证</b>，需 REAL 走查升级。</li>
 <li class="inferred">考虑过把评审发现直接写入正式 PRD——因均属候选（agent_proposal）而排除，先落 exploration.md §5 待你圈定范围。</li>
 </ul>
-</section>
+</div>
 
-<footer>
+<p class="sub">
 chg-20260818-agent-command-channel · revision 5 · 实施中 · Revision 5 于 2026-09-28 对话确认（记录于 proposal.md）<br>
 <a href="product.md">product.md</a> · <a href="design.md">design.md</a> · <a href="exploration.md">exploration.md</a> · <a href="Paintpoints.md">Paintpoints.md</a> · <a href="mockup.html">mockup.html</a> · <a href="mockup-r5.html">mockup-r5.html</a> · <a href="proposal.md">proposal.md</a> · <a href="tasks.md">tasks.md</a>
+</p>
+</details>
+<footer>chg-20260818-agent-command-channel · Revision 6 · 完成开发自检 · 2026-12-24 用户对话确认范围<br>
+<a href="product.md">产品范围</a>　<a href="design.md">设计</a>　<a href="exploration.md">探索与证据</a>　<a href="tasks.md">历次任务</a>
 </footer>
 </main>
 </body>

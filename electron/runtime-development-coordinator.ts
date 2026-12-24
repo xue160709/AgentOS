@@ -345,6 +345,15 @@ export class RuntimeDevelopmentCoordinator implements RuntimeEditRunnerHook {
     return Boolean(session && session.phase === 'saving' && session.exitRequested && session.buildOperationId === fence.operationId && !this.quitting)
   }
 
+  /** A user retried from the workbench after the editing window closed. Only
+   * that failed session may be cleared by its completed, successful refresh. */
+  completePreviewRecovery(authority: RuntimeDevelopmentAuthority): boolean {
+    const session = this.current(authority)
+    if (!session || this.quitting || session.phase !== 'preview_update_failed') return false
+    this.close(session, false, '已更新页面。')
+    return true
+  }
+
   completeSave(fence: RuntimeDevelopmentOperationFence, result: 'saved' | 'build-failed' | 'aborted'): boolean {
     const session = this.current(fence)
     if (!session || session.buildOperationId !== fence.operationId) return false
@@ -355,7 +364,7 @@ export class RuntimeDevelopmentCoordinator implements RuntimeEditRunnerHook {
     } else if (result === 'build-failed') {
       session.phase = 'preview_update_failed'
       session.errorCode = 'runtime-build-failed'
-      session.userMessage = '预览更新失败，仍显示上一版。'
+      session.userMessage = '修改已保留，页面未更新。'
       this.publish(session)
     } else {
       session.phase = 'needs_attention'

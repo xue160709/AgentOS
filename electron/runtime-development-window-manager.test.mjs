@@ -19,18 +19,36 @@ class FakeWindow {
   destroy() { if (this.destroyed) return; this.destroyed = true; this.emit('closed'); this.webListeners.get('destroyed')?.() }
 }
 
-function harness({ failLoad = false, activateGeneration = 4, loadGate } = {}) {
+function harness({ failLoad = false, activateGeneration = 4, loadGate, onRepair } = {}) {
   const { RuntimeDevelopmentWindowManager } = load(resolve(root, 'runtime-development-window-manager.ts')); const windows = []; const calls = []; const caps = new Map()
   const capabilities = { registerRuntimeDevelopmentWindow: (id, scope, routeGeneration, developmentGeneration) => { const capability = { kind: 'runtime-development', webContentsId: id, runtimeScopeId: scope, routeGeneration, developmentGeneration }; caps.set(id, capability); calls.push(`cap:${id}:${developmentGeneration}`); return capability }, unregister: (id) => { caps.delete(id); calls.push(`unregister:${id}`) } }
   const store = { state: new Map(), get: async (scope) => ({ schemaVersion: 1, runtimeScopeId: scope, draft: '', updatedAt: 0 }), resolveBounds: () => ({ x: 0, y: 0, width: 1000, height: 700 }), save: async (scope, input) => { calls.push(`save:${scope}`); return { schemaVersion: 1, runtimeScopeId: scope, draft: input.patch.draft ?? '', bounds: input.patch.bounds, updatedAt: 1 } }, flush: async () => { calls.push('flush') } }
   const manager = new RuntimeDevelopmentWindowManager({
     createWindow: (options) => { const window = new FakeWindow(windows.length + 10, failLoad ? new Error('load-failed') : null, loadGate); window.options = options; windows.push(window); return window }, rendererEntry: 'http://renderer.test/index.html', preloadPath: '/preload.mjs', capabilities, viewStateStore: store,
+    onRepair,
     prepare: async (scope) => ({ context: { runtimeScopeId: scope, runtimeName: scope === 'workspace:a' ? 'Alpha' : 'Beta', ownerLabel: '工作台', scopeAvailable: true }, authority: { runtimeScopeId: scope, routeGeneration: 2, developmentGeneration: 3 }, action: 'open' }),
     activate: async (preparation) => { calls.push('activate'); return { runtimeScopeId: preparation.authority.runtimeScopeId, routeGeneration: 2, developmentGeneration: activateGeneration, phase: 'live', activeRunCount: 0, activeAgentLeaseCount: 0, waitingPromptCount: 0, hasChanges: false, canSubmit: true, canReopen: false, canEnd: true, exitRequested: false, autoSaveAttempted: false } },
     requestExit: (authority) => calls.push(`exit:${authority.runtimeScopeId}:${authority.developmentGeneration}`), onCapabilityRegistered: (capability) => calls.push(`presence:${capability.webContentsId}:${capability.developmentGeneration}`), onWindowState: () => {}, onWindowCleanup: (id) => { calls.push(`cleanup:${id}`); capabilities.unregister(id) },
   })
   return { manager, windows, calls, caps }
 }
+
+test('WB-04 simultaneous open and repair use one window and send the brief only to the active capability', async () => {
+  const sent = []
+  const h = harness({ onRepair: (id, authority, brief) => sent.push({ id, authority, brief }) })
+  const brief = { id: 'case-1', kind: 'open', problem: 'timeout', attempt: 'start', restarted: false }
+  const [first, repair] = await Promise.all([h.manager.open('workspace:a'), h.manager.open('workspace:a', brief)])
+  assert.equal(first.window, repair.window)
+  assert.equal(h.windows.length, 1)
+  assert.equal(h.calls.filter(value => value === 'activate').length, 1)
+  assert.deepEqual(sent, [{
+    id: first.window.webContents.id, authority: { runtimeScopeId: 'workspace:a', routeGeneration: 2, developmentGeneration: 4 }, brief,
+  }])
+  const other = await h.manager.open('workspace:b')
+  assert.equal(other.context.repair, undefined)
+  assert.equal(h.manager.contextFor(other.window.webContents.id).repair, undefined)
+  assert.doesNotMatch(first.window.url, /case-1|timeout/)
+})
 
 test('same scope focuses one window while different scopes stay independent', async () => {
   const h = harness(); const first = await h.manager.open('workspace:a'); const duplicate = await h.manager.open('workspace:a'); const other = await h.manager.open('workspace:b')

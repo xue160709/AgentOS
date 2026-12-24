@@ -6,13 +6,13 @@ import type { PreviewStatus, RuntimeSnapshot } from './types'
 import { runtimePreviewReady } from './runtime-event-state'
 
 /** `placeholder` lets a surface replace the default status text shown while no page is visible. */
-export type RuntimePreviewProps = { host: RuntimePreviewHost; runtime: RuntimeSnapshot | null; active: boolean; testId?: string; placeholder?: ReactNode }
+export type RuntimePreviewProps = { host: RuntimePreviewHost; runtime: RuntimeSnapshot | null; active: boolean; testId?: string; placeholder?: ReactNode; failure?: (retry: () => void) => ReactNode }
 
 export function runtimePreviewBoundsFromRect(rect: Pick<DOMRect, 'left' | 'top' | 'width' | 'height'>) {
   return { x: Math.max(0, Number.isFinite(rect.left) ? rect.left : 0), y: Math.max(0, Number.isFinite(rect.top) ? rect.top : 0), width: Math.max(0, Number.isFinite(rect.width) ? rect.width : 0), height: Math.max(0, Number.isFinite(rect.height) ? rect.height : 0) }
 }
 
-export function RuntimePreview({ host, runtime, active, testId = 'runtime-preview', placeholder }: RuntimePreviewProps) {
+export function RuntimePreview({ host, runtime, active, testId = 'runtime-preview', placeholder, failure }: RuntimePreviewProps) {
   const { t } = useI18n()
   const hostRef = useRef<HTMLDivElement>(null)
   const previewIdRef = useRef<string | null>(null)
@@ -20,6 +20,22 @@ export function RuntimePreview({ host, runtime, active, testId = 'runtime-previe
   const [previewStatus, setPreviewStatus] = useState<PreviewStatus>('idle')
   const [previewMountKey, setPreviewMountKey] = useState(0)
   const previewReady = runtimePreviewReady(runtime)
+  const [retryKey, setRetryKey] = useState(0)
+  const autoRetried = useRef<string | undefined>(undefined)
+  const effectivePreviewStatus = !previewReady ? 'idle' : previewStatus === 'failed' ? 'failed'
+    : runtime?.previewStatus && runtime.previewStatus !== 'idle' && runtime.previewStatus !== 'closed'
+      ? runtime.previewStatus : previewStatus
+  const failed = effectivePreviewStatus === 'failed' || effectivePreviewStatus === 'degraded'
+  const identity = host.kind === 'workspace-tab' ? host.workspaceTabId + '/' + runtime?.runtimeId : ''
+  // 只重建失败的视图一次，不重跑整个项目，也不无限刷新用户页面。
+  useEffect(() => {
+    if (!identity || !failed || autoRetried.current === identity) return
+    const timer = window.setTimeout(() => {
+      autoRetried.current = identity
+      setRetryKey(key => key + 1)
+    }, 450)
+    return () => window.clearTimeout(timer)
+  }, [identity, failed])
   useEffect(() => {
     const request = ++requestRef.current
     let cancelled = false
@@ -27,7 +43,7 @@ export function RuntimePreview({ host, runtime, active, testId = 'runtime-previe
     if (previous) void window.desktop?.setRuntimePreviewVisible?.(previous, false)
     previewIdRef.current = null
     if (!active || !previewReady || !window.desktop?.createRuntimePreview) {
-      setPreviewStatus(runtime?.status === 'degraded' ? 'degraded' : 'idle')
+      setPreviewStatus(previewReady ? 'failed' : 'idle')
       return () => { cancelled = true; requestRef.current += 1 }
     }
     setPreviewStatus('loading')
@@ -36,7 +52,7 @@ export function RuntimePreview({ host, runtime, active, testId = 'runtime-previe
       if (!result.ok) { setPreviewStatus('failed'); return }
       previewIdRef.current = result.previewId
       setPreviewMountKey((key) => key + 1)
-      setPreviewStatus(result.status === 'ready' ? 'ready' : 'loading')
+      setPreviewStatus(result.status === 'ready' ? 'ready' : result.status === 'failed' || result.status === 'degraded' ? 'failed' : 'loading')
     }).catch(() => { if (!cancelled && requestRef.current === request) setPreviewStatus('failed') })
     return () => {
       cancelled = true
@@ -47,14 +63,15 @@ export function RuntimePreview({ host, runtime, active, testId = 'runtime-previe
         void window.desktop?.setRuntimePreviewVisible?.(previewId, false)
       }
     }
-  }, [active, host.kind, host.kind === 'project-home' ? host.projectId : host.workspaceTabId, host.kind === 'project-home' ? host.mountId : host.runtimeDefinitionId, host.runtimeDefinitionId, runtime?.generation, runtime?.readyUrl, runtime?.previewUrl, runtime?.mode, previewReady])
+  }, [active, retryKey, host.kind, host.kind === 'project-home' ? host.projectId : host.workspaceTabId, host.kind === 'project-home' ? host.mountId : host.runtimeDefinitionId, host.runtimeDefinitionId, runtime?.generation, runtime?.readyUrl, runtime?.previewUrl, runtime?.mode, previewReady])
   useEffect(() => {
     const element = hostRef.current
     const previewId = previewIdRef.current
     if (!element || !previewId || !window.desktop?.setRuntimePreviewBounds || !window.desktop.setRuntimePreviewVisible) return
     let resizeActive = false
-    let modalActive = Boolean(document.querySelector('.agentos-pairing-backdrop'))
-    const sync = () => { void window.desktop?.setRuntimePreviewBounds?.(previewId, runtimePreviewBoundsFromRect(element.getBoundingClientRect())); if (!resizeActive) void window.desktop?.setRuntimePreviewVisible?.(previewId, active && !modalActive) }
+    const hasModal = () => Boolean(document.querySelector('.agentos-pairing-backdrop, .local-app-dialog-backdrop, .runtime-details-backdrop'))
+    let modalActive = hasModal()
+    const sync = () => { void window.desktop?.setRuntimePreviewBounds?.(previewId, runtimePreviewBoundsFromRect(element.getBoundingClientRect())); if (!resizeActive) void window.desktop?.setRuntimePreviewVisible?.(previewId, active && !failed && !modalActive && !hasModal()) }
     let resumeFrame: number | null = null
     const onResizeActive = (event: Event) => {
       const resizing = (event as RuntimePreviewResizeEvent).detail?.active === true
@@ -75,10 +92,9 @@ export function RuntimePreview({ host, runtime, active, testId = 'runtime-previe
     window.addEventListener('scroll', sync, true)
     window.addEventListener(RUNTIME_PREVIEW_RESIZE_EVENT, onResizeActive)
     return () => { window.removeEventListener(RUNTIME_PREVIEW_MODAL_EVENT, onModal); if (resumeFrame !== null) window.cancelAnimationFrame(resumeFrame); observer?.disconnect(); window.removeEventListener('resize', sync); window.removeEventListener('scroll', sync, true); window.removeEventListener(RUNTIME_PREVIEW_RESIZE_EVENT, onResizeActive); void window.desktop?.setRuntimePreviewVisible?.(previewId, false) }
-  }, [active, previewMountKey])
-  const effectivePreviewStatus = runtime?.previewStatus && runtime.previewStatus !== 'idle'
-    ? runtime.previewStatus
-    : previewStatus
+  }, [active, previewMountKey, failed])
+  const body = failed && failure && autoRetried.current === identity
+    ? failure(() => setRetryKey(key => key + 1)) : placeholder
   const staticLifecycleStatus = runtime?.mode === 'static' && !['stopped', 'failed', 'path_missing'].includes(runtime.status)
     ? runtime.buildStatus ?? runtime.status
     : runtime?.status
@@ -104,5 +120,5 @@ export function RuntimePreview({ host, runtime, active, testId = 'runtime-previe
                       : staticLifecycleStatus === 'failed' ? t('runtime.runtimeFailed')
                         : staticLifecycleStatus === 'path_missing' ? t('runtime.runtimePathMissing')
                           : t('runtime.runtimeStopped')
-  return <div ref={hostRef} className={`runtime-preview-host is-${effectivePreviewStatus}`} data-testid={testId} role="region" aria-label={status}>{effectivePreviewStatus !== 'ready' ? (placeholder ? <div className="local-app-preview-placeholder">{placeholder}</div> : <div className="local-app-preview-placeholder" role="status"><strong>{status}</strong><span>{runtime?.detail ?? t('runtime.preview')}</span></div>) : null}</div>
+  return <div ref={hostRef} className={`runtime-preview-host is-${effectivePreviewStatus}`} data-testid={testId} role="region" aria-label={status}>{effectivePreviewStatus !== 'ready' ? (body ? <div className="local-app-preview-placeholder">{body}</div> : <div className="local-app-preview-placeholder" role="status"><strong>{status}</strong><span>{runtime?.detail ?? t('runtime.preview')}</span></div>) : null}</div>
 }

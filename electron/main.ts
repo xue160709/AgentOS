@@ -137,6 +137,7 @@ import { fingerprintStaticSource, resolveStaticRequest, STATIC_PREVIEW_SCHEME } 
 import type { StaticPreviewRegistry } from './local-app-runtime/static'
 import { RuntimeEditCoordinator } from './runtime-edit-coordinator'
 import { RuntimeChatBroker } from './runtime-chat-broker'
+import { repairBrief } from '../src/workbench-repair'
 import { RuntimeDevelopmentCoordinator } from './runtime-development-coordinator'
 import { canonicalizeProspectiveProjectRuntimeRoot, RuntimeDevelopmentRuntimeBridge } from './runtime-development-runtime-bridge'
 import { RuntimeDevelopmentThreadStore } from './runtime-development-thread-store'
@@ -973,6 +974,8 @@ function installProjectChatProductionComposition(): void {
     threadBelongsToScope: (runtimeScopeId, threadId) => runtimeStore.read().runtimeDevelopmentThreads.some((thread) => thread.runtimeScopeId === runtimeScopeId && thread.id === threadId),
   })
   const runtimeWindowManager = new RuntimeDevelopmentWindowManager({
+    editTitle: () => (normalizeUiLocale(getDesktopPreferencesStore().read().locale) === 'zh' ? zh : en).runtime.modifyWithAi,
+    onRepair: (id, authority, brief) => runtimeDeliver(id, { type: 'repair', ...authority, brief }),
     createWindow: (options) => new BrowserWindow(options), rendererEntry, preloadPath: path.join(__dirname, 'preload.mjs'), capabilities, viewStateStore: runtimeViewStateStore,
     prepare: async (runtimeScopeId) => {
       const resolved = resolveRuntimeChatScope(runtimeScopeId)
@@ -992,7 +995,8 @@ function installProjectChatProductionComposition(): void {
       }
     },
     activate: async (preparation) => {
-      if (preparation.action === 'reenter') return runtimeBridge!.reenter(preparation.authority.runtimeScopeId)
+      const editOptions = { repair: Boolean(preparation.context.repair) }
+      if (preparation.action === 'reenter') return runtimeBridge!.reenter(preparation.authority.runtimeScopeId, editOptions)
       if (preparation.action === 'reuse-session') return runtimeCoordinator.snapshot(preparation.authority.runtimeScopeId) ?? null
       const resolved = resolveRuntimeChatScope(preparation.authority.runtimeScopeId)
       if (!resolved) return null
@@ -1012,7 +1016,7 @@ function installProjectChatProductionComposition(): void {
         runtimeCoordinator.failOpening(preparation.authority, 'runtime-trust-required', '此 Runtime 尚未获得目录权限。')
         return runtimeCoordinator.snapshot(preparation.authority.runtimeScopeId) ?? null
       }
-      return runtimeBridge!.open(preparation.authority)
+      return runtimeBridge!.open(preparation.authority, editOptions)
     },
     requestExit: (authority) => { runtimeCoordinator.requestExit(authority) },
     onActivated: (webContentsId, snapshot) => runtimeDeliver(webContentsId, { type: 'development', runtimeScopeId: snapshot.runtimeScopeId, routeGeneration: snapshot.routeGeneration, developmentGeneration: snapshot.developmentGeneration, snapshot }),
@@ -1761,7 +1765,7 @@ if (gotSingleInstanceLock) {
 
     registerAppUpdaterIpc(() => win, { beforeQuitAndInstall: prepareForAppQuit })
 
-    ipcMain.handle(DESKTOP_INVOKE_CHANNELS.openRuntimeDevelopment, async (event, rawTarget: unknown): Promise<OpenRuntimeDevelopmentResult> => {
+    ipcMain.handle(DESKTOP_INVOKE_CHANNELS.openRuntimeDevelopment, async (event, rawTarget: unknown, repair: unknown): Promise<OpenRuntimeDevelopmentResult> => {
       console.info('[runtime-development/ipc] enter', { operation: 'open' })
       if (!win || event.sender.id !== win.webContents.id || event.senderFrame !== event.sender.mainFrame) return runtimeDevelopmentFailure('runtime-scope-stale', '当前窗口无权打开 Runtime 开发。')
       // Renderer only names the page object. Main fresh-reads its owner/host
@@ -1786,12 +1790,27 @@ if (gotSingleInstanceLock) {
         }
       }
       const definition = scope.runtimeDefinitionId ? readRuntimeDefinition(scope.runtimeDefinitionId) : null
+      // 仅接受意图。授权、目录与故障摘要均由 Main 确定，在切换到修改会话之前截取。
+      if (repair !== undefined && (resolvedTarget.target.kind !== 'workspace-runtime' || !definition ||
+          (repair !== 'open' && repair !== 'update' && repair !== 'preview'))) {
+        return runtimeDevelopmentFailure('runtime-scope-stale', 'Invalid repair target')
+      }
+      if (definition?.owner.kind === 'workspace') {
+        try {
+          const canonical = await assertRuntimeTrust(definition)
+          if (definition.canonicalRoot && canonical !== definition.canonicalRoot) throw new Error('local-app-trust-required')
+        } catch (error) {
+          const missing = error instanceof Error && error.message === 'local-app-path-missing'
+          return runtimeDevelopmentFailure(missing ? 'runtime-root-missing' : 'runtime-trust-required', 'Access unavailable')
+        }
+      }
+      const brief = repair && definition ? repairBrief(repair, localAppRuntimeManager.get(definition.id), randomUUID()) : undefined
       const currentLease = localAppRuntimeManager.getRootExecutionRegistry().getByRoot(definition?.canonicalRoot ?? scope.runtimeRoot)
       if (currentLease && currentLease.runtimeScopeId !== resolvedTarget.runtimeScopeId) {
         return runtimeDevelopmentConflict(event.sender.id, currentLease)
       }
       try {
-        const opened = await runtimeDevelopmentWindowManager.open(resolvedTarget.runtimeScopeId)
+        const opened = await runtimeDevelopmentWindowManager.open(resolvedTarget.runtimeScopeId, brief)
         const development = opened.context.development
         const developmentGeneration = development?.developmentGeneration ?? resolveRuntimeChatScope(resolvedTarget.runtimeScopeId)?.developmentGeneration ?? 1
         if (resolvedTarget.uninitialized && (!development || !(await submitControlledRuntimeCreationPrompt(resolvedTarget.runtimeScopeId, development)))) {
@@ -2724,6 +2743,8 @@ if (gotSingleInstanceLock) {
       // server. The Manager runs the serve ladder: first build, ③→② fallback,
       // or a rebuild of whatever is being viewed.
       localAppRuntimeManager.register(definition)
+      const failedEdit = definition.owner.kind === 'workspace'
+        ? runtimeDevelopmentCoordinator?.snapshot(workspaceRuntimeScopeId(id)) : undefined
       try {
         const runtime = await localAppRuntimeManager.refresh(id)
         if (runtime.status === 'failed' || runtime.status === 'path_missing' || runtime.buildStatus === 'build_failed') {
@@ -2733,6 +2754,10 @@ if (gotSingleInstanceLock) {
             message: runtime.detail ?? '页面更新失败',
             runtime,
           }
+        }
+        if (failedEdit?.phase === 'preview_update_failed' && failedEdit.runtimeDefinitionId === id &&
+            ((runtime.status === 'ready' && runtime.previewUrl) || (runtime.status === 'running' && runtime.readyUrl))) {
+          runtimeDevelopmentCoordinator?.completePreviewRecovery(failedEdit)
         }
         return { ok: true, runtime }
       } catch (error) {

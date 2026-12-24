@@ -72,6 +72,12 @@
   outline-offset: 2px;
 }
 .local-app-only-sidebar { width: var(--width-sidebar, 260px); flex: 0 0 var(--width-sidebar, 260px); }
+.local-app-only-sidebar .app-sidebar-inner { padding: 50px 10px 12px; }
+.local-app-only-sidebar .runtime-tabs-list { min-height: 0; overflow-y: auto; }
+.local-app-only-sidebar .app-sidebar-inner > button:last-child { margin-top: auto; }
+.app-shell-empty__header .workbench-first-open { margin-top: 12px; gap: 6px; }
+.workbench-tools > .btn { flex-shrink: 0; align-self: flex-start; margin: 10px 16px; }
+.workbench-tools .settings-page { min-height: 0; padding-top: 12px; }
 .local-app-only-main {
   display: flex;
   min-width: 0;
@@ -459,3 +465,108 @@ html.is-resizing-runtime-preview * { user-select: none !important; }
 }
 .runtime-details-dialog__view-mode { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 4px 0 12px; }
 .runtime-details-dialog__view-mode > span { color: var(--color-token-text-secondary); font-size: var(--text-xs); margin-right: 4px; }
+
+/* 工作台首用：与宿主共用表面和焦点色，长路径不挤掉确认动作。 */
+.workbench-dialog {
+  width: min(460px, 100%);
+  min-width: 0;
+  max-height: calc(100dvh - 48px);
+  overflow: auto;
+  color: var(--color-token-text-primary);
+  background: var(--color-token-main-surface-primary);
+  border-color: var(--color-token-border-light);
+  border-radius: var(--radius-2xl);
+  box-shadow: var(--shadow-xl);
+  overflow-wrap: anywhere;
+  font-size: var(--text-base);
+  line-height: 1.5;
+  -webkit-app-region: no-drag;
+}
+.workbench-dialog:focus { outline: none; }
+.workbench-dialog h2 { font-size: var(--text-heading-sm); font-weight: 600; }
+.workbench-dialog h3 { margin: 20px 0 8px; font-size: var(--text-sm); font-weight: 500; color: var(--color-token-text-secondary); }
+.workbench-dialog p { margin: 6px 0 16px; color: var(--color-token-text-secondary); }
+.workbench-dialog .local-app-dialog__error { color: var(--color-token-danger-foreground); margin-block: 12px; }
+.workbench-dialog .local-app-existing-list { gap: 2px; max-height: min(30vh, 248px); margin: 0 -8px; }
+.workbench-dialog .local-app-existing-item {
+  min-width: 0;
+  padding: 8px;
+  border: none;
+  border-radius: var(--radius-md);
+}
+.workbench-dialog .local-app-existing-item:hover { background: var(--color-token-list-hover-background); }
+.workbench-dialog .local-app-existing-item strong { font-weight: 500; }
+.workbench-dialog .local-app-existing-item span { color: var(--color-token-text-secondary); font-size: var(--text-sm); }
+.workbench-dialog .local-app-dialog__actions { flex-wrap: wrap; align-items: center; margin-top: 20px; }
+.workbench-dialog .local-app-dialog__actions > span { color: var(--color-token-text-secondary); font-size: var(--text-sm); }
+.workbench-dialog .workbench-repick { margin-right: auto; }
+.workbench-dialog details { margin-top: 12px; font-size: var(--text-sm); color: var(--color-token-text-secondary); }
+.workbench-dialog summary { cursor: pointer; padding-block: 5px; }
+.workbench-dialog details p { margin: 4px 0; }
+.workbench-dialog code, .workbench-folder-path, .runtime-details-dialog__facts dd { user-select: text; }
+.workbench-folder-button, .workbench-folder-path, .workbench-add-empty {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--color-token-text-primary);
+  background: var(--color-token-main-surface-secondary);
+  border: 1px solid var(--color-token-border-light);
+  border-radius: var(--radius-md);
+  padding: 12px;
+  width: 100%;
+  font: inherit;
+  text-align: left;
+}
+.workbench-folder-path { font-size: var(--text-sm); }
+.workbench-folder-button, .workbench-add-empty { cursor: pointer; }
+.workbench-folder-button:hover, .workbench-add-empty:hover { background: var(--color-token-list-hover-background); }
+.workbench-add-empty {
+  background: transparent;
+  border: 0;
+  min-height: 32px;
+  padding: 6px 12px;
+  color: var(--color-token-text-secondary);
+  font-size: var(--text-sm);
+  -webkit-app-region: no-drag;
+}
+.workbench-dialog button:disabled { cursor: default; opacity: .55; }
+.workbench-dialog :is(button,summary):focus-visible, .workbench-add-empty:focus-visible {
+  outline: 2px solid var(--color-token-focus-border);
+  outline-offset: -2px;
+}
+.workbench-notice {
+  margin-left: auto;
+  color: var(--color-token-text-secondary);
+  font-size: var(--text-xs);
+  flex: 0 0 auto;
+}
+.workbench-notice.is-ready { color: var(--color-token-success-foreground); }
+.workbench-notice.is-attention { color: var(--color-token-warning-foreground); }
+.runtime-workspace .local-app-preview-placeholder {
+  color: var(--color-token-text-primary);
+  overflow: auto;
+  place-content: safe center;
+  grid-template-columns: minmax(0, 480px);
+  padding: 20px;
+}
+.runtime-workbench-progress, .runtime-workbench-recovery { gap: 10px; overflow-wrap: anywhere; }
+.runtime-workbench-progress strong, .runtime-workbench-recovery strong { font-size: var(--text-lg); font-weight: 550; }
+.runtime-workbench-progress span, .runtime-workbench-recovery span { font-size: var(--text-base); line-height: 1.5; }
+.runtime-workbench-warning { background: var(--color-token-warning-background); }
+.runtime-workbench-updating { background: var(--color-token-main-surface-secondary); font-size: var(--text-sm); }
+.workbench-spinner {
+  width: 20px;
+  height: 20px;
+  margin-bottom: 4px;
+  border: 2px solid var(--color-token-border-default);
+  border-top-color: var(--color-token-text-primary);
+  border-radius: 50%;
+  animation: workbench-spin .9s linear infinite;
+}
+@keyframes workbench-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .workbench-spinner { animation: none; } }
+@media (max-width: 480px) { .workbench-dialog { padding: 16px; } }
+@media (pointer: coarse) {
+  .workbench-dialog button, .runtime-workbench-recovery__actions button, .workbench-add-empty { min-height: 44px; }
+  .runtime-tab-menu-trigger { opacity: 1; }
+}

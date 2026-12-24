@@ -56,6 +56,8 @@ export type RuntimeDevelopmentWindowManagerOptions = {
   requestExit(authority: RuntimeDevelopmentAuthority): void
   onCapabilityRegistered?(capability: RuntimeDevelopmentCapability): void
   onWindowState?(webContentsId: number, state: { visible: boolean; focused: boolean }): void
+  editTitle?: () => string
+  onRepair?(id: number, authority: RuntimeDevelopmentAuthority, brief: NonNullable<RuntimeDevelopmentWindowContext['repair']>): void
   onActivated?(webContentsId: number, snapshot: RuntimeDevelopmentSnapshot): void
   onWindowCleanup(webContentsId: number): void
 }
@@ -73,22 +75,46 @@ type WindowEntry = {
 /** One Runtime scope owns one native window and one capability generation at a time. */
 export class RuntimeDevelopmentWindowManager {
   private readonly windows = new Map<RuntimeScopeId, WindowEntry>()
+  private readonly opening = new Map<RuntimeScopeId, Promise<{ window: RuntimeDevelopmentWindow; context: RuntimeDevelopmentWindowContext }>>()
 
   constructor(private readonly options: RuntimeDevelopmentWindowManagerOptions) {}
 
-  async open(runtimeScopeId: RuntimeScopeId): Promise<{ window: RuntimeDevelopmentWindow; context: RuntimeDevelopmentWindowContext }> {
+  async open(runtimeScopeId: RuntimeScopeId, repair?: RuntimeDevelopmentWindowContext['repair']): Promise<{ window: RuntimeDevelopmentWindow; context: RuntimeDevelopmentWindowContext }> {
+    // Double clicks can arrive before prepare() has created a BrowserWindow.
+    // Wait for capability activation before routing a follow-up brief.
+    const pending = this.opening.get(runtimeScopeId)
+    if (pending) {
+      const opened = await pending
+      if (!repair || opened.context.repair?.id === repair.id) return opened
+      if (this.windows.get(runtimeScopeId)?.window !== opened.window) throw new Error('runtime-window-closing')
+    }
     const current = this.windows.get(runtimeScopeId)
     if (current && !current.window.isDestroyed()) {
+      if (current.closeRequested) throw new Error('runtime-window-closing')
+      if (repair) {
+        current.context = { ...current.context, repair }
+        this.options.onRepair?.(current.webContentsId, current.authority, repair)
+      }
       current.window.show()
       current.window.focus()
       return { window: current.window, context: current.context }
     }
     if (current) this.cleanup(current)
+    const operation = this.create(runtimeScopeId, repair)
+    this.opening.set(runtimeScopeId, operation)
+    try {
+      return await operation
+    } finally {
+      if (this.opening.get(runtimeScopeId) === operation) this.opening.delete(runtimeScopeId)
+    }
+  }
 
+  private async create(runtimeScopeId: RuntimeScopeId, repair?: RuntimeDevelopmentWindowContext['repair']) {
     const preparation = await this.options.prepare(runtimeScopeId)
+    if (repair) preparation.context = { ...preparation.context, repair }
     const viewState = await this.options.viewStateStore.get(runtimeScopeId)
     const bounds = this.options.viewStateStore.resolveBounds(viewState.bounds)
-    const title = `${preparation.context.runtimeName} · ${preparation.context.ownerLabel} · Runtime 开发 · AgentOS`
+    const title = `${preparation.context.runtimeName} · ${preparation.context.ownerLabel} · ${this.options.editTitle?.() ?? 'Runtime 开发'} · AgentOS`
     const window = this.options.createWindow({
       title, width: bounds.width, height: bounds.height, x: bounds.x, y: bounds.y, minWidth: 720, minHeight: 560,
       webPreferences: { preload: this.options.preloadPath, contextIsolation: true, nodeIntegration: false, sandbox: true, additionalArguments: ['--agentos-window-kind=runtime-development'] },

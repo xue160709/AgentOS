@@ -271,3 +271,25 @@ test('a save whose build produces no page serves the bundle instead of failing',
   assert.ok(h.calls.some((call) => call[0] === 'start' && call[3]?.autoBuild === true), 'falls back to the serve ladder')
   assert.equal(h.completions.at(-1)[1], 'saved')
 })
+
+test('WB-03 opening repair preserves the working artifact even when a dev script exists', async () => {
+  const inspected = { ...productionInspected, mode: 'static', agentos: staticDeclaration, servePlan: { kind: 'artifact' } }
+  const h = harness({ inspected, currentSnapshot: { mode: 'static', status: 'build_failed', artifactId: 'keep-me' } })
+  await h.bridge.open(authority, { repair: true })
+  assert.ok(h.calls.some(([action]) => action === 'acquire-lease'))
+  assert.ok(h.calls.some(([action]) => action === 'ready'))
+  assert.ok(!h.calls.some(([action]) => action === 'start' || action === 'build'))
+  await h.bridge.handle({ ...authority, operationId: 'close-repair', type: 'closed', retainRuntimeService: false })
+  assert.ok(!h.calls.some(([action]) => action === 'restart'))
+})
+
+test('WB-03 failed server does not run again just to ask for help, but a changed project is reopened', async () => {
+  const inspected = { ...productionInspected, mode: 'development', hasBuildScript: false, hasStartScript: false, servePlan: { kind: 'development', reason: 'no-build-script' } }
+  for (const changed of [true, false]) {
+    const h = harness({ inspected, currentSnapshot: { status: 'stopped', mode: 'development', stopReason: 'error' } })
+    await h.bridge.open(authority, { repair: true })
+    assert.equal(h.calls.some(([action]) => action === 'start'), false)
+    await h.bridge.handle({ ...authority, operationId: 'close-repair', type: 'closed', retainRuntimeService: changed })
+    assert.equal(h.calls.some(([action]) => action === 'restart'), changed)
+  }
+})

@@ -1,5 +1,6 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef } from 'react'
 import { useI18n } from '../i18n/i18n'
+import { IconInline } from '../icon-inline'
 import type { RuntimeDefinition } from './types'
 import type { RuntimeInspectResult } from '../desktop-api'
 
@@ -7,70 +8,105 @@ export type RuntimeOnboardingDialogProps = {
   inspect: RuntimeInspectResult | null
   existingDefinitions?: RuntimeDefinition[]
   chooserOpen?: boolean
+  relocating?: boolean
   busy?: boolean
   error?: string
   onCancel: () => void
   onChooseNew?: () => void
   onOpenExisting?: (definition: RuntimeDefinition) => void
-  onTrust: (definition: RuntimeDefinition) => void
+  onTrust: (draft: { rootPath: string; name: string }) => void
 }
 
-/** Runtime trust is explicit: this dialog only submits a draft after confirmation. */
-export function RuntimeOnboardingDialog({ inspect, existingDefinitions = [], chooserOpen = false, busy = false, error = '', onCancel, onChooseNew, onOpenExisting, onTrust }: RuntimeOnboardingDialogProps) {
+const inspectionHints: Record<string, string> = {
+  'invalid-root': 'runtime.folderUnreadable',
+  'path-missing': 'runtime.folderUnreadable',
+  'package-json-invalid': 'runtime.folderDamaged',
+  'static-declaration-invalid': 'runtime.folderDamaged',
+}
+
+/** 检查文件夹不会授权或运行代码。首次添加和重新定位使用同一份明确确认。 */
+export function RuntimeOnboardingDialog({
+  inspect, existingDefinitions = [], chooserOpen = false, relocating = false, busy = false, error = '',
+  onCancel, onChooseNew, onOpenExisting, onTrust,
+}: RuntimeOnboardingDialogProps) {
   const { t } = useI18n()
   const dialogRef = useRef<HTMLElement>(null)
-  const [title, setTitle] = useState('')
+  const cancelRef = useRef(onCancel)
+  cancelRef.current = onCancel
   const open = Boolean(inspect || chooserOpen)
   useEffect(() => {
-    if (inspect?.ok) setTitle(inspect.name.trim().slice(0, 64))
-  }, [inspect])
-  useEffect(() => {
     if (!open) return
-    const frame = requestAnimationFrame(() => dialogRef.current?.querySelector<HTMLElement>('input, button:not([disabled])')?.focus())
+    // 不随父窗口高频日志重新聚焦，也不让首次 Enter 就确认陌生项目。
+    const frame = requestAnimationFrame(() => dialogRef.current?.focus())
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
         event.preventDefault()
-        onCancel()
+        if (!busy) cancelRef.current()
         return
       }
       if (event.key !== 'Tab') return
-      const focusable = [...(dialogRef.current?.querySelectorAll<HTMLElement>('input, button:not([disabled])') ?? [])]
-      if (focusable.length === 0) return
-      const first = focusable[0]
-      const last = focusable[focusable.length - 1]
-      if (event.shiftKey && document.activeElement === first) {
+      const dialog = dialogRef.current
+      const controls = [...(dialog?.querySelectorAll<HTMLElement>('button:not([disabled]), summary') ?? [])]
+      const first = controls[0]
+      const last = controls[controls.length - 1]
+      if (!first) { event.preventDefault(); return }
+      if (document.activeElement === dialog || !dialog?.contains(document.activeElement) ||
+          (event.shiftKey ? document.activeElement === first : document.activeElement === last)) {
         event.preventDefault()
-        last.focus()
-      } else if (!event.shiftKey && document.activeElement === last) {
-        event.preventDefault()
-        first.focus()
+        ;(event.shiftKey ? last : first).focus()
       }
     }
     document.addEventListener('keydown', onKeyDown)
     return () => { cancelAnimationFrame(frame); document.removeEventListener('keydown', onKeyDown) }
-  }, [onCancel, open])
-  if (!inspect && !chooserOpen) return null
-  if (!inspect) return <div className="local-app-dialog-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) onCancel() }}>
-    <section ref={dialogRef} className="local-app-dialog" data-testid="runtime-chooser" role="dialog" aria-modal="true" aria-labelledby="runtime-dialog-title">
-      <h2 id="runtime-dialog-title">{t('runtime.newWorkbench')}</h2>
+  }, [busy, open, inspect])
+  if (!open) return null
+  const name = inspect?.ok ? inspect.name.trim().slice(0, 64) : ''
+  const chooseLabel = t(inspect || relocating ? 'runtime.relocate' : 'runtime.chooseOtherProject')
+  const confirmLabel = t(relocating ? 'runtime.confirmLocation' : 'runtime.trust')
+  const heading = !inspect ? t(relocating ? 'runtime.relocate' : 'runtime.newWorkbench')
+    : inspect.ok ? t(relocating ? 'runtime.confirmFolderTitle' : 'runtime.addTitle', { name })
+      : t('runtime.wrongFolder')
+  return <div className="local-app-dialog-backdrop" role="presentation" onMouseDown={(event) => {
+    if (!busy && event.target === event.currentTarget) onCancel()
+  }}>
+    <section ref={dialogRef} tabIndex={-1} className="local-app-dialog workbench-dialog" data-testid={inspect ? 'runtime-onboarding' : 'runtime-chooser'}
+      role="dialog" aria-modal="true" aria-labelledby="runtime-dialog-title" aria-describedby="runtime-dialog-help" aria-busy={busy}>
+      <h2 id="runtime-dialog-title">{heading}</h2>
+      {!inspect ? <>
+        <p id="runtime-dialog-help">{t('runtime.chooseHelp')}</p>
+        <button type="button" className="workbench-folder-button" data-mm-label={chooseLabel} data-testid="runtime-choose-new" onClick={onChooseNew} disabled={busy}>
+          <IconInline name="folder" />{chooseLabel}
+        </button>
+        {!relocating && existingDefinitions.length > 0 ? <>
+          <h3>{t('runtime.added')}</h3>
+          <div className="local-app-existing-list">{existingDefinitions.map((definition) =>
+            <button data-mm-label={definition.name} key={definition.id} type="button" className="local-app-existing-item"
+              onClick={() => onOpenExisting?.(definition)} disabled={busy}>
+              <strong>{definition.name}</strong><span title={definition.rootPath}>{definition.rootPath}</span>
+            </button>)}</div>
+        </> : null}
+      </> : inspect.ok ? <>
+        <p id="runtime-dialog-help">{t('runtime.trustHelp')}</p>
+        <div className="workbench-folder-path"><IconInline name="folder" /><span>{inspect.canonicalRoot}</span></div>
+        <details key={inspect.canonicalRoot}>
+          <summary data-mm-label={t('runtime.viewRuntime')}>{t('runtime.viewRuntime')}</summary>
+          <p>{t('runtime.commandHelp')}</p>
+          <code>{[inspect.hasLockfile ? 'npm ci' : 'npm install', inspect.hasBuildScript && 'npm run build',
+            inspect.hasStartScript && 'npm run start', inspect.hasDevScript && 'npm run dev'].filter(Boolean).join(' · ')}</code>
+        </details>
+      </> : <>
+        <p id="runtime-dialog-help" role="alert">{t(inspectionHints[inspect.code] ?? 'runtime.folderHelp')}</p>
+        <details><summary data-mm-label={t('runtime.viewRuntime')}>{t('runtime.viewRuntime')}</summary><p>{inspect.rootPath}</p><code>{inspect.message}</code></details>
+      </>}
       {error ? <p role="alert" className="local-app-dialog__error">{error}</p> : null}
-      <div className="local-app-existing-list">{existingDefinitions.map((definition) => <button data-mm-label={definition.name} key={definition.id} type="button" className="local-app-existing-item" onClick={() => onOpenExisting?.(definition)} disabled={busy}><strong>{definition.name}</strong><span title={definition.rootPath}>{definition.rootPath}</span></button>)}</div>
-      <footer className="local-app-dialog__actions"><button data-mm-label={t('runtime.cancel')} type="button" className="btn btn-ghost" onClick={onCancel}>{t('runtime.cancel')}</button><button data-mm-label={t('runtime.chooseOtherProject')} type="button" className="btn btn-primary" data-testid="runtime-choose-new" onClick={onChooseNew} disabled={busy}>{t('runtime.chooseOtherProject')}</button></footer>
-    </section>
-  </div>
-  const definition: RuntimeDefinition | null = inspect.ok ? {
-    id: '', owner: { kind: 'workspace' }, name: title.trim(), rootPath: inspect.rootPath, canonicalRoot: inspect.canonicalRoot,
-    packageManager: 'npm', devCommand: { executable: 'npm', args: ['run', 'dev'] }, mode: inspect.mode, agentos: inspect.agentos, trustStatus: 'trusted', autoStart: true,
-    createdAt: Date.now(), updatedAt: Date.now(),
-  } : null
-  return <div className="local-app-dialog-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) onCancel() }}>
-    <section ref={dialogRef} className="local-app-dialog" data-testid="runtime-onboarding" role="dialog" aria-modal="true" aria-labelledby="runtime-dialog-title">
-      <h2 id="runtime-dialog-title">{t('runtime.createWorkbench')}</h2>
-      {error ? <p role="alert" className="local-app-dialog__error">{error}</p> : null}
-      {inspect.ok ? <>
-        <dl className="local-app-dialog__details"><div><dt>{t('runtime.directory')}</dt><dd title={inspect.canonicalRoot}>{inspect.canonicalRoot}</dd></div><div><dt>{t('runtime.command')}</dt><dd><code>{inspect.mode === 'static' ? 'npm run build' : 'npm run dev'}</code></dd></div></dl>
-      </> : <p role="alert">{inspect.message || t('runtime.invalid')}</p>}
-      <footer className="local-app-dialog__actions"><button data-mm-label={t('runtime.cancel')} type="button" className="btn btn-ghost" onClick={onCancel} disabled={busy}>{t('runtime.cancel')}</button><button data-mm-label={busy ? t('runtime.connecting') : t('runtime.trust')} type="button" className="btn btn-primary" data-testid="runtime-trust-confirm" disabled={!definition || !definition.name || busy} onClick={() => { if (definition) onTrust(definition) }}>{busy ? t('runtime.connecting') : t('runtime.trust')}</button></footer>
+      <footer className="local-app-dialog__actions">
+        {busy ? <span role="status">{t('runtime.connecting')}</span> : null}
+        {inspect?.ok ? <button type="button" className="btn btn-ghost workbench-repick" data-mm-label={chooseLabel} data-testid="runtime-repick" onClick={onChooseNew} disabled={busy}>{chooseLabel}</button> : null}
+        <button data-mm-label={t('runtime.cancel')} type="button" className="btn btn-ghost" onClick={onCancel} disabled={busy}>{t('runtime.cancel')}</button>
+        {inspect && !inspect.ok ? <button type="button" className="btn btn-primary" data-mm-label={chooseLabel} data-testid="runtime-repick" onClick={onChooseNew} disabled={busy}>{chooseLabel}</button> : null}
+        {inspect?.ok ? <button data-mm-label={confirmLabel} type="button" className="btn btn-primary" data-testid="runtime-trust-confirm" disabled={!name || busy}
+          onClick={() => onTrust({ rootPath: inspect.canonicalRoot, name })}>{confirmLabel}</button> : null}
+      </footer>
     </section>
   </div>
 }

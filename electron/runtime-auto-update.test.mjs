@@ -87,10 +87,10 @@ function createManager(root, onBuild, extra = {}) {
     userDataPath: userData,
     allocatePort: async () => 45720,
     fetch: async () => ({ status: 200 }),
-    defaults: { readinessTimeoutMs: 300, probeIntervalMs: 1, probeTimeoutMs: 10, termTimeoutMs: 20, killTimeoutMs: 20 },
+    defaults: { readinessTimeoutMs: 300, probeIntervalMs: 1, probeTimeoutMs: 10, termTimeoutMs: 20, killTimeoutMs: 20, ...extra.defaults },
     spawn: (_executable, args) => {
       const joined = args.join(' ')
-      const kind = args[1] === 'build' ? 'build' : /\["run","start"\]/.test(joined) ? 'start' : 'other'
+      const kind = ['ci', 'install'].includes(args[0]) ? args[0] : args[1] === 'build' ? 'build' : /\["run","start"\]/.test(joined) ? 'start' : 'other'
       spawns.push(kind)
       const child = new EventEmitter()
       child.pid = 999800 - spawns.length
@@ -105,6 +105,10 @@ function createManager(root, onBuild, extra = {}) {
           if (code !== 0) child.stderr.emit('data', 'Error: Type error in src/page.tsx\n}\n')
           child.exitCode = code
           child.emit('exit', code, null)
+        } else if (kind === 'ci' || kind === 'install') {
+          mkdirSync(resolve(root, 'node_modules'), { recursive: true })
+          child.exitCode = 0
+          child.emit('exit', 0, null)
         } else {
           child.stdout.emit('data', 'ready at http://127.0.0.1:45720/')
         }
@@ -270,7 +274,8 @@ test('build, update and new-workbench entries never hardcode static mode', () =>
   assert.doesNotMatch(buildHandler, /mode: 'static'/)
   assert.doesNotMatch(buildHandler, /static-runtime-required/)
   const appShell = readFileSync(resolve(testDir, '../src/components/AppShell.tsx'), 'utf8')
-  const createFlow = appShell.slice(appShell.indexOf("window.desktop.startRuntime(result.definition.id, 'user'"), appShell.indexOf("window.desktop.startRuntime(result.definition.id, 'user'") + 600)
+  const createFlow = appShell.slice(appShell.indexOf('const trustAndCreateLocalApp'), appShell.indexOf('const openExistingLocalApp'))
+  assert.match(createFlow, /startLocalApp\(result.definition.id, 'user'/)
   assert.doesNotMatch(createFlow, /buildRuntime/, 'a user start already builds when it must')
 })
 
@@ -348,4 +353,142 @@ test('a failed rebuild before start serves the previous bundle and is not repeat
     rmSync(root, { recursive: true, force: true })
     rmSync(userData, { recursive: true, force: true })
   }
+})
+
+test('WB-02/03 a build with no page or fallback stops waiting and the next user retry really rebuilds', async () => {
+  const root = mkdtempSync(resolve(tmpdir(), 'agentos-no-page-'))
+  mkdirSync(resolve(root, 'node_modules'))
+  writeFileSync(resolve(root, 'package.json'), JSON.stringify({ scripts: { build: 'b' } }))
+  let fixed = false
+  const { manager, spawns, userData, id } = createManager(root, () => {
+    if (fixed) {
+      mkdirSync(resolve(root, 'dist'))
+      writeFileSync(resolve(root, 'dist/index.html'), '<h1>Now working</h1>')
+    }
+    return 0
+  })
+  try {
+    const initial = await manager.start(id, 'tab:website', { autoBuild: true })
+    assert.equal(initial.errorCode, 'no-viewable-page')
+    assert.equal(initial.buildStatus, 'build_failed')
+    fixed = true
+    const retried = await manager.refresh(id)
+    assert.equal(retried.status, 'ready')
+    assert.ok(retried.previewUrl)
+    assert.deepEqual(spawns, ['build', 'build'])
+  } finally {
+    await manager.stopAll('app-quit')
+    rmSync(root, { recursive: true, force: true })
+    rmSync(userData, { recursive: true, force: true })
+  }
+})
+
+test('WB-02 start-only projects use their actual script, even after reopening', async (t) => {
+  const root = mkdtempSync(resolve(tmpdir(), 'agentos-only-start-'))
+  mkdirSync(resolve(root, 'node_modules'))
+  writeFileSync(resolve(root, 'package.json'), JSON.stringify({ scripts: { start: 'serve' } }))
+  const { manager, spawns, userData, id } = createManager(root, () => 1)
+  t.after(async () => {
+    await manager.stopAll('app-quit')
+    for (const dir of [root, userData]) rmSync(dir, { recursive: true, force: true })
+  })
+  assert.equal((await manager.start(id, 'tab:x')).status, 'running')
+  await manager.stop(id, 'user')
+  assert.equal((await manager.start(id, 'tab:x')).status, 'running')
+  assert.deepEqual(spawns, ['start', 'start'])
+})
+
+for (const locked of [true, false]) {
+  test('WB-02 prepare missing dependencies for a trusted build once, lockfile=' + locked, async (t) => {
+    const root = mkdtempSync(resolve(tmpdir(), 'agentos-prepare-build-'))
+    writeFileSync(resolve(root, 'package.json'), JSON.stringify({ scripts: { build: 'b' }, devDependencies: { vite: '*' } }))
+    if (locked) writeFileSync(resolve(root, 'package-lock.json'), '{}')
+    const { manager, spawns, userData, id } = createManager(root, () => {
+      mkdirSync(resolve(root, 'dist'), { recursive: true })
+      writeFileSync(resolve(root, 'dist/index.html'), 'ready')
+      return 0
+    })
+    t.after(async () => {
+      await manager.stopAll('app-quit')
+      for (const dir of [root, userData]) rmSync(dir, { recursive: true, force: true })
+    })
+    await manager.start(id, 'tab:x', { autoBuild: false })
+    assert.deepEqual(spawns, [], 'restoring is read-only')
+    await manager.start(id, 'tab:x', { autoBuild: true })
+    await manager.refresh(id)
+    assert.deepEqual(spawns, [locked ? 'ci' : 'install', 'build', 'build'])
+  })
+}
+
+test('WB-03 stalled initial build reaches recovery and can be retried', { timeout: 2500 }, async (t) => {
+  const root = mkdtempSync(resolve(tmpdir(), 'agentos-build-timeout-'))
+  writeFileSync(resolve(root, 'package.json'), JSON.stringify({ scripts: { build: 'b' } }))
+  let fixed = false
+  const { manager, userData, id } = createManager(root, () => {
+    if (!fixed) return null
+    mkdirSync(resolve(root, 'dist'))
+    writeFileSync(resolve(root, 'dist/index.html'), 'ready')
+    return 0
+  }, { defaults: { buildTimeoutMs: 40 } })
+  t.after(async () => {
+    await manager.stopAll('app-quit')
+    for (const dir of [root, userData]) rmSync(dir, { recursive: true, force: true })
+  })
+  const stalled = await manager.start(id, 'tab:x', { autoBuild: true })
+  assert.equal(stalled.errorCode, 'build-timeout')
+  assert.equal(stalled.buildStatus, 'build_failed')
+  fixed = true
+  assert.equal((await manager.refresh(id)).status, 'ready')
+})
+
+test('WB-02 a first static preview reuses an existing installation without replacing it', async (t) => {
+  const root = mkdtempSync(resolve(tmpdir(), 'agentos-static-installed-'))
+  mkdirSync(resolve(root, 'node_modules'))
+  writeFileSync(resolve(root, 'package-lock.json'), '{}')
+  writeFileSync(resolve(root, 'package.json'), JSON.stringify({ scripts: { build: 'b' }, dependencies: { x: '*' } }))
+  const { manager, spawns, userData, id } = createManager(root, () => {
+    mkdirSync(resolve(root, 'dist'))
+    writeFileSync(resolve(root, 'dist/index.html'), 'ready')
+    return 0
+  })
+  t.after(async () => {
+    await manager.stopAll('app-quit')
+    for (const dir of [root, userData]) rmSync(dir, { recursive: true, force: true })
+  })
+  assert.equal((await manager.start(id, 'tab:x', { autoBuild: true })).status, 'ready')
+  assert.deepEqual(spawns, ['build'])
+})
+
+test('WB-02 a single open that goes from build to server prepares dependencies once', async (t) => {
+  const root = mkdtempSync(resolve(tmpdir(), 'agentos-prepare-then-serve-'))
+  writeFileSync(resolve(root, 'package-lock.json'), '{}')
+  writeFileSync(resolve(root, 'package.json'), JSON.stringify({ scripts: { build: 'b', start: 's' }, dependencies: { x: '*' } }))
+  const { manager, spawns, userData, id } = createManager(root, () => 0)
+  t.after(async () => {
+    await manager.stopAll('app-quit')
+    for (const dir of [root, userData]) rmSync(dir, { recursive: true, force: true })
+  })
+  assert.equal((await manager.start(id, 'tab:x', { autoBuild: true })).status, 'running')
+  assert.deepEqual(spawns, ['ci', 'build', 'start'])
+})
+
+test('WB-06 a stalled server update restores the last good page and does not retry in a loop', { timeout: 3000 }, async (t) => {
+  const root = serverProject()
+  const { manager, spawns, userData, id } = createManager(root, () => {
+    writeFileSync(resolve(root, '.next/BUILD_ID'), 'unfinished')
+    return null
+  }, { defaults: { buildTimeoutMs: 40 } })
+  t.after(async () => {
+    await manager.stopAll('app-quit')
+    for (const dir of [root, userData]) rmSync(dir, { recursive: true, force: true })
+  })
+  await manager.start(id, 'tab:view')
+  editSource(root, 'export default "slow"')
+  const failed = await manager.updateToLatest(id)
+  assert.equal(failed.status, 'running')
+  assert.equal(failed.errorCode, 'update-failed')
+  assert.match(failed.detail, /超时/)
+  assert.equal(readFileSync(resolve(root, '.next/BUILD_ID'), 'utf8'), 'build-1')
+  await manager.updateToLatest(id)
+  assert.deepEqual(spawns, ['start', 'build', 'start'])
 })

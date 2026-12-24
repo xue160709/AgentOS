@@ -127,7 +127,7 @@ export type LocalAppPreviewResult =
   | { ok: false; message: string }
 
 export type RuntimeInspectResult =
-  | (Extract<LocalAppInspectResult, { ok: true }> & { mode: 'development' | 'static'; agentos?: RuntimeStaticDeclaration })
+  | (Extract<LocalAppInspectResult, { ok: true }> & { mode: 'development' | 'static'; agentos?: RuntimeStaticDeclaration; hasBuildScript?: boolean; hasStartScript?: boolean; hasDevScript?: boolean })
   | (Extract<LocalAppInspectResult, { ok: false }> & { code: Extract<Extract<LocalAppInspectResult, { ok: false }>['code'], string> | 'static-declaration-invalid' })
 export type RuntimeDefinitionResult =
   | { ok: true; definition: RuntimeDefinition }
@@ -301,7 +301,7 @@ export type DesktopAPI = import('./cli-activity').ActivityAPI & {
     serveOverride: RuntimeServeOverride | null,
   ) => Promise<RuntimeSnapshot | null>
   startRuntimeDevelopment?: (runtimeDefinitionId: string, consumerId?: string) => Promise<RuntimeSnapshot>
-  openRuntimeDevelopment?: (target: RuntimeDevelopmentTarget) => Promise<OpenRuntimeDevelopmentResult>
+  openRuntimeDevelopment?: (target: RuntimeDevelopmentTarget, repair?: import('./workbench-repair').RepairKind) => Promise<OpenRuntimeDevelopmentResult>
   focusRuntimeDevelopmentConflict?: (conflictToken: string) => Promise<RuntimeDevelopmentResult<void>>
   endRuntimeDevelopment?: (target: RuntimeDevelopmentTarget) => Promise<RuntimeDevelopmentResult<void>>
   openRuntimeDevelopmentThread?: (threadId: string) => Promise<RuntimeDevelopmentResult<void>>

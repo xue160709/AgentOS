@@ -5,6 +5,7 @@
 
 import { randomBytes } from 'node:crypto'
 import { spawn } from 'node:child_process'
+import { existsSync } from 'node:fs'
 import { readFile, writeFile, mkdir, rename, unlink } from 'node:fs/promises'
 import * as path from 'node:path'
 import type {
@@ -37,7 +38,7 @@ import {
 import { isRecord, LOCAL_APP_RUNTIME_DEFAULTS, type RuntimeLogEntry } from './defaults'
 import { allocateLoopbackPort, normalizeLoopbackUrl, parseLoopbackReadyUrl, probeLoopbackReady, waitWithAbort } from './loopback'
 import { createRuntimeLivenessBridgeSource, runtimeDevCommandArgs } from './liveness-bridge'
-import { RuntimeInspectionPass, type RuntimeDirectoryFacts } from './inspect'
+import { canonicalizeLocalAppRoot, RuntimeInspectionPass, runtimeServeDecision, type RuntimeDirectoryFacts } from './inspect'
 import { RuntimeSnapshotTransitions } from './snapshot-state'
 import { StaticBuildFence } from './static-build'
 import {
@@ -306,7 +307,7 @@ export class LocalAppRuntimeSupervisor {
     // Legacy definitions remain server-backed runtimes. Setting the explicit
     // mode avoids another inspection pass; the plan decides whether that means
     // the production server or the dev server.
-    const serveScript = inspection.ok && inspection.servePlan.kind === 'production' ? 'start' as const : 'dev' as const
+    const serveScript = inspection.ok ? runtimeServeDecision(inspection, definition.serveScript).serveScript : 'dev'
     return this.start({ ...definition, mode: 'development', serveScript }, consumerIds, options, pass)
   }
 
@@ -458,6 +459,10 @@ export class LocalAppRuntimeSupervisor {
     const inspection = await pass.inspectDefinition(definition)
     if (!inspection.ok) return this.fail(runtime, inspection.code, inspection.message, 'inspect')
     if (inspection.mode !== 'static') return this.fail(runtime, 'static-declaration-invalid', 'Runtime 声明不是静态模式', 'inspect')
+    if (definition.trustStatus !== 'trusted' || (definition.canonicalRoot && definition.canonicalRoot !== inspection.canonicalRoot &&
+      await canonicalizeLocalAppRoot(definition.canonicalRoot).catch(() => null) !== inspection.canonicalRoot)) {
+      return this.fail(runtime, 'trust-required', '目录尚未获得信任', 'inspect')
+    }
     if (!inspection.agentos && inspection.servePlan.kind !== 'buildable') {
       return this.fail(runtime, 'static-declaration-invalid', 'Runtime 声明不是静态模式', 'inspect')
     }
@@ -470,7 +475,7 @@ export class LocalAppRuntimeSupervisor {
     runtime.buildController = buildController
     runtime.snapshot = this.state.building(runtime.snapshot, { buildId, operationId })
     this.emit(runtime, 'status')
-    const operation = this.runStaticBuild(runtime, inspection.canonicalRoot, inspection.agentos ?? null, buildId, operationId, buildController.signal, options)
+    const operation = this.runStaticBuild(runtime, inspection, buildId, operationId, buildController.signal, options)
       .finally(() => {
         if (runtime?.buildOperation === operation) {
           runtime.buildOperation = undefined
@@ -498,13 +503,14 @@ export class LocalAppRuntimeSupervisor {
 
   private async runStaticBuild(
     runtime: ActiveRuntime,
-    canonicalRoot: string,
-    declared: RuntimeStaticDeclaration | null,
+    inspection: RuntimeDirectoryFacts,
     buildId: string,
     operationId: string,
     signal: AbortSignal,
     options: RuntimeBuildOptions,
   ): Promise<LocalAppRuntimeSnapshot> {
+    const { canonicalRoot, agentos: declared } = inspection
+    const canServe = inspection.hasDevScript || inspection.hasStartScript
     const fence = new StaticBuildFence({
       signal,
       ownsOperation: () => runtime.buildId === buildId && runtime.buildOperationId === operationId,
@@ -517,6 +523,25 @@ export class LocalAppRuntimeSupervisor {
         this.emit(runtime, 'status', { buildId, operationId })
       },
     })
+    // Restoring an artifact never executes a script. A requested build can prepare
+    // a fresh checkout under the same lease, trust check and cancellation fence.
+    if (inspection.declaresDependencies) {
+      try {
+        if (!(await fence.step(() => this.loadPreparationRecord())).ok) return runtime.snapshot
+        if (!(await fence.step(() => this.prepareDependencies(runtime, inspection, signal))).ok) return runtime.snapshot
+        if (runtime.snapshot.phase === 'prepare') {
+          runtime.snapshot = this.state.building(runtime.snapshot, { buildId, operationId })
+          this.emit(runtime, 'status', { buildId, operationId })
+        }
+      } catch (error) {
+        if (fence.failure(error) !== 'failed') return runtime.snapshot
+        runtime.snapshot = this.state.buildFailed(runtime.snapshot, {
+          errorCode: 'prepare-failed', detail: error instanceof Error ? error.message : '依赖准备失败', logs: this.recentLogs(runtime),
+        })
+        this.emit(runtime, 'status', { buildId, operationId })
+        return runtime.snapshot
+      }
+    }
     let child: RuntimeChildProcess
     try {
       child = this.spawnChild(runtime, {
@@ -534,13 +559,13 @@ export class LocalAppRuntimeSupervisor {
       return runtime.snapshot
     }
     runtime.buildChild = child
-    const exited = await fence.step(() => child.awaitExit({ signal }))
+    const exited = await fence.step(() => child.awaitExit({ signal, timeoutMs: this.defaults.buildTimeoutMs }))
     if (!exited.ok) return runtime.snapshot
     const exit = exited.value
     if (exit.error || exit.code !== 0) {
       runtime.snapshot = this.state.buildFailed(runtime.snapshot, {
-        errorCode: signal.aborted ? 'build-cancelled' : 'build-failed',
-        detail: signal.aborted ? '静态构建已取消' : `静态构建失败 (${exit.error?.message ?? exit.code ?? exit.signal ?? 'unknown'})`,
+        errorCode: signal.aborted ? 'build-cancelled' : exit.timedOut ? 'build-timeout' : 'build-failed',
+        detail: signal.aborted ? '静态构建已取消' : exit.timedOut ? '生成网页超时' : `静态构建失败 (${exit.error?.message ?? exit.code ?? exit.signal ?? 'unknown'})`,
         logs: this.recentLogs(runtime),
       })
       this.emit(runtime, 'exit', { detail: runtime.snapshot.detail, code: exit.code, signal: exit.signal ?? undefined })
@@ -548,7 +573,7 @@ export class LocalAppRuntimeSupervisor {
     }
     // `C-RSM-402` tier ②: without a declared output root, the build itself is
     // what reveals it. Detection runs once, after a successful build.
-    let declaration = declared
+    let declaration = declared ?? null
     if (!declaration) {
       const detected = await fence.step(() => findDetectedStaticArtifact(canonicalRoot), { honorAbort: false })
       if (!detected.ok) return runtime.snapshot
@@ -558,7 +583,8 @@ export class LocalAppRuntimeSupervisor {
         // source it was built from so later checks can tell it is current.
         await this.recordServerBuild(runtime.definition.id, canonicalRoot)
         runtime.snapshot = this.state.buildFailed(runtime.snapshot, {
-          errorCode: 'build-produces-no-artifact',
+          // 只有确有下一步时才进入过渡态。只有 build 且无网页的项目必须给出恢复入口。
+          errorCode: canServe && !runtime.snapshot.artifactId ? 'build-produces-no-artifact' : 'no-viewable-page',
           detail: '构建没有产出可直接打开的静态页面',
           logs: this.recentLogs(runtime),
         })
@@ -741,10 +767,10 @@ export class LocalAppRuntimeSupervisor {
     try {
       const build = this.spawnChild(runtime, { executable: npmExecutable(), args: ['run', 'build'], cwd: root, env: { NODE_ENV: 'production' } })
       runtime.buildChild = build
-      const exit = await build.awaitExit({ signal: runtime.controller.signal })
+      const exit = await build.awaitExit({ signal: runtime.controller.signal, timeoutMs: this.defaults.buildTimeoutMs })
       if (runtime.buildChild === build) runtime.buildChild = undefined
       succeeded = !exit.error && exit.code === 0 && Boolean(await readServerBundleId(root))
-      if (!succeeded) failure = exit.error?.message ?? this.latestReadableReason(runtime) ?? `构建失败 (${exit.code ?? exit.signal ?? 'unknown'})`
+      if (!succeeded) failure = exit.timedOut ? '生成网页超时' : exit.error?.message ?? this.latestReadableReason(runtime) ?? `构建失败 (${exit.code ?? exit.signal ?? 'unknown'})`
     } catch (error) {
       failure = error instanceof Error ? error.message : failure
     }
@@ -866,36 +892,42 @@ export class LocalAppRuntimeSupervisor {
     }
   }
 
-  private async prepareDependencies(runtime: ActiveRuntime, inspected: RuntimeDirectoryFacts): Promise<void> {
+  private async prepareDependencies(runtime: ActiveRuntime, inspected: RuntimeDirectoryFacts, buildSignal?: AbortSignal): Promise<void> {
     const lockKey = inspected.canonicalRoot
-    const nodeModules = inspected.nodeModulesPresent
+    // One inspection pass can span both a build and its server fallback.
+    // Preparation in the first step may already have created node_modules.
+    const nodeModules = inspected.nodeModulesPresent || existsSync(path.join(lockKey, 'node_modules'))
     const knownLockDigest = this.preparationDigests.get(lockKey)
+    // Adding a static preview must not replace a user's working installation
+    // just because this app has never recorded its lockfile.
+    if (buildSignal && nodeModules && knownLockDigest === undefined) return
     const needsPrepare = inspected.hasLockfile
-      // 缺少持久 preparation record 时保守重跑 npm ci，即使 node_modules
-      // 仍在磁盘上，也不能把未知依赖状态当成已验证状态。
+      // 服务启动仍沿用既有的依赖记录和 lockfile 校验规则。
       ? !nodeModules || knownLockDigest === undefined || knownLockDigest !== inspected.lockDigest
       : !nodeModules
-    if (!needsPrepare) return
+    if (!needsPrepare || buildSignal?.aborted) return
     runtime.snapshot = this.state.preparing(runtime.snapshot)
     this.emit(runtime, 'status')
     const port = await this.allocatePortImpl()
-    if (runtime.controller.signal.aborted) return
+    if (runtime.controller.signal.aborted || buildSignal?.aborted) return
     const child = this.spawnChild(runtime, {
       executable: npmExecutable(),
       args: inspected.hasLockfile ? ['ci'] : ['install'],
       cwd: inspected.canonicalRoot,
       env: { PORT: String(port), HOST: '127.0.0.1', NODE_ENV: 'development' },
     })
-    runtime.child = child
+    if (buildSignal) runtime.buildChild = child
+    else runtime.child = child
     let exit: RuntimeChildExit
     try {
-      exit = await child.awaitExit({ timeoutMs: this.defaults.prepareTimeoutMs })
+      exit = await child.awaitExit({ timeoutMs: this.defaults.prepareTimeoutMs, signal: buildSignal })
     } finally {
+      if (runtime.buildChild === child) runtime.buildChild = undefined
       if (runtime.child === child) runtime.child = undefined
     }
     if (exit.timedOut) throw new Error('dependency preparation timeout')
     if (exit.error) throw exit.error
-    if (runtime.controller.signal.aborted) return
+    if (runtime.controller.signal.aborted || buildSignal?.aborted) return
     if (exit.code !== 0) throw new Error(`dependency preparation exited ${exit.code ?? exit.signal ?? 'unknown'}`)
     if (inspected.hasLockfile && inspected.lockDigest) {
       this.preparationDigests.set(lockKey, inspected.lockDigest)

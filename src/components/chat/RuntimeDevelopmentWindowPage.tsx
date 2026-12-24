@@ -17,6 +17,8 @@ import { useI18n } from '../../i18n/i18n'
 import { IconInline } from '../../icon-inline'
 import type { WorkspaceAgentModeState } from '../useWorkspaceAgentMode'
 import { ChatPage } from './ChatPage'
+import type { ChatPageHandle } from './ChatPage'
+import { repairPrompt, type RepairBrief } from '../../workbench-repair'
 import { useBrokerSnapshotSource } from './broker-snapshot-source'
 import { usePublishedThreadChatStates } from './thread-chat-state-store'
 import {
@@ -52,11 +54,18 @@ export function RuntimeDevelopmentWindowPage() {
   const [newThreadModelPick, setNewThreadModelPick] = useState<ChatModelPick | undefined>()
   const [draft, setDraft] = useState('')
   const [status, setStatus] = useState('')
+  const chatRef = useRef<ChatPageHandle>(null)
+  const [repair, setRepair] = useState<RepairBrief>()
+  const [sendingRepair, setSendingRepair] = useState(false)
+  const [repairError, setRepairError] = useState('')
+  const repairFlight = useRef(false)
+  const repairThread = useRef<{ id: string; threadId: string } | null>(null)
   const saveTimer = useRef<number | undefined>(undefined)
   const stateRef = useRef<PageState>(state)
   const selectedThreadIdRef = useRef<string | undefined>(selectedThreadId)
   const draftRef = useRef(draft)
-  const refreshCountRef = useRef(0)
+  const readSequence = useRef(0)
+  const lastRepairId = useRef<string | undefined>(undefined)
   const viewHydratedRef = useRef(false)
   stateRef.current = state
   selectedThreadIdRef.current = selectedThreadId
@@ -73,19 +82,33 @@ export function RuntimeDevelopmentWindowPage() {
   }, [])
 
   const refresh = useCallback(async () => {
+    const request = ++readSequence.current
     const api = runtimeChatApi()
     if (!api) return setState({ kind: 'unavailable', message: t('runtimeDevelopmentWindow.unavailable') })
-    const [contextResult, snapshotResult, viewResult] = await Promise.all([api.getWindowContext(), api.getSnapshot(), api.getWindowViewState()])
+    const results = await Promise.all([api.getWindowContext(), api.getSnapshot(), api.getWindowViewState()]).catch(() => null)
+    if (request !== readSequence.current) return
+    if (!results) return setState({ kind: 'unavailable', message: t('runtimeDevelopmentWindow.loadFailed') })
+    const [contextResult, snapshotResult, viewResult] = results
     if (!contextResult.ok || !snapshotResult.ok || !viewResult.ok) return setState({ kind: 'unavailable', message: unavailableMessage(t, contextResult, snapshotResult) })
     if (contextResult.value.runtimeScopeId !== snapshotResult.value.runtimeScopeId || viewResult.value.runtimeScopeId !== snapshotResult.value.runtimeScopeId) return setState({ kind: 'unavailable', message: t('runtimeDevelopmentWindow.expired') })
-    setState({ kind: 'ready', context: contextResult.value, snapshot: snapshotResult.value, view: viewResult.value })
+    const context = contextResult.value
+    const snapshot = snapshotResult.value
+    setState(prev => {
+      if (prev.kind === 'ready' && prev.snapshot.runtimeScopeId === snapshot.runtimeScopeId &&
+        (prev.snapshot.routeGeneration > snapshot.routeGeneration || prev.snapshot.developmentGeneration > snapshot.developmentGeneration ||
+          (prev.snapshot.developmentGeneration === snapshot.developmentGeneration && prev.snapshot.sequence > snapshot.sequence))) return prev
+      return { kind: 'ready', context, snapshot, view: viewResult.value }
+    })
+    if (context.repair && context.repair.id !== lastRepairId.current) {
+      lastRepairId.current = context.repair.id
+      setRepair(context.repair)
+      setRepairError('')
+    }
     if (!viewHydratedRef.current) {
       viewHydratedRef.current = true
       setSelectedThreadId(viewResult.value.selectedThreadId)
       setDraft(viewResult.value.draft)
     }
-    refreshCountRef.current += 1
-    if (refreshCountRef.current < 3) window.setTimeout(() => { void refresh() }, 150)
   }, [t])
 
   useEffect(() => {
@@ -95,23 +118,43 @@ export function RuntimeDevelopmentWindowPage() {
     const unsubscribe = api.onEvent((event) => {
       if (!active) return
       const current = stateRef.current
-      if (current.kind !== 'ready' || event.runtimeScopeId !== current.context.runtimeScopeId) return
+      if (current.kind !== 'ready') {
+        // Activation can finish while the first three reads are still in flight.
+        // Re-read on that transition instead of polling and overwriting newer events.
+        if (event.type === 'development' || event.type === 'repair') void refresh()
+        return
+      }
+      if (event.runtimeScopeId !== current.context.runtimeScopeId) return
+      if (event.type === 'repair') {
+        if (!current.context.development) { void refresh(); return }
+        if (event.routeGeneration !== current.context.development?.routeGeneration ||
+            event.developmentGeneration !== current.context.development?.developmentGeneration) return
+        lastRepairId.current = event.brief.id
+        setRepairError('')
+        setRepair(event.brief)
+        return
+      }
       if (event.type === 'development') {
         if (event.routeGeneration < current.snapshot.routeGeneration || event.developmentGeneration < current.snapshot.developmentGeneration) return
-        setState({ ...current, context: { ...current.context, development: event.snapshot } })
+        if (event.routeGeneration !== current.snapshot.routeGeneration || event.developmentGeneration !== current.snapshot.developmentGeneration) {
+          void refresh()
+          return
+        }
+        setState(prev => prev.kind === 'ready' ? { ...prev, context: { ...prev.context, development: event.snapshot } } : prev)
         return
       }
       if (event.routeGeneration !== current.context.development?.routeGeneration || event.developmentGeneration !== current.context.development?.developmentGeneration) return
-      setState({ ...current, snapshot: event.snapshot })
+      setState(prev => prev.kind === 'ready' && event.sequence >= prev.snapshot.sequence ? { ...prev, snapshot: event.snapshot } : prev)
     })
-    void refresh().catch(() => { if (active) setState({ kind: 'unavailable', message: t('runtimeDevelopmentWindow.loadFailed') }) })
+    void refresh()
     const flush = () => {
+      if (!viewHydratedRef.current) return
       if (saveTimer.current !== undefined) window.clearTimeout(saveTimer.current)
       saveTimer.current = undefined
       void api.saveWindowViewState({ patch: { selectedThreadId: selectedThreadIdRef.current, draft: draftRef.current } }).catch(() => undefined)
     }
     window.addEventListener('beforeunload', flush)
-    return () => { active = false; unsubscribe(); window.removeEventListener('beforeunload', flush); flush() }
+    return () => { active = false; readSequence.current++; unsubscribe(); window.removeEventListener('beforeunload', flush); flush() }
   }, [refresh, t])
 
   const snapshot = state.kind === 'ready' ? state.snapshot : undefined
@@ -123,7 +166,7 @@ export function RuntimeDevelopmentWindowPage() {
   const liveThreads = useMemo(() => threads.filter((thread) => !thread.archivedAt).sort((a, b) => b.updatedAt - a.updatedAt), [threads])
   const threadRunStates = useMemo(() => (snapshot ? runtimeChatRunStates(snapshot) : {}), [snapshot])
   useEffect(() => {
-    if (!snapshot || creatingNewThread) return
+    if (!snapshot || creatingNewThread || repairFlight.current) return
     const selected = liveThreads.some((thread) => thread.id === selectedThreadId)
     if (selected || liveThreads.length === 0) return
     const next = liveThreads[0].id; setSelectedThreadId(next); saveView({ selectedThreadId: next, draft })
@@ -159,6 +202,35 @@ export function RuntimeDevelopmentWindowPage() {
     ? t('runtimeDevelopmentWindow.removed')
     : development?.canSubmit ? undefined : t('runtimeDevelopmentWindow.disabledPlaceholder')
 
+  // 在本窗口确认后才提交。使用当前模型和原 broker 的审批，不夹带草稿、附件或上一条对话。
+  const sendRepair = async () => {
+    if (!repair || repairFlight.current || pageBusy || submitBlockedReason) return
+    const modelPick = chatRef.current?.currentModelPick()
+    if (!modelPick) { setRepairError(t('runtime.repairModel')); return }
+    repairFlight.current = true
+    setSendingRepair(true)
+    setRepairError('')
+    try {
+      let threadId = repairThread.current?.id === repair.id ? repairThread.current.threadId : undefined
+      if (!threadId) {
+        const created = await chatBridge.createThread({ title: t('runtime.repairTitle') })
+        if (!created?.ok) { setRepairError(t('runtime.repairFailed')); return }
+        threadId = created.value.threadId
+        repairThread.current = { id: repair.id, threadId }
+      }
+      const result = await chatBridge.submitRun({ threadId, modelPick, text: repairPrompt(repair, t) })
+      if (!result?.ok) { setRepairError(t(result?.error.code === 'invalid-argument' ? 'runtime.repairModel' : 'runtime.repairFailed')); return }
+      chatRef.current?.preserveDraftForThread(threadId)
+      selectThread(threadId)
+      setRepair(current => current?.id === repair.id ? undefined : current)
+    } catch {
+      setRepairError(t('runtime.repairFailed'))
+    } finally {
+      repairFlight.current = false
+      setSendingRepair(false)
+    }
+  }
+
   return (
     <main className="chat-window chat-window--ready" aria-label={t('runtimeDevelopmentWindow.aria', { name: state.context.runtimeName })} aria-busy={pageBusy}>
       <header className="chat-window__header">
@@ -183,12 +255,26 @@ export function RuntimeDevelopmentWindowPage() {
           <button data-mm-label={t('runtimeDevelopmentWindow.newThread')} type="button" className="btn chat-window__new-thread" aria-pressed={isNewThread} onClick={beginNewThread}><IconInline name="plus" />{t('runtimeDevelopmentWindow.newThread')}</button>
         </div>
       </header>
+      {repair ? <section className="workbench-repair" data-testid="workbench-repair" aria-label={t('runtime.repairTitle')}>
+        <div>
+          <strong>{t(`runtime.repairIssue.${repair.kind}`)}</strong>
+          <p>{t('runtime.repairConsent')}</p>
+          <details><summary data-mm-label={t('runtime.repairReview')}>{t('runtime.repairReview')}</summary><p>{repairPrompt(repair, t)}</p></details>
+          {repairError ? <p role="alert">{repairError}</p> : null}
+          {pageBusy || submitBlockedReason ? <p role="status">{phaseMessage(t, development, scopeRemoved)}</p> : null}
+        </div>
+        <div className="workbench-repair-actions">
+          <button data-mm-label={t('runtime.cancel')} className="btn btn-ghost" type="button" onClick={() => setRepair(undefined)} disabled={sendingRepair}>{t('runtime.cancel')}</button>
+          <button data-mm-label={t('runtime.repairSend')} className="btn btn-primary" data-testid="repair-send" type="button" onClick={() => void sendRepair()}
+            disabled={sendingRepair || pageBusy || Boolean(submitBlockedReason)}>{t(sendingRepair ? 'runtimeDevelopmentWindow.sending' : 'runtime.repairSend')}</button>
+        </div>
+      </section> : null}
       <div className="chat-window__notices" aria-live="polite">
         <p className="chat-window__status" role={development?.errorCode || development?.phase === 'needs_attention' || development?.phase === 'preview_update_failed' ? 'alert' : 'status'}>{phaseMessage(t, development, scopeRemoved)}</p>
         {development?.errorCode ? <p className="chat-window__status" role="alert">{runtimeDevelopmentMessage(t, development.errorCode)}</p> : null}
         {status ? <p className="chat-window__status" role="status">{status}</p> : null}
       </div>
-      <ChatPage
+      <ChatPage ref={chatRef}
         hidden={false} activeProject={owner} activeThread={isNewThread ? undefined : activeThread} projectChatSnapshots={brokerSnapshots} projectChatEnabled
         chatBridge={chatBridge} submitBlockedReason={submitBlockedReason} agentStatusSnapshot={null}
         threads={threads} projects={[owner]} projectOrderIds={[owner.id]} threadRunStates={threadRunStates} onStatusChange={setStatus}

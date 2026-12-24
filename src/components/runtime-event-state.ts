@@ -1,4 +1,4 @@
-import type { RuntimeEvent, RuntimeSnapshot } from './types'
+import type { RuntimeEvent, RuntimeSnapshot, WorkspaceTab } from './types'
 import type { ProjectChatRuntimeEditSnapshot } from '../project-chat-contract'
 import type { RuntimeDevelopmentErrorCode, RuntimeDevelopmentSnapshot } from '../runtime-development-contract'
 
@@ -35,20 +35,24 @@ export type RuntimeWorkbenchState =
   | { kind: 'updating'; pageVisible: boolean }
   | { kind: 'update-failed'; reason?: string }
   | { kind: 'open-failed'; reason?: string }
+  | { kind: 'preview-failed' }
+  | { kind: 'trust-required' }
   | { kind: 'not-ready' }
   | { kind: 'path-missing' }
   | { kind: 'stopped' }
 
 export function runtimeWorkbenchState(runtime?: RuntimeSnapshot | null): RuntimeWorkbenchState {
   if (!runtime) return { kind: 'preparing', firstBuild: false }
-  if (runtime.status === 'path_missing') return { kind: 'path-missing' }
+  if (runtime.status === 'path_missing' || runtime.errorCode === 'path-missing') return { kind: 'path-missing' }
+  if (runtime.errorCode === 'trust-required') return { kind: 'trust-required' }
   // Tier ③ → ②: no page was built, so the server is being started next.
   // Checked before `stopped`: the static attempt is stopped on the way.
   if (runtime.errorCode === 'build-produces-no-artifact') return { kind: 'preparing', firstBuild: false }
   // A start that failed is stopped right after; keep telling why.
-  if (runtime.status === 'stopped' && runtime.stopReason === 'error') return { kind: 'open-failed', reason: runtime.detail }
+  if (runtime.status === 'stopped' && (runtime.stopReason === 'error' || runtime.stopReason === 'crash')) return { kind: 'open-failed', reason: runtime.detail }
   if (runtime.status === 'stopped') return { kind: 'stopped' }
   if (runtimePreviewReady(runtime)) {
+    if (runtime.previewStatus === 'failed' || runtime.previewStatus === 'degraded') return { kind: 'preview-failed' }
     if (runtime.buildStatus === 'building') return { kind: 'updating', pageVisible: true }
     if (runtime.buildStatus === 'build_failed') return { kind: 'update-failed', reason: runtime.detail }
     return { kind: 'viewing' }
@@ -65,7 +69,51 @@ export function runtimeWorkbenchState(runtime?: RuntimeSnapshot | null): Runtime
 /** Abnormal states are the only ones that expose troubleshooting actions (`C-RSM-505`). */
 export function runtimeNeedsTroubleshooting(runtime?: RuntimeSnapshot | null): boolean {
   const kind = runtimeWorkbenchState(runtime).kind
-  return kind === 'update-failed' || kind === 'open-failed' || kind === 'not-ready' || kind === 'path-missing' || kind === 'stopped'
+  return kind !== 'preparing' && kind !== 'viewing' && kind !== 'updating'
+}
+
+/** 仅用于用户主动点开标签。切页和恢复不能打断修改、重启可用页面或替用户授权。 */
+export function workbenchOpenAction(runtime: RuntimeSnapshot | undefined, trusted: boolean, edit?: RuntimeDevelopmentSnapshot) {
+  if (edit && edit.phase !== 'closed' && edit.phase !== 'preview_update_failed') return 'show'
+  const { kind } = runtimeWorkbenchState(runtime)
+  if (!trusted || kind === 'path-missing' || kind === 'trust-required') return 'locate'
+  // A completed, failed build is evidence the page needs attention. Reading the
+  // notification must not silently repeat it before the user can see why.
+  if (runtime?.buildStatus === 'build_failed') return 'show'
+  if (!runtime || kind === 'stopped' || kind === 'not-ready' || kind === 'open-failed') return 'start'
+  return 'show'
+}
+
+/** Keep a single obvious action: browsing offers editing, a problem offers recovery. */
+export function workbenchToolbar(runtime?: RuntimeSnapshot | null, edit?: RuntimeDevelopmentSnapshot) {
+  const { kind } = runtimeWorkbenchState(runtime)
+  const editing = Boolean(edit && edit.phase !== 'closed' && edit.phase !== 'preview_update_failed')
+  return {
+    navigate: runtimePreviewReady(runtime) && kind !== 'preview-failed',
+    edit: editing || kind === 'viewing',
+    refresh: kind === 'viewing' && !editing,
+    editing,
+  }
+}
+
+export type WorkbenchNotices = Record<string, 'preparing' | 'updating' | 'attention' | 'ready'>
+
+/** 仅在后台完成时记住提示，不把启动时读到的每个健康页面都标为新消息。 */
+export function nextWorkbenchNotices(
+  previous: WorkbenchNotices, tabs: WorkspaceTab[], states: RuntimeStateMap, visibleTabId?: string,
+): WorkbenchNotices {
+  const next: WorkbenchNotices = {}
+  for (const tab of tabs) {
+    const runtime = states[tab.runtimeDefinitionId]
+    if (!runtime) continue
+    const { kind } = runtimeWorkbenchState(runtime)
+    const before = previous[tab.id]
+    if (kind === 'preparing' || kind === 'updating') next[tab.id] = kind
+    else if (kind === 'viewing') {
+      if (tab.id !== visibleTabId && (before === 'preparing' || before === 'updating' || before === 'ready')) next[tab.id] = 'ready'
+    } else if (kind !== 'stopped' && kind !== 'not-ready') next[tab.id] = 'attention'
+  }
+  return Object.keys(next).length === Object.keys(previous).length && Object.keys(next).every(id => next[id] === previous[id]) ? previous : next
 }
 
 /**
@@ -244,6 +292,10 @@ export function applyRuntimeEvent(current: RuntimeStateMap, event: RuntimeEvent)
   // Fields are inherited only within one Runtime instance. A new generation
   // must not show the previous one's failure or build state while it starts.
   const previous = latest && latest.runtimeId === event.runtimeId && latest.generation === event.generation ? latest : undefined
+  if (previous && event.timestamp < previous.updatedAt && event.type !== 'log') return current
+  const healthy = event.phase !== 'preview' && event.type !== 'log' &&
+    (event.status === 'running' || event.status === 'ready' || event.status === 'starting' || event.status === 'building') &&
+    event.buildStatus !== 'build_failed'
 
   const next: RuntimeSnapshot = {
     runtimeDefinitionId,
@@ -264,11 +316,11 @@ export function applyRuntimeEvent(current: RuntimeStateMap, event: RuntimeEvent)
     port: event.port ?? previous?.port,
     restartAttempt: previous?.restartAttempt ?? 0,
     startedAt: previous?.startedAt,
-    updatedAt: event.timestamp,
+    updatedAt: Math.max(previous?.updatedAt ?? 0, event.timestamp),
     phase: event.phase ?? previous?.phase,
-    errorCode: event.errorCode ?? previous?.errorCode,
+    errorCode: event.errorCode ?? (healthy ? undefined : previous?.errorCode),
     stopReason: event.status === 'stopped' ? event.stopReason ?? previous?.stopReason : undefined,
-    detail: event.detail ?? previous?.detail,
+    detail: event.detail ?? (healthy ? undefined : previous?.detail),
     previewStatus: event.phase === 'preview' ? event.previewStatus : previous?.previewStatus,
     // Sharing is a property of the event's own runtime identity: never
     // inherited, so leaving a shared root clears the label immediately.

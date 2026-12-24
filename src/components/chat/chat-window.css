@@ -263,3 +263,25 @@
   .chat-window__thread-picker { width: min(250px, 46vw); }
   .chat-window--ready .chat-transcript, .chat-window--ready .chat-composer-wrap { width: calc(100% - 24px); }
 }
+
+/* 修复确认占用独立一行，避免浮层盖住对话和权限请求。 */
+.chat-window--ready:has(> .workbench-repair) { grid-template-rows: auto auto minmax(0, 1fr); }
+.chat-window--ready:has(> .workbench-repair) .chat-window__notices { display: none; }
+.workbench-repair {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  align-items: center;
+  padding: 16px 20px;
+  max-height: 40vh;
+  overflow: auto;
+  border-bottom: 1px solid var(--color-token-border-light);
+  background: var(--color-token-main-surface-secondary);
+  font-size: var(--text-sm);
+}
+.workbench-repair > div:first-child { flex: 1 1 380px; min-width: 0; }
+.workbench-repair strong { font-size: var(--text-base); font-weight: 600; }
+.workbench-repair p { margin: 4px 0; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; color: var(--color-token-text-secondary); }
+.workbench-repair p[role="alert"] { color: var(--color-token-danger-foreground); }
+.workbench-repair summary { cursor: pointer; padding: 4px 0; }
+.workbench-repair-actions { display: flex; gap: 8px; margin-left: auto; flex-wrap: wrap; }

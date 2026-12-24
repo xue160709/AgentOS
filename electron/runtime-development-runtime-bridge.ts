@@ -26,6 +26,7 @@ type RuntimeDevelopmentManager = {
   start(localAppId: string, consumerId?: string, options?: { autoBuild?: boolean }): Promise<LocalAppRuntimeSnapshot>
   restart(localAppId: string): Promise<LocalAppRuntimeSnapshot>
   get(localAppId: string): LocalAppRuntimeSnapshot | null
+  retainRunning?(localAppId: string, consumerId: string): boolean
   release(localAppId: string, consumerId: string): Promise<LocalAppRuntimeSnapshot | null>
   build(localAppId: string, consumerId?: string, options?: RuntimeBuildOptions): Promise<LocalAppRuntimeSnapshot>
   cancelBuild(localAppId: string, buildId?: string): Promise<LocalAppRuntimeSnapshot | null>
@@ -73,6 +74,7 @@ export class RuntimeDevelopmentRuntimeBridge {
     definitionId: string
     consumerId: string
     leaseOnly: boolean
+    repair?: boolean
     prospective: boolean
     rootLease?: RuntimeRootLease
     routeGeneration: number
@@ -101,7 +103,7 @@ export class RuntimeDevelopmentRuntimeBridge {
     return this.fingerprintSource(inspected.canonicalRoot, inspected.agentos?.outputRoot)
   }
 
-  async open(authority: RuntimeDevelopmentAuthority): Promise<RuntimeDevelopmentSnapshot | null> {
+  async open(authority: RuntimeDevelopmentAuthority, options: { repair?: boolean } = {}): Promise<RuntimeDevelopmentSnapshot | null> {
     logBridge('info', 'open', authority.runtimeScopeId, 'runtime-open-enter')
     const openOperation = Symbol(authority.runtimeScopeId)
     this.openOperations.set(authority.runtimeScopeId, openOperation)
@@ -121,13 +123,20 @@ export class RuntimeDevelopmentRuntimeBridge {
       ? 'static'
       : inspected.servePlan.kind === 'production' && inspected.hasBuildScript
         ? 'server'
-        : inspected.hasDevScript ? 'development-only' : 'unavailable'
+        : inspected.hasDevScript || inspected.hasStartScript ? 'development-only' : 'unavailable'
     const entryFingerprint = await this.fingerprintSource(inspected.canonicalRoot, inspected.agentos?.outputRoot)
     if (!this.isOpenCurrent(authority, openOperation)) return null
     this.options.coordinator.open({ ...authority, runtimeDefinitionId: definition.id, entryFingerprint, saveCapability })
     const consumerId = developmentConsumerId(authority)
     try {
-      if (inspected.hasDevScript) {
+      if ((options.repair || !inspected.hasDevScript) && this.options.manager.retainRunning?.(definition.id, consumerId)) {
+        // Existing servers already hold the root lease. Attaching a consumer keeps
+        // the website alive without changing its launch mode or launching a second copy.
+        this.developmentConsumers.set(authority.runtimeScopeId, {
+          definitionId: definition.id, consumerId, leaseOnly: false, repair: options.repair, prospective: false,
+          routeGeneration: authority.routeGeneration, developmentGeneration: authority.developmentGeneration,
+        })
+      } else if (inspected.hasDevScript && !options.repair) {
         // `serveOverride` is what outranks detection (`C-RSM-404`); without it
         // a statically servable Runtime would keep serving its artifact here.
         const developmentDefinition: LocalAppDefinition = { ...definition, canonicalRoot: inspected.canonicalRoot, mode: 'development', agentos: undefined, serveScript: 'dev' }
@@ -145,7 +154,7 @@ export class RuntimeDevelopmentRuntimeBridge {
           await this.options.manager.releaseDevelopmentLease(definition.id, rootLease)
           return null
         }
-        this.developmentConsumers.set(authority.runtimeScopeId, { definitionId: definition.id, consumerId, leaseOnly: true, prospective: false, rootLease, routeGeneration: authority.routeGeneration, developmentGeneration: authority.developmentGeneration })
+        this.developmentConsumers.set(authority.runtimeScopeId, { definitionId: definition.id, consumerId, leaseOnly: true, repair: options.repair, prospective: false, rootLease, routeGeneration: authority.routeGeneration, developmentGeneration: authority.developmentGeneration })
       }
       this.options.coordinator.ready(authority)
       logBridge('info', 'open', authority.runtimeScopeId, 'runtime-open-succeeded')
@@ -172,13 +181,17 @@ export class RuntimeDevelopmentRuntimeBridge {
     if (intent.type === 'closed') {
       // Only the close that actually ended this session may restore viewing;
       // a late or duplicate close must not restart a newer session's server.
-      if (await this.releaseDevelopment(intent.runtimeScopeId, intent)) await this.restoreViewing(intent.runtimeScopeId)
+      const repair = this.developmentConsumers.get(intent.runtimeScopeId)?.repair
+      if (await this.releaseDevelopment(intent.runtimeScopeId, intent)) {
+        if (repair && !intent.retainRuntimeService) return
+        await this.restoreViewing(intent.runtimeScopeId, intent.retainRuntimeService)
+      }
       return
     }
     await this.save(intent)
   }
 
-  async reenter(runtimeScopeId: RuntimeScopeId): Promise<RuntimeDevelopmentSnapshot | null> {
+  async reenter(runtimeScopeId: RuntimeScopeId, options: { repair?: boolean } = {}): Promise<RuntimeDevelopmentSnapshot | null> {
     const previous = this.options.coordinator.snapshot(runtimeScopeId)
     const snapshot = this.options.coordinator.reenter(runtimeScopeId)
     if (!snapshot || !previous) return snapshot
@@ -194,7 +207,7 @@ export class RuntimeDevelopmentRuntimeBridge {
     }
     await this.options.manager.cancelBuild(previous.runtimeDefinitionId ?? '')
     await this.releaseDevelopment(runtimeScopeId, previous)
-    return this.open({ runtimeScopeId, routeGeneration: snapshot.routeGeneration, developmentGeneration: snapshot.developmentGeneration })
+    return this.open({ runtimeScopeId, routeGeneration: snapshot.routeGeneration, developmentGeneration: snapshot.developmentGeneration }, options)
   }
 
   /** Main calls this before creating a window or submitting the controlled creation prompt. */
@@ -368,15 +381,18 @@ export class RuntimeDevelopmentRuntimeBridge {
    * (`C-RSM-501`) — for a served bundle that restart is also the freshness
    * checkpoint that rebuilds the AI's edits (`C-RSM-503`).
    */
-  private async restoreViewing(runtimeScopeId: RuntimeScopeId): Promise<void> {
+  private async restoreViewing(runtimeScopeId: RuntimeScopeId, changed: boolean): Promise<void> {
     const definition = this.options.resolveDefinition(runtimeScopeId)
     if (!definition) return
     const inspected = await this.inspect(definition.rootPath)
-    if (!inspected.ok) return
+    if (!inspected.ok || (definition.canonicalRoot && inspected.canonicalRoot !== definition.canonicalRoot)) return
     this.options.manager.register({ ...definition, canonicalRoot: inspected.canonicalRoot })
     const current = this.options.manager.get(definition.id)
-    if (!current || current.mode !== 'development' || !['running', 'starting', 'degraded'].includes(current.status)) return
-    if (inspected.servePlan.kind === 'development') return
+    if (!current || current.mode !== 'development') return
+    const failed = current.status === 'failed' || current.status === 'degraded' ||
+      (current.status === 'stopped' && (current.stopReason === 'error' || current.stopReason === 'crash'))
+    if (current.status !== 'running' && current.status !== 'starting' && !(failed && changed)) return
+    if (inspected.servePlan.kind === 'development' && !(changed && (failed || !inspected.hasDevScript))) return
     try {
       await this.options.manager.restart(definition.id)
     } catch {

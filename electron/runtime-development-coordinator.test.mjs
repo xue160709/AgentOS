@@ -221,6 +221,21 @@ test('build failure keeps attention and a manual retry is generation-fenced', as
   assert.equal(h.intents.filter((item) => item.type === 'save').length, 2)
 })
 
+test('WB-06 completed workbench retry clears only the failed editing session', async () => {
+  for (const reentered of [false, true]) {
+    const h = harness({ fingerprint: () => 'changed' })
+    h.coordinator.requestExit(authority())
+    await h.clock.flush()
+    await h.clock.advance(1500)
+    const save = h.intents.find(item => item.type === 'save')
+    assert.equal(h.coordinator.completeSave(save, 'build-failed'), true)
+    if (reentered) h.coordinator.reenter('workspace:runtime')
+    assert.equal(h.coordinator.completePreviewRecovery(authority()), !reentered)
+    assert.equal(h.coordinator.snapshot('workspace:runtime').phase, reentered ? 'live' : 'closed')
+    assert.equal(h.coordinator.completePreviewRecovery(authority()), false)
+  }
+})
+
 test('app quit fence cancels pending save authority and never starts settle/build', async () => {
   const h = harness({ fingerprint: () => 'changed' })
   accept(h.coordinator, 'run'); mutate(h.coordinator, 'run'); h.coordinator.markRunTerminal({ ...authority(), requestId: 'run', phase: 'succeeded' })

@@ -357,8 +357,8 @@ const desktopAdapter = {
   startRuntimeDevelopment(runtimeDefinitionId: string, consumerId?: string) {
     return ipcRenderer.invoke(DESKTOP_INVOKE_CHANNELS.startRuntimeDevelopment, runtimeDefinitionId, consumerId) as Promise<RuntimeSnapshot>
   },
-  openRuntimeDevelopment(target) {
-    return ipcRenderer.invoke(DESKTOP_INVOKE_CHANNELS.openRuntimeDevelopment, target)
+  openRuntimeDevelopment(target, repair) {
+    return ipcRenderer.invoke(DESKTOP_INVOKE_CHANNELS.openRuntimeDevelopment, target, repair)
   },
   focusRuntimeDevelopmentConflict(conflictToken: string) {
     return ipcRenderer.invoke(DESKTOP_INVOKE_CHANNELS.focusRuntimeDevelopmentConflict, conflictToken)

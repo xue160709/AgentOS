@@ -39,7 +39,8 @@ import type {
 import { getSettingsSidebarNav } from './app-shell-constants.ts'
 import { sortProjectsForSidebar } from './project-order'
 import { workspaceRuntimeScopeId, type RuntimeDevelopmentSnapshot } from '../runtime-development-contract'
-import { runtimeDevelopmentStatus, runtimeNeedsTroubleshooting } from './runtime-event-state'
+import { WorkbenchNotice } from './WorkbenchNotice'
+import { runtimeDevelopmentStatus, runtimeNeedsTroubleshooting, workbenchToolbar, type WorkbenchNotices } from './runtime-event-state'
 
 /** 侧栏单区块预览条数（超过则显示「展开显示」）/ Max items before "show more" in sidebar sections */
 const SIDEBAR_SECTION_PREVIEW_LIMIT = 5
@@ -85,16 +86,15 @@ type AppShellSidebarProps = {
   onCreateProject: (mode: 'scratch' | 'existing') => void | Promise<void>
   workspaceTabs: WorkspaceTab[]
   activeWorkspaceTabId: string
+  workbenchNotices: WorkbenchNotices
   runtimeStates: Record<string, RuntimeSnapshot>
   runtimeDevelopmentStates: Record<string, RuntimeDevelopmentSnapshot>
   onNewRuntime: (event?: ReactMouseEvent<HTMLElement>) => void | Promise<void>
   onSelectWorkspaceTab: (tabId: string) => void
   onCloseWorkspaceTab: (tabId: string) => void
   onRenameWorkspaceTab?: (tabId: string, title: string) => void | Promise<boolean>
-  onRuntimeDevelopmentAction: (tab: WorkspaceTab, snapshot?: RuntimeDevelopmentSnapshot) => void
+  onRuntimeDevelopmentAction?: (tab: WorkspaceTab, snapshot?: RuntimeDevelopmentSnapshot) => void
   onViewWorkspaceRuntime: (tab: WorkspaceTab) => void
-  onRestartWorkspaceRuntime: (tab: WorkspaceTab) => void
-  onStopWorkspaceRuntime: (tab: WorkspaceTab) => void
   onOpenSearch: () => void
   onOpenSettingsCategory: (category: SettingsCategoryId) => void
   onSelectProject: (projectId: string) => void
@@ -145,6 +145,7 @@ export function AppShellSidebar({
   workspaceTabs,
   activeWorkspaceTabId,
   runtimeStates,
+  workbenchNotices,
   runtimeDevelopmentStates,
   onNewRuntime,
   onSelectWorkspaceTab,
@@ -152,8 +153,6 @@ export function AppShellSidebar({
   onRenameWorkspaceTab,
   onRuntimeDevelopmentAction,
   onViewWorkspaceRuntime,
-  onRestartWorkspaceRuntime,
-  onStopWorkspaceRuntime,
   onOpenSearch,
   onOpenSettingsCategory,
   onSelectProject,
@@ -248,32 +247,30 @@ export function AppShellSidebar({
     setRuntimeTabRenameError('')
   }
 
-  const openRuntimeTabMenu = (event: ReactMouseEvent, tab: WorkspaceTab) => {
+  const openRuntimeTabMenu = (event: ReactMouseEvent | React.KeyboardEvent, tab: WorkspaceTab) => {
     event.preventDefault()
     event.stopPropagation()
     const rect = event.currentTarget.getBoundingClientRect()
     const runtime = runtimeStates[tab.runtimeDefinitionId]
     const development = runtimeDevelopmentStates[workspaceRuntimeScopeId(tab.runtimeDefinitionId)]
     const developmentUi = runtimeDevelopmentStatus(t, development)
-    // `C-RSM-505`: the menu names intentions a user has; process controls
-    // appear only while the Runtime needs troubleshooting.
+    // 将进程操作收进详情。故障时让排查入口更靠前，正常时不打扰首选动作。
     const troubleshoot = runtimeNeedsTroubleshooting(runtime)
-    const canRestart = Boolean(runtime && ['running', 'development', 'degraded', 'failed', 'stopped'].includes(runtime.status))
-    const canStop = Boolean(runtime && ['preparing', 'starting', 'running', 'development', 'degraded'].includes(runtime.status))
-    const troubleshootItems: ContextMenuItem[] = troubleshoot ? [
-      { id: 'runtime-tab-restart', label: `${t('runtime.troubleshoot')} · ${t('runtime.restart')}`, disabled: !canRestart, separatorBefore: true, onSelect: () => { closeContextMenu(); onRestartWorkspaceRuntime(tab) } },
-      { id: 'runtime-tab-stop', label: `${t('runtime.troubleshoot')} · ${t('runtime.stop')}`, disabled: !canStop, onSelect: () => { closeContextMenu(); onStopWorkspaceRuntime(tab) } },
-      { id: 'runtime-tab-view-runtime', label: `${t('runtime.troubleshoot')} · ${t('runtime.viewRuntime')}`, onSelect: () => { closeContextMenu(); onViewWorkspaceRuntime(tab) } },
-    ] : []
+    const details = { id: 'runtime-tab-view-runtime', label: t('runtime.viewRuntime'), onSelect: () => { closeContextMenu(); onViewWorkspaceRuntime(tab) } }
+    const troubleshootItems: ContextMenuItem[] = troubleshoot ? [details] : []
     openRuntimeMenu(event.currentTarget as HTMLElement, {
-      x: event.clientX || rect.left,
-      y: event.clientY || rect.bottom,
+      x: ('clientX' in event && event.clientX) || rect.left,
+      y: ('clientY' in event && event.clientY) || rect.bottom,
       items: [
         { id: 'runtime-tab-open', label: t('runtime.openWorkbench'), onSelect: () => { closeContextMenu(); onSelectWorkspaceTab(tab.id) } },
-        { id: 'runtime-tab-development', label: developmentUi.actionLabel, accent: developmentUi.action === 'open', disabled: developmentUi.actionDisabled, onSelect: () => { closeContextMenu(); onRuntimeDevelopmentAction(tab, development) } },
+        ...(onRuntimeDevelopmentAction && workbenchToolbar(runtime, development).edit ? [{
+          id: 'runtime-tab-development', label: developmentUi.actionLabel, accent: developmentUi.action === 'open',
+          disabled: developmentUi.actionDisabled, onSelect: () => { closeContextMenu(); onRuntimeDevelopmentAction(tab, development) },
+        }] : []),
+        ...troubleshootItems,
         { id: 'runtime-tab-rename', label: t('runtime.rename'), separatorBefore: true, onSelect: () => beginRuntimeTabRename(tab) },
         { id: 'runtime-tab-close', label: t('runtime.close'), danger: true, onSelect: () => { closeContextMenu(); onCloseWorkspaceTab(tab.id) } },
-        ...troubleshootItems,
+        ...(!troubleshoot ? [details] : []),
       ],
     })
   }
@@ -716,23 +713,22 @@ export function AppShellSidebar({
                               onKeyDown={(event) => {
                                 if (event.key === 'ContextMenu' || (event.key === 'F10' && event.shiftKey)) {
                                   event.preventDefault()
-                                  const rect = event.currentTarget.getBoundingClientRect()
-                                  openRuntimeMenu(event.currentTarget, { x: rect.left, y: rect.bottom, items: [
-                                    { id: 'runtime-tab-rename', label: t('runtime.rename'), onSelect: () => beginRuntimeTabRename(tab) },
-                                    { id: 'runtime-tab-close', label: t('runtime.close'), danger: true, onSelect: () => { closeContextMenu(); onCloseWorkspaceTab(tab.id) } },
-                                  ] })
+                                  openRuntimeTabMenu(event, tab)
                                 }
                               }}
                             >
                               <IconInline name="laptop" />
                               <span>{tab.title}</span>
+                              <WorkbenchNotice notice={workbenchNotices[tab.id]} />
                             </button>}
                             {!editing ? <button data-mm-label={t('runtime.workbenchMenu', { title: tab.title })} type="button" className="runtime-tab-menu-trigger" aria-label={t('runtime.workbenchMenu', { title: tab.title })} title={t('runtime.workbenchMenu', { title: tab.title })} onClick={(event) => openRuntimeTabMenu(event, tab)}><IconInline name="moreHorizontal" /></button> : null}
                             {editing && runtimeTabRenameError ? <small className="runtime-tab-rename-error">{runtimeTabRenameError}</small> : null}
                           </div>
                         })}
                       </div>
-                    ) : <p className="local-app-sidebar-empty">{t('runtime.empty')}</p>}
+                    ) : <button type="button" data-mm-label={t('runtime.empty')} className="local-app-sidebar-empty workbench-add-empty" data-testid="workbench-add-empty" onClick={onNewRuntime}>
+                      <IconInline name="folder" />{t('runtime.empty')}
+                    </button>}
                   </div>
                 )}
                 <SemanticButton
@@ -1419,7 +1415,7 @@ export function AppShellSidebar({
               role="menuitem"
               disabled={item.disabled}
               className={`app-sidebar-context-menu__item${item.danger ? ' is-danger' : ''}${item.accent ? ' is-accent' : ''}${item.separatorBefore ? ' has-separator' : ''}`}
-              data-testid={item.id === 'runtime-tab-rename' ? 'runtime-tab-menu-rename' : item.id === 'runtime-tab-close' ? 'runtime-tab-menu-close' : undefined}
+              data-testid={item.id === 'runtime-tab-rename' ? 'runtime-tab-menu-rename' : item.id === 'runtime-tab-close' ? 'runtime-tab-menu-close' : item.id === 'runtime-tab-view-runtime' ? 'runtime-tab-menu-details' : undefined}
               data-mm-label={item.label}
               data-mm-aliases={t('sidebar.contextMenuAria')}
               onClick={(event) => {

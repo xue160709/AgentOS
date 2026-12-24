@@ -269,7 +269,8 @@ export class LocalAppRuntimeManager {
         const fallback = serveAsServer()
         if (fallback) return fallback
       }
-      if (!isDevelopment && options.autoBuild !== false && snapshot.mode === 'static' && snapshot.buildStatus === 'build_required') {
+      if (!isDevelopment && options.autoBuild !== false && snapshot.mode === 'static' && (snapshot.buildStatus === 'build_required' ||
+          (snapshot.buildStatus === 'build_failed' && !snapshot.artifactId))) {
         const built = await this.build(localAppId, consumerId, {}, pass)
         if (built.errorCode === 'build-produces-no-artifact') {
           const fallback = serveAsServer()
@@ -402,6 +403,16 @@ export class LocalAppRuntimeManager {
 
   getRootExecutionRegistry(): RuntimeRootExecutionRegistry {
     return this.rootExecutionRegistry
+  }
+
+  /** Keep a live site available during diagnosis without re-running its scripts. */
+  retainRunning(localAppId: string, consumerId: string): boolean {
+    if (this.sharedRootJoins.has(localAppId) || this.supervisor.snapshot(localAppId)?.status !== 'running') return false
+    const consumers = this.consumers.get(localAppId) ?? new Set<string>()
+    consumers.add(consumerId)
+    this.consumers.set(localAppId, consumers)
+    this.supervisor.attachConsumer(localAppId, consumerId)
+    return true
   }
 
   /** Static-only edit sessions still hold the root mutex without spawning a dev process. */

@@ -1096,10 +1096,16 @@ export const ChatPage = forwardRef<ChatPageHandle, ChatPageProps>(function ChatP
     if (!projectChatEnabled || !projectModelCatalog) return
     const requestedPick = activeThread?.id ? activeThreadModelPick : newThreadModelPick
     const defaultPick = { providerId: projectModelCatalog.activeProviderId, anthropicModel: projectModelCatalog.activeAnthropicModel }
-    const effectiveRow = requestedPick ? modelRowForPick(modelMenuRows, requestedPick)
+    const configuredRow = requestedPick ? modelRowForPick(modelMenuRows, requestedPick)
       : !defaultPick.providerId || defaultPick.providerId === TOOL_DEFAULT ? modelMenuRows.find(isNativeRow)
       : modelRowForPick(modelMenuRows, defaultPick) ??
         (!defaultPick.anthropicModel ? modelMenuRows.find(row => row.providerId === defaultPick.providerId && row.backendId === 'claude-code') : undefined)
+    // 空白工作台没有项目默认值。只有一个可用工具且没有用户选择时，显示其自带的默认模型。
+    // 已绑定的对话、服务商和普通项目不在这里自动换模型。
+    const soleTool = chatBridge?.kind === 'runtime' && !activeThread && !requestedPick &&
+      !projectModelCatalog.providers.length && !defaultPick.anthropicModel &&
+      new Set(modelMenuRows.map(row => row.backendId)).size === 1
+    const effectiveRow = configuredRow ?? (soleTool ? modelMenuRows.find(isNativeRow) : undefined)
     const effectivePick = legacyClaude ? undefined : requestedPick ?? (effectiveRow ? modelPickFromRow(effectiveRow) : undefined)
     const row = legacyClaude ? legacyRow : modelRowForPick(modelMenuRows, effectivePick)
     const displayModel = row?.anthropicModelId ?? effectivePick?.anthropicModel ?? t('chat.modelFallback')
@@ -1107,7 +1113,7 @@ export const ChatPage = forwardRef<ChatPageHandle, ChatPageProps>(function ChatP
     setModelMenuSelectionKey(row?.pickKey ?? (effectivePick ? modelPickKey(effectivePick) : ''))
     setGlobalDisplayModel(displayModel)
     setActiveModelSupportsImages(row?.supportsImages ?? false)
-  }, [legacyClaude, legacyRow, activeThread?.id, activeThreadModelPick, modelMenuRows, newThreadModelPick, projectChatEnabled, projectModelCatalog, t])
+  }, [legacyClaude, legacyRow, activeThread?.id, activeThreadModelPick, modelMenuRows, newThreadModelPick, projectChatEnabled, projectModelCatalog, chatBridge?.kind, t])
 
   // 后端改选只属于当前输入框。选齐以后再一次提交完整的线程绑定。
   const [pendingBackend, setPendingBackend] = useState<string>()
@@ -2099,7 +2105,8 @@ export const ChatPage = forwardRef<ChatPageHandle, ChatPageProps>(function ChatP
         return submitComposerRef.current?.() ?? false
       },
       preserveDraftForThread: (threadId) => { keepDraftForThreadRef.current = threadId },
-      currentModelPick: () => currentModelPickRef.current,
+      currentModelPick: () => chatBridge?.kind === 'runtime' && (selectionIssue || pickerLocked)
+        ? undefined : currentModelPickRef.current,
       selectModel: async (pick, projectId, threadId) => {
         if (activeProject.id !== projectId || activeThread?.id !== threadId) return false
         const row = modelRowForPick(modelMenuRows, pick)

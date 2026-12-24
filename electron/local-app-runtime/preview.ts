@@ -126,7 +126,7 @@ export class LocalAppPreviewManager {
       // session so returning to the tab does not reload the page or spawn a
       // second native view.
       // A failed load is not worth keeping: returning to the tab must retry it.
-      if (previous.snapshot.status === 'closed' || previous.snapshot.status === 'failed') {
+      if (previous.snapshot.status === 'closed' || previous.snapshot.status === 'failed' || previous.snapshot.status === 'degraded') {
         await this.close(previewId)
       } else {
         return previous.snapshot
@@ -373,7 +373,9 @@ export class LocalAppPreviewManager {
     })
     contents.on('did-navigate', () => this.emitNavigationState(active))
     contents.on('did-navigate-in-page', () => this.emitNavigationState(active))
-    contents.on('did-fail-load', (_event, _code, description) => {
+    contents.on('did-fail-load', (_event, code, description, _url, isMainFrame) => {
+      // 子框架失败和浏览器取消的旧导航都不应替换整个工作台。
+      if (isMainFrame === false || code === -3) return
       if (this.previews.get(active.snapshot.previewId) !== active || active.snapshot.status === 'closed') return
       active.snapshot = { ...active.snapshot, status: 'degraded', detail: description || '预览连接中断' }
       this.onEvent?.(active.snapshot)
