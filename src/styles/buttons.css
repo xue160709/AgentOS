@@ -48,3 +48,43 @@
   background: var(--color-token-list-active-selection-background);
   outline: 0;
 }
+
+.btn-primary {
+  height: 36px;
+  padding: 0 calc(var(--spacing) * 4);
+  color: var(--color-token-button-foreground);
+  background: var(--color-token-button-background);
+  border-color: var(--color-token-button-border);
+}
+.btn-primary:hover:not(:disabled) {
+  background: color-mix(in oklab, var(--color-token-button-background) 92%, var(--color-token-main-surface-primary));
+}
+
+.btn-ghost {
+  height: 32px;
+  padding: 0 calc(var(--spacing) * 3);
+  color: var(--color-token-text-secondary);
+  background: transparent;
+  border-color: var(--color-token-border);
+}
+.btn-ghost:hover:not(:disabled) {
+  background: var(--color-token-list-hover-background);
+  color: var(--color-token-text-primary);
+}
+
+.btn-danger {
+  height: 32px;
+  padding: 0 calc(var(--spacing) * 3);
+  color: var(--color-token-error-foreground);
+  background: color-mix(in oklab, var(--color-token-error-foreground) 8%, transparent);
+  border-color: color-mix(in oklab, var(--color-token-error-foreground) 28%, transparent);
+}
+.btn-danger:hover:not(:disabled) {
+  background: color-mix(in oklab, var(--color-token-error-foreground) 14%, transparent);
+}
+
+.btn-compact {
+  height: 28px;
+  padding-inline: calc(var(--spacing) * 2);
+  font-size: var(--text-xs);
+}

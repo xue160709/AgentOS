@@ -23,7 +23,17 @@ test('pairing FIFO advances exactly one queued envelope after the first rejectio
 
 test('pairing renderer source exposes only the fixed dialog controls and no secret fields', () => {
   const source = readFileSync(resolve(testDir, '../src/components/AgentOSPairingDialog.tsx'), 'utf8')
-  assert.match(source, /aria-label="连接网站"/); assert.match(source, /aria-label="目标项目"/); assert.match(source, /event\.key === 'Escape'/); assert.match(source, /event\.key !== 'Tab'/)
+  const zh = JSON.parse(readFileSync(resolve(testDir, '../src/locales/zh.json'), 'utf8')).websiteBindings
+  assert.equal(zh.pairTitle, '连接网站')
+  assert.equal(zh.target, '目标项目')
+  assert.equal(zh.connect, '连接')
+  assert.equal(zh.cancel, '取消')
+  assert.match(source, /aria-label=\{t\('websiteBindings\.pairTitle'\)\}/)
+  assert.match(source, /aria-label=\{t\('websiteBindings\.target'\)\}/)
+  // Native modal containment replaces the custom Tab trap. Input events run in verify-website-window.cjs.
+  assert.match(source, /<dialog/)
+  assert.match(source, /\.showModal\(\)/)
+  assert.match(source, /onCancel=\{event => \{ event.preventDefault\(\); void submit\('reject'\)/)
   for (const secret of ['credential', 'nonce', 'ciphertext', 'endpoint']) assert.doesNotMatch(source, new RegExp(secret, 'i'))
 })
 

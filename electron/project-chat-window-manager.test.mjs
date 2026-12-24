@@ -135,6 +135,29 @@ test('Project Chat window cleanup and debounce flush are idempotent without canc
   assert.equal(store.saves.some((input) => input.patch.bounds?.width === 800), true, 'close flushes current bounds')
 })
 
+test('Closing an already destroyed project window flushes pending state and releases the captured ID once', async () => {
+  const { ProjectChatWindowManager } = loadTsModule(resolve(testDir, './project-chat-window-manager.ts'))
+  const window = new FakeWindow(31)
+  const released = []
+  const store = stateStore()
+  const manager = new ProjectChatWindowManager({
+    createWindow: () => window, rendererEntry: 'http://renderer.test/index.html', preloadPath: '/preload',
+    capabilities: { registerProjectWindow: id => ({ webContentsId: id }) },
+    routeGenerationOf: () => 1, viewStateStore: store, onWindowCleanup: id => released.push(id),
+  })
+  await manager.open('project-1')
+  manager.queueViewState('project-1', { draft: 'pending' })
+  window.destroy()
+  Object.defineProperty(window, 'webContents', { get() { throw new Error('Object has been destroyed') } })
+  window.getBounds = () => { throw new Error('Object has been destroyed') }
+  window.emit('closed')
+  window.emitDestroyed()
+  await Promise.resolve()
+  assert.deepEqual(released, [31])
+  assert.equal(manager.get('project-1'), undefined)
+  assert.deepEqual(store.saves, [{ projectId: 'project-1', patch: { draft: 'pending' } }])
+})
+
 test('Project Chat window load failure destroys the failed window and cleans once without lifecycle timeouts', async () => {
   const { RendererCapabilityRegistry } = loadTsModule(resolve(testDir, './project-chat-ipc.ts'))
   const { ProjectChatWindowManager } = loadTsModule(resolve(testDir, './project-chat-window-manager.ts'))

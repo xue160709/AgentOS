@@ -2905,6 +2905,7 @@ export function AppShell() {
     return null
   }
 
+  const pairingDialog = <AgentOSPairingDialog pairing={pendingPairing} projects={chatWorkspace.projects} />
   const initialProjectComplete = Boolean(initialProjectPath.trim())
   const initialSetupReady = initialProjectComplete && !initialModelBusy
   const initialProjectName = initialProjectPath ? pathBasename(initialProjectPath, t('shell.initProjectFolderTitle')) : ''
@@ -2969,6 +2970,7 @@ export function AppShell() {
   if (chatWorkspace.projects.length === 0 && chatWorkspace.workspaceTabs.length === 0) {
     return (
       <div className="app-shell app-shell-empty" id="app-shell">
+        {pairingDialog}
         <form className="app-shell-empty__panel no-drag" onSubmit={(event) => void startInitialSetup(event)}>
           <header className="app-shell-empty__header">
             <span className="app-shell-empty__eyebrow">{t('shell.initEyebrow')}</span>
@@ -3222,6 +3224,7 @@ export function AppShell() {
       const localTabs = chatWorkspace.workspaceTabs
       return (
         <div className={`app-shell${isWindows ? ' is-platform-win32' : ''}`} id="app-shell">
+          {pairingDialog}
           <div className="app-body">
             <WorkspaceSaveErrorNotice error={workspaceSaveError} retrying={workspaceSaveRetrying} onRetry={() => void retryWorkspaceSave()} retryLabel={t('runtime.retryWorkspaceSave')} />
             <RuntimeDevelopmentConflictNotice conflict={runtimeDevelopmentConflict} onFocus={() => void focusRuntimeDevelopmentConflict()} />
@@ -3267,6 +3270,7 @@ export function AppShell() {
     if (activeViewId === 'settings' && settingsCategory === 'mcp') {
       return (
         <div className={`app-shell${isWindows ? ' is-platform-win32' : ''} is-shell-settings`} id="app-shell">
+          {pairingDialog}
           <div className="app-body">
             <WorkspaceSaveErrorNotice error={workspaceSaveError} retrying={workspaceSaveRetrying} onRetry={() => void retryWorkspaceSave()} retryLabel={t('runtime.retryWorkspaceSave')} />
             <RuntimeDevelopmentConflictNotice conflict={runtimeDevelopmentConflict} onFocus={() => void focusRuntimeDevelopmentConflict()} />
@@ -3296,7 +3300,7 @@ export function AppShell() {
         </div>
       )
     }
-    return null
+    return pairingDialog
   }
 
   // --- Primary layout once a project exists: sidebar rail + workspace stack / 存在项目后的主布局：侧栏轨道 + 工作区堆叠 ---
@@ -3473,7 +3477,7 @@ export function AppShell() {
             onOpenExisting={(definition) => void openExistingLocalApp(definition)}
             onTrust={(definition) => void trustAndCreateLocalApp(definition)}
           />
-          <AgentOSPairingDialog pairing={pendingPairing} projects={chatWorkspace.projects} />
+          {pairingDialog}
           {runtimeDetailsTab && runtimeDetailsDefinition ? <RuntimeDetailsDialog
             tab={runtimeDetailsTab}
             definition={runtimeDetailsDefinition}

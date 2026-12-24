@@ -11,12 +11,13 @@ const ts = require('typescript')
 const { createRequire } = require('node:module')
 
 const root = path.resolve(__dirname, '..')
+const websiteChecks = process.argv.includes('--website-bindings')
 const modelChecks = process.argv.includes('--shared-models')
 const sdkChecks = process.argv.includes('--sdk')
 const dev = sdkChecks || process.argv.includes('--dev-fixture')
 const sequenceChecks = process.argv.includes('--sequence')
 const originChecks = process.argv.includes('--voice-origin')
-const broker = originChecks || process.argv.includes('--project-chat')
+const broker = websiteChecks || originChecks || process.argv.includes('--project-chat')
 let rearrange
 const brokerWrites = [], applications = []
 const renderer = path.join(root, dev ? 'test-results/voice-reliability/dev' : 'dist')
@@ -24,7 +25,7 @@ const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'agentos-voice-test-'))
 app.setPath('userData', profile)
 app.setPath('sessionData', profile)
 app.commandLine.appendSwitch('disable-background-networking')
-const out = path.resolve(process.env.VOICE_TEST_OUTPUT || path.join(root, 'test-results/voice-reliability', sdkChecks ? 'sdk' : sequenceChecks ? 'sequence' : originChecks ? 'voice-origin-windows' : broker ? 'project-chat-windows' : dev ? 'dev-windows' : 'windows'))
+const out = path.resolve(process.env.VOICE_TEST_OUTPUT || path.join(root, 'test-results/voice-reliability', websiteChecks ? 'website-connections' : sdkChecks ? 'sdk' : sequenceChecks ? 'sequence' : originChecks ? 'voice-origin-windows' : broker ? 'project-chat-windows' : dev ? 'dev-windows' : 'windows'))
 fs.mkdirSync(out, { recursive: true })
 
 function load(file) {
@@ -261,7 +262,7 @@ function handlers() {
     let sequence = 1
     const routeGeneration = 17
     const snapshot = () => ({
-      projectId: 'p1', project: { id: 'p1', name: '项目甲' }, routeGeneration,
+      projectId: 'p1', project: { id: 'p1', name: workspace.projects.find(item => item.id === 'p1').name }, routeGeneration,
       workspaceRevision: sequence, sequence, threads: workspace.threads,
       runs: [], pendingPrompts: [], permissionMode: 'default', unreadExternalTaskCount: 0,
     })
@@ -801,6 +802,13 @@ async function run() {
   }
   handlers()
   main = createWindow('main')
+  if (websiteChecks) {
+    await require('./verify-website-window.cjs').verify({
+      main, js, count, body, click, setValue, capture, until, wait, pass, workspace, load, profile, renderer,
+    })
+    assert.deepEqual(failures, [])
+    return
+  }
   if (modelChecks) {
     await main.loadFile(path.join(renderer, 'index.html'))
     await until(()=>count(main,'textarea.chat-input'),'chat page')
@@ -1319,7 +1327,7 @@ function finish(exitCode) {
     chat: chat.map(({ threadId, text, modelPick, attachments }) => ({ threadId, text, modelPick, attachmentCount: attachments?.length })),
     changes: operations.map(({ patch }) => patch), intentCount: prompts.length,
   }, null, 2))
-  console.log('Voice Electron checks:', passed.length, 'output:', out)
+  console.log(websiteChecks ? 'Website Electron checks:' : 'Voice Electron checks:', passed.length, 'output:', out)
   speech.dispose()
   for (const win of [main, voice]) if (win && !win.isDestroyed()) win.destroy()
   app.exit(exitCode)

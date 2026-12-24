@@ -61,6 +61,7 @@ export type ProjectChatWindowManagerOptions = {
 type WindowEntry = {
   projectId: string
   window: ProjectChatWindow
+  webContentsId: number
   controller: DebouncedViewStateController
   unavailableNotified: boolean
   cleaned: boolean
@@ -105,15 +106,20 @@ export class ProjectChatWindowManager {
       },
     })
     const controller = new DebouncedViewStateController(projectId, this.options.viewStateStore, this.timer)
-    const entry: WindowEntry = { projectId, window, controller, unavailableNotified: false, cleaned: false }
+    // Electron may already have invalidated both objects by the time "closed" fires.
+    const webContentsId = window.webContents.id
+    const entry: WindowEntry = { projectId, window, webContentsId, controller, unavailableNotified: false, cleaned: false }
     this.windows.set(projectId, entry)
-    const capability = this.options.capabilities.registerProjectWindow(window.webContents.id, projectId, this.options.routeGenerationOf(projectId))
+    const capability = this.options.capabilities.registerProjectWindow(webContentsId, projectId, this.options.routeGenerationOf(projectId))
     if (!capability) {
       this.cleanupAndDestroy(entry)
       throw new Error('project-chat-window-capability-invalid')
     }
     this.options.onCapabilityRegistered?.(capability)
-    const reportState = () => this.options.onWindowState?.(window.webContents.id, { visible: window.isVisible?.() ?? true, focused: window.isFocused?.() ?? false })
+    const reportState = () => {
+      if (entry.cleaned || window.isDestroyed()) return
+      this.options.onWindowState?.(webContentsId, { visible: window.isVisible?.() ?? true, focused: window.isFocused?.() ?? false })
+    }
     window.on('focus', reportState)
     window.on('show', reportState)
     window.on('hide', reportState)
@@ -142,7 +148,7 @@ export class ProjectChatWindowManager {
   get(projectId: string): ProjectChatWindow | undefined { return this.windows.get(projectId)?.window }
 
   private async flush(entry: WindowEntry): Promise<void> {
-    const bounds = entry.window.getBounds?.()
+    const bounds = entry.window.isDestroyed() ? undefined : entry.window.getBounds?.()
     if (bounds) entry.controller.queue({ bounds })
     await entry.controller.flush()
   }
@@ -154,10 +160,10 @@ export class ProjectChatWindowManager {
     if (this.windows.get(entry.projectId) === entry) this.windows.delete(entry.projectId)
     if (!entry.unavailableNotified) {
       entry.unavailableNotified = true
-      if (this.options.onWindowCleanup) this.options.onWindowCleanup(entry.window.webContents.id)
+      if (this.options.onWindowCleanup) this.options.onWindowCleanup(entry.webContentsId)
       else {
-        this.options.onWebContentsUnavailable(entry.window.webContents.id)
-        this.options.capabilities.unregister(entry.window.webContents.id)
+        this.options.onWebContentsUnavailable(entry.webContentsId)
+        this.options.capabilities.unregister(entry.webContentsId)
       }
     }
   }

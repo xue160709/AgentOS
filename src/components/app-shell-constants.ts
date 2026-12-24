@@ -40,7 +40,7 @@ const SETTINGS_SIDEBAR_NAV_BASE: {
   { id: 'mcp', labelKey: 'settingsCategory.mcp', icon: 'server' },
   { id: 'skills', labelKey: 'settingsCategory.general', icon: 'chip' },
   { id: 'agent', labelKey: 'settingsCategory.agentMode', icon: 'agent' },
-  { id: 'website-bindings', labelKey: 'settingsCategory.websiteBindings', icon: 'server' },
+  { id: 'website-bindings', labelKey: 'settingsCategory.websiteBindings', icon: 'globe' },
   { id: 'updates', labelKey: 'settingsCategory.updates', icon: 'refresh' },
 ]
 

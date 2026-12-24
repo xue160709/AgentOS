@@ -1,34 +1,143 @@
-import { useEffect, useRef, useState } from 'react'
-import type { AgentOSPairingPrompt } from '../project-chat-contract'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useI18n } from '../i18n/i18n'
+import type { AgentOSPairingPrompt, WebsiteBindingPublic } from '../project-chat-contract'
 import type { WorkspaceProject } from './types'
+import { WebsiteIdentity } from './WebsiteIdentity'
 
-export function AgentOSPairingDialog({ pairing, projects }: { pairing: AgentOSPairingPrompt | null; projects: WorkspaceProject[] }) {
-  const [projectId, setProjectId] = useState(''); const connectRef = useRef<HTMLButtonElement>(null); const dialogRef = useRef<HTMLElement>(null); const returnFocusRef = useRef<HTMLElement | null>(null)
+type PairingProps = { pairing: AgentOSPairingPrompt | null; projects: WorkspaceProject[] }
+
+export function AgentOSPairingDialog({ pairing, projects }: PairingProps) {
+  const [notice, setNotice] = useState<{ message: string; failed: boolean } | null>(null)
   useEffect(() => {
-    if (!pairing) return
-    returnFocusRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null
-    const frame = requestAnimationFrame(() => (connectRef.current?.disabled ? dialogRef.current?.querySelector<HTMLButtonElement>('button:not([disabled])') : connectRef.current)?.focus())
-    return () => { cancelAnimationFrame(frame); requestAnimationFrame(() => returnFocusRef.current?.focus()) }
-  }, [pairing?.pairingId])
+    if (!notice) return
+    const timer = window.setTimeout(() => setNotice(null), notice.failed ? 9000 : 5000)
+    return () => window.clearTimeout(timer)
+  }, [notice])
+
+  // Main can dismiss the prompt before its response arrives. Keep feedback
+  // outside the keyed form, and never carry a selection into the next request.
+  if (pairing) return <PairingForm key={pairing.pairingId} pairing={pairing} projects={projects} onResult={setNotice} />
+  return notice && (
+    <div className="website-feedback" role={notice.failed ? 'alert' : 'status'}>
+      {notice.message}
+    </div>
+  )
+}
+
+function PairingForm({ pairing, projects, onResult }: {
+  pairing: AgentOSPairingPrompt
+  projects: WorkspaceProject[]
+  onResult: (result: { message: string; failed: boolean }) => void
+}) {
+  const { t } = useI18n()
+  const dialog = useRef<HTMLDialogElement>(null)
+  const [selection, setSelection] = useState('')
+  const [existing, setExisting] = useState<WebsiteBindingPublic | null>(null)
+  const [checking, setChecking] = useState(true)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const available = projects.filter(project => !project.pathMissing)
+  const projectId = existing?.projectId ?? (selection || (available.length === 1 ? available[0].id : ''))
+  const project = available.find(item => item.id === projectId)
+
+  useLayoutEffect(() => {
+    const modal = dialog.current!
+    modal.showModal()
+    return () => modal.close()
+  }, [])
+
   useEffect(() => {
-    setProjectId((current) => projects.some((project) => project.id === current && !project.pathMissing)
-      ? current : projects.find((project) => !project.pathMissing)?.id ?? '')
-  }, [pairing?.pairingId, projects])
-  if (!pairing) return null
-  const available = projects.filter((project) => !project.pathMissing)
-  const submit = (action: 'accept' | 'reject') => void window.projectChat?.respondToWebsitePairing(action === 'reject' ? { pairingId: pairing.pairingId, action } : { pairingId: pairing.pairingId, action, projectId })
-  return <div className="local-app-dialog-backdrop agentos-pairing-backdrop"><section ref={dialogRef} role="dialog" aria-modal="true" aria-label="连接网站" className="local-app-dialog agentos-pairing-dialog" onKeyDown={(event) => {
-    if (event.key === 'Escape') { event.preventDefault(); submit('reject'); return }
-    if (event.key !== 'Tab') return
-    const controls = [...(dialogRef.current?.querySelectorAll<HTMLElement>('button:not([disabled]),select:not([disabled]),[href],input:not([disabled])') ?? [])]
-    if (!controls.length) return
-    const index = controls.indexOf(document.activeElement as HTMLElement); const next = event.shiftKey ? (index <= 0 ? controls.length - 1 : index - 1) : (index === controls.length - 1 ? 0 : index + 1)
-    event.preventDefault(); controls[next]?.focus()
-  }}>
-    <h2>连接网站</h2><p><strong>{pairing.displayName}</strong></p><p><code>{pairing.origin}</code></p>
-    <p>连接后，该网站可向所选项目提交任务，并接收这些任务的执行状态和结果摘要。它无法查看其他会话、浏览项目文件或获取权限请求详情。</p>
-    <label className="agentos-pairing-dialog__project">目标项目<select data-mm-label="目标项目" aria-label="目标项目" value={projectId} onChange={(event) => setProjectId(event.target.value)}>{available.map((project) => <option key={project.id} value={project.id}>{project.name}</option>)}</select></label>
-    {!available.length && <p role="status">暂无可用项目。请先取消，在侧栏添加项目后重新连接。</p>}
-    <footer className="local-app-dialog__actions"><button data-mm-label="取消" type="button" className="btn btn-ghost" onClick={() => submit('reject')}>取消</button><button data-mm-label="连接" className="btn btn-primary" ref={connectRef} type="button" onClick={() => submit('accept')} disabled={!projectId}>连接</button></footer>
-  </section></div>
+    let current = true
+    async function checkBinding() {
+      try {
+        const result = await window.projectChat?.listWebsiteBindings()
+        if (!current) return
+        if (!result?.ok) throw new Error('unavailable')
+        setExisting(result.value.find(item => item.status === 'active' && item.origin === pairing.origin) ?? null)
+      } catch {
+        if (current) setError(t('websiteBindings.checkError'))
+      } finally {
+        if (current) setChecking(false)
+      }
+    }
+    void checkBinding()
+    return () => { current = false }
+  }, [pairing.origin, t])
+
+  const submit = async (action: 'accept' | 'reject', manage = false) => {
+    if (busy || (action === 'accept' && (checking || error))) return
+    setBusy(true)
+    try {
+      const api = window.projectChat
+      if (!api) throw new Error('unavailable')
+      const pairingId = pairing.pairingId
+      if (action === 'reject') {
+        const response = api.respondToWebsitePairing({ pairingId, action })
+        if (manage) window.location.hash = 'settings/website-bindings'
+        await response
+        return
+      }
+      if (!project) return
+      const result = await api.respondToWebsitePairing({ pairingId, action, projectId: project.id })
+      const message = result.ok
+        ? t('websiteBindings.paired', { site: pairing.displayName, project: project.name })
+        : t('websiteBindings.pairError')
+      onResult({ message, failed: !result.ok })
+      if (!result.ok) setError(message)
+    } catch {
+      setError(t('websiteBindings.pairError'))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    // RuntimePreview uses this marker to keep native previews behind the prompt.
+    <dialog className="website-dialog agentos-pairing-dialog agentos-pairing-backdrop" ref={dialog}
+      aria-label={t('websiteBindings.pairTitle')} aria-describedby="website-permissions"
+      onCancel={event => { event.preventDefault(); void submit('reject') }}>
+      <h2>{t('websiteBindings.pairTitle')}</h2>
+      <WebsiteIdentity site={pairing} />
+      <div id="website-permissions">
+        <p>{t('websiteBindings.share')}</p>
+        <p>{t('websiteBindings.private')}</p>
+      </div>
+      {!projects.length ? (
+        <p role="status">{t('websiteBindings.initialSetup')}</p>
+      ) : checking ? (
+        <p role="status">{t('websiteBindings.loading')}</p>
+      ) : existing ? (
+        <p>{t('websiteBindings.alreadyConnected', {
+          project: projects.find(item => item.id === existing.projectId)?.name ?? t('websiteBindings.removed'),
+        })}</p>
+      ) : available.length ? (
+        <label className="agentos-pairing-dialog__project">
+          {t('websiteBindings.target')}
+          <select data-mm-label={t('websiteBindings.target')} aria-label={t('websiteBindings.target')}
+            disabled={busy || !!error} value={project?.id ?? ''} onChange={event => setSelection(event.target.value)}>
+            <option value="" disabled>{t('websiteBindings.chooseProject')}</option>
+            {available.map(item => (
+              <option key={item.id} value={item.id}>
+                {available.some(other => other.id !== item.id && other.name === item.name)
+                  ? item.name + ' · ' + item.path : item.name}
+              </option>
+            ))}
+          </select>
+        </label>
+      ) : <p role="status">{t('websiteBindings.noAvailable')}</p>}
+      {error && <p className="website-error" role="alert">{error}</p>}
+      <footer>
+        {existing && projects.length > 0 && (
+          <button className="btn btn-ghost" type="button" disabled={busy} data-mm-label={t('websiteBindings.manage')}
+            onClick={() => submit('reject', true)}>{t('websiteBindings.manage')}</button>
+        )}
+        <button className="btn btn-ghost" type="button" disabled={busy} data-mm-label={t('websiteBindings.cancel')}
+          onClick={() => submit('reject')}>{t('websiteBindings.cancel')}</button>
+        {projects.length > 0 && (!existing || project) && (
+          <button className="btn btn-primary" type="button" disabled={!project || checking || busy || !!error}
+            data-mm-label={t('websiteBindings.connect')} onClick={() => submit('accept')}>{t('websiteBindings.connect')}</button>
+        )}
+      </footer>
+    </dialog>
+  )
 }

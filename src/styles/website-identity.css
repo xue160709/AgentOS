@@ -1,0 +1,150 @@
+/* Pairing is also available before the lazy settings route has loaded. */
+.website-identity {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: start;
+  gap: 12px;
+}
+
+.website-identity__icon {
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  border-radius: var(--radius-xl);
+  border: 1px solid var(--color-token-border);
+  color: var(--color-token-text-primary);
+  background: var(--color-token-main-surface-primary);
+}
+
+.website-identity__icon svg {
+  width: 22px;
+  height: 22px;
+}
+
+.website-identity__text {
+  display: grid;
+  gap: 2px;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+
+.website-identity__text strong {
+  font-size: var(--text-base);
+  font-weight: var(--font-weight-semibold);
+  color: var(--color-token-text-primary);
+}
+
+.website-identity__text code {
+  font: var(--text-sm)/1.5 var(--font-mono);
+  color: var(--color-token-text-secondary);
+}
+
+.website-dialog {
+  margin: auto;
+  width: min(448px, calc(100vw - 32px));
+  max-height: calc(100dvh - 40px);
+  padding: 22px;
+  border: 1px solid var(--color-token-border);
+  border-radius: var(--radius-xl);
+  background: var(--color-token-main-surface-primary);
+  color: var(--color-token-text-primary);
+  box-shadow: 0 16px 56px rgb(0 0 0 / 18%);
+  overflow-wrap: anywhere;
+  -webkit-app-region: no-drag;
+}
+
+.website-dialog::backdrop {
+  background: rgb(0 0 0 / 24%);
+}
+
+.website-dialog h2 {
+  margin: 0;
+  font-size: var(--text-lg);
+  font-weight: var(--font-weight-semibold);
+}
+
+.website-dialog .website-identity {
+  margin-block: 16px;
+  padding: 12px;
+  border-radius: var(--radius-lg);
+  background: var(--color-token-main-surface-secondary);
+}
+
+.website-dialog p {
+  margin: 10px 0 0;
+  line-height: 1.65;
+  font-size: var(--text-sm);
+  color: var(--color-token-text-secondary);
+}
+
+.website-dialog footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 20px;
+}
+
+.website-dialog .btn {
+  height: 32px;
+  min-width: 68px;
+}
+
+.website-dialog .btn-danger {
+  color: var(--color-token-danger-foreground);
+}
+
+.website-dialog :is(button, select):focus-visible,
+.website-help summary:focus-visible {
+  outline: 2px solid var(--color-token-focus-border);
+  outline-offset: 2px;
+}
+
+.agentos-pairing-dialog__project {
+  display: grid;
+  gap: 6px;
+  margin-top: 16px;
+  font-size: var(--text-sm);
+  font-weight: var(--font-weight-semibold);
+}
+
+.agentos-pairing-dialog__project select {
+  min-width: 0;
+  width: 100%;
+  min-height: 34px;
+  padding-inline: 8px;
+  border: 1px solid var(--color-token-border-default, var(--color-token-border));
+  border-radius: var(--radius-md);
+  color: inherit;
+  background: var(--color-token-main-surface-primary);
+  font: inherit;
+  font-weight: 400;
+  text-overflow: ellipsis;
+  color-scheme: light dark;
+}
+
+.website-feedback {
+  position: fixed;
+  z-index: var(--z-layer-floating);
+  bottom: 24px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: max-content;
+  max-width: min(440px, 90vw);
+  padding: 10px 16px;
+  border-radius: var(--radius-lg);
+  border: 1px solid var(--color-token-border);
+  background: var(--color-token-main-surface-primary);
+  box-shadow: 0 4px 18px rgb(0 0 0 / 12%);
+  font-size: var(--text-sm);
+  overflow-wrap: anywhere;
+  pointer-events: none;
+}
+
+.website-dialog [role="alert"],
+.website-feedback[role="alert"] {
+  color: var(--color-token-danger-foreground);
+  font-size: var(--text-sm);
+}
