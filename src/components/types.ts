@@ -207,10 +207,10 @@ export type AgentSettingsPanelId = 'project' | 'context' | 'mcp' | 'general' | '
 export type MessageStatus = 'done' | 'streaming' | 'error' | 'cancelled'
 
 /** 工具调用卡片状态 / Tool call row status */
-export type ToolStatus = 'running' | 'done' | 'error' | 'denied'
+export type ToolStatus = 'running' | 'done' | 'error' | 'denied' | 'cancelled'
 
 /** 思考链折叠块状态 / Thinking block status */
-export type ThinkingStatus = 'running' | 'done'
+export type ThinkingStatus = 'running' | 'done' | 'cancelled' | 'error'
 
 /** Agent 活动条状态 / Agent activity chip status */
 export type ActivityStatus = 'running' | 'done' | 'error' | 'info'
@@ -225,6 +225,7 @@ export type ChatMessageItem = {
   role: 'user' | 'assistant'
   content: string
   status: MessageStatus
+  blockId?: string
   createdAt?: number
   startedAt?: number
   completedAt?: number
@@ -253,6 +254,9 @@ export type ChatToolItem = {
   name: string
   inputPreview: string
   status: ToolStatus
+  output?: string
+  startedAt?: number
+  durationMs?: number
   detail?: string
 }
 
@@ -265,6 +269,34 @@ export type ChatThinkingItem = {
   title: string
   content: string
   status: ThinkingStatus
+  summary?: boolean
+  startedAt?: number
+  durationMs?: number
+}
+
+export type ChatCommentaryItem = {
+  type: 'commentary'
+  id: string
+  requestId?: string
+  content: string
+}
+
+export type AgentStep = ChatToolItem | ChatThinkingItem | ChatCommentaryItem
+
+export type ChatSubagentItem = {
+  type: 'subagent'
+  id: string
+  requestId?: string
+  agentKey: string
+  parentKey?: string
+  title?: string
+  task?: string
+  status: 'running' | 'done' | 'error' | 'cancelled' | 'unavailable'
+  result?: string
+  summaryOnly?: boolean
+  startedAt?: number
+  durationMs?: number
+  steps: AgentStep[]
 }
 
 /** Agent 活动条目 / Agent activity transcript row */
@@ -339,6 +371,8 @@ export type ChatTaskState = {
 
 /** 对话时间轴联合类型 / Union of rows shown in the transcript timeline */
 export type TranscriptItem =
+  | ChatSubagentItem
+  | ChatCommentaryItem
   | ChatMessageItem
   | ChatToolItem
   | ChatThinkingItem

@@ -128,6 +128,18 @@ type SearchDocumentRow = {
   rank?: number
 }
 
+function interruptOrphan(item: TranscriptItem) {
+  if (item.type === 'subagent') {
+    for (const step of item.steps) interruptOrphan(step)
+  }
+  if (item.type === 'message' && item.role === 'assistant' && item.status === 'streaming') item.status = 'cancelled'
+  if ((item.type === 'subagent' || item.type === 'thinking' || item.type === 'tool') && item.status === 'running') {
+    item.status = 'cancelled'
+  }
+  if (item.type === 'activity' && item.status === 'running') item.status = 'info'
+  if (item.type === 'context_compaction' && item.status === 'running') item.status = 'error'
+}
+
 function snapshotCursorAtLeast(
   snapshot: Pick<ChatWorkspaceSnapshot, 'savedAt' | 'revision'>,
   cursor: Pick<ChatWorkspaceSnapshot, 'savedAt' | 'revision'>,
@@ -152,6 +164,7 @@ export class ChatWorkspaceStore {
   private readonly historySearchIndex: HistorySearchIndex
   private sqliteAvailable: boolean | null = null
   private currentState: ChatWorkspaceState | null = null
+  private hasLocalWrites = false
   private pendingDurableState: ChatWorkspaceState | null = null
   private durableFlushHandle: ReturnType<typeof setTimeout> | null = null
   private durableChain: Promise<void> = Promise.resolve()
@@ -191,6 +204,13 @@ export class ChatWorkspaceStore {
       fromJson,
     ])
     const state = selected ? migrateLegacySeedProjects(selected.state) : null
+    // 进程重启后没有仍存活的宿主请求。只处理首次写入前的磁盘快照；
+    // 普通窗口重开、热读及 JSONL 往返都应保留真实的流式状态。
+    if (state && !this.hasLocalWrites) {
+      for (const thread of state.threads) {
+        for (const item of thread.chatState.items) interruptOrphan(item)
+      }
+    }
     this.currentState = state
     return state
   }
@@ -223,6 +243,7 @@ export class ChatWorkspaceStore {
     // deferred write rather than letting it re-run behind this one.
     this.pendingDurableState = null
     this.cancelDurableFlush()
+    this.hasLocalWrites = true
     this.currentState = toSave
     await this.enqueueDurable(() => this.writeDurable(toSave))
     return toSave
@@ -236,6 +257,7 @@ export class ChatWorkspaceStore {
    */
   stage(state: unknown): ChatWorkspaceState {
     const toSave = this.normalizeForSave(state)
+    this.hasLocalWrites = true
     this.currentState = toSave
     this.pendingDurableState = toSave
     if (this.durableFlushHandle === null) {

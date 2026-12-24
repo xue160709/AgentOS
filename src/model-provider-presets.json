@@ -1,5 +1,5 @@
 {
-  "version": "2026.05.21",
+  "version": "2026.12.24",
   "providers": [
     {
       "id": "anthropic",
@@ -61,16 +61,27 @@
         "zh": "DeepSeek",
         "en": "DeepSeek"
       },
-      "apiKeyUrl": "https://api.deepseek.com/api-keys",
+      "apiKeyUrl": "https://platform.deepseek.com/api_keys",
       "baseUrl": "https://api.deepseek.com/anthropic",
       "authMode": "authToken",
       "model": "deepseek-v4-pro",
-      "defaultSonnetModel": "deepseek-v4-flash",
+      "defaultSonnetModel": "deepseek-flash",
+      "defaultSonnetSupportsImages": true,
       "defaultOpusModel": "deepseek-v4-pro",
       "modelSupportsImages": false,
-      "defaultSonnetSupportsImages": false,
       "defaultOpusSupportsImages": false
-    },    
+    },
+    {
+      "id": "openai",
+      "name": { "zh": "OpenAI", "en": "OpenAI" },
+      "apiKeyUrl": "https://platform.openai.com/api-keys",
+      "baseUrl": "https://api.openai.com/v1",
+      "authMode": "authToken",
+      "model": "gpt-5.4",
+      "modelSupportsImages": true,
+      "defaultSonnetModel": "gpt-5-mini",
+      "defaultSonnetSupportsImages": true
+    },
     {
       "id": "glm",
       "name": {

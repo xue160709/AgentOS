@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="zh-CN"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="change-status" content="verified"><meta name="change-revision" content="1"><meta name="change-stage" content="完成">
+<title>三个工具，一把 API Key</title>
+<style>
+:root{color-scheme:light dark;--paper:#f9f9f7;--ink:#202320;--quiet:#5b625e;--edge:#d9dcd7;--accent:#155c4c;--on:#fff}
+@media(prefers-color-scheme:dark){:root{--paper:#171b19;--ink:#f0f4f2;--quiet:#bcc8c1;--edge:#38403d;--accent:#98d4bd;--on:#132c25}}
+*{box-sizing:border-box}body{max-width:55rem;background:var(--paper);color:var(--ink);margin:auto;padding:clamp(24px,6vw,72px) clamp(18px,4vw,46px);font:16px/1.8 system-ui,"PingFang SC",sans-serif}
+header,section,footer{padding:24px 0;border-bottom:1px solid var(--edge)}header{padding-top:0}
+small,footer,figcaption{color:var(--quiet);font-size:14px}h1{text-wrap:balance;font-size:clamp(28px,5vw,40px);line-height:1.35;margin:8px 0}h2{font-size:20px;margin:0 0 8px}p{margin:4px 0 0;text-wrap:pretty}
+strong,a{color:var(--accent)}a{text-underline-offset:.24em}nav{display:flex;gap:8px;flex-wrap:wrap;margin:18px 0 12px}
+nav a{font:inherit;font-size:14px;padding:6px 12px;border:1px solid var(--edge);border-radius:8px;text-decoration:none;color:var(--ink)}
+nav a[aria-current=true]{background:var(--accent);color:var(--on);border-color:var(--accent)}
+figure{margin:0}img{display:block;width:100%;border:1px solid var(--edge);border-radius:10px;height:auto}figcaption{margin:10px 0 0;min-height:3.6em}
+footer{border:0;overflow-wrap:anywhere}footer a{margin-right:14px}a:focus-visible{outline:3px solid var(--accent);outline-offset:3px}
+</style>
+</head>
+<body>
+<header><small>AgentOS　/　全局设置　/　模型</small><h1>三个工具，一把 API Key</h1><p>选服务商，验证一次。在 Claude Code、Codex 和 DeepSeek Harness 中，按型号选择兼容的工具。</p></header>
+<main>
+<section><h2>需要你决定什么</h2><p><strong>7 项独立验收全部通过。</strong> 已按确认的范围归档，无待定项。添加个人账号不会改变正在使用的模型。</p></section>
+<section><h2>怎样知道费用算在哪个账号上</h2><p>验证会向服务商发送少量测试请求，可能产生费用。验证后可以看到计费账号和每个型号兼容的工具。聊天里把个人账号和工具自带模型分开显示，工作账号和个人账号可以用不同的名字。</p></section>
+<section><h2>从添加到使用</h2>
+<p>以下为实际 Electron 窗口。使用测试账号和本地模拟服务，点击图可查看原图。</p>
+<nav aria-label="切换操作步骤">
+<a href="preview/model-15-empty.png" data-description="「我的模型」管理账号。「AI 工具」管理启用状态，原来的登录继续保留。" aria-current="true">1　打开设置</a>
+<a href="preview/model-03-key.png" data-description="选择预设后，只需粘贴 API Key。验证前提示费用，不会发送项目或聊天内容。" aria-current="false">2　粘贴密钥</a>
+<a href="preview/model-05-review.png" data-description="逐个型号查看兼容工具。勾选后点「完成」，仍可稍后安装或启用工具。" aria-current="false">3　确认型号</a>
+<a href="preview/model-07-chat.png" data-description="先选工具，再从「我的模型」选择账号与型号。选择下方自带分组即可切回。" aria-current="false">4　聊天里选用</a>
+<a href="preview/model-17-fresh-key.png" data-description="新增接口时需要重新输入密钥。取消后，原来的 Claude 配置仍可继续使用。" aria-current="false">5　扩展旧账号</a>
+</nav>
+<figure><a id="full" href="preview/model-15-empty.png"><img alt="打开设置" src="preview/model-15-empty.png"></a>
+<figcaption aria-live="polite">「我的模型」管理账号。「AI 工具」管理启用状态，原来的登录继续保留。</figcaption></figure>
+</section>
+<section><h2>聊天、项目和 Skill 共用选择</h2><p>换工具时，同一账号和型号兼容就可以继续使用。删除账号前提示相关项目、对话和 Skill。原绑定失效时会停下来，等你明确改选。</p>
+<p>升级旧账号需要新接口时，应用要求重新输入密钥。首轮验收发现的旧密钥复用问题已修复，两个服务的原始反例复验均为零请求。</p></section>
+<section><h2>还有哪些限制</h2><p>三个工具通过本地模拟服务完成了 10 轮流式对话。真实服务商的授权、额度、计费和系统钥匙串未实测。自定义服务只显示通过验证的接口，Antigravity 仍使用原来的模型。</p></section>
+</main>
+<footer>chg-20261224-shared-models · revision 1 · 完成 · 已确认，独立验收后归档<br>
+<a href="product.md">范围</a><a href="design.md">设计</a><a href="TODO.md">任务记录</a><a href="ExampleMapping.md">验收场景</a><a href="verification.md">复验记录</a></footer>
+<script>
+const steps=document.querySelectorAll('nav a'), full=document.querySelector('#full')
+steps.forEach(link=>link.addEventListener('click',event=>{
+ if(event.ctrlKey||event.metaKey||event.altKey||event.shiftKey)return
+ event.preventDefault()
+ steps.forEach(step=>step.setAttribute('aria-current',String(step===link)))
+ full.href=link.href
+ full.firstElementChild.src=link.href
+ full.firstElementChild.alt=link.textContent
+ document.querySelector('figcaption').textContent=link.dataset.description
+}))
+</script>
+</body></html>

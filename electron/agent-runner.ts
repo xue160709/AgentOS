@@ -381,6 +381,7 @@ export class AgentRunner {
       })
       this.emit({
         type: 'tool_update',
+        permissionOnly: true,
         requestId: pending.requestId,
         toolUseId: pending.toolUseId,
         detail: pending.toolName === 'AskUserQuestion' ? '已收到用户回答' : '已允许',
@@ -394,6 +395,7 @@ export class AgentRunner {
     })
     this.emit({
       type: 'tool_done',
+      permissionOnly: true,
       requestId: pending.requestId,
       toolUseId: pending.toolUseId,
       status: 'denied',

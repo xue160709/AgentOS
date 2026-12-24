@@ -1,71 +1,43 @@
-# 模型与 Provider 设置技术文档
+# 模型设置技术说明
 
-## 代码入口
+## 职责与入口
 
-| 路径 | 作用 |
+| 位置 | 职责 |
 | --- | --- |
-| `electron/claude-agent-settings.ts` | Provider 设置读写、归一化、连接测试和运行时解析。 |
-| `src/claude-chat-types.ts` | Provider、模型选择和配置快照类型。 |
-| `src/model-provider-presets.ts`、`src/model-provider-presets.json` | Provider 预设与归一化。 |
-| `src/model-pick.ts` | 模型候选构建、选择和能力判断。 |
-| `src/components/chat/Composer.tsx`、`src/components/chat/ChatPage.tsx` | 独立选择后端、模型和权限，绑定确认前保留原会话。 |
-| `src/components/setting/CliBackendSettingsPanel.tsx`、`electron/agent-backend-settings.ts` | 校验 CLI 配置并按探测代次更新版本、握手和候选。 |
-| `src/components/setting/ClaudeAgentSettingsPage.tsx` | 全局模型 Provider 设置页；只管理 Provider、凭据和模型映射。 |
-| `src/components/setting/GlobalMcpSettingsPage`（由 `ClaudeAgentSettingsPage.tsx` 导出） | 全局 MCP 设置 Tab；管理 MCP server 定义、新增/编辑/删除和全局启用开关。 |
-| `src/components/chat/ProjectHomeSurface.tsx` | 项目 Agent 设置模态；MCP 面板只展示全局已启用的 server，并保存当前项目开关覆盖与 tool policy。 |
-| `electron/model-pick.test.mjs`、`electron/claude-agent-settings.test.mjs` | 模型候选与设置测试。 |
+| [工具页](../../src/components/setting/AgentBackendsSettingsPage.tsx)、[账号列表](../../src/components/setting/ClaudeAgentSettingsPage.tsx)、[账号表单](../../src/components/setting/ModelAccountForm.tsx) | 工具开关、旧账号兼容、添加与编辑流程。用户确认提交时重新读取最新列表，按账号 ID 合并 |
+| [预设](../../src/model-provider-presets.json)、[共享规则](../../src/shared-models.ts)、[模型选择](../../src/model-pick.ts) | 预设填充、协议和型号校验、兼容性、来源、候选及图片能力 |
+| [连接验证](../../electron/model-connection.ts)、[配置仓库](../../electron/claude-agent-settings.ts) | 查询已知目录、逐型号验证、取消、凭据绑定、持久化及运行时解析 |
+| [主进程](../../electron/main.ts)、[预加载桥](../../electron/preload.ts) | 保护设置操作、读取绑定影响、通知模型目录更新。项目及 Runtime 窗口只使用筛选后的目录 |
+| [发送检查](../../electron/chat-preflight.ts)、[模型传输](../../electron/agent-backends/model-transport.ts) | 复核绑定，按当前请求创建本地转发，离开作用域时关闭 |
+| [Claude Code](../../electron/agent-backends/claude-code/adapter.ts)、[Codex](../../electron/agent-backends/codex/adapter.ts)、[DeepSeek Harness](../../electron/agent-backends/deepseek-harness/adapter.ts) | 将所选型号、接口和会话交给相应工具。工具自带账号继续使用原生路径 |
 
-## 数据结构
+## 选择与持久化
 
-- `ClaudeAgentSettings`：Provider 列表、activeProviderId、activeAnthropicModel 和配置来源。
-- `ClaudeAgentModelProvider`：认证模式、Base URL、主模型、档位模型和图片能力。
-- `ChatModelPick`：线程/项目/Skill 选择的 backendId + providerId + anthropicModel。旧数据缺少 backendId 时按 Claude Code 解释。
-- `ClaudeAgentResolvedConfig`：运行时给 SDK 使用的脱敏配置。
-- MCP 边界：不要把 `mcpServers` 存入 `ClaudeAgentSettings` 或 `ClaudeAgentModelProvider`；全局 MCP server 定义通过桌面设置接口保存，项目只保存 `mcpServerOverrides` 与 tool policy 后进入 runner。
+- `ChatModelPick` 延用 `backendId`、`providerId` 和 `anthropicModel`。旧记录省略工具时按 Claude Code 解析。CLI 的自带模型沿用工具 ID，Claude Code 自带项使用 `@claude-code`。全局默认标识 `@tool-default` 表示没有选择需要自动使用的个人账号。
+- 账号保存已勾选的 `sharedModels` 和通过验证但未选中的 `unselectedModels`。每个型号保留通过的协议及图片开关。没有共享目录的旧账号仍按 Claude 主型号和档位读取。空共享目录不会退回旧档位。
+- 设置仓库将文件写入应用 userData 下的 claude-agent-settings.json。系统安全存储通过 Electron safeStorage 注入。凭据密文绑定账号 ID、认证方式、协议和完整服务地址，临时文件以 0600 权限创建后原子替换。旧明文配置在下一次保存时迁移。安全存储不可用或原密文不可读时禁止不安全覆盖。
+- 设置快照清空密钥字段，仅带已保存标志。主进程以相同目标校验保存和连接测试，地址兼容字段也参与校验。新增接口需要重新输入密钥。项目和 Runtime 目录移除私有地址及未勾选型号。MCP、WebSearch 凭据按各自设置独立处理。
 
-## 调用链路
+## 连接与执行
 
-```text
-设置页保存 Provider
-  -> window.claudeChat.saveSettings
-  -> ClaudeAgentSettingsStore.save
-  -> userData/claude-agent-settings.json
+预设候选可由 DeepSeek 或 OpenAI 的官方目录更新。手动填写最多 8 个型号，每个最多 180 字符。每个型号的每种协议单独发送短文本，验证响应结构。并发最多 3 个，单次请求超时 18 秒，目录查询限时 4 秒。取消时停止在途与待发验证。只接受 HTTPS 或本机回环 HTTP，拒绝包含用户信息、查询或片段的地址，不跟随重定向。
 
-CLI 提交 → 复核后端启用状态和模型候选 → 对应 CLI 适配器
+| 执行工具 | 个人模型调用 |
+| --- | --- |
+| Claude Code | SDK 使用本次请求的回环地址和令牌，Messages 按设置选择 API Key 或 Bearer。档位只允许勾选且可用的型号 |
+| Codex | app-server 使用进程级 provider 参数和临时令牌，请求 Responses |
+| DeepSeek Harness | SDK 模式加载临时补丁，按已验证的 Messages、Responses、Chat Completions 顺序选择一种协议，退出时删除补丁 |
 
-Claude Code 聊天提交携带 modelPick
-  -> ClaudeAgentSettingsStore.resolve(modelPick)
-  -> buildSdkEnv
-  -> Claude Agent SDK query
+共享账号的上游密钥由主进程添加。转发只接受带本次随机令牌的允许路径、方法和型号，屏蔽服务商错误正文，结束或取消后关闭连接。工具配置文件不写入共享密钥。工具自带模型仍由自己的登录或本机配置提供。显式绑定失效时中止，不自动使用另一账号。
+
+## 本地回归
+
+在仓库根目录运行。窗口脚本使用 Vite 构建的界面与预加载桥。三工具脚本依赖可执行的 Codex、DeepSeek Harness 及 Claude Agent SDK，临时用户目录和模拟服务由脚本创建。
+
+```sh
+npm run typecheck
+npm run test:electron
+node scripts/verify-shared-models.mjs
+node_modules/.bin/vite build
+VOICE_TEST_OUTPUT="$(mktemp -d)" node_modules/.bin/electron scripts/verify-voice-window.cjs --shared-models --project-chat
 ```
-
-## 日志与调试
-
-- `ClaudeAgentSettingsStore.getSnapshot()` 把 `apiKey` 和 `authToken` 置空，使用 `hasStoredCredential` 表示已保存。渲染端仍能填写新凭据。主进程通过本地设置文件持有实际值，此次改动没有迁移到系统钥匙串。
-- 保存和连接测试在主进程按 Provider ID、Base URL 与鉴权方式恢复未改动的凭据。切换地址或鉴权方式需要新凭据或显式清除，重复 ID 被拒绝。连接测试禁用重定向。
-- 连接错误和日志不包含密钥片段或服务端原始错误。意图请求限制回传错误信息，聊天模型菜单用已保存标志判断可用性。
-
-## 测试与验收
-
-- 自动测试：`electron/model-pick.test.mjs`、`electron/claude-agent-settings.test.mjs`。
-- 覆盖点：无凭据 provider 不进入候选、主/档位模型候选、设置页主模型字段、legacy 预设清理、连接测试模型选择、凭据保留与显式清除、地址变更和错误脱敏。
-- 验收契约：`prd/model-settings/acceptance.md`。
-
-## 边界情况
-
-- packaged 环境强制 settings 配置来源。
-- `authToken` 模式使用 Bearer，`apiKey` 模式使用 `x-api-key`。
-- 无效 `modelPick` 会回退到全局 settings/env 解析。
-- Provider 的 `baseUrl` 是 Anthropic 兼容 Messages API endpoint，不是 MCP HTTP/SSE endpoint；UI 文案需要避免混淆。
-- MCP 密钥、headers 和 `${ENV_NAME}` 解析不应复用 Provider API Key 字段，防止权限边界和脱敏策略混在一起。
-
-## TODO 对应项
-
-- `TODO.md §14`：补全页面点击式安全回归、真实 Provider live smoke 和产品 backlog 重整。
-- `TODO.md §15`：MCP 全局定义、项目开关覆盖、状态展示和正式验收已完成。
-
-## 最近同步
-
-- commit：`27851a1fcbd8e8a85b0892d8a5d30db5a17acc5f`
-- 日期：`2026-06-24`
-- 变化摘要：同步全量 `project-verify` 与交互流程复查结果；模型 Provider 设置 acceptance 已通过，MCP 与模型设置边界已完成正式验收。

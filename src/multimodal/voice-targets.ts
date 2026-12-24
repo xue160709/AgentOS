@@ -1,6 +1,7 @@
 import type { ChatModelPick, ClaudeAgentSettingsSnapshot } from '../claude-chat-types'
 import type { ProjectSkillRunRequest } from '../components/types'
 import type { AgentMcpServerConfig } from '../desktop-types'
+import { claudeModels, protocolForTool } from '../shared-models'
 import { providerHasCredential } from '../model-pick'
 
 export type Match<T> = { kind: 'found'; value: T } | { kind: 'ambiguous' | 'missing' }
@@ -36,11 +37,12 @@ export function findMcpServer(servers: AgentMcpServerConfig[], name: string) {
 
 export type ModelTarget = ChatModelPick & { providerName: string }
 
-export function findModelPick(snapshot: ClaudeAgentSettingsSnapshot, query: string): Match<ModelTarget> {
+export function findModelPick(snapshot: ClaudeAgentSettingsSnapshot, query: string, backendId = 'claude-code'): Match<ModelTarget> {
   const key = spokenName(query)
   if (!key) return { kind: 'missing' }
   const choices = snapshot.settings.providers.filter(providerHasCredential).flatMap((provider) => {
-    const ids = [...new Set([provider.model, provider.defaultSonnetModel, provider.defaultOpusModel, provider.defaultHaikuModel].filter(Boolean))]
+    const ids = backendId === 'claude-code' ? claudeModels(provider)
+      : (provider.sharedModels ?? []).filter(model => protocolForTool(model, backendId)).map(model=>model.id)
     return ids.map((anthropicModel, index) => ({
       providerId: provider.id,
       providerName: provider.name || provider.id,

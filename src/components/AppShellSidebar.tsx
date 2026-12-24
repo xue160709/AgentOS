@@ -69,6 +69,7 @@ type AppShellSidebarProps = {
   activeProjectId: string
   activeThreadId: string
   collapsedProjectIds: readonly string[]
+  showWorkbench: boolean
   showProjectSkills: boolean
   projectSkillStates: Record<string, ProjectSkillListState>
   selectedProjectSkill: SelectedProjectSkill | null
@@ -125,6 +126,7 @@ export function AppShellSidebar({
   activeProjectId,
   activeThreadId,
   collapsedProjectIds,
+  showWorkbench,
   showProjectSkills,
   projectSkillStates,
   selectedProjectSkill,
@@ -673,58 +675,60 @@ export function AppShellSidebar({
               </>
             ) : (
               <>
-                <div className="app-sidebar-section runtime-tabs-section" data-testid="runtime-tabs-section">
-                  <div className="app-sidebar-section-heading">
-                    <div className="app-sidebar-section-label">{t('runtime.section')}</div>
-                    <button data-mm-label={t('runtime.newTab')} type="button" className="app-sidebar-section-action" data-testid="runtime-new-tab" aria-label={t('runtime.newTab')} title={t('runtime.newTab')} onClick={onNewRuntime}>
-                      <IconInline name="plus" />
-                    </button>
-                  </div>
-                  {workspaceTabs.length > 0 ? (
-                    <div className="local-app-sidebar-list runtime-tabs-list" aria-label={t('runtime.section')}>
-                      {workspaceTabs.map((tab) => {
-                        const editing = editingRuntimeTabId === tab.id
-                        return <div className={`local-app-sidebar-row runtime-tab-row${activeWorkspaceTabId === tab.id ? ' is-active' : ''}`} key={tab.id} data-testid="runtime-tab">
-                          {editing ? <input data-mm-label={t('runtime.rename')}
-                            autoFocus
-                            className="runtime-tab-title-input"
-                            data-testid="runtime-tab-title-input"
-                            value={editingRuntimeTabTitle}
-                            maxLength={64}
-                            onChange={(event) => setEditingRuntimeTabTitle(event.target.value)}
-                            onKeyDown={(event) => {
-                              if (event.key === 'Enter') { event.preventDefault(); void commitRuntimeTabRename(tab) }
-                              if (event.key === 'Escape') { event.preventDefault(); setEditingRuntimeTabId(null); setRuntimeTabRenameError('') }
-                            }}
-                            aria-label={t('runtime.rename')}
-                          /> : <button data-mm-label={tab.title}
-                            type="button"
-                            className="local-app-sidebar-select runtime-tab-select"
-                            data-runtime-tab-id={tab.id}
-                            aria-current={activeWorkspaceTabId === tab.id ? 'page' : undefined}
-                            onClick={() => onSelectWorkspaceTab(tab.id)}
-                            onContextMenu={(event) => openRuntimeTabMenu(event, tab)}
-                            onKeyDown={(event) => {
-                              if (event.key === 'ContextMenu' || (event.key === 'F10' && event.shiftKey)) {
-                                event.preventDefault()
-                                const rect = event.currentTarget.getBoundingClientRect()
-                                openRuntimeMenu(event.currentTarget, { x: rect.left, y: rect.bottom, items: [
-                                  { id: 'runtime-tab-rename', label: t('runtime.rename'), onSelect: () => beginRuntimeTabRename(tab) },
-                                  { id: 'runtime-tab-close', label: t('runtime.close'), danger: true, onSelect: () => { closeContextMenu(); onCloseWorkspaceTab(tab.id) } },
-                                ] })
-                              }
-                            }}
-                          >
-                            <IconInline name="laptop" />
-                            <span>{tab.title}</span>
-                          </button>}
-                          {!editing ? <button data-mm-label={t('runtime.workbenchMenu', { title: tab.title })} type="button" className="runtime-tab-menu-trigger" aria-label={t('runtime.workbenchMenu', { title: tab.title })} title={t('runtime.workbenchMenu', { title: tab.title })} onClick={(event) => openRuntimeTabMenu(event, tab)}><IconInline name="moreHorizontal" /></button> : null}
-                          {editing && runtimeTabRenameError ? <small className="runtime-tab-rename-error">{runtimeTabRenameError}</small> : null}
-                        </div>
-                      })}
+                {showWorkbench && (
+                  <div className="app-sidebar-section runtime-tabs-section" data-testid="runtime-tabs-section">
+                    <div className="app-sidebar-section-heading">
+                      <div className="app-sidebar-section-label">{t('runtime.section')}</div>
+                      <button data-mm-label={t('runtime.newTab')} type="button" className="app-sidebar-section-action" data-testid="runtime-new-tab" aria-label={t('runtime.newTab')} title={t('runtime.newTab')} onClick={onNewRuntime}>
+                        <IconInline name="plus" />
+                      </button>
                     </div>
-                  ) : <p className="local-app-sidebar-empty">{t('runtime.empty')}</p>}
-                </div>
+                    {workspaceTabs.length > 0 ? (
+                      <div className="local-app-sidebar-list runtime-tabs-list" aria-label={t('runtime.section')}>
+                        {workspaceTabs.map((tab) => {
+                          const editing = editingRuntimeTabId === tab.id
+                          return <div className={`local-app-sidebar-row runtime-tab-row${activeWorkspaceTabId === tab.id ? ' is-active' : ''}`} key={tab.id} data-testid="runtime-tab">
+                            {editing ? <input data-mm-label={t('runtime.rename')}
+                              autoFocus
+                              className="runtime-tab-title-input"
+                              data-testid="runtime-tab-title-input"
+                              value={editingRuntimeTabTitle}
+                              maxLength={64}
+                              onChange={(event) => setEditingRuntimeTabTitle(event.target.value)}
+                              onKeyDown={(event) => {
+                                if (event.key === 'Enter') { event.preventDefault(); void commitRuntimeTabRename(tab) }
+                                if (event.key === 'Escape') { event.preventDefault(); setEditingRuntimeTabId(null); setRuntimeTabRenameError('') }
+                              }}
+                              aria-label={t('runtime.rename')}
+                            /> : <button data-mm-label={tab.title}
+                              type="button"
+                              className="local-app-sidebar-select runtime-tab-select"
+                              data-runtime-tab-id={tab.id}
+                              aria-current={activeWorkspaceTabId === tab.id ? 'page' : undefined}
+                              onClick={() => onSelectWorkspaceTab(tab.id)}
+                              onContextMenu={(event) => openRuntimeTabMenu(event, tab)}
+                              onKeyDown={(event) => {
+                                if (event.key === 'ContextMenu' || (event.key === 'F10' && event.shiftKey)) {
+                                  event.preventDefault()
+                                  const rect = event.currentTarget.getBoundingClientRect()
+                                  openRuntimeMenu(event.currentTarget, { x: rect.left, y: rect.bottom, items: [
+                                    { id: 'runtime-tab-rename', label: t('runtime.rename'), onSelect: () => beginRuntimeTabRename(tab) },
+                                    { id: 'runtime-tab-close', label: t('runtime.close'), danger: true, onSelect: () => { closeContextMenu(); onCloseWorkspaceTab(tab.id) } },
+                                  ] })
+                                }
+                              }}
+                            >
+                              <IconInline name="laptop" />
+                              <span>{tab.title}</span>
+                            </button>}
+                            {!editing ? <button data-mm-label={t('runtime.workbenchMenu', { title: tab.title })} type="button" className="runtime-tab-menu-trigger" aria-label={t('runtime.workbenchMenu', { title: tab.title })} title={t('runtime.workbenchMenu', { title: tab.title })} onClick={(event) => openRuntimeTabMenu(event, tab)}><IconInline name="moreHorizontal" /></button> : null}
+                            {editing && runtimeTabRenameError ? <small className="runtime-tab-rename-error">{runtimeTabRenameError}</small> : null}
+                          </div>
+                        })}
+                      </div>
+                    ) : <p className="local-app-sidebar-empty">{t('runtime.empty')}</p>}
+                  </div>
+                )}
                 <SemanticButton
                   type="button"
                   className="app-sidebar-new-thread"

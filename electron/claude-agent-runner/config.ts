@@ -3,11 +3,12 @@
  * Build SDK env vars from resolved config and redact secrets for logs.
  */
 
+import { createHash } from 'node:crypto'
 import type { ClaudeAgentResolvedConfig } from '../../src/claude-chat-types'
 
 /** 生成用于失效会话的配置指纹 / Fingerprint config for session invalidation */
 export function getConfigSignature(config: ClaudeAgentResolvedConfig): string {
-  return JSON.stringify([
+  return createHash('sha256').update(JSON.stringify([
     config.configSource,
     config.apiKey,
     config.authToken,
@@ -17,7 +18,7 @@ export function getConfigSignature(config: ClaudeAgentResolvedConfig): string {
     config.defaultHaikuModel,
     config.defaultOpusModel,
     config.defaultSonnetModel,
-  ])
+  ])).digest('hex')
 }
 
 /** 合并进程环境与 Anthropic 相关变量供子进程使用 / Merge process.env with Anthropic vars for child SDK */
@@ -28,6 +29,12 @@ export function buildSdkEnv(config: ClaudeAgentResolvedConfig): Record<string, s
     CLAUDE_CODE_ENABLE_SDK_FILE_CHECKPOINTING: '1',
   }
 
+  if (config.configSource === 'settings') {
+    for (const key of Object.keys(env)) {
+      if (key.startsWith('ANTHROPIC_') || /^CLAUDE_CODE_USE_(BEDROCK|VERTEX|FOUNDRY)$/.test(key)) delete env[key]
+    }
+    if (!config.native) delete env.CLAUDE_CODE_OAUTH_TOKEN
+  }
   if (config.authToken) {
     env.ANTHROPIC_AUTH_TOKEN = config.authToken
     env.ANTHROPIC_API_KEY = undefined

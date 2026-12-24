@@ -220,7 +220,9 @@ test('AC-BACKEND-004 & AC-BACKEND-006: model catalog aggregates enabled CLI back
     },
   }
   const rows = buildAllModelPickRows(claudeSettings.providers, { primary: '主', haiku: 'H', sonnet: 'S', opus: 'O' }, 'fallback', cliSettings)
-  assert.equal(rows.length, 2)
+  assert.equal(rows.length, 5)
+  assert.deepEqual(rows.filter(row => row.providerId === '@claude-code').map(row => row.anthropicModelId), ['sonnet', 'opus', 'haiku'])
+  assert.equal(rows.filter(row => row.backendId === 'codex').length, 2)
   assert.equal(rows[0].backendId, 'codex')
   assert.equal(rows[0].anthropicModelId, 'gpt-5.4')
 

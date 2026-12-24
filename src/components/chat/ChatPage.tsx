@@ -40,17 +40,19 @@ import { buildHandoffContext } from '../../chat-handoff'
 import type { HomePluginRunItem, SpeechRecognitionStatus } from '../../desktop-types'
 import { useI18n } from '../../i18n/i18n'
 import {
-  buildModelPickRows,
+  buildAllModelPickRows,
+  matchingAccountRow,
+  isNativeRow,
   displayModelForPick,
   modelPickFromRow,
   modelPickKey,
-  buildCliBackendModelPickRows,
   modelRowForPick,
   resolveBackendId,
   defaultModelPickForSettings,
   sameModelPick,
   supportsImagesForPick,
 } from '../../model-pick'
+import { TOOL_DEFAULT } from '../../shared-models'
 import type { CliAgentBackendSettings } from '../../claude-chat-types'
 import type {
   ChatFileDiffItem,
@@ -996,10 +998,7 @@ export const ChatPage = forwardRef<ChatPageHandle, ChatPageProps>(function ChatP
       }
 
       setClaudeSettingsSnapshot(snapshot)
-      setModelMenuRows([
-        ...buildModelPickRows(settings.providers, slots, t('chat.modelFallback')),
-        ...buildCliBackendModelPickRows(effectiveCliSettings, t('chat.modelFallback')),
-      ])
+      setModelMenuRows(buildAllModelPickRows(settings.providers, slots, t('chat.modelFallback'), effectiveCliSettings))
     },
     [t],
   )
@@ -1011,33 +1010,10 @@ export const ChatPage = forwardRef<ChatPageHandle, ChatPageProps>(function ChatP
       sonnet: t('chat.modelSlotSonnet'),
       opus: t('chat.modelSlotOpus'),
     }
-    const rows: ChatModelMenuRow[] = []
-    for (const provider of catalog.providers) {
-      const seen = new Set<string>()
-      const add = (model: string, slot: string, supportsImages: boolean, useOverlayPick: boolean) => {
-        const anthropicModel = model.trim()
-        if (!anthropicModel || seen.has(anthropicModel)) return
-        seen.add(anthropicModel)
-        rows.push({
-          pickKey: modelPickKey({ providerId: provider.id, anthropicModel }),
-          backendId: 'claude-code',
-          backendLabel: 'Claude Code',
-          providerId: provider.id,
-          anthropicModelId: anthropicModel,
-          useOverlayPick,
-          supportsImages,
-          headline: compactModelName(anthropicModel, t),
-          metaLine: [provider.name, slot].filter(Boolean).join(' · '),
-        })
-      }
-      add(provider.model, slots.primary, provider.modelSupportsImages, false)
-      add(provider.defaultHaikuModel, slots.haiku, provider.defaultHaikuSupportsImages, true)
-      add(provider.defaultSonnetModel, slots.sonnet, provider.defaultSonnetSupportsImages, true)
-      add(provider.defaultOpusModel, slots.opus, provider.defaultOpusSupportsImages, true)
-    }
-    if (catalog.cliBackends) {
-      rows.push(...buildCliBackendModelPickRows(catalog.cliBackends, t('chat.modelFallback'), catalog.backendCapabilities))
-    }
+    // 子窗口目录只有公开字段，使用与主窗口相同的型号和工具映射。
+    const rows = buildAllModelPickRows(catalog.providers.map(provider => ({
+      ...provider, hasStoredCredential: true, apiKey: '', authToken: '', baseUrl: '', authMode: 'apiKey', presetId:'', apiKeyUrl:'',
+    })), slots, t('chat.modelFallback'), catalog.cliBackends, catalog.backendCapabilities)
     setProjectModelCatalog(catalog)
     setModelMenuRows(rows)
   }, [t])
@@ -1118,7 +1094,10 @@ export const ChatPage = forwardRef<ChatPageHandle, ChatPageProps>(function ChatP
     if (!projectChatEnabled || !projectModelCatalog) return
     const requestedPick = activeThread?.id ? activeThreadModelPick : newThreadModelPick
     const defaultPick = { providerId: projectModelCatalog.activeProviderId, anthropicModel: projectModelCatalog.activeAnthropicModel }
-    const effectiveRow = requestedPick ? modelRowForPick(modelMenuRows, requestedPick) : modelRowForPick(modelMenuRows, defaultPick) ?? modelMenuRows[0]
+    const effectiveRow = requestedPick ? modelRowForPick(modelMenuRows, requestedPick)
+      : defaultPick.providerId === TOOL_DEFAULT ? modelMenuRows.find(isNativeRow)
+      : modelRowForPick(modelMenuRows, defaultPick) ??
+        modelMenuRows.find(row => row.providerId === defaultPick.providerId && row.backendId === 'claude-code') ?? modelMenuRows[0]
     const effectivePick = legacyClaude ? undefined : requestedPick ?? (effectiveRow ? modelPickFromRow(effectiveRow) : undefined)
     const row = legacyClaude ? legacyRow : modelRowForPick(modelMenuRows, effectivePick)
     const displayModel = row?.anthropicModelId ?? effectivePick?.anthropicModel ?? t('chat.modelFallback')
@@ -1177,6 +1156,11 @@ export const ChatPage = forwardRef<ChatPageHandle, ChatPageProps>(function ChatP
   const changeBackend = (value?: string) => {
     if (pickerLocked) return
     const next = value === boundBackend ? undefined : value
+    const matching = next && matchingAccountRow(modelMenuRows,currentRow,next)
+    if (matching) {
+      void pickChatMenuRow(matching, next)
+      return
+    }
     setPendingBackend(next)
     setSubmitError('')
     setPickerError('')
@@ -1302,8 +1286,8 @@ export const ChatPage = forwardRef<ChatPageHandle, ChatPageProps>(function ChatP
 
   // --- Model & permission pickers: floating position + click-outside / 模型与权限选择器：浮层定位与点击外部关闭 ---
 
-  const pickChatMenuRow = async (row: ChatModelMenuRow) => {
-    if (pickerLocked || !backendRows.includes(row)) return false
+  const pickChatMenuRow = async (row: ChatModelMenuRow, target = backend) => {
+    if (pickerLocked || !modelMenuRows.includes(row) || resolveBackendId(row.backendId) !== target) return false
     const generation = ++pickerGeneration.current
     const applied = () => {
       setModelPickerOpen(false)
@@ -1364,7 +1348,7 @@ export const ChatPage = forwardRef<ChatPageHandle, ChatPageProps>(function ChatP
     }
     const gap = 6
     const pad = 8
-    const maxListPx = 280
+    const maxListPx = 372
 
     const sync = () => {
       const anchor = modelPopoverAnchorRef.current
@@ -2835,14 +2819,16 @@ export const ChatPage = forwardRef<ChatPageHandle, ChatPageProps>(function ChatP
       showSettings={missingModel || Boolean(pickerError || submitError)}
       showHandoff={hasMessages && (Boolean(pendingBackend) || handoffPending)}
       onBackendChange={changeBackend}
-      onConfigure={() => {
-        if (projectWindow) window.dispatchEvent(new CustomEvent('agentos:open-backend-settings', { detail: backend }))
-        else window.location.hash = 'settings/general/' + encodeURIComponent(backend)
+      onConfigure={(target = backend) => {
+        setModelPickerOpen(false)
+        if (projectWindow) window.dispatchEvent(new CustomEvent('agentos:open-backend-settings', { detail: target }))
+        else window.location.hash = 'settings/general/' + encodeURIComponent(target)
       }}
       modelMenuRows={backendRows}
       modelMenuSelectionKey={modelMenuSelectionKey}
       modelPopoverBox={modelPopoverBox}
       displayModelName={pendingBackend ? t('chat.chooseModel') : loadingModels ? t('chat.loadingModels') :
+        currentRow && !isNativeRow(currentRow) ? [currentRow.headline, currentRow.metaLine.split(' · ')[0]].filter(Boolean).join(' · ') :
         currentRow?.headline ?? boundPick?.anthropicModel ?? (legacyClaude && historicalModel ? historicalModel : t('chat.chooseModel'))}
       contextUsage={composerContextUsage}
       composerAutocompleteOpen={composerAutocompleteOpen}

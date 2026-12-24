@@ -1,9 +1,25 @@
 # AgentOS 全量验收清单
 
-全量快照为 2026-07-05，语音增量记录更新至 2026-12-22。
+全量快照为 2026-07-05，模型与聊天增量记录更新至 2026-12-24。
 主框架：Electron + React + Vite
 验证类别：正式验收（project-verify）
 验证范围：正式验收快照覆盖 `prd/*/acceptance.md` 全部 11 个模块、124 个场景；`multimodal-voice-control` 命令窗口混合入口与 BDD 路由审计已纳入本清单
+
+## 2026-12-24 · 聊天执行过程与子代理
+
+`chg-20261224-chat-timeline` 第 1 版在隔离提交 `1d678f50fbf143d2d1d7e6f2da0d32f85b658620` 独立正式复验通过。6 项场景、4 项设计约束均通过。初验发现回复预览被旋转，修复后按原坐标、截图和补充交互复验。
+
+- 四个后端分别完成只读双文件任务。主工具、子工具与子回复独立可见。Claude Code 使用已有 GLM-5.3 端点，未通过 Anthropic 原生登录。Codex 未返回思考正文或摘要。agy 依据本次任务的本地 CLI 记录核对回复。
+- 630 项自动化测试、类型检查与构建通过。正式复验重放首轮真实数据，24 组会话组件及 16 项补充交互通过。另核对生产构建下三种窗口共 12 组，使用隔离数据和受控 IPC。
+- [场景](changes/archive/2026/chg-20261224-chat-timeline/ExampleMapping.md) · [逐项证据](changes/archive/2026/chg-20261224-chat-timeline/verification.md) · [四端截图](changes/archive/2026/chg-20261224-chat-timeline/view.html)
+
+## 2026-12-24 · 三工具共享个人模型
+
+`chg-20261224-shared-models` 第 1 版在隔离提交 `284f891789b434be09331fc72549c81a75c4cd93` 独立正式复验通过。7 个场景和 4 项设计约束全部满足，没有失败、跳过或阻塞。初验发现旧账号向新增协议复用已保存密钥。修复后按原脚本复验，DeepSeek 和 OpenRouter 在未重填密钥时均为零请求。
+
+- 616 项自动化测试通过，8 组 Electron 窗口操作，逐张检查 21 张截图。使用生产渲染与预加载构建、隔离数据及模拟 IPC。
+- 本机 Claude Code、Codex、DeepSeek Harness 通过模拟上游完成 5 条协议路径共 10 轮流式对话。未调用真实付费接口，未实测个人登录和系统钥匙串。
+- [场景](changes/archive/2026/chg-20261224-shared-models/ExampleMapping.md) · [逐项证据](changes/archive/2026/chg-20261224-shared-models/verification.md) · [窗口示例](changes/archive/2026/chg-20261224-shared-models/view.html)
 
 ## 2026-12-22 · OmniUI SDK 0.3.0
 

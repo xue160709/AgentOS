@@ -151,7 +151,9 @@ type AppShellWorkspaceProps = {
   projectSkills: AgentContextSlashItem[]
   onRunProjectSkill: (projectId: string, skill: ProjectSkillRunRequest) => void
   onStopProjectSkillRun: (projectId: string, skillPath: string) => void
+  showWorkbenchInSidebar: boolean
   showProjectSkillsInSidebar: boolean
+  onShowWorkbenchInSidebarChange: (enabled: boolean) => void
   onShowProjectSkillsInSidebarChange: (enabled: boolean) => void
 }
 
@@ -204,7 +206,9 @@ export function AppShellWorkspace({
   projectSkills,
   onRunProjectSkill,
   onStopProjectSkillRun,
+  showWorkbenchInSidebar,
   showProjectSkillsInSidebar,
+  onShowWorkbenchInSidebarChange,
   onShowProjectSkillsInSidebarChange,
 }: AppShellWorkspaceProps) {
   // --- Derived chrome flags (settings hide header; home “surface” vs chat stream) / 派生框架标志（设置页隐藏顶栏；首页表面对话流）---
@@ -696,7 +700,9 @@ export function AppShellWorkspace({
                 settingsCategory={settingsCategory}
                 activeProject={activeProject}
                 projects={projects}
+                showWorkbenchInSidebar={showWorkbenchInSidebar}
                 showProjectSkillsInSidebar={showProjectSkillsInSidebar}
+                onShowWorkbenchInSidebarChange={onShowWorkbenchInSidebarChange}
                 onShowProjectSkillsInSidebarChange={onShowProjectSkillsInSidebarChange}
                 onOpenAgentSettings={openAgentSettings}
               />

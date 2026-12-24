@@ -27,6 +27,7 @@ export async function previewCommand(
   skills: ProjectSkillRunRequest[],
   snapshot: InteractionSnapshot,
   t: TranslateFn,
+  backendId = 'claude-code',
 ): Promise<Preview> {
   const unavailable = { error: t('multimodal.targetMissing') }
   const ambiguous = { error: t('multimodal.ambiguousTarget') }
@@ -63,14 +64,14 @@ export async function previewCommand(
       const settings = await window.claudeChat?.getSettings?.()
       if (!settings) return { error: t('multimodal.modelBridgeUnavailable') }
       const name = String(params.modelName ?? '')
-      const match = findModelPick(settings, name)
+      const match = findModelPick(settings, name, backendId)
       if (match.kind !== 'found') return match.kind === 'ambiguous' ? ambiguous : { error: t('multimodal.modelNotFound', { name }) }
       const { providerId, providerName, anthropicModel } = match.value
       const provider = settings.settings.providers.find((item) => item.id === providerId)
       if (!provider?.name.trim()) return unavailable
       const message = t('multimodal.confirmModel', { name: providerName + ' / ' + anthropicModel, project: project.name })
-      return bind({ type: 'model', pick: { providerId, anthropicModel } }, message,
-        providerId, anthropicModel, provider.baseUrl, provider.authMode)
+      return bind({ type: 'model', pick: { providerId, anthropicModel, ...(backendId === 'claude-code' ? {} : {backendId}) } }, message,
+        backendId, providerId, anthropicModel, provider.baseUrl, provider.authMode, provider.responsesBaseUrl, provider.protocol)
     }
     case 'skill.run': {
       const name = String(params.skillName ?? '')

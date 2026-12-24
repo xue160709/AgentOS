@@ -669,3 +669,16 @@ test('runner rewind restores a durable session only when no in-memory session ex
   await runner.rewindFiles({ threadId: 'live-thread', checkpointId: 'checkpoint', sessionId: 'durable-session' })
   assert.equal(runner.threadRuntimeStates.get('live-thread').sessionId, 'live-session')
 })
+
+test('AC-CHAT-004 late subagent events cannot attach to another thread or reopen an acknowledged cancellation',()=>{
+  const harness=createHarness(100)
+  const start=harness.run.beginSubmission('thread-1')
+  const initial=emptyState()
+  const event={type:'subagent',requestId:'r',agentKey:'child',status:'running'}
+  const live=applyEvent(harness,initial,event).state
+  const ended=applyEvent(harness,live,{type:'cancelled',requestId:'r'}).state
+  harness.run.acceptSubmission('thread-1',start.pendingRequestId,'r',start.startedAt)
+  assert.equal(applyEvent(harness,ended,{...event,agentKey:'other'}).state,ended)
+  assert.equal(applyEventWithoutThread(harness,initial,{...event,requestId:'unknown'},{activeThreadId:'two'}).state,initial)
+  assert.equal(harness.run.isThreadRunning('thread-1'),false)
+})

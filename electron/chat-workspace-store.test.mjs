@@ -503,3 +503,28 @@ test('a staged write is retired by its deadline, and an explicit save supersedes
     assert.deepEqual(restored.threads.map((thread) => thread.id), ['thread-new'])
   })
 })
+
+test('AC-CHAT-005 cold start interrupts orphaned steps without affecting hot reads or completed siblings', async () => {
+  const { ChatWorkspaceStore } = loadChatWorkspaceStore()
+  await withTempUserData(async (path) => {
+    const store = new ChatWorkspaceStore(path)
+    const thread = createThread('thread-old', 100)
+    const tool = { type:'tool', id:'tool:r:1', requestId:'r', toolUseId:'1', name:'Read', inputPreview:'a', status:'running' }
+    const thinking = { type:'thinking', id:'thinking:r:t', requestId:'r', thinkingId:'t', title:'Think', content:'partial', status:'running' }
+    const child = { type:'subagent', id:'agent:r:1', requestId:'r', agentKey:'1', status:'running', steps:[tool,thinking] }
+    thread.chatState.items.push(tool, thinking, child, { ...child, id:'agent:r:2', agentKey:'2', status:'done', steps:[], result:'report' },
+      { type:'message', id:'assistant-r', role:'assistant', status:'streaming', content:'partial reply' })
+    store.stage(createWorkspaceState({ threads:[thread] }))
+    await store.flushPending()
+    assert.equal(store.read().threads[0].chatState.items.at(-1).status, 'streaming')
+    const next = new ChatWorkspaceStore(path)
+    for (const state of [next.read(), next.read()]) {
+      const items = state.threads[0].chatState.items
+      assert.deepEqual(items.map(i=>i.status), ['done','cancelled','cancelled','cancelled','done','cancelled'])
+      assert.deepEqual(items[3].steps.map(i=>i.status), ['cancelled','cancelled'])
+      assert.equal(items[3].steps[1].content,'partial')
+      assert.equal(items[4].result,'report')
+      assert.equal(items[5].content,'partial reply')
+    }
+  })
+})

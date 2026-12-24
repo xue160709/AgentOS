@@ -5,6 +5,7 @@
 
 import type { SDKMessage } from '@anthropic-ai/claude-agent-sdk'
 import type { ClaudeAgentStatusUsage, ClaudeChatEvent, ClaudeTaskSnapshot, ClaudeTaskStatus } from '../../src/claude-chat-types'
+import { Timeline, blocks, fields, outputText, preview, stringOf } from '../agent-backends/timeline'
 import { fileDiffFromPostToolUse } from './file-diff'
 
 type ThreadRuntimeState = {
@@ -56,7 +57,61 @@ export class ClaudeSdkMessageRouter {
     private readonly getThreadRuntimeState: (threadId: string) => ThreadRuntimeState,
   ) {}
 
+  private readonly children = new Map<string, { router: ClaudeSdkMessageRouter; request: ActiveRequest }>()
+  private readonly tasks = new Map<string, string>()
+  private timeline?: Timeline
+  private owner?: string
+  private messageSequence = 0
+  private streamingId = ''
+  private streamedText = ''
+  private readonly thinkingByBlock = new Map<string, { id: string; text: string }>()
+  private readonly textByMessage = new Map<string, string>()
+
   handleSdkMessage(message: SDKMessage, activeRequest: ActiveRequest): void {
+    const record = fields(message)
+    this.timeline ??= new Timeline({ ...activeRequest, emit: this.emit })
+    const parent = stringOf(record.parent_tool_use_id)
+    if (parent && (message.type === 'stream_event' || message.type === 'assistant' || message.type === 'user' || message.type === 'tool_progress')) {
+      let child = this.children.get(parent)
+      if (!child) {
+        if (!this.timeline.has(parent)) this.timeline.agent(parent, {
+          title: preview(record.task_description || record.subagent_type), status: 'running',
+        })
+        // 子消息的 index、流式去重、任务清单与父消息互不共享；编辑记录仍由宿主统一收集。
+        const router = new ClaudeSdkMessageRouter(event => {
+          if (event.type === 'file_diff') this.emit(event)
+          if (event.type === 'assistant_delta' || event.type === 'thinking_start' || event.type === 'thinking_delta' ||
+              event.type === 'thinking_done' || event.type === 'tool_start' || event.type === 'tool_update' || event.type === 'tool_done') {
+            this.timeline?.step(parent, event)
+          }
+        }, this.getThreadRuntimeState)
+        router.timeline = this.timeline
+        router.owner = parent
+        child = { router, request: { ...activeRequest, streamBlocks: new Map(), seenToolUseIds: new Set(),
+          seenTaskInputToolUseIds: new Set(), toolNamesByUseId: new Map(), didEmitText: false, didEmitThinking: false } }
+        this.children.set(parent, child)
+      }
+      child.router.dispatch(message, child.request)
+      return
+    }
+    if (message.type === 'system' && stringOf(record.subtype).startsWith('task_')) {
+      const taskId = stringOf(record.task_id)
+      const id = stringOf(record.tool_use_id) || this.tasks.get(taskId)
+      if (id && (record.task_type === 'local_agent' || this.timeline.has(id))) {
+        if (taskId) this.tasks.set(taskId, id)
+        if (record.subtype === 'task_notification') {
+          this.timeline.agent(id, { status: record.status === 'completed' ? 'done' : record.status === 'stopped' ? 'cancelled' : 'error',
+            result: preview(record.summary), summaryOnly: true })
+        } else if (record.subtype === 'task_started') {
+          this.timeline.agent(id, { title: preview(record.description), status: 'running' })
+        }
+        return
+      }
+    }
+    this.dispatch(message, activeRequest)
+  }
+
+  private dispatch(message: SDKMessage, activeRequest: ActiveRequest): void {
     if (message.type === 'system') {
       this.handleSystemMessage(message, activeRequest)
       return
@@ -88,6 +143,11 @@ export class ClaudeSdkMessageRouter {
       threadState.lastError = message.is_error ? ('errors' in message ? message.errors.join('\n') : '') : undefined
       threadState.updatedAt = Date.now()
       const result = 'result' in message ? message.result : message.errors.join('\n')
+      if (message.is_error) {
+        this.emit({ type: 'error', requestId: activeRequest.requestId, code: 'sdk_error',
+          message: result || 'Claude Code 未完成本轮请求。' })
+        return
+      }
       if (result && !activeRequest.didEmitText) {
         this.emitAssistantDelta(activeRequest, result)
       }
@@ -264,6 +324,9 @@ export class ClaudeSdkMessageRouter {
     if (!isRecord(eventRecord) || typeof eventRecord.type !== 'string') return
 
     if (eventRecord.type === 'message_start') {
+      activeRequest.streamBlocks.clear()
+      this.streamingId = stringOf(fields(eventRecord.message).id) || 'message-' + ++this.messageSequence
+      this.streamedText = ''
       const model = isRecord(eventRecord.message) && typeof eventRecord.message.model === 'string' ? eventRecord.message.model : ''
       this.emitActivity(activeRequest, 'message-stream', '模型响应开始', 'running', model)
       return
@@ -295,12 +358,15 @@ export class ClaudeSdkMessageRouter {
       if (!isRecord(delta) || typeof delta.type !== 'string') return
 
       if (delta.type === 'text_delta' && typeof delta.text === 'string') {
-        this.emitAssistantDelta(activeRequest, delta.text)
+        this.streamedText += delta.text
+        this.emitAssistantDelta(activeRequest, delta.text, this.streamingId || undefined)
         return
       }
 
       if (delta.type === 'thinking_delta' && typeof delta.thinking === 'string') {
         const thinkingId = this.ensureThinkingBlock(index, activeRequest)
+        const tracked = this.thinkingByBlock.get(this.streamingId + ':' + index)
+        if (tracked) tracked.text += delta.thinking
         this.emit({
           type: 'thinking_delta',
           requestId: activeRequest.requestId,
@@ -331,17 +397,20 @@ export class ClaudeSdkMessageRouter {
 
   private handleAssistantMessage(message: Extract<SDKMessage, { type: 'assistant' }>, activeRequest: ActiveRequest): void {
     const content = message.message.content
+    const id = stringOf(message.message.id) || this.streamingId || 'message-' + ++this.messageSequence
+    const streamed = id === this.streamingId
     if (Array.isArray(content)) {
       for (const [index, block] of content.entries()) {
         this.emitToolStartFromBlock(block, activeRequest)
-        this.emitThinkingFromCompleteBlock(index, block, activeRequest)
+        this.emitThinkingFromCompleteBlock(id, index, block, activeRequest)
       }
     }
-
     const text = extractTextFromContent(content)
-    if (text && !activeRequest.didEmitText) {
-      this.emitAssistantDelta(activeRequest, text)
-    }
+    if (!text) return
+    const previous = this.textByMessage.get(id) || (streamed && this.streamedText) || ''
+    const delta = text.startsWith(previous) ? text.slice(previous.length) : streamed ? '' : text
+    if (delta) this.emitAssistantDelta(activeRequest, delta, id)
+    this.textByMessage.set(id, previous + delta)
   }
 
   private handleUserMessage(message: Extract<SDKMessage, { type: 'user' }>, activeRequest: ActiveRequest): void {
@@ -353,13 +422,24 @@ export class ClaudeSdkMessageRouter {
         continue
       }
 
+      const id = block.tool_use_id
+      if (this.timeline?.has(id)) {
+        const result = fields(fields(message).tool_use_result)
+        if (result.status !== 'async_launched' && result.status !== 'running') {
+          const report = blocks(result.content).filter(b => b.type === 'text' && !stringOf(b.text).trim().startsWith('<tools-used-before-summary>'))
+          const output = outputText(report) || (!result.status || block.is_error ? outputText(block.content) : '')
+          this.timeline.agent(id, { status: block.is_error || result.status === 'failed' ? 'error' : 'done',
+            ...(output ? { result: output, summaryOnly: false } : {}) })
+        }
+        continue
+      }
       this.emitTaskEventFromToolResult(block, activeRequest)
       this.emit({
         type: 'tool_done',
         requestId: activeRequest.requestId,
         toolUseId: block.tool_use_id,
         status: block.is_error === true ? 'error' : 'done',
-        detail: block.is_error === true ? '工具返回错误' : '工具执行完成',
+        output: outputText(block.content),
       })
       this.emitFileDiffFromToolResult(message, block.tool_use_id, activeRequest)
     }
@@ -372,15 +452,11 @@ export class ClaudeSdkMessageRouter {
     }
 
     if (block.type === 'thinking') {
-      const thinkingId = `thinking-${activeRequest.requestId}-${index}`
-      activeRequest.streamBlocks.set(index, { id: thinkingId, type: 'thinking', inputJson: '' })
-      activeRequest.didEmitThinking = true
-      this.emit({
-        type: 'thinking_start',
-        requestId: activeRequest.requestId,
-        thinkingId,
-        title: 'Think',
-      })
+      const thinkingId = this.ensureThinkingBlock(index, activeRequest)
+      if (typeof block.thinking === 'string' && block.thinking) {
+        this.thinkingByBlock.set(this.streamingId + ':' + index, { id: thinkingId, text: block.thinking })
+        this.emit({ type: 'thinking_delta', requestId: activeRequest.requestId, thinkingId, text: block.thinking })
+      }
       return
     }
 
@@ -418,6 +494,10 @@ export class ClaudeSdkMessageRouter {
     }
 
     if (block.type === 'tool' && block.toolUseId) {
+      if (this.timeline?.has(block.toolUseId)) {
+        this.agentInput(block.toolUseId, parseJsonInput(block.inputJson))
+        return
+      }
       this.emitTaskEventFromToolInput(
         block.toolUseId,
         block.toolName ?? activeRequest.toolNamesByUseId.get(block.toolUseId) ?? '',
@@ -439,11 +519,12 @@ export class ClaudeSdkMessageRouter {
     if (!block || block.type !== 'tool' || !block.toolUseId) return
 
     block.inputJson += partialJson
+    if (this.timeline?.has(block.toolUseId)) return
     this.emit({
       type: 'tool_update',
       requestId: activeRequest.requestId,
       toolUseId: block.toolUseId,
-      inputPreview: previewJsonText(block.inputJson),
+      inputPreview: preview(parseJsonInput(block.inputJson)) || undefined,
       detail: '正在生成输入',
     })
   }
@@ -452,8 +533,9 @@ export class ClaudeSdkMessageRouter {
     if (index !== undefined) {
       const existing = activeRequest.streamBlocks.get(index)
       if (existing?.type === 'thinking') return existing.id
-      const thinkingId = `thinking-${activeRequest.requestId}-${index}`
+      const thinkingId = `thinking-${activeRequest.requestId}-${++this.messageSequence}-${index}`
       activeRequest.streamBlocks.set(index, { id: thinkingId, type: 'thinking', inputJson: '' })
+      this.thinkingByBlock.set(this.streamingId + ':' + index, { id: thinkingId, text: '' })
       activeRequest.didEmitThinking = true
       this.emit({
         type: 'thinking_start',
@@ -475,11 +557,23 @@ export class ClaudeSdkMessageRouter {
     return thinkingId
   }
 
-  private emitThinkingFromCompleteBlock(index: number, block: unknown, activeRequest: ActiveRequest): void {
-    if (activeRequest.didEmitThinking || !isRecord(block) || typeof block.type !== 'string') return
+  private emitThinkingFromCompleteBlock(messageId: string, index: number, block: unknown, activeRequest: ActiveRequest): void {
+    if (!isRecord(block) || typeof block.type !== 'string') return
 
     if (block.type === 'thinking' && typeof block.thinking === 'string' && block.thinking.trim()) {
-      const thinkingId = `thinking-${activeRequest.requestId}-complete-${index}`
+      const key = messageId + ':' + index
+      const previous = this.thinkingByBlock.get(key) ?? (messageId === this.streamingId
+        ? [...this.thinkingByBlock].reverse().find(([k, b]) => k.startsWith(messageId + ':') && b.text &&
+          String(block.thinking).startsWith(b.text))?.[1] : undefined)
+      if (previous) {
+        if (block.thinking.length > previous.text.length && block.thinking.startsWith(previous.text)) {
+          previous.text = block.thinking
+          this.emit({ type: 'thinking_done', requestId: activeRequest.requestId, thinkingId: previous.id, content: block.thinking })
+        }
+        return
+      }
+      const thinkingId = `thinking-${activeRequest.requestId}-complete-${++this.messageSequence}-${index}`
+      this.thinkingByBlock.set(key, { id: thinkingId, text: block.thinking })
       activeRequest.didEmitThinking = true
       this.emit({
         type: 'thinking_start',
@@ -506,6 +600,12 @@ export class ClaudeSdkMessageRouter {
     }
   }
 
+  private agentInput(id: string, value: unknown) {
+    const input = fields(value)
+    this.timeline?.agent(id, { title: preview(input.description || input.name || input.subagent_type),
+      task: preview(input.prompt), status: 'running' }, this.owner)
+  }
+
   private emitToolStartFromBlock(block: unknown, activeRequest: ActiveRequest): string | undefined {
     if (!isRecord(block)) return undefined
     if (block.type !== 'tool_use' && block.type !== 'server_tool_use' && block.type !== 'mcp_tool_use') return undefined
@@ -513,7 +613,16 @@ export class ClaudeSdkMessageRouter {
     const toolUseId = typeof block.id === 'string' ? block.id : undefined
     const name = getToolName(block)
     if (!toolUseId || !name) return undefined
-    if (activeRequest.seenToolUseIds.has(toolUseId)) return toolUseId
+    if (name === 'Agent' || name === 'Task') {
+      activeRequest.toolNamesByUseId.set(toolUseId, name)
+      this.agentInput(toolUseId, block.input)
+      return toolUseId
+    }
+    if (activeRequest.seenToolUseIds.has(toolUseId)) {
+      if (Object.keys(fields(block.input)).length) this.emit({ type: 'tool_update', requestId: activeRequest.requestId,
+        toolUseId, inputPreview: preview(block.input) })
+      return toolUseId
+    }
 
     activeRequest.seenToolUseIds.add(toolUseId)
     activeRequest.toolNamesByUseId.set(toolUseId, name)
@@ -522,7 +631,7 @@ export class ClaudeSdkMessageRouter {
       requestId: activeRequest.requestId,
       toolUseId,
       name,
-      inputPreview: previewValue(block.input),
+      inputPreview: preview(block.input),
     })
     this.emitTaskEventFromToolInput(toolUseId, name, block.input, activeRequest)
     return toolUseId
@@ -658,6 +767,7 @@ export class ClaudeSdkMessageRouter {
         typeof record.elapsed_time_seconds === 'number'
           ? `${Math.max(0, Math.round(record.elapsed_time_seconds))}s`
           : ''
+      if (toolUseId && this.timeline?.has(toolUseId)) return true
       if (toolUseId) {
         this.emit({
           type: 'tool_update',
@@ -717,12 +827,13 @@ export class ClaudeSdkMessageRouter {
     return false
   }
 
-  private emitAssistantDelta(activeRequest: ActiveRequest, text: string): void {
+  private emitAssistantDelta(activeRequest: ActiveRequest, text: string, blockId?: string): void {
     activeRequest.didEmitText = true
     this.emit({
       type: 'assistant_delta',
       requestId: activeRequest.requestId,
       messageId: activeRequest.assistantMessageId,
+      ...(blockId ? { blockId } : {}),
       text,
     })
   }
@@ -1135,14 +1246,6 @@ function formatDuration(value: unknown): string | undefined {
 function formatCost(value: unknown): string | undefined {
   if (typeof value !== 'number' || !Number.isFinite(value)) return undefined
   return `$${value.toFixed(value < 0.01 ? 4 : 2)}`
-}
-
-function previewJsonText(value: string): string {
-  try {
-    return previewValue(JSON.parse(value))
-  } catch {
-    return truncate(value, 180)
-  }
 }
 
 function previewValue(value: unknown): string {

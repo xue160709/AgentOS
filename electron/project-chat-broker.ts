@@ -599,14 +599,28 @@ function projectThreadSnapshot(thread: WorkspaceThread): ProjectChatThreadSnapsh
   }
 }
 
+// 子步骤也走显式白名单，不能把 SDK 元数据和内部线程标识透传给独立窗口。
+function projectStep(item: import('../src/components/types').AgentStep): import('../src/components/types').AgentStep {
+  if (item.type === 'commentary') return { type: 'commentary', id: item.id, content: item.content }
+  const timing = { startedAt: item.startedAt, durationMs: item.durationMs }
+  if (item.type === 'tool') return { type: 'tool', id: item.id, toolUseId: item.toolUseId, name: item.name,
+    inputPreview: item.inputPreview, status: item.status, detail: item.detail, output: item.output, ...timing }
+  return { type: 'thinking', id: item.id, thinkingId: item.thinkingId, title: item.title, content: item.content,
+    summary: item.summary, status: item.status, ...timing }
+}
+
 export function projectChatTranscriptItem(item: WorkspaceThread['chatState']['items'][number], threadBackendId = 'claude-code'): ProjectChatTranscriptItem {
   switch (item.type) {
     case 'message':
       return { type: 'message', id: item.id, role: item.role, content: item.content, status: item.status, createdAt: item.createdAt, startedAt: item.startedAt, completedAt: item.completedAt, durationMs: item.durationMs, attachments: item.attachments?.map((attachment) => ({ id: attachment.id, kind: attachment.kind, name: projectChatBasename(attachment.name) ?? 'Attachment', mimeType: attachment.mimeType, size: attachment.size, preview: attachment.preview, dataUrl: attachment.dataUrl })) }
     case 'tool':
-      return { type: 'tool', id: item.id, toolUseId: item.toolUseId, name: item.name, inputPreview: item.inputPreview, status: item.status, detail: item.detail }
+    case 'commentary':
     case 'thinking':
-      return { type: 'thinking', id: item.id, thinkingId: item.thinkingId, title: item.title, content: item.content, status: item.status }
+      return projectStep(item)
+    case 'subagent':
+      return { type: 'subagent', id: item.id, agentKey: item.agentKey, parentKey: item.parentKey,
+        title: item.title, task: item.task, status: item.status, startedAt: item.startedAt, durationMs: item.durationMs,
+        result: item.result, summaryOnly: item.summaryOnly, steps: item.steps.map(projectStep) }
     case 'activity':
       return { type: 'activity', id: item.id, title: item.title, status: item.status, detail: item.detail, preview: item.preview }
     case 'context_compaction':

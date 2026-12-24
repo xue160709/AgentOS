@@ -10,6 +10,14 @@
 - 2026-07-05 模块验收快照：11 个 prd 模块、124 个验收场景中 115 ✅ / 0 ❌ / 9 ⚠️ / 0 ⬜（`desktop-shell-settings-release` 的真实托盘/macOS 语音权限人工项；`multimodal-voice-control` 的 live Provider、真实语音悬浮窗、helper 异常恢复、真实打开应用与默认浏览器打开人工项）。
 - 本节主线为 **omni-ui 多模态组件融合和语音命令窗口**。第一阶段可靠性修复见 [验收记录](changes/archive/2026/chg-20261217-voice-reliability/verification.md) 和 [540 句口语报告](changes/archive/2026/chg-20261217-voice-reliability/view.html)。这批增量检查与原模块的人工项分开计数。
 
+## 聊天执行过程
+
+- [x] Claude Code、Codex、DeepSeek Harness 和 agy 已实跑，支持分段思考、工具结果和子代理独立输出。独立复验 6/6 通过。[四端截图](changes/archive/2026/chg-20261224-chat-timeline/view.html) · [验收记录](changes/archive/2026/chg-20261224-chat-timeline/verification.md)
+
+## 三工具共享个人模型
+
+- [x] Claude Code、Codex 和 DeepSeek Harness 共用个人模型，保留工具自带来源。独立复验 7/7 通过。[界面与用法](changes/archive/2026/chg-20261224-shared-models/view.html) · [验收记录](changes/archive/2026/chg-20261224-shared-models/verification.md)
+
 ## §2 多模态开发任务
 
 - [x] AgentOS 已接入 OmniUI SDK 0.3.0。录音开始时绑定界面，换页或重排后不沿用旧目标。确认复核模型、技能及服务配置，旧回执不覆盖新操作。独立正式复验 10 项通过，540 句无新增退化。[升级说明](changes/archive/2026/chg-20261222-omni-sdk-030/view.html) · [验收记录](changes/archive/2026/chg-20261222-omni-sdk-030/verification.md)
@@ -196,6 +204,8 @@
 - 验证类别：Codex 自检。`npm run typecheck` ✅；`node --test electron/omni-intent-voice.test.mjs` ✅（18/18）；`git diff --check` ✅。
 
 ## 项目聊天与工作台任务
+
+- [~] 全局设置 → 常规 → 侧边栏增加「显示工作台」，默认开启。类型检查和隔离 Electron 窗口自检通过，重新加载后保留开关状态，重新开启可见原工作台标签。
 
 > 继续开发入口。产品验收契约只在对应 `prd/<module>/acceptance.md` 定义；TODO 不复制 GWT 场景，也不因代码自检自动勾选。
 >

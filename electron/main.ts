@@ -55,7 +55,8 @@ import { AgentModeSettingsStore, getDefaultWebSearchSettings, normalizeAgentMcpS
 import { discoverAgentContext, searchAgentKnowledge } from './agent-context'
 import { ClaudeAgentRunner } from './claude-agent-runner'
 import { createDshCheck, validateChatSelection, type ChatPreflight } from './chat-preflight'
-import { AgentBackendSettingsStore, testCliBackendAvailability } from './agent-backend-settings'
+import { withClaudeModel } from './agent-backends/model-transport'
+import { AgentBackendSettingsStore, testCliBackendAvailability, withCliInstallationStatus } from './agent-backend-settings'
 import { CodexBackendAdapter } from './agent-backends/codex/adapter'
 import { AntigravityBackendAdapter } from './agent-backends/antigravity/adapter'
 import { DeepSeekHarnessBackendAdapter } from './agent-backends/deepseek-harness/adapter'
@@ -521,9 +522,11 @@ function createWindow() {
     () => normalizeUiLocale(getDesktopPreferencesStore().read().locale),
     () => undefined,
     [
-      new CodexBackendAdapter(() => getAgentBackendSettingsStore().getBackendConfig('codex')),
+      new CodexBackendAdapter(() => getAgentBackendSettingsStore().getBackendConfig('codex'),
+        pick => getClaudeAgentSettingsStore().resolveCli(pick)),
       new AntigravityBackendAdapter(() => getAgentBackendSettingsStore().getBackendConfig('antigravity')),
-      new DeepSeekHarnessBackendAdapter(() => getAgentBackendSettingsStore().getBackendConfig('deepseek-harness')),
+      new DeepSeekHarnessBackendAdapter(() => getAgentBackendSettingsStore().getBackendConfig('deepseek-harness'),
+        pick => getClaudeAgentSettingsStore().resolveCli(pick)),
     ],
   )
 
@@ -1083,7 +1086,7 @@ function installProjectChatProductionComposition(): void {
   const openBackendSettings = (event: Electron.IpcMainEvent, id: unknown) => {
     const sender = capabilities.get(event.sender.id)
     if (!sender || (sender.kind !== 'project-chat-window' && sender.kind !== 'runtime-development')) return
-    if (event.senderFrame !== event.sender.mainFrame || typeof id !== 'string' || !runner.getRegistry().resolve(id)) return
+    if (event.senderFrame !== event.sender.mainFrame || typeof id !== 'string' || (id !== 'add' && id !== 'models' && !runner.getRegistry().resolve(id))) return
     showMainWindow()
     mainWindow.webContents.send('agentos:open-backend-settings', id)
   }
@@ -1611,6 +1614,7 @@ if (gotSingleInstanceLock) {
     const userDataPath = app.getPath('userData')
     desktopPreferencesStore = new DesktopPreferencesStore(userDataPath)
     claudeAgentSettingsStore = new ClaudeAgentSettingsStore(userDataPath, {
+      safeStorage,
       allowEnvConfigSource: isDevRuntime,
     })
     agentBackendSettingsStore = new AgentBackendSettingsStore(userDataPath)
@@ -1885,10 +1889,21 @@ if (gotSingleInstanceLock) {
     ipcMain.handle('claude-chat:rewind-files', (_event, payload: ClaudeFileRewindPayload) => {
       return getClaudeAgentRunner().rewindFiles(payload)
     })
-    ipcMain.handle('claude-agent-settings:get', () => {
+    ipcMain.handle('claude-agent-settings:impact', (event, id: string) => {
+      if (!isAuthorizedMainWindowInvoke(event) || typeof id !== 'string') throw new Error('无效的设置请求。')
+      const workspace = chatWorkspaceStore?.current() ?? chatWorkspaceStore?.read()
+      const bindings = getAgentModeSettingsStore().providerBindings(id, workspace?.projects ?? [])
+      const related = workspace?.threads.filter(thread => thread.chatState?.modelPick?.providerId === id) ?? []
+      const projectIds = new Set(related.map(thread => thread.projectId))
+      const names = workspace?.projects.filter(project => projectIds.has(project.id)).map(project => project.name) ?? []
+      return {...bindings, projects:[...new Set([...bindings.projects, ...names])], threads:related.length}
+    })
+    ipcMain.handle('claude-agent-settings:get', (event) => {
+      if (!isAuthorizedMainWindowInvoke(event)) throw new Error('无效的设置请求。')
       return getClaudeAgentSettingsStore().getSnapshot()
     })
-    ipcMain.handle('claude-agent-settings:save', (_event, settings: ClaudeAgentSettings) => {
+    ipcMain.handle('claude-agent-settings:save', (event, settings: ClaudeAgentSettings) => {
+      if (!isAuthorizedMainWindowInvoke(event)) throw new Error('无效的设置请求。')
       return runClaudeSettingsOperation(async () => {
         const snapshot = getClaudeAgentSettingsStore().save(settings)
         for (const win of BrowserWindow.getAllWindows()) {
@@ -1897,10 +1912,15 @@ if (gotSingleInstanceLock) {
         return snapshot
       })
     })
-    ipcMain.handle('claude-agent-settings:test-provider', (_event, provider: ClaudeAgentModelProvider) => {
-      return getClaudeAgentSettingsStore().testProvider(provider)
+    ipcMain.handle('claude-agent-settings:test-provider', (event, provider: ClaudeAgentModelProvider, requestId?: string) => {
+      if (!isAuthorizedMainWindowInvoke(event)) throw new Error('无效的设置请求。')
+      return getClaudeAgentSettingsStore().testProvider(provider, requestId)
     })
-    ipcMain.handle('claude-agent-settings:set-active-chat-pick', (_event, payload: ActiveChatPickPayload) => {
+    ipcMain.on('claude-agent-settings:cancel-test', (event, requestId: string) => {
+      if (isAuthorizedMainWindowInvoke(event)) getClaudeAgentSettingsStore().cancelProviderTest(requestId)
+    })
+    ipcMain.handle('claude-agent-settings:set-active-chat-pick', (event, payload: ActiveChatPickPayload) => {
+      if (!isAuthorizedMainWindowInvoke(event)) throw new Error('无效的设置请求。')
       return runClaudeSettingsOperation(async () => {
         const snapshot = getClaudeAgentSettingsStore().setActiveChatPick(payload)
         for (const win of BrowserWindow.getAllWindows()) {
@@ -1912,20 +1932,23 @@ if (gotSingleInstanceLock) {
     ipcMain.handle('claude-chat:list-backends', () => {
       return getClaudeAgentRunner().listBackends({ includeAvailability: false })
     })
-    ipcMain.handle('agent-backend-settings:get', () => {
-      return getAgentBackendSettingsStore().load({ forEditing: true })
+    ipcMain.handle('agent-backend-settings:get', (event) => {
+      if (!isAuthorizedMainWindowInvoke(event)) throw new Error('无效的设置请求。')
+      return withCliInstallationStatus(getAgentBackendSettingsStore().load({ forEditing: true }))
     })
-    ipcMain.handle('agent-backend-settings:save', (_event, settings: CliAgentBackendSettings) => {
+    ipcMain.handle('agent-backend-settings:save', (event, settings: CliAgentBackendSettings) => {
+      if (!isAuthorizedMainWindowInvoke(event)) throw new Error('无效的设置请求。')
       return runClaudeSettingsOperation(async () => {
         const saved = getAgentBackendSettingsStore().save(settings)
         getClaudeAgentRunner().invalidateBackendAvailabilityCache()
         for (const win of BrowserWindow.getAllWindows()) {
           if (!win.isDestroyed()) win.webContents.send('claude-agent-settings:catalog-changed')
         }
-        return saved
+        return withCliInstallationStatus(saved)
       })
     })
-    ipcMain.handle('agent-backend-settings:test', (_event, payload: CliAgentBackendTestPayload) => {
+    ipcMain.handle('agent-backend-settings:test', (event, payload: CliAgentBackendTestPayload) => {
+      if (!isAuthorizedMainWindowInvoke(event)) throw new Error('无效的设置请求。')
       return testCliBackendAvailability(payload)
     })
     ipcMain.handle(DESKTOP_INVOKE_CHANNELS.getChatWorkspace, () => {
@@ -3101,7 +3124,6 @@ async function resolveOmniIntent(utterance: string, prompt: string, abortControl
   }
 
   const timeout = setTimeout(() => abortController.abort(), INTENT_RESOLVE_TIMEOUT_MS)
-  const sdkEnv = buildSdkEnv(config)
 
   safeConsoleInfo('[omni-intent] start', {
     provider: config.configSource,
@@ -3111,51 +3133,53 @@ async function resolveOmniIntent(utterance: string, prompt: string, abortControl
   })
 
   try {
-    const response = query({
-      prompt: [
-        'Return only one JSON object for the OmniUI resolver. Do not explain.',
-        normalizedPrompt,
-      ].join('\n\n'),
-      options: {
-        abortController,
-        allowedTools: [],
-        cwd: process.env.APP_ROOT,
-        disallowedTools: [
-          'Agent',
-          'Bash',
-          'Edit',
-          'Glob',
-          'Grep',
-          'MultiEdit',
-          'NotebookEdit',
-          'Read',
-          'TodoWrite',
-          'WebFetch',
-          'WebSearch',
-          'Write',
-        ],
-        env: sdkEnv,
-        extraArgs: { 'replay-user-messages': null },
-        maxTurns: 1,
-        mcpServers: {},
-        pathToClaudeCodeExecutable: resolveClaudeCodeExecutablePath({ appRoot: process.env.APP_ROOT }),
-        permissionMode: 'default',
-        settingSources: [],
-        skills: [],
-        systemPrompt:
-          'You are a side-effect-free intent resolver. You must not request tools. Return JSON only.',
-        tools: [],
-      },
-    })
+    const content = await withClaudeModel(config, async scoped => {
+      const response = query({
+        prompt: [
+          'Return only one JSON object for the OmniUI resolver. Do not explain.',
+          normalizedPrompt,
+        ].join('\n\n'),
+        options: {
+          abortController,
+          allowedTools: [],
+          cwd: process.env.APP_ROOT,
+          disallowedTools: [
+            'Agent',
+            'Bash',
+            'Edit',
+            'Glob',
+            'Grep',
+            'MultiEdit',
+            'NotebookEdit',
+            'Read',
+            'TodoWrite',
+            'WebFetch',
+            'WebSearch',
+            'Write',
+          ],
+          env: buildSdkEnv(scoped),
+          extraArgs: { 'replay-user-messages': null },
+          maxTurns: 1,
+          mcpServers: {},
+          pathToClaudeCodeExecutable: resolveClaudeCodeExecutablePath({ appRoot: process.env.APP_ROOT }),
+          permissionMode: 'default',
+          settingSources: [],
+          skills: [],
+          systemPrompt:
+            'You are a side-effect-free intent resolver. You must not request tools. Return JSON only.',
+          tools: [],
+        },
+      })
 
-    let content = ''
-    for await (const message of response) {
-      content += readSdkMessageText(message)
-      if (message.type === 'result' && message.subtype === 'success' && !content.trim()) {
-        content += message.result
+      let content = ''
+      for await (const message of response) {
+        content += readSdkMessageText(message)
+        if (message.type === 'result' && message.subtype === 'success' && !content.trim()) {
+          content += message.result
+        }
       }
-    }
-
+      return content
+    })
     const trimmed = content.trim()
     safeConsoleInfo('[omni-intent] done', {
       provider: config.configSource,
@@ -3849,7 +3873,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null
 }
 
-function isAuthorizedMainWindowInvoke(event: Electron.IpcMainInvokeEvent): boolean {
+function isAuthorizedMainWindowInvoke(event: Electron.IpcMainInvokeEvent | Electron.IpcMainEvent): boolean {
   return Boolean(win && !win.isDestroyed() && event.sender.id === win.webContents.id && event.senderFrame === event.sender.mainFrame)
 }
 

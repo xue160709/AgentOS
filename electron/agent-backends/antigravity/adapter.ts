@@ -18,6 +18,8 @@ import {
   parseUnifiedDiffToFileDiffs,
   resolveConfiguredCliBinary,
 } from '../cli-shared'
+import { Timeline, outputText, preview } from '../timeline'
+import { AgySubagents } from './subagents'
 import { initializeCli } from '../cli-handshake'
 import { StdioJsonRpcClient } from '../stdio-jsonrpc'
 import {
@@ -126,112 +128,92 @@ export class AntigravityBackendAdapter implements AgentBackendAdapter {
     let didEmitOutput = false
     let accumulatedText = ''
     let activeSessionId = resumeSessionId || ''
-    let thinkingOpen = false
-    const thinkingId = `thinking-${context.requestId}`
+    let accepting = false
+    let thought = ''
+    let thoughtSource = ''
+    let sequence = 0
+    let messageBlock = ''
+    let subagents: AgySubagents | undefined
+    const { requestId } = context
+    const calls = new Map<string, { name: string; input: Record<string, unknown>; delegated: boolean }>()
+    const completed = new Set<string>()
+    const closeThought = () => {
+      if (thought) context.emit({ type: 'thinking_done', requestId, thinkingId: thought })
+      thought = ''
+    }
 
     const client = new StdioJsonRpcClient({
       command: executablePath,
       args,
       cwd: context.cwd,
       onNotification: (method, params) => {
-        if (method !== 'session/update') return
+        if (!accepting || context.abortSignal.aborted || method !== 'session/update') return
         const rec = asRecord(params)
+        if (rec.sessionId && rec.sessionId !== activeSessionId) return
         const update = asRecord(rec.update ?? rec)
-        const updateType = readString(update, 'sessionUpdate', 'type')
-
-        if (updateType === 'agent_message_chunk' || updateType === 'message_chunk') {
-          const content = asRecord(update.content)
-          const text = readString(content, 'text') || readString(update, 'text', 'delta')
-          if (text) {
-            didEmitOutput = true
-            accumulatedText += text
-            context.emit({
-              type: 'assistant_delta',
-              requestId: context.requestId,
-              messageId: context.assistantMessageId,
-              text,
-            })
-          }
+        const type = readString(update, 'sessionUpdate', 'type')
+        const source = readString(update, 'messageId')
+        const text = readString(asRecord(update.content), 'text') || readString(update, 'text', 'delta')
+        if (type === 'agent_message_chunk' || type === 'message_chunk') {
+          if (!text) return
+          closeThought()
+          didEmitOutput = true
+          const blockId = source || messageBlock || 'message-' + ++sequence
+          if (messageBlock !== blockId) accumulatedText = ''
+          messageBlock = blockId
+          accumulatedText += text
+          context.emit({ type: 'assistant_delta', requestId, messageId: context.assistantMessageId, blockId, text })
           return
         }
-
-        if (updateType === 'agent_thought_chunk' || updateType === 'thought_chunk') {
-          const content = asRecord(update.content)
-          const text = readString(content, 'text') || readString(update, 'text', 'delta')
-          if (text) {
-            didEmitOutput = true
-            if (!thinkingOpen) {
-              thinkingOpen = true
-              context.emit({
-                type: 'thinking_start',
-                requestId: context.requestId,
-                thinkingId,
-                title: '思考中',
-              })
-            }
-            context.emit({
-              type: 'thinking_delta',
-              requestId: context.requestId,
-              thinkingId,
-              text,
-            })
+        if (type === 'agent_thought_chunk' || type === 'thought_chunk') {
+          if (!text) return
+          didEmitOutput = true
+          messageBlock = ''
+          if (source && source !== thoughtSource) closeThought()
+          if (!thought) {
+            thought = 'thought-' + ++sequence
+            thoughtSource = source
+            context.emit({ type: 'thinking_start', requestId, thinkingId: thought, title: 'Think' })
           }
+          context.emit({ type: 'thinking_delta', requestId, thinkingId: thought, text })
           return
         }
-
-        if (updateType === 'tool_call') {
-          const toolUseId = readString(update, 'toolCallId', 'id') || `tool-${Date.now()}`
-          const name = readString(update, 'title', 'name', 'kind') || 'Tool'
-          const rawInput = asRecord(update.rawInput ?? update.input)
-          context.notifyBeforeTool(toolUseId, name, rawInput)
-          context.emit({
-            type: 'tool_start',
-            requestId: context.requestId,
-            toolUseId,
-            name,
-            inputPreview: JSON.stringify(rawInput).slice(0, 160),
-          })
-          return
+        if (type !== 'tool_call' && type !== 'tool_call_update') return
+        const toolUseId = readString(update, 'toolCallId', 'id')
+        if (!toolUseId || completed.has(toolUseId)) return
+        didEmitOutput = true
+        const previous = calls.get(toolUseId)
+        const name = previous?.name || readString(update, 'name', 'title', 'kind') || 'Tool'
+        const input = asRecord(update.rawInput ?? update.args ?? update.input ?? previous?.input)
+        const delegated = previous?.delegated ?? /^(?:run )?invoke_subagent$/i.test(name)
+        calls.set(toolUseId, { name, input, delegated })
+        if (previous && delegated && Object.keys(input).length) subagents?.start(toolUseId, input)
+        if (!previous) {
+          closeThought()
+          messageBlock = ''
+          context.notifyBeforeTool(toolUseId, name, input)
+          if (delegated) subagents?.start(toolUseId, input)
+          else context.emit({ type: 'tool_start', requestId, toolUseId, name,
+            inputPreview: Object.keys(input).length ? preview(input) : preview(readString(update, 'title')) })
         }
-
-        if (updateType === 'tool_call_update') {
-          const toolUseId = readString(update, 'toolCallId', 'id')
-          if (!toolUseId) return
-          const status = readString(update, 'status')
-          const name = readString(update, 'title', 'name') || 'Tool'
-          const diffText = readString(update, 'diff', 'unifiedDiff')
-          if (diffText) {
-            const files = parseUnifiedDiffToFileDiffs(diffText, context.cwd)
-            if (files.length > 0) {
-              context.emit({
-                type: 'file_diff',
-                requestId: context.requestId,
-                changeSetId: `file-diff-${context.requestId}`,
-                backendId: this.id,
-                rewindable: false,
-                files,
-              })
-            }
-          }
-          if (status === 'completed' || status === 'failed' || status === 'cancelled' || status === 'denied') {
-            const mappedStatus: 'done' | 'error' | 'denied' =
-              status === 'completed' ? 'done' : status === 'denied' || status === 'cancelled' ? 'denied' : 'error'
-            context.notifyAfterTool(toolUseId, name, asRecord(update.rawInput), mappedStatus === 'done', Boolean(diffText))
-            context.emit({
-              type: 'tool_done',
-              requestId: context.requestId,
-              toolUseId,
-              status: mappedStatus,
-              detail: readString(update, 'detail', 'error') || undefined,
-            })
-          } else {
-            context.emit({
-              type: 'tool_update',
-              requestId: context.requestId,
-              toolUseId,
-              detail: readString(update, 'title', 'detail') || undefined,
-            })
-          }
+        const diffText = readString(update, 'diff', 'unifiedDiff')
+        if (diffText) {
+          const files = parseUnifiedDiffToFileDiffs(diffText, context.cwd)
+          if (files.length) context.emit({ type: 'file_diff', requestId, changeSetId: 'file-diff-' + requestId,
+            backendId: this.id, rewindable: false, files })
+        }
+        const status = readString(update, 'status')
+        const output = outputText(update.content) || outputText(update.rawOutput) || outputText(update.error)
+        const detail = preview(readString(update, 'detail', 'error')) || undefined
+        if (['completed', 'failed', 'cancelled', 'denied'].includes(status)) {
+          completed.add(toolUseId)
+          const mapped = status === 'completed' ? 'done' : status === 'denied' || status === 'cancelled' ? status : 'error'
+          context.notifyAfterTool(toolUseId, name, input, mapped === 'done', Boolean(diffText))
+          if (delegated) subagents?.settle(toolUseId, mapped !== 'done', output || detail || '')
+          else context.emit({ type: 'tool_done', requestId, toolUseId, status: mapped, output: output || undefined, detail })
+        } else if (!delegated && (previous || output)) {
+          context.emit({ type: 'tool_update', requestId, toolUseId, detail, output: output || undefined,
+            inputPreview: Object.keys(input).length ? preview(input) : undefined })
         }
       },
       onServerRequest: async (method, params) => {
@@ -333,6 +315,10 @@ export class AntigravityBackendAdapter implements AgentBackendAdapter {
         context.runtimeRoot,
       )
 
+      // load 会回放旧轮次。到发起新 prompt 时才开始接收。
+      subagents = new AgySubagents(new Timeline(context), activeSessionId, context.abortSignal)
+      await subagents.prepare(context.cwd, Boolean(resumeSessionId))
+      accepting = true
       const promptResp = asRecord(
         await client.request(
           'session/prompt',
@@ -345,11 +331,9 @@ export class AntigravityBackendAdapter implements AgentBackendAdapter {
         ),
       )
 
-      if (thinkingOpen) {
-        thinkingOpen = false
-        context.emit({ type: 'thinking_done', requestId: context.requestId, thinkingId })
-      }
-
+      accepting = false
+      await subagents.finish()
+      closeThought()
       if (promptResp.stopReason === 'cancelled') throw new Error('Antigravity 已中断本轮，请检查后重试。')
       if (!context.abortSignal.aborted) {
         const fallbackText = readString(promptResp, 'text', 'output')
@@ -378,9 +362,6 @@ export class AntigravityBackendAdapter implements AgentBackendAdapter {
       if (resumeSessionId && !didEmitOutput && isCliSessionMissingError(error)) {
         return { retryWithoutSession: true }
       }
-      if (thinkingOpen) {
-        context.emit({ type: 'thinking_done', requestId: context.requestId, thinkingId })
-      }
       context.emit({
         type: 'error',
         requestId: context.requestId,
@@ -389,6 +370,8 @@ export class AntigravityBackendAdapter implements AgentBackendAdapter {
       })
       return { retryWithoutSession: false }
     } finally {
+      accepting = false
+      subagents?.stop()
       context.abortSignal.removeEventListener('abort', onAbort)
       await client.close()
     }

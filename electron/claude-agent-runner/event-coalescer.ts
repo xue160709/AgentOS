@@ -3,7 +3,7 @@
  * Coalesce high-frequency stream deltas before forwarding over IPC.
  */
 
-import type { ClaudeChatEvent } from '../../src/claude-chat-types'
+import type { ClaudeChatEvent, SubagentEvent } from '../../src/claude-chat-types'
 
 const STREAM_COALESCE_MS = 50
 
@@ -12,8 +12,9 @@ type CoalescedEvent =
   | Extract<ClaudeChatEvent, { type: 'thinking_delta' }>
   | Extract<ClaudeChatEvent, { type: 'tool_update' }>
 
+type ChildDelta = SubagentEvent & { step: CoalescedEvent; threadId?: string }
 type PendingEvent = {
-  event: CoalescedEvent
+  event: CoalescedEvent | ChildDelta
   timer: ReturnType<typeof setTimeout>
 }
 
@@ -24,16 +25,17 @@ export class ClaudeChatEventCoalescer {
   constructor(private readonly sendNow: (event: ClaudeChatEvent) => void) {}
 
   emit(event: ClaudeChatEvent): void {
-    if (!isCoalescable(event)) {
+    if (!isCoalescable(event) && !isChildDelta(event)) {
       this.flushRequest(event.requestId)
       this.sendNow(event)
       return
     }
 
-    const key = coalescingKey(event)
+    const key = event.type === 'subagent' ? 'child:' + event.agentKey + ':' + coalescingKey(event.step) : coalescingKey(event)
     const pending = this.pendingEvents.get(key)
     if (pending) {
-      pending.event = mergeEvent(pending.event, event)
+      const prior = pending.event.type === 'subagent' ? pending.event.step : pending.event
+      pending.event = event.type === 'subagent' ? { ...event, step: mergeEvent(prior, event.step) } : mergeEvent(prior, event)
       return
     }
 
@@ -69,10 +71,15 @@ function isCoalescable(event: ClaudeChatEvent): event is CoalescedEvent {
   return event.type === 'assistant_delta' || event.type === 'thinking_delta' || event.type === 'tool_update'
 }
 
+function isChildDelta(event: ClaudeChatEvent): event is ChildDelta {
+  return event.type === 'subagent' && !!event.step && event.requestId === event.step.requestId &&
+    !event.status && !event.task && !event.title && !event.result && isCoalescable(event.step)
+}
+
 function coalescingKey(event: CoalescedEvent): string {
-  if (event.type === 'assistant_delta') return `${event.requestId}:assistant:${event.messageId}`
+  if (event.type === 'assistant_delta') return `${event.requestId}:assistant:${event.messageId}:${event.blockId ?? ''}`
   if (event.type === 'thinking_delta') return `${event.requestId}:thinking:${event.thinkingId}`
-  return `${event.requestId}:tool:${event.toolUseId}`
+  return `${event.requestId}:tool:${event.toolUseId}:${event.permissionOnly ? 'permission' : 'update'}`
 }
 
 function mergeEvent(previous: CoalescedEvent, next: CoalescedEvent): CoalescedEvent {
@@ -88,6 +95,8 @@ function mergeEvent(previous: CoalescedEvent, next: CoalescedEvent): CoalescedEv
     return {
       ...next,
       inputPreview: next.inputPreview ?? previous.inputPreview,
+      output: next.output ?? previous.output,
+      name: next.name ?? previous.name,
       detail: next.detail ?? previous.detail,
     }
   }

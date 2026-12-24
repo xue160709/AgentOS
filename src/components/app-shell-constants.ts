@@ -9,6 +9,8 @@ import type { AppViewId, SettingsCategoryId } from './types'
 /** localStorage：侧栏像素宽度 / localStorage key for sidebar width px */
 export const SIDEBAR_WIDTH_STORAGE_KEY = 'CodeX-UI-Template-sidebar-width-px'
 
+export const SIDEBAR_WORKBENCH_STORAGE_KEY = 'CodeX-UI-Template-sidebar-workbench-v1'
+
 /** localStorage：侧栏项目技能展开状态 / Sidebar project skills expansion blob */
 export const SIDEBAR_PROJECT_SKILLS_STORAGE_KEY = 'CodeX-UI-Template-sidebar-project-skills-v1'
 

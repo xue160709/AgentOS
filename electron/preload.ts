@@ -546,14 +546,20 @@ const claudeChatAdapter: ClaudeChatAPI = {
   rewindFiles(payload: ClaudeFileRewindPayload) {
     return ipcRenderer.invoke('claude-chat:rewind-files', payload)
   },
+  providerImpact(id: string) {
+    return ipcRenderer.invoke('claude-agent-settings:impact', id)
+  },
   getSettings() {
     return ipcRenderer.invoke('claude-agent-settings:get')
   },
   saveSettings(settings: ClaudeAgentSettings) {
     return ipcRenderer.invoke('claude-agent-settings:save', settings)
   },
-  testProvider(provider: ClaudeAgentSettings['providers'][number]) {
-    return ipcRenderer.invoke('claude-agent-settings:test-provider', provider)
+  testProvider(provider: ClaudeAgentSettings['providers'][number], requestId?: string) {
+    return ipcRenderer.invoke('claude-agent-settings:test-provider', provider, requestId)
+  },
+  cancelProviderTest(requestId: string) {
+    ipcRenderer.send('claude-agent-settings:cancel-test', requestId)
   },
   setActiveChatPick(payload: ActiveChatPickPayload) {
     return ipcRenderer.invoke('claude-agent-settings:set-active-chat-pick', payload)

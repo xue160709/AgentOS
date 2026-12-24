@@ -80,7 +80,7 @@ test('Omni intent resolver runs Claude SDK in side-effect-free mode', () => {
   assert.match(source, /skills:\s*\[\]/)
   assert.match(source, /maxTurns:\s*1/)
   assert.match(source, /abortController/)
-  assert.match(source, /buildSdkEnv\(config\)/)
+  assert.match(source, /withClaudeModel\(config, async scoped =>[\s\S]*buildSdkEnv\(scoped\)/)
   assert.doesNotMatch(source, /summarizeSdkEnvForLog|error\.message|error\.stack|redactSecret/)
   assert.doesNotMatch(source, /safeConsole(?:Info|Warn|Error)\([\s\S]{0,240}(?:apiKey|authToken)/)
 })
@@ -357,11 +357,12 @@ test('settings.describe executes model and control summaries from the interactio
   )
   assert.equal(controls.status, 'unchanged')
   assert.equal(controls.data.missingCount, 0)
-  assert.equal(controls.data.nativeControls.total, 259)
-  assert.equal(controls.data.customInteractiveControls.total, 52)
+  const inventory = auditOmniControls(root)
+  assert.equal(controls.data.nativeControls.total, inventory.nativeControls.total)
+  assert.equal(controls.data.customInteractiveControls.total, inventory.customInteractiveControls.total)
   assert.equal(controls.data.currentPageObjectCount, 2)
   assert.match(controls.reason, /静态接入缺口为 0 个/)
-  assert.match(controls.reason, /原生控件 259\/259/)
+  assert.ok(controls.reason.includes('原生控件 ' + inventory.nativeControls.total + '/' + inventory.nativeControls.total))
   const controlsVoiceResult = mapSubmitResult(
     createSubmitResultWithExecution(controls, '还有多少控件没有实现'),
     {

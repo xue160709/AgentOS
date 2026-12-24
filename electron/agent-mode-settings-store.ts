@@ -70,6 +70,20 @@ export class AgentModeSettingsStore {
     }
   }
 
+  providerBindings(providerId: string, projects: {path:string; name:string}[]) {
+    const file = this.readFile()
+    let skills = 0
+    const affected: string[] = []
+    for (const project of projects) {
+      const stored = file.projects[resolveWorkspacePath(project.path)]
+      if (!stored) continue
+      const count = Object.values(stored.skillModelOverrides ?? {}).filter(p => p.providerId === providerId).length
+      if (stored.projectModelPick?.providerId === providerId || count) affected.push(project.name)
+      skills += count
+    }
+    return {projects:affected, skills}
+  }
+
   // 刷新窗口的模型目录不需要读取 USER/IDENTITY 或暴露完整项目配置。
   getProjectModelPick(rootPath: string): ChatModelPick | undefined {
     return this.readFile().projects[resolveWorkspacePath(rootPath)]?.projectModelPick

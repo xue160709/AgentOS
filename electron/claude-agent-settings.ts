@@ -3,8 +3,12 @@
  * Persist and resolve Claude Agent credentials/model maps from userData JSON.
  */
 
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, writeFileSync, renameSync, rmSync } from 'node:fs'
 import path from 'node:path'
+import { randomUUID } from 'node:crypto'
+import type { AgentOSSafeStorage } from './website-binding-store'
+import { CLAUDE_ALIASES, CLAUDE_NATIVE, TOOL_DEFAULT, MAX_SHARED_MODELS, claudeModels, configuredProtocols, protocolForTool, publicModels } from '../src/shared-models'
+import { connectionFor, verifyModelConnection, type ModelConnection } from './model-connection'
 import type {
   ActiveChatPickPayload,
   ChatModelPick,
@@ -28,7 +32,10 @@ export class ClaudeAgentSettingsStore {
   private readonly settingsFilePath: string
   private readonly allowEnvConfigSource: boolean
 
-  constructor(userDataPath: string, options?: { allowEnvConfigSource?: boolean }) {
+  private readonly vault?: AgentOSSafeStorage & { getSelectedStorageBackend?(): string }
+
+  constructor(userDataPath: string, options?: { allowEnvConfigSource?: boolean; safeStorage?: AgentOSSafeStorage }) {
+    this.vault = options?.safeStorage
     this.settingsFilePath = path.join(userDataPath, SETTINGS_FILE_NAME)
     this.allowEnvConfigSource = options?.allowEnvConfigSource ?? true
     safeConsoleInfo('[ClaudeAgentSettingsStore] using settings file', this.settingsFilePath)
@@ -54,20 +61,45 @@ export class ClaudeAgentSettingsStore {
     if (!existsSync(this.settingsFilePath)) return createDefaultSettings()
 
     try {
-      const raw = JSON.parse(readFileSync(this.settingsFilePath, 'utf8')) as unknown
+      const raw: unknown = JSON.parse(readFileSync(this.settingsFilePath, 'utf8'))
+      if (!isRecord(raw)) throw new Error()
+      if (Array.isArray(raw.providers)) {
+        for (const item of raw.providers) {
+          if (!isRecord(item)) throw new Error()
+          if (!('credentialCiphertext' in item)) continue
+          if (typeof item.credentialCiphertext !== 'string') throw new Error()
+          const decoded = JSON.parse(this.secureStorage().decryptString(Buffer.from(item.credentialCiphertext, 'base64')))
+          if (decoded.binding !== credentialBinding(item) || !normalizeString(decoded.key)) throw new Error()
+          item.apiKey = decoded.key
+        }
+      }
       return normalizeSettings(raw, this.allowEnvConfigSource)
     } catch {
-      return createDefaultSettings()
+      // 绝不能把锁定、损坏或不可解密的文件当成空配置覆盖。
+      throw new Error('无法读取模型设置，请检查系统钥匙串和配置文件后重试。')
     }
+  }
+
+  private secureStorage() {
+    if (!this.vault?.isEncryptionAvailable() ||
+        (process.platform === 'linux' && this.vault.getSelectedStorageBackend?.() === 'basic_text')) {
+      throw new Error('系统安全存储不可用，请解锁后重试。')
+    }
+    return this.vault
   }
 
   save(settings: unknown): ClaudeAgentSettingsSnapshot {
     // 不按列表位置继承密钥。仅允许同一条记录在同一鉴权方式和地址下复用。
-    if (isRecord(settings) && Array.isArray(settings.providers)) {
-      const previous = this.read().providers
+    const previous = this.read().providers
+    if (!isRecord(settings) || !Array.isArray(settings.providers)) throw new Error('无效的模型设置。')
+    {
       const ids = new Set<string>()
       const providers = settings.providers.map((raw) => {
         const id = isRecord(raw) ? normalizeString(raw.id) : ''
+        if (!id || id === CLAUDE_NATIVE || id === TOOL_DEFAULT ||
+            (isRecord(raw) && raw.sharedModels !== undefined && ['codex','deepseek-harness','antigravity'].includes(id))) {
+          throw new Error('无效的账号标识。')
+        }
         if (id && ids.has(id)) throw new Error('模型厂商标识重复，请重新加载设置。')
         ids.add(id)
         return restoreStoredCredential(raw, previous)
@@ -76,12 +108,30 @@ export class ClaudeAgentSettingsStore {
     }
     const normalized = normalizeSettings(settings, this.allowEnvConfigSource)
     mkdirSync(path.dirname(this.settingsFilePath), { recursive: true })
-    writeFileSync(this.settingsFilePath, `${JSON.stringify(normalized, null, 2)}\n`, 'utf8')
+    const providers = normalized.providers.map(({apiKey, authToken: _token, ...provider}) => {
+      if (!apiKey) return provider
+      // 密文绑定账号、认证方式和所有服务地址。任何一个改变都不能把旧密钥带过去。
+      const secret = JSON.stringify({binding: credentialBinding(provider), key: apiKey})
+      return {...provider, credentialCiphertext: this.secureStorage().encryptString(secret).toString('base64')}
+    })
+    const temp = this.settingsFilePath + '.' + randomUUID() + '.tmp'
+    try {
+      writeFileSync(temp, JSON.stringify({...normalized, providers}, null, 2) + '\n', {mode: 0o600, flag: 'wx'})
+      renameSync(temp, this.settingsFilePath)
+    } finally {
+      rmSync(temp, {force:true})
+    }
     safeConsoleInfo('[ClaudeAgentSettingsStore] saved settings', summarizeSettingsForLog(normalized))
     return this.getSnapshot()
   }
 
-  async testProvider(provider: unknown): Promise<ClaudeAgentProviderTestResult> {
+  private readonly checks = new Map<string, AbortController>()
+
+  cancelProviderTest(id: string) {
+    this.checks.get(id)?.abort()
+  }
+
+  async testProvider(provider: unknown, requestId?: string): Promise<ClaudeAgentProviderTestResult> {
     let normalized: ClaudeAgentModelProvider | undefined
     try {
       normalized = normalizeProvider(restoreStoredCredential(provider, this.read().providers), 'test-provider')
@@ -92,6 +142,18 @@ export class ClaudeAgentSettingsStore {
       return { ok: false, message: '配置格式无效。' }
     }
 
+    if (normalized.protocol) {
+      if (requestId !== undefined && (typeof requestId !== 'string' || !requestId || requestId.length > 80 || this.checks.has(requestId))) {
+        return { ok: false, message: '无效的验证请求。' }
+      }
+      const controller = new AbortController()
+      if (requestId) this.checks.set(requestId, controller)
+      try {
+        return await verifyModelConnection(normalized, isRecord(provider) && provider.discoverModels === true, controller.signal)
+      } finally {
+        if (requestId) this.checks.delete(requestId)
+      }
+    }
     const apiKey = normalizeString(normalized.apiKey)
     const baseUrl = normalizeString(normalized.baseUrl)
     const model = selectProviderTestModel(normalized)
@@ -159,11 +221,27 @@ export class ClaudeAgentSettingsStore {
     return this.save({ ...settings, activeProviderId: id, activeAnthropicModel })
   }
 
+  resolveCli(pick?: ChatModelPick): ModelConnection | undefined {
+    if (!pick || pick.providerId === pick.backendId) return undefined
+    if (pick.backendId !== 'codex' && pick.backendId !== 'deepseek-harness') throw new Error('该工具不支持个人模型。')
+    const provider = this.read().providers.find(p => p.id === pick.providerId)
+    const model = provider?.sharedModels?.find(item => item.id === pick.anthropicModel)
+    const protocol = model && protocolForTool(model, pick.backendId)
+    if (!provider || !model || !protocol) throw new Error('模型不可用，请重新选择。')
+    return connectionFor(provider, model, protocol)
+  }
+
   resolve(modelPick?: ChatModelPick): ClaudeAgentResolvedConfig {
+    if (modelPick?.backendId && modelPick.backendId !== 'claude-code') throw new Error('模型工具不匹配。')
+    if (modelPick?.providerId === CLAUDE_NATIVE && CLAUDE_ALIASES.includes(modelPick.anthropicModel)) {
+      return {native:true, configSource:'settings', apiKey:'', authToken:'', baseUrl:'', model:modelPick.anthropicModel,
+        supportsImages:true, defaultHaikuModel:'', defaultOpusModel:'', defaultSonnetModel:''}
+    }
     const settings = this.read()
     const env = this.getEnvSnapshot()
 
     const pickedProvider = modelPick ? selectProviderForPick(settings, modelPick) : undefined
+    if (modelPick && !pickedProvider?.provider.apiKey) throw new Error('模型或密钥已移除，请重新选择。')
     if (pickedProvider) {
       const resolved = resolveProviderConfig(pickedProvider.provider, pickedProvider.model)
       safeConsoleInfo('[ClaudeAgentSettingsStore] resolved model-pick config', {
@@ -192,9 +270,10 @@ export class ClaudeAgentSettingsStore {
       return resolved
     }
 
-    const provider = selectActiveProvider(settings)
+    const active = selectActiveProvider(settings)
+    const provider = active && (!active.sharedModels || claudeModels(active).length) ? active : undefined
     const overlay = normalizeString(settings.activeAnthropicModel)
-    const primaryModel = normalizeString(provider?.model ?? '')
+    const primaryModel = provider ? claudeModels(provider)[0] || '' : ''
     const effectiveOverlay =
       overlay && provider && providerAcceptsModel(provider, overlay) ? overlay : ''
     const resolvedModel = effectiveOverlay || primaryModel
@@ -240,19 +319,32 @@ export class ClaudeAgentSettingsStore {
   }
 }
 
+function credentialBinding(p: Record<string, unknown>): string {
+  // 和 normalizeProvider 使用同一有效地址，兼容字段也必须经过凭据绑定检查。
+  return JSON.stringify([p.id, p.authMode, providerBaseUrl(p), p.protocol || 'anthropic', normalizeString(p.responsesBaseUrl)])
+}
+
+function providerBaseUrl(p: Record<string, unknown>): string {
+  return normalizeString(p.baseUrl) || normalizeString(p.ANTHROPIC_BASE_URL)
+}
+
 function restoreStoredCredential(raw: unknown, previous: ClaudeAgentModelProvider[]): unknown {
   if (!isRecord(raw) || raw.hasStoredCredential !== true || normalizeString(raw.apiKey) || normalizeString(raw.authToken)) return raw
   const original = previous.find((p) => p.id === normalizeString(raw.id))
-  if (!original?.apiKey || original.baseUrl !== normalizeString(raw.baseUrl) || original.authMode !== raw.authMode) {
+  // 即使官网预设的两个接口同域，新增接口也必须由用户重新提供密钥。
+  if (!original?.apiKey || credentialBinding(original) !== credentialBinding(raw)) {
     throw new Error('模型配置已改变，请重新输入密钥或明确清除已存密钥。')
   }
   return { ...raw, apiKey: original.apiKey }
 }
 
 function resolveProviderConfig(provider: ClaudeAgentModelProvider, model: string): ClaudeAgentResolvedConfig {
+  const allowed = claudeModels(provider)
+  const tier = (id: string) => provider.sharedModels && !allowed.includes(id) ? model : id
   const providerApiKey = provider.apiKey ?? ''
   return {
     configSource: 'settings',
+    shared: Boolean(provider.sharedModels),
     apiKey: providerApiKey
       ? provider.authMode === 'authToken'
         ? ''
@@ -266,9 +358,9 @@ function resolveProviderConfig(provider: ClaudeAgentModelProvider, model: string
     baseUrl: provider.baseUrl || '',
     model: model || provider.model || '',
     supportsImages: providerSupportsImagesForModel(provider, model || provider.model || '', false),
-    defaultHaikuModel: provider.defaultHaikuModel || '',
-    defaultOpusModel: provider.defaultOpusModel || '',
-    defaultSonnetModel: provider.defaultSonnetModel || '',
+    defaultHaikuModel: tier(provider.defaultHaikuModel) || '',
+    defaultOpusModel: tier(provider.defaultOpusModel) || '',
+    defaultSonnetModel: tier(provider.defaultSonnetModel) || '',
   }
 }
 
@@ -287,9 +379,9 @@ function normalizeSettings(raw: unknown, allowEnvConfigSource: boolean): ClaudeA
 
   const configSource = normalizeSource(raw.configSource, allowEnvConfigSource)
   const providers = pruneLegacySeededProviders(normalizeProviders(raw))
-  const activeProviderId = providers.some((provider) => provider.id === normalizeString(raw.activeProviderId))
-    ? normalizeString(raw.activeProviderId)
-    : providers[0].id
+  const activeId = normalizeString(raw.activeProviderId)
+  const activeProviderId = activeId === TOOL_DEFAULT || providers.some(provider => provider.id === activeId)
+    ? activeId : providers[0].id
 
   const activeAnthropicModelRaw = normalizeString(raw.activeAnthropicModel)
 
@@ -328,7 +420,22 @@ function normalizeProvider(raw: unknown, fallbackId: string): ClaudeAgentModelPr
     normalizeString(raw.authToken) || normalizeString(raw.ANTHROPIC_AUTH_TOKEN) ? 'authToken' : 'apiKey',
   )
 
+  const protocols = configuredProtocols(raw.protocol)
+  if ((raw.protocol !== undefined || raw.sharedModels !== undefined) && !protocols.length) throw new Error('模型协议无效。')
+  const models = (value: unknown) => publicModels(value).map(m => ({
+    ...m, protocols: m.protocols.filter(p => protocols.includes(p)),
+  }))
+  const sharedModels = models(raw.sharedModels)
+  const unselectedModels = models(raw.unselectedModels)
+    .filter(m => m.protocols.length && !sharedModels.some(active => active.id === m.id))
+    .slice(0, MAX_SHARED_MODELS - sharedModels.length)
   return {
+    ...(protocols.length ? {
+      protocol: raw.protocol as ClaudeAgentModelProvider['protocol'],
+      ...(raw.protocol === 'both' ? {responsesBaseUrl: normalizeString(raw.responsesBaseUrl)} : {}),
+      sharedModels,
+      ...(unselectedModels.length ? {unselectedModels} : {}),
+    } : {}),
     id: normalizeString(raw.id) || fallbackId,
     presetId: normalizeString(raw.presetId),
     name:
@@ -339,7 +446,7 @@ function normalizeProvider(raw: unknown, fallbackId: string): ClaudeAgentModelPr
     authMode,
     apiKey,
     authToken: '',
-    baseUrl: normalizeString(raw.baseUrl) || normalizeString(raw.ANTHROPIC_BASE_URL),
+    baseUrl: providerBaseUrl(raw),
     model: normalizeString(raw.model) || normalizeString(raw.ANTHROPIC_MODEL),
     modelSupportsImages: normalizeBoolean(raw.modelSupportsImages, legacySupportsImages),
     defaultHaikuModel:
@@ -365,6 +472,7 @@ function dedupeProviderIds(providers: ClaudeAgentModelProvider[]): ClaudeAgentMo
 }
 
 function selectActiveProvider(settings: ClaudeAgentSettings): ClaudeAgentModelProvider | undefined {
+  if (settings.activeProviderId === TOOL_DEFAULT) return undefined
   return (
     settings.providers.find((provider) => provider.id === settings.activeProviderId) ??
     settings.providers[0]
@@ -546,13 +654,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 function providerAcceptsModel(provider: ClaudeAgentModelProvider, modelId: string): boolean {
   const m = normalizeString(modelId)
   if (!m) return false
-  const candidates = [
-    normalizeString(provider.model),
-    normalizeString(provider.defaultHaikuModel),
-    normalizeString(provider.defaultSonnetModel),
-    normalizeString(provider.defaultOpusModel),
-  ].filter(Boolean)
-  return candidates.includes(m)
+  return claudeModels(provider).includes(m)
 }
 
 function providerSupportsImagesForModel(
@@ -562,6 +664,7 @@ function providerSupportsImagesForModel(
 ): boolean {
   const m = normalizeString(modelId)
   if (!m) return fallback
+  if (provider.sharedModels) return provider.sharedModels.find(item => item.id === m)?.supportsImages ?? fallback
   const matches = [
     { model: provider.model, supportsImages: provider.modelSupportsImages },
     { model: provider.defaultHaikuModel, supportsImages: provider.defaultHaikuSupportsImages },

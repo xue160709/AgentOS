@@ -1,6 +1,7 @@
 import { resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { createConfiguredRuleResolver } from '@xue160709/omni-ui-core'
+import { auditOmniControls } from './omni-control-audit.mjs'
 import { createTranslator, importTranspiledTsProject, readJson } from './omni-audit-utils.mjs'
 
 const CONFIG_ENTRY = 'src/multimodal/config.ts'
@@ -34,7 +35,8 @@ export const OMNI_ANSWER_AUDIT_CASES = [
       actionId: 'settings.describe',
       params: { topic: 'controls' },
     },
-    messageIncludes: ['静态接入缺口为 0 个', '原生控件 259/259', '非原生交互控件 52/52', '不是控件接入缺口'],
+    messageIncludes: ['静态接入缺口为 0 个', '不是控件接入缺口'],
+    includeCoverage: true,
   },
   {
     id: 'settings.describe.current.answer',
@@ -71,6 +73,11 @@ export async function auditOmniAnswers(root = resolve(import.meta.dirname, '..')
   })
   const t = createTranslator(readJson(root, 'src/locales/zh.json'))
   const results = []
+  const { nativeControls, customInteractiveControls } = auditOmniControls(root)
+  const coverage = [
+    '原生控件 ' + nativeControls.total + '/' + nativeControls.total,
+    '非原生交互控件 ' + customInteractiveControls.total + '/' + customInteractiveControls.total,
+  ]
 
   for (const auditCase of OMNI_ANSWER_AUDIT_CASES) {
     const resolution = await resolver.resolve({ utterance: normalizeVoiceCommand(auditCase.utterance), snapshot: auditCase.snapshot })
@@ -82,7 +89,8 @@ export async function auditOmniAnswers(root = resolve(import.meta.dirname, '..')
       : undefined
     const errors = [
       ...compareResolution(resolution, auditCase.expectedResolution),
-      ...compareAnswerMessage(voiceResult?.message ?? '', auditCase),
+      ...compareAnswerMessage(voiceResult?.message ?? '', auditCase.includeCoverage
+        ? {...auditCase, messageIncludes:[...auditCase.messageIncludes, ...coverage]} : auditCase),
     ]
     results.push({
       id: auditCase.id,

@@ -44,11 +44,19 @@ Runtime system prompt 不是所有有效项目聊天的默认上下文。它只�
 
 用户可拒绝单次操作，也可停止整轮。对话中断或取消时保留已生成的内容，时间线显示对应状态。上一轮失败且输入框为空时，可以恢复原文，检查后再发送。含附件时需要重新选择文件。CLI 对话说明压缩和文件回滚的能力限制。
 
+## 执行过程与子代理
+
+主对话按时间顺序展示思考、阶段说明、工具和子代理，最终答复单独阅读。点开思考可以看后端提供的文字或摘要。只收到开始、结束信号时，页面显示状态和耗时。工具可以分别检查输入与输出，同类成功操作可以收起，错误与拒绝保持可见。
+
+选择子代理可以查看它收到的任务、自己的工具和回复，运行中也能打开。多名子代理可切换，窄屏可关闭详情回到主对话。面板不另发请求，原有授权与输入框保持有效。重新打开历史可以查看已保存的结果。
+
+[查看交互与不同状态](design.md) · [四端实跑与限制](../../changes/archive/2026/chg-20261224-chat-timeline/verification.md)
+
 ## 当前已实现
 
 - Composer 支持文本、附件、slash command、`@` 文件搜索、子 Agent 联想和 macOS 语音输入。
 - 提交聊天时会绑定线程、项目 cwd、权限模式、模型选择、sessionId 和必要上下文。
-- 主进程按线程选择 Claude Code、Codex、Antigravity 或 DeepSeek Harness，转发 assistant、thinking、tool、activity、result、error、cancelled 等事件。
+- 主进程按线程选择 Claude Code、Codex、Antigravity 或 DeepSeek Harness，转发 assistant、thinking、tool、subagent、activity、result、error、cancelled 等事件。
 - UI 可以展示权限请求、Agent 提问弹窗、工具过程、thinking、文件 diff、上下文压缩边界和运行耗时。
 - 切换线程模型时支持清空旧 session，并用简短 handoff context 交接历史。
 - 运行时接入项目级 MCP server 配置、tool policy、状态探测和 `mcp__server__tool` 友好展示。

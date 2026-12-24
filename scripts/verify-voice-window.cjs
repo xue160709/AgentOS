@@ -11,6 +11,7 @@ const ts = require('typescript')
 const { createRequire } = require('node:module')
 
 const root = path.resolve(__dirname, '..')
+const modelChecks = process.argv.includes('--shared-models')
 const sdkChecks = process.argv.includes('--sdk')
 const dev = sdkChecks || process.argv.includes('--dev-fixture')
 const sequenceChecks = process.argv.includes('--sequence')
@@ -106,7 +107,9 @@ const skills = ['日报增强', '日报'].map((title, index) => ({
   title, command: 'report' + index, description: title + '技能', path: '/fixture/' + title + '/SKILL.md',
   relativePath: title + '/SKILL.md', scope: 'project', kind: 'skill',
 }))
-const settings = new ClaudeAgentSettingsStore(profile, { allowEnvConfigSource: false })
+const settings = new ClaudeAgentSettingsStore(profile, { allowEnvConfigSource: false, safeStorage: {
+  isEncryptionAvailable: () => true, encryptString: s => Buffer.from(s), decryptString: b => b.toString(),
+} })
 settings.save({ configSource: 'settings', activeProviderId: 'provider-a', providers: [{
   id: 'provider-a', name: 'MiniMax', apiKey: 'fixture-secret', baseUrl: 'https://test.invalid',
   model: 'MiniMax-M2', defaultSonnetModel: 'MiniMax-M3', defaultHaikuModel: 'MiniMax-M3-fast',
@@ -275,6 +278,21 @@ function handlers() {
     })
     ipcMain.handle(channel.initializePermissionMode, () => ({ ok: true, value: 'default' }))
     ipcMain.handle(channel.getThreadStatus, () => ({ ok: false, error: { code: 'unavailable', message: 'fixture' } }))
+    if (modelChecks) {
+      const { validateChatSelection } = load('electron/chat-preflight.ts')
+      ipcMain.handle(channel.setThreadModel, (event, request) => {
+        assert.equal(request.projectId, 'p1')
+        const thread = workspace.threads.find(item => item.id === request.threadId)
+        assert.ok(thread)
+        assert.equal(validateChatSelection(request,settings.getSnapshot().settings,backends),undefined)
+        thread.chatState = {...thread.chatState, modelPick:request.modelPick,model:request.modelPick.anthropicModel,sessionId:undefined}
+        sequence++
+        event.sender.send(outgoing.onEvent, {
+          type: 'snapshot', projectId: 'p1', routeGeneration, sequence, workspaceRevision: sequence, snapshot: snapshot(),
+        })
+        return { ok: true }
+      })
+    }
     for (const action of ['setThreadPinned', 'archiveThread']) ipcMain.handle(channel[action], (event, request) => {
       assert.equal(event.sender, main.webContents)
       assert.equal(request.routeGeneration, routeGeneration)
@@ -292,7 +310,19 @@ function handlers() {
     })
   }
   ipcMain.handle(channel.getAgentContext, () => ({ ok: true, value: { skills: [], agents: [], commands: [] } }))
-  ipcMain.handle(channel.getModelCatalog, () => ({ ok: true, value: {
+  if (modelChecks) {
+    const { createProjectChatScopedReadCollaborator } = load('electron/project-chat-runtime-services.ts')
+    const scoped = createProjectChatScopedReadCollaborator({
+      workspace:{read:()=>workspace}, settings, backendSettings:{load:()=>backends},
+      readProjectDefault:()=>agentSettings.projectModelPick,
+    })
+    ipcMain.handle(channel.getModelCatalog, async () => {
+      const value = await scoped.getModelCatalog('p1')
+      assert.ok(!JSON.stringify(value).includes('fixture-no-real-key'))
+      assert.ok(!value.providers.some(p=>'apiKey' in p || 'baseUrl' in p))
+      return {ok:true,value}
+    })
+  } else ipcMain.handle(channel.getModelCatalog, () => ({ ok: true, value: {
     activeProviderId: pick.providerId, activeAnthropicModel: pick.anthropicModel, providers: [{
       id: pick.providerId, name: 'MiniMax', model: pick.anthropicModel, defaultSonnetModel: 'MiniMax-M3',
       defaultHaikuModel: 'MiniMax-M3-fast', defaultOpusModel: '', modelSupportsImages: true,
@@ -311,9 +341,27 @@ function handlers() {
   })
   ipcMain.handle('claude-chat:new-thread', () => undefined)
   ipcMain.handle('claude-chat:cancel', () => undefined)
-  ipcMain.handle('agent-backend-settings:get', () => load('electron/agent-backend-settings.ts').createDefaultCliAgentBackendSettings())
+  let backends=load('electron/agent-backend-settings.ts').createDefaultCliAgentBackendSettings()
+  ipcMain.handle('agent-backend-settings:get', () => backends)
+  if (modelChecks) {
+    for (const [id, config] of Object.entries(backends.backends)) config.installed = id !== 'antigravity'
+    ipcMain.handle('agent-backend-settings:save', (_, next) => {
+      backends=next
+      main.webContents.send('claude-agent-settings:catalog-changed')
+      return backends
+    })
+    ipcMain.handle('claude-agent-settings:test-provider', (_, p, id) => settings.testProvider(p, id))
+    ipcMain.on('claude-agent-settings:cancel-test', (_, id) => settings.cancelProviderTest(id))
+    ipcMain.handle('claude-agent-settings:impact', (_, id) => ({
+      projects:['项目甲'],threads:workspace.threads.filter(thread=>thread.chatState.modelPick?.providerId===id).length, skills:1,
+    }))
+  }
   ipcMain.handle('claude-agent-settings:get', () => settings.getSnapshot())
-  ipcMain.handle('claude-agent-settings:save', (_, next) => settings.save(next))
+  ipcMain.handle('claude-agent-settings:save', (_, next) => {
+    const saved = settings.save(next)
+    if (modelChecks) main.webContents.send('claude-agent-settings:catalog-changed')
+    return saved
+  })
 }
 
 function createWindow(kind) {
@@ -753,6 +801,13 @@ async function run() {
   }
   handlers()
   main = createWindow('main')
+  if (modelChecks) {
+    await main.loadFile(path.join(renderer, 'index.html'))
+    await until(()=>count(main,'textarea.chat-input'),'chat page')
+    await require('./verify-model-window.cjs')({main,js,value,count,body,click,setValue,capture,until,wait,settings,pass,workspace,agentSettings})
+    assert.deepEqual(failures, [])
+    return
+  }
   voice = createWindow('voice')
   await Promise.all([main.loadFile(path.join(renderer, 'index.html')), voice.loadFile(path.join(renderer, 'voice.html'))])
   main.showInactive()

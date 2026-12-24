@@ -1,8 +1,4 @@
-/**
- * 设置页多后端容器壳（DI-BE-06）：
- * 顶部提供 4 个 Agent 后端切换标签，Claude Code 复用既有设置页，其余 3 个 CLI 后端使用独立配置面板并接入自动保存。
- */
-
+/** 模型账号与各工具的本机配置共享全局设置页。 */
 import { useEffect, useState, useSyncExternalStore } from 'react'
 import {
   CLI_AGENT_BACKEND_IDS,
@@ -16,9 +12,10 @@ import { useI18n } from '../../i18n/i18n'
 import { createAutoSaveController } from '../../hooks/useAutoSave'
 import { backendDisplayName, isCliBackendId } from '../../model-pick'
 import { ClaudeAgentSettingsPage } from './ClaudeAgentSettingsPage'
+import { SaveStatusIndicator } from '../SaveStatusIndicator'
 import { CliBackendSettingsPanel } from './CliBackendSettingsPanel'
 
-const ALL_BACKEND_TABS: readonly AgentBackendId[] = [DEFAULT_AGENT_BACKEND_ID, ...CLI_AGENT_BACKEND_IDS]
+const ALL_BACKEND_TABS: readonly AgentBackendId[] = [DEFAULT_AGENT_BACKEND_ID, 'codex', 'deepseek-harness', 'antigravity']
 
 // 当前配置的模型合并和手工编辑共享同一窗口级草稿与队列。
 const listeners = new Set<() => void>()
@@ -33,7 +30,16 @@ let loadFailed = false
 const autoSave = createAutoSaveController<CliAgentBackendSettings>({
   save: async snapshot => {
     if (!window.claudeChat?.saveBackendSettings) throw new Error('Backend settings bridge unavailable')
-    await window.claudeChat.saveBackendSettings(snapshot)
+    const saved = await window.claudeChat.saveBackendSettings(snapshot)
+    if (!draft) return
+    for (const id of CLI_AGENT_BACKEND_IDS) {
+      const current: CliAgentBackendConfig = draft.backends[id]
+      const result = saved.backends[id]
+      if (current.executablePath === result.executablePath && current.installed !== result.installed) {
+        draft = { ...draft, backends: { ...draft.backends, [id]: { ...current, installed: result.installed } } }
+        notify()
+      }
+    }
   },
   onStateChange: notify,
 })
@@ -86,11 +92,11 @@ function applyCliUpdate(
 export function AgentBackendsSettingsPage() {
   const { t } = useI18n()
   const requestedBackend = () => ALL_BACKEND_TABS.find(id => window.location.hash === '#settings/general/' + id)
-  const [activeBackend, setActiveBackend] = useState<AgentBackendId>(() => requestedBackend() ?? DEFAULT_AGENT_BACKEND_ID)
+  const [activeBackend, setActiveBackend] = useState<AgentBackendId | undefined>(requestedBackend)
   useEffect(() => {
     const navigate = () => {
       const requested = requestedBackend()
-      if (requested) setActiveBackend(requested)
+      setActiveBackend(requested)
     }
     window.addEventListener('hashchange', navigate)
     return () => window.removeEventListener('hashchange', navigate)
@@ -114,91 +120,86 @@ export function AgentBackendsSettingsPage() {
   }, [])
 
   const handleSelectTab = (backendId: AgentBackendId) => {
-    if (backendId === activeBackend) return
-    if (isCliBackendId(activeBackend)) {
+    if (activeBackend && isCliBackendId(activeBackend)) {
       void autoSave.flush()
     }
-    setActiveBackend(backendId)
+    setActiveBackend(activeBackend === backendId ? undefined : backendId)
   }
 
+  useEffect(() => {
+    if (!activeBackend || !requestedBackend()) return
+    const frame = requestAnimationFrame(() => document.getElementById('model-tool-'+activeBackend)?.scrollIntoView({block:'nearest'}))
+    return () => cancelAnimationFrame(frame)
+  }, [activeBackend, cliSettings !== null])
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
-      <div
-        role="tablist"
-        aria-label={t('settings.cli.tabs')}
-        style={{
-          display: 'flex',
-          flexWrap: 'wrap',
-          gap: 8,
-          padding: '12px 24px 0',
-        }}
-      >
-        {ALL_BACKEND_TABS.map((backendId) => {
-          const selected = activeBackend === backendId
-          const enabled =
-            backendId === DEFAULT_AGENT_BACKEND_ID
-              ? true
-              : isCliBackendId(backendId)
-                ? cliSettings?.backends[backendId]?.enabled === true
-                : false
-          return (
-            <button data-mm-label={backendDisplayName(backendId)}
-              key={backendId}
-              type="button"
-              role="tab"
-              aria-selected={selected}
-              className={selected ? 'btn btn-primary btn-compact' : 'btn btn-ghost btn-compact'}
-              onClick={() => handleSelectTab(backendId)}
-              style={{
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: 6,
-                border: selected ? '1px solid var(--accent, #2558d9)' : '1px solid transparent',
-                background: selected ? 'var(--accent-soft, rgba(37,88,217,0.12))' : undefined,
-                fontWeight: selected ? 600 : 400,
-              }}
-            >
-              <span>{backendDisplayName(backendId)}</span>
-              {cliSettings && backendId !== DEFAULT_AGENT_BACKEND_ID ? (
-                <span
-                  style={{
-                    fontSize: 11,
-                    padding: '1px 6px',
-                    borderRadius: 999,
-                    background: enabled ? 'var(--color-token-success-background)' : 'var(--color-token-list-hover-background)',
-                  }}
-                >
-                  {enabled ? t('settings.cli.enabled') : t('settings.cli.disabled')}
-                </span>
-              ) : null}
-            </button>
-          )
-        })}
-      </div>
-
-      {activeBackend === DEFAULT_AGENT_BACKEND_ID ? (
-        <ClaudeAgentSettingsPage />
-      ) : !cliSettings ? (
-        <div role={failed ? 'alert' : 'status'}>
-          {failed ? t('settings.cli.loadFailed') : t('settings.agentMode.loading')}
+    <ClaudeAgentSettingsPage cliSettings={cliSettings ?? undefined}>
+      <section className="settings-section model-tools" aria-labelledby="model-tools-title">
+        <div className="settings-section-header">
+          <h2 className="settings-section-heading" id="model-tools-title">{t('settings.models.tools')}</h2>
+          {!activeBackend || activeBackend === DEFAULT_AGENT_BACKEND_ID ? (
+            <SaveStatusIndicator status={saveState.status} message={saveState.message}
+              canRetry={saveState.canRetry} onRetry={() => void autoSave.retry()} testId="cli-tools-save-status" />
+          ) : null}
+        </div>
+        <p className="settings-section-caption">{t('settings.models.toolsHint')}</p>
+        {!cliSettings && <div role={failed?'alert':'status'}>
+          {failed?t('settings.cli.loadFailed'):t('settings.agentMode.loading')}
           {failed && <button data-mm-label={t('settings.autoSave.retry')} type="button" className="btn btn-ghost" onClick={loadSettings}>{t('settings.autoSave.retry')}</button>}
+        </div>}
+        <div className="settings-provider-list">
+          {ALL_BACKEND_TABS.map(backendId => {
+            const selected = activeBackend === backendId
+            const config = isCliBackendId(backendId) ? cliSettings?.backends[backendId] : undefined
+            const label = backendDisplayName(backendId)
+            const state = backendId === DEFAULT_AGENT_BACKEND_ID ? t('settings.models.bundled')
+              : !config ? '…' : config.installed === false ? t('settings.models.notInstalled')
+              : t(config.enabled ? 'settings.cli.enabled' : 'settings.cli.disabled')
+            return (
+              <div className="model-tool" key={backendId} id={'model-tool-' + backendId}>
+                <div className="model-tool-heading">
+                  <button type="button" className="model-tool-row" aria-expanded={selected}
+                    onClick={() => handleSelectTab(backendId)} data-mm-label={label}>
+                    <span>{label}</span>
+                    <span className="model-tool-state">{state}</span>
+                    <span>{t(selected ? 'settings.models.collapse' : 'settings.models.manage')}</span>
+                  </button>
+                  {config && isCliBackendId(backendId) && (
+                    <label className="settings-switch-control model-tool-switch">
+                      <input type="checkbox" className="settings-switch-input" role="switch"
+                        aria-label={t('settings.cli.enable', { name: label })} data-mm-label={t('settings.cli.enable', { name: label })}
+                        checked={config.enabled} disabled={config.installed === false && !config.enabled}
+                        onChange={event => {
+                          const enabled = event.currentTarget.checked
+                          applyCliUpdate(backendId, previous => ({ ...previous, enabled }), 'immediate', { discreteRollback: true })
+                        }} />
+                      <span className="settings-switch-track" aria-hidden="true">
+                        <span className="settings-switch-thumb" />
+                      </span>
+                    </label>
+                  )}
+                </div>
+                {selected && <div className="model-tool-panel">
+                  {backendId === DEFAULT_AGENT_BACKEND_ID ? <p className="model-hint">{t('settings.models.claudeLogin')}</p>
+                    : config && isCliBackendId(backendId) ? (
+                      <CliBackendSettingsPanel
+                        key={backendId}
+                        backendId={backendId}
+                        config={config}
+                        saveStatus={saveState.status}
+                        saveMessage={saveState.message}
+                        canRetry={saveState.canRetry}
+                        onRetry={() => void autoSave.retry()}
+                        onChangeImmediate={(updater, options) => applyCliUpdate(backendId, updater, 'immediate', options)}
+                        onChangeDebounced={updater => applyCliUpdate(backendId, updater, 'debounced')}
+                        onFlush={() => void autoSave.flush()}
+                      />
+                    ) : null}
+                </div>}
+              </div>
+            )
+          })}
         </div>
-      ) : isCliBackendId(activeBackend) ? (
-        <div style={{ padding: '0 24px 24px' }}>
-          <CliBackendSettingsPanel
-            key={activeBackend}
-            backendId={activeBackend}
-            config={cliSettings.backends[activeBackend]}
-            saveStatus={saveState.status}
-            saveMessage={saveState.message}
-            canRetry={saveState.canRetry}
-            onRetry={() => void autoSave.retry()}
-            onChangeImmediate={(updater, options) => applyCliUpdate(activeBackend, updater, 'immediate', options)}
-            onChangeDebounced={(updater) => applyCliUpdate(activeBackend, updater, 'debounced')}
-            onFlush={() => void autoSave.flush()}
-          />
-        </div>
-      ) : null}
-    </div>
+      </section>
+    </ClaudeAgentSettingsPage>
   )
 }

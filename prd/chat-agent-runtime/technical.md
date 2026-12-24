@@ -78,11 +78,35 @@ Revision 2 已将 renderer-local Chat 写入路径迁移为 Main-owned `ProjectC
 | `electron/claude-agent-runner/*` | SDK 消息路由、输入归一化、配置、diff、事件合并等子模块。 |
 | `electron/claude-sdk-message-router.test.mjs`、`electron/chat-run.test.mjs`、`electron/claude-agent-runner-mcp.test.mjs`、`electron/claude-agent-runner-web-search.test.mjs` | 运行时关键测试。 |
 
+## 执行过程和子代理的归属
+
+四个适配器在单次请求内识别消息、思考、工具调用和子任务。共享逻辑位于 `electron/agent-backends/timeline.ts`。子会话以本轮本地编号关联，事件可带父编号和一条增量步骤。页面不需要用可复用的子会话标识查询后台。
+
+| 来源 | 分段和结果 | 子任务来源 |
+| --- | --- | --- |
+| Claude Code SDK | 消息与内容块共同定位思考。核对流式分片与完整快照，按工具调用编号取结果 | Agent 或 Task 调用和 parent_tool_use_id 决定子流归属 |
+| Codex app-server | 每个线程分别处理 item、文本增量、摘要、命令输出和完成快照。没有文字时只记录状态与耗时 | 父子线程关系、协作工具与子线程消息。仅有协作摘要时带独立标记 |
+| DeepSeek Harness | session.event 按会话和序列号去重。按消息块保留 reasoning 和 text，工具输入及结果按会话与调用编号匹配 | subagent.started、子会话事件、目录信息与 subagent.finished |
+| agy ACP | 分开处理思考分片、消息、工具发起与更新。invoke_subagent 成功只确认派发 | 仅跟随本轮对应的本机 CLI 记录，缺少可靠匹配时保留任务并标明未收到回复 |
+
+agy 在当前会话的生成目录内查找新增子代理描述。恢复会话时排除旧描述。按 UUID 和固定目录读取，校验实际路径、工作区、父会话来源、角色及任务。描述上限为 64 KiB，子记录上限为 8 MiB。对写入中的不完整记录允许补读，取消时停止。适配入口为 `electron/agent-backends/antigravity/subagents.ts`，不解析模型提供的文件路径来读取日志。
+
+### 从事件到历史
+
+- 合并器按请求、子代理及内容块分别累计文字。主进程通过 `src/project-chat-reducer.ts` 处理主流与子流。子代理的步骤保存在自己的 steps 数组。调用编号只在对应请求和所属流内定位。已有完整回复时，摘要不能覆盖它。
+- 审批沿用主运行的权限通道。子任务结束只结束该任务的在途步骤。主请求进入终态后忽略迟到事件，未完成步骤不继续计时。
+- 工具预览按纯文本展示，默认上限为 32,768 个字符，常见认证字段会被遮蔽。窗口投影只传递允许的字段。已有历史继续可读，热读取保留活动状态，冷启动将失联步骤标为中断。
+- `src/components/chat/Transcript.tsx` 负责主对话和分组，`src/components/chat/SubagentPanel.tsx` 负责选中代理与详情。二者复用工具、思考和阶段说明的渲染逻辑。
+
+### 如何核对
+
+`electron/chat-timeline.test.mjs` 覆盖分段与快照、复用编号、交错、终态和历史。实跑使用 `scripts/verify-chat-protocols.mjs`，需显式选择后端并开启在线验证。它只为临时双文件任务保存本地重放数据。`scripts/verify-chat-timeline.mjs` 可以实时接收上述事件，或从四份本地记录离线检查会话、恢复和项目窗口。实跑会消耗对应服务额度。[验证命令与各端实际能力](../../changes/archive/2026/chg-20261224-chat-timeline/verification.md)
+
 ## 数据结构
 
 - `ClaudeChatSubmitPayload`：文本、附件、threadId、modelPick、sessionId、cwd、permissionMode、promptMode 和由 Main 处理的项目身份；`runtimeRoot`、prompt scope 或任何 Runtime eligibility 标记均不属于调用方 payload。
 - `ClaudeChatEvent`：主进程推送给 UI 的流式事件联合类型。
-- `ChatState.items`：message、tool、thinking、activity、context_compaction、file_diff 的 transcript 联合。
+- `ChatState.items` 包含 message、commentary、tool、thinking、subagent、activity、context_compaction 和 file_diff。子任务包含状态、可用任务说明、步骤、回复或摘要及耗时。
 - `ThreadRunState`：UI 侧进行中、等待中和提问中状态。
 - `McpRuntimeOptions`：合成 `mcpServers`、`allowedTools`、`disallowedTools`、`toolAliases`、配置签名和未解析环境变量。
 - `AgentWebSearchSettings`：全局搜索模式、Provider、Brave/Tavily API Key 池或 `${ENV_NAME}` 引用；旧单 Key 字段会兼容迁移为单元素池。

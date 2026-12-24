@@ -3,9 +3,10 @@
  * Multi-provider Claude Agent credentials UI backed by `claudeChat.getSettings`.
  */
 
-import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode } from 'react'
 import { MultimodalGroup, useInteractionObjects, type InteractionObject } from '@xue160709/omni-ui-react'
 import type {
+  CliAgentBackendSettings,
   ClaudeAgentConfigSource,
   ClaudeAgentModelProvider,
   ClaudeAgentSettings,
@@ -37,6 +38,15 @@ import type {
 } from '../../desktop-types'
 import type { AgentSettingsPanelId, WorkspaceProject } from '../types'
 import { SemanticButton, semanticAliases } from '../../multimodal/semantic-controls'
+
+import { ModelAccountForm } from './ModelAccountForm'
+import { claudeModels, supportedTools, TOOL_DEFAULT } from '../../shared-models'
+import { backendDisplayName, retainAccountDefault } from '../../model-pick'
+import { ProviderImpact } from './ProviderImpact'
+
+function visibleAccount(p: ClaudeAgentModelProvider) {
+  return Boolean(p.name || p.model || p.baseUrl || p.presetId || providerHasConfiguredCredential(p))
+}
 
 const IS_DEV_BUILD = import.meta.env.DEV
 const REMOTE_PROVIDER_PRESETS_URL =
@@ -173,7 +183,7 @@ type EditableProviderField = Exclude<keyof ClaudeAgentModelProvider, 'id'>
 // --- Settings page / 模型设置页面 ---
 
 /** `#settings/general` Claude Agent UI / Claude credentials UI route */
-export function ClaudeAgentSettingsPage() {
+export function ClaudeAgentSettingsPage({cliSettings,children}: {cliSettings?: CliAgentBackendSettings; children?: ReactNode}) {
   const { t, locale } = useI18n()
   const [configSource, setConfigSource] = useState<ClaudeAgentConfigSource>('settings')
   const [providers, setProviders] = useState<ClaudeAgentModelProvider[]>(() => [createModelProvider()])
@@ -206,6 +216,9 @@ export function ClaudeAgentSettingsPage() {
   const lastSyncedSnapshotRef = useRef<ClaudeAgentSettingsSnapshot | null>(null)
   const [lastSyncedSeq, setLastSyncedSeq] = useState(0)
   const [addProviderDialogOpen, setAddProviderDialogOpen] = useState(false)
+  const [accountEditor,setAccountEditor] = useState<ClaudeAgentModelProvider>()
+  const committingAccount = useRef(false)
+  const testGenerations = useRef(new Map<string,number>())
   const [deleteConfirmDialogOpen, setDeleteConfirmDialogOpen] = useState(false)
   const [pendingDeleteProviderId, setPendingDeleteProviderId] = useState('')
   const addProviderDialogRef = useRef<HTMLDialogElement>(null)
@@ -228,7 +241,7 @@ export function ClaudeAgentSettingsPage() {
       const chatId = overrides?.chatActiveProviderId ?? current.chatActiveProviderId
       const overlayRaw = overrides?.chatActiveAnthropicModel ?? current.chatActiveAnthropicModel
       const nextProviders = pList.length ? pList : [createModelProvider()]
-      const persistedChatId = nextProviders.some((provider) => provider.id === chatId)
+      const persistedChatId = chatId === TOOL_DEFAULT || nextProviders.some((provider) => provider.id === chatId)
         ? chatId
         : nextProviders[0].id
       const overlay = pruneStoredAnthropicOverlay(nextProviders, persistedChatId, overlayRaw)
@@ -317,7 +330,7 @@ export function ClaudeAgentSettingsPage() {
     const nextProviders = snapshot.settings.providers.length
       ? snapshot.settings.providers.map((provider) => localizeProviderPresetName(provider, providerPresets))
       : [createModelProvider()]
-    const nextChatActiveId = nextProviders.some((provider) => provider.id === snapshot.settings.activeProviderId)
+    const nextChatActiveId = snapshot.settings.activeProviderId === TOOL_DEFAULT || nextProviders.some((provider) => provider.id === snapshot.settings.activeProviderId)
       ? snapshot.settings.activeProviderId
       : nextProviders[0].id
 
@@ -326,7 +339,7 @@ export function ClaudeAgentSettingsPage() {
     setChatActiveProviderId(nextChatActiveId)
     setChatActiveAnthropicModel(snapshot.settings.activeAnthropicModel ?? '')
     setExpandedProviderId((prev) =>
-      nextProviders.some((provider) => provider.id === prev) ? prev : nextProviders[0]?.id ?? '',
+      nextProviders.some((provider) => provider.id === prev) ? prev : '',
     )
     setEnvStatusTags(createEnvStatusTags(snapshot, t))
   }, [providerPresets, t])
@@ -367,23 +380,70 @@ export function ClaudeAgentSettingsPage() {
 
   const addProvider = (preset?: ProviderPreset) => {
     const provider = createModelProvider(preset)
-    const nextProviders = [...latestRef.current.providers, provider]
-    latestRef.current.providers = nextProviders
-    setProviders(nextProviders)
-    setExpandedProviderId(provider.id)
-    setAddProviderDialogOpen(false)
-    if (hydratedRef.current && !saveDisabled) {
-      void autoSave.saveNow(buildSettingsPayload({ providers: nextProviders }))
+    if (preset) {
+      let suffix = 2
+      while (providers.some(p => p.name === provider.name)) provider.name = preset.name + ' ' + suffix++
     }
+    setAccountEditor(provider)
   }
-
   const openAddProviderDialog = useCallback(() => {
+    setAccountEditor(undefined)
     setAddProviderDialogOpen(true)
   }, [])
-
+  const editAccount = (provider: ClaudeAgentModelProvider) => {
+    setAccountEditor(provider)
+    setAddProviderDialogOpen(true)
+  }
   const closeAddProviderDialog = useCallback(() => {
+    if (committingAccount.current) return
+    setAccountEditor(undefined)
     setAddProviderDialogOpen(false)
   }, [])
+  useEffect(() => {
+    if (saveDisabled) return
+    const open = () => {
+      if (location.hash !== '#settings/general/add') return
+      openAddProviderDialog()
+      history.replaceState(null, '', '#settings/general')
+    }
+    open()
+    window.addEventListener('hashchange', open)
+    return () => window.removeEventListener('hashchange', open)
+  }, [openAddProviderDialog,saveDisabled])
+
+  // 新增和删除是明确的提交点。读取最新列表仅合并当前账号，避免关窗后写回半成品。
+  const commitAccount = async (id: string, value?: ClaudeAgentModelProvider) => {
+    if (!window.claudeChat || committingAccount.current) throw new Error()
+    committingAccount.current = true
+    try {
+      await autoSave.flush()
+      if (autoSave.getState().status === 'error') throw new Error()
+      const {settings} = await window.claudeChat.getSettings()
+      const list = settings.providers.filter(visibleAccount)
+      const index = list.findIndex(p => p.id === id)
+      const previous = lastSyncedSnapshotRef.current?.settings.providers.find(p => p.id === id)
+      if (JSON.stringify(previous) !== JSON.stringify(list[index])) throw new Error()
+      if (!value && index < 0) throw new Error()
+      if (!value) list.splice(index,1)
+      else if (index < 0) list.push(value)
+      else list[index] = value
+      ++loadSequence.current
+      const snapshot = await window.claudeChat.saveSettings({
+        ...settings, providers:list,
+        ...retainAccountDefault(settings, list),
+      })
+      dirtyRef.current = false
+      lastSyncedSnapshotRef.current = cloneSettingsSnapshot(snapshot)
+      setLastSyncedSeq(n=>n+1)
+      setStatus('')
+      applySnapshot(snapshot)
+      setExpandedProviderId('')
+      window.dispatchEvent(new CustomEvent(CLAUDE_AGENT_SETTINGS_CHANGED_EVENT, {detail:snapshot}))
+    } finally {
+      committingAccount.current = false
+    }
+    closeAddProviderDialog()
+  }
 
   const openExternalLink = useCallback((event: MouseEvent<HTMLAnchorElement>, url: string) => {
     event.preventDefault()
@@ -397,18 +457,22 @@ export function ClaudeAgentSettingsPage() {
         setStatus(t('settings.models.bridgeUnavailable'))
         return
       }
+      const generation = (testGenerations.current.get(provider.id) ?? 0) + 1
+      testGenerations.current.set(provider.id,generation)
       setProviderTestStates((current) => ({
         ...current,
         [provider.id]: { busy: true, message: t('settings.models.testingConnection') },
       }))
       try {
         const result = await window.claudeChat.testProvider(provider)
+        if (generation !== testGenerations.current.get(provider.id)) return
         setProviderTestStates((current) => ({
           ...current,
           [provider.id]: { busy: false, message: result.message, ok: result.ok },
         }))
         setStatus(result.message)
       } catch (error) {
+        if (generation !== testGenerations.current.get(provider.id)) return
         const message = error instanceof Error ? error.message : String(error)
         setProviderTestStates((current) => ({
           ...current,
@@ -420,42 +484,15 @@ export function ClaudeAgentSettingsPage() {
     [t],
   )
 
-  const removeProvider = useCallback(
-    (providerId: string) => {
-      const currentProviders = latestRef.current.providers
-      if (currentProviders.length <= 1) return
-
-      const nextProviders = currentProviders.filter((provider) => provider.id !== providerId)
-      const nextChatActiveId =
-        latestRef.current.chatActiveProviderId === providerId
-          ? nextProviders[0]?.id ?? ''
-          : latestRef.current.chatActiveProviderId
-      latestRef.current.providers = nextProviders
-      latestRef.current.chatActiveProviderId = nextChatActiveId
-      setProviders(nextProviders)
-      setExpandedProviderId((prev) => (prev === providerId ? nextProviders[0]?.id ?? '' : prev))
-      if (nextChatActiveId !== chatActiveProviderId) {
-        setChatActiveProviderId(nextChatActiveId)
-      }
-      if (hydratedRef.current && !saveDisabled) {
-        void autoSave.saveNow(
-          buildSettingsPayload({
-            providers: nextProviders,
-            chatActiveProviderId: nextChatActiveId,
-          }),
-        )
-      }
-    },
-    [autoSave.saveNow, buildSettingsPayload, chatActiveProviderId, saveDisabled],
-  )
-
-  const confirmDeleteProvider = useCallback(() => {
-    const id = pendingDeleteProviderId
-    if (id) {
-      removeProvider(id)
+  const confirmDeleteProvider = async () => {
+    if (!pendingDeleteProviderId || committingAccount.current) return
+    try {
+      await commitAccount(pendingDeleteProviderId)
+      deleteConfirmDialogRef.current?.close()
+    } catch {
+      setStatus(t('settings.models.saveFailedSafe'))
     }
-    deleteConfirmDialogRef.current?.close()
-  }, [pendingDeleteProviderId, removeProvider])
+  }
 
   const updateProvider = <K extends EditableProviderField>(
     providerId: string,
@@ -463,6 +500,7 @@ export function ClaudeAgentSettingsPage() {
     value: ClaudeAgentModelProvider[K],
     mode: 'debounced' | 'immediate' = 'debounced',
   ) => {
+    testGenerations.current.set(providerId, (testGenerations.current.get(providerId) ?? 0) + 1)
     const prevProviders = latestRef.current.providers
     const nextProviders = prevProviders.map((provider) =>
       provider.id === providerId ? { ...provider, [field]: value } : provider,
@@ -500,7 +538,7 @@ export function ClaudeAgentSettingsPage() {
     const onExternal = (event: Event) => {
       const detail = (event as CustomEvent<ClaudeAgentSettingsSnapshot>).detail
       const id = detail.settings.activeProviderId
-      if (detail.settings.providers.some((provider) => provider.id === id)) {
+      if (id === TOOL_DEFAULT || detail.settings.providers.some((provider) => provider.id === id)) {
         setChatActiveProviderId(id)
         setChatActiveAnthropicModel(detail.settings.activeAnthropicModel ?? '')
       }
@@ -551,8 +589,9 @@ export function ClaudeAgentSettingsPage() {
   const busy = autoSave.isSaving
   const isDirty = autoSave.hasPendingWork()
   const modelSettingsSummaryObjects = useMemo<InteractionObject[]>(() => {
-    const providerNames = providers.map((provider) => providerDisplayName(provider, t))
-    const activeProvider = providers.find((provider) => provider.id === chatActiveProviderId) ?? providers[0]
+    const visible = providers.filter(visibleAccount)
+    const providerNames = visible.map((provider) => providerDisplayName(provider, t))
+    const activeProvider = visible.find((provider) => provider.id === chatActiveProviderId)
     const activeModel = activeProvider ? activeProviderModel(activeProvider, chatActiveAnthropicModel) : ''
     const expandedProvider = providers.find((provider) => provider.id === expandedProviderId)
     return [
@@ -566,7 +605,7 @@ export function ClaudeAgentSettingsPage() {
         state: {
           category: 'models',
           configSource: effectiveConfigSource,
-          providerCount: providers.length,
+          providerCount: visible.length,
           providerNames,
           configuredProviderCount: providers.filter(providerHasConfiguredCredential).length,
           activeProviderId: activeProvider?.id ?? '',
@@ -615,60 +654,7 @@ export function ClaudeAgentSettingsPage() {
           event.preventDefault()
         }}
       >
-        {IS_DEV_BUILD ? (
-          <section className="settings-section" aria-labelledby="settings-section-source-heading">
-            <h2 id="settings-section-source-heading" className="settings-section-heading">
-              {t('settings.models.configSource')}
-            </h2>
-            <div className="settings-group">
-              <div className="settings-select-row">
-                <div className="settings-field-row__meta">
-                  <p className="settings-select-row__lede">
-                    {configSource === 'settings'
-                      ? t('settings.models.settingsFirstDesc')
-                      : t('settings.models.envOnlyDesc')}
-                  </p>
-                </div>
-                <div className="settings-select-wrap">
-                  <select
-                    disabled={saveDisabled}
-                    id="claude-config-source"
-                    className="settings-input settings-select"
-                    value={configSource}
-                    aria-labelledby="settings-section-source-heading"
-                    aria-label={t('settings.models.configSourceRadiogroup')}
-                    data-mm-label={t('settings.models.configSource')}
-                    data-mm-exposure="value"
-                    onChange={(event) => {
-                      const prevSource = latestRef.current.configSource
-                      const nextSource = event.target.value as ClaudeAgentConfigSource
-                      latestRef.current.configSource = nextSource
-                      setConfigSource(nextSource)
-                      if (hydratedRef.current && !saveDisabled) {
-                        void autoSave.saveNow(buildSettingsPayload({ configSource: nextSource }), {
-                          previous: buildSettingsPayload({ configSource: prevSource }),
-                          onRollback: (confirmed) => {
-                            latestRef.current.configSource = confirmed.configSource
-                            setConfigSource(confirmed.configSource)
-                            setProviders(confirmed.providers)
-                          },
-                        })
-                      }
-                    }}
-                  >
-                    <option value="settings">{t('settings.models.settingsFirst')}</option>
-                    <option value="env">{t('settings.models.envOnly')}</option>
-                  </select>
-                  <span className="settings-select-wrap__chevron" aria-hidden>
-                    <IconInline name="chevron" />
-                  </span>
-                </div>
-              </div>
-            </div>
-          </section>
-        ) : null}
-
-        {!saveDisabled && effectiveConfigSource === 'settings' ? (
+        {!saveDisabled ? (
           <section className="settings-section" aria-labelledby="settings-section-providers-heading">
             <div className="settings-section-header">
               <h2 id="settings-section-providers-heading" className="settings-section-heading">
@@ -697,7 +683,23 @@ export function ClaudeAgentSettingsPage() {
               aria-label={t('settings.models.providerListAria')}
               data-testid="settings-model-provider-list"
             >
-              {providers.map((provider) => {
+              {!providers.some(visibleAccount) && <div className="model-empty">
+                <IconInline name="key" /><span>{t('settings.models.empty')}</span>
+              </div>}
+              {providers.filter(visibleAccount).map((provider) => {
+                if (provider.sharedModels) return <div key={provider.id} role="listitem" className="model-account-row settings-provider-accordion">
+                  <div className="model-account-description">
+                    <strong>{provider.name}</strong>
+                    <span>{provider.sharedModels.map(m=>m.id).join(' · ')}</span>
+                    <small>{t('settings.models.availableFor')} {supportedTools(provider.sharedModels).map(backendDisplayName).join(' · ')}</small>
+                  </div>
+                  <div className="model-account-actions">
+                    <button className="btn btn-ghost btn-compact" type="button" data-mm-label={t('settings.models.editNamed',{name:provider.name})} aria-label={t('settings.models.editNamed',{name:provider.name})}
+                      onClick={()=>editAccount(provider)}>{t('settings.models.edit')}</button>
+                    <button className="settings-provider-delete-link" type="button" data-mm-label={t('settings.models.deleteNamed',{name:provider.name})} aria-label={t('settings.models.deleteNamed',{name:provider.name})}
+                      onClick={()=>openDeleteConfirmDialog(provider.id)}>{t('settings.models.delete')}</button>
+                  </div>
+                </div>
                 const isExpanded = provider.id === expandedProviderId
                 const bodyId = `provider-body-${provider.id}`
                 const triggerId = `provider-trigger-${provider.id}`
@@ -800,6 +802,7 @@ export function ClaudeAgentSettingsPage() {
                         <span className="settings-provider-copy">
                           <span className="settings-provider-model">{providerDisplayName(provider, t)}</span>
                           <span className="settings-provider-meta">{providerMeta(provider, t)}</span>
+                          <span className="model-hint">{t('settings.models.availableFor')} Claude Code</span>
                         </span>
                       </SemanticButton>
                     </div>
@@ -810,7 +813,8 @@ export function ClaudeAgentSettingsPage() {
                         role="region"
                         aria-labelledby={triggerId}
                       >
-                        <h3 className="settings-provider-body__title">{t('settings.models.detailHeading')}</h3>
+                        <button type="button" data-mm-label={t('settings.models.upgrade')} className="btn btn-primary btn-compact" disabled={busy}
+                          onClick={()=>editAccount(provider)}>{t('settings.models.upgrade')}</button>
                         <p className="settings-section-caption settings-provider-body__caption">
                           {t('settings.models.detailCaption')}
                         </p>
@@ -886,6 +890,7 @@ export function ClaudeAgentSettingsPage() {
                               })}
                             />
                           </div>
+                          <details className="model-advanced"><summary data-mm-label={t('settings.models.advanced')}>{t('settings.models.advanced')}</summary>
                           <div className="settings-field-row">
                             <div className="settings-field-row__meta">
                               <label htmlFor={`claude-base-url-${pid}`} className="settings-field-row__label">
@@ -986,6 +991,7 @@ export function ClaudeAgentSettingsPage() {
                               </MultimodalGroup>
                             ))}
                           </div>
+                          </details>
                         </div>
                         <div className="settings-provider-body__actions" aria-label={t('settings.models.editorActionsAria')}>
                           <p className="settings-provider-body__actions-hint">{t('settings.models.editorActionsHint')}</p>
@@ -1031,10 +1037,9 @@ export function ClaudeAgentSettingsPage() {
                                 role: 'button',
                                 label: t('omni.controls.settingsProviderDelete', { name: providerDisplayName(provider, t) }),
                                 hint: { aliases: semanticAliases(t, 'omni.aliases.settingsProviderDelete') },
-                                state: { providerId: provider.id, enabled: !(providers.length <= 1) },
+                                state: { providerId: provider.id, enabled: !busy },
                               }}
-                              disabled={providers.length <= 1}
-                              title={providers.length <= 1 ? t('settings.models.deleteKeepOne') : undefined}
+                              disabled={busy}
                               onClick={() => openDeleteConfirmDialog(pid)}
                             >
                               {t('settings.models.deleteProviderEntry')}
@@ -1048,6 +1053,60 @@ export function ClaudeAgentSettingsPage() {
               })}
             </div>
           </section>
+        ) : null}
+
+        {IS_DEV_BUILD ? (
+          <details className="settings-section model-advanced" open={effectiveConfigSource==='env'}>
+            <summary data-mm-label={t('settings.models.advanced')}>{t('settings.models.advanced')}</summary>
+            <h2 id="settings-section-source-heading" className="settings-section-heading">
+              {t('settings.models.configSource')}
+            </h2>
+            <div className="settings-group">
+              <div className="settings-select-row">
+                <div className="settings-field-row__meta">
+                  <p className="settings-select-row__lede">
+                    {configSource === 'settings'
+                      ? t('settings.models.settingsFirstDesc')
+                      : t('settings.models.envOnlyDesc')}
+                  </p>
+                </div>
+                <div className="settings-select-wrap">
+                  <select
+                    disabled={saveDisabled}
+                    id="claude-config-source"
+                    className="settings-input settings-select"
+                    value={configSource}
+                    aria-labelledby="settings-section-source-heading"
+                    aria-label={t('settings.models.configSourceRadiogroup')}
+                    data-mm-label={t('settings.models.configSource')}
+                    data-mm-exposure="value"
+                    onChange={(event) => {
+                      const prevSource = latestRef.current.configSource
+                      const nextSource = event.target.value as ClaudeAgentConfigSource
+                      latestRef.current.configSource = nextSource
+                      setConfigSource(nextSource)
+                      if (hydratedRef.current && !saveDisabled) {
+                        void autoSave.saveNow(buildSettingsPayload({ configSource: nextSource }), {
+                          previous: buildSettingsPayload({ configSource: prevSource }),
+                          onRollback: (confirmed) => {
+                            latestRef.current.configSource = confirmed.configSource
+                            setConfigSource(confirmed.configSource)
+                            setProviders(confirmed.providers)
+                          },
+                        })
+                      }
+                    }}
+                  >
+                    <option value="settings">{t('settings.models.settingsFirst')}</option>
+                    <option value="env">{t('settings.models.envOnly')}</option>
+                  </select>
+                  <span className="settings-select-wrap__chevron" aria-hidden>
+                    <IconInline name="chevron" />
+                  </span>
+                </div>
+              </div>
+            </div>
+          </details>
         ) : null}
 
         {effectiveConfigSource === 'env' ? (
@@ -1076,31 +1135,37 @@ export function ClaudeAgentSettingsPage() {
           </div>
         ) : null}
       </form>
-      {effectiveConfigSource === 'settings' ? (
+      {children}
+      {!saveDisabled && addProviderDialogOpen ? (
         <dialog
           ref={addProviderDialogRef}
-          className="settings-restart-dialog settings-provider-preset-dialog"
+          className={'settings-restart-dialog settings-provider-preset-dialog' + (accountEditor ? ' is-editing' : '')}
+          onCancel={event=>{if(committingAccount.current) event.preventDefault()}}
           aria-labelledby="claude-provider-preset-dialog-title"
           onClose={closeAddProviderDialog}
           onClick={(event) => {
-            if (event.target === event.currentTarget) {
+            if (!committingAccount.current && event.target === event.currentTarget) {
               addProviderDialogRef.current?.close()
             }
           }}
         >
           <div className="settings-restart-dialog__panel" onClick={(event) => event.stopPropagation()}>
+            {accountEditor ? <ModelAccountForm key={accountEditor.id} initial={accountEditor}
+              accounts={providers} editing={providers.some(p=>p.id===accountEditor.id)} cli={cliSettings}
+              onBack={()=>setAccountEditor(undefined)} onClose={closeAddProviderDialog}
+              onSave={provider=>commitAccount(provider.id,provider)} /> : <>
             <h3 id="claude-provider-preset-dialog-title" className="settings-restart-dialog__title">
               {t('settings.models.addProviderDialogTitle')}
             </h3>
             <p className="settings-restart-dialog__body">{t('settings.models.addProviderDialogBody')}</p>
-            <p className="settings-provider-preset-source">
+            {providerPresetSource === 'remote' && <p className="settings-provider-preset-source">
               {t(
                 providerPresetSource === 'remote'
                   ? 'settings.models.presetSourceRemote'
                   : 'settings.models.presetSourceLocal',
                 { version: providerPresetVersion },
               )}
-            </p>
+            </p>}
             <div className="settings-provider-preset-grid">
               {providerPresets.map((preset) => (
                 <SemanticButton
@@ -1117,7 +1182,7 @@ export function ClaudeAgentSettingsPage() {
                   onClick={() => addProvider(preset)}
                 >
                   <span className="settings-provider-preset-card__title">{preset.name}</span>
-                  <span className="settings-provider-preset-card__meta">{preset.baseUrl}</span>
+                  <span className="settings-provider-preset-card__meta">{preset.baseUrl.split('/')[2] || preset.baseUrl}</span>
                 </SemanticButton>
               ))}
               <SemanticButton
@@ -1140,10 +1205,11 @@ export function ClaudeAgentSettingsPage() {
                 {t('settings.models.deleteDialogDismiss')}
               </button>
             </div>
+            </>}
           </div>
         </dialog>
       ) : null}
-      {effectiveConfigSource === 'settings' ? (
+      {!saveDisabled && deleteConfirmDialogOpen ? (
         <dialog
           ref={deleteConfirmDialogRef}
           className="settings-restart-dialog"
@@ -1164,6 +1230,7 @@ export function ClaudeAgentSettingsPage() {
                 ? t('settings.models.deleteDialogBody', { name: providerDisplayName(pendingDeleteProvider, t) })
                 : t('settings.models.deleteDialogBodyFallback')}
             </p>
+            {pendingDeleteProvider && <ProviderImpact id={pendingDeleteProvider.id}/>}
             <div className="settings-restart-dialog__actions">
               <button type="button" className="btn btn-ghost" data-mm-label={t('settings.models.deleteDialogDismiss')} onClick={() => deleteConfirmDialogRef.current?.close()}>
                 {t('settings.models.deleteDialogDismiss')}
@@ -2623,10 +2690,7 @@ function pruneStoredAnthropicOverlay(
 function providerKnowsAnthropicModelId(provider: ClaudeAgentModelProvider, id: string): boolean {
   const m = id.trim()
   if (!m) return false
-  const pool = [provider.model, provider.defaultHaikuModel, provider.defaultSonnetModel, provider.defaultOpusModel]
-    .map((s) => s.trim())
-    .filter(Boolean)
-  return pool.includes(m)
+  return claudeModels(provider).includes(m)
 }
 
 function providerDisplayName(
@@ -2661,7 +2725,6 @@ function providerMeta(
     provider.model || provider.defaultSonnetModel || provider.defaultOpusModel || provider.defaultHaikuModel
   const parts = [
     primaryModel,
-    provider.baseUrl,
     providerImageSupportSummary(provider, t),
     providerHasConfiguredCredential(provider) ? t('settings.models.apiKeySet') : '',
   ].filter(Boolean)

@@ -1,8 +1,10 @@
+import { personalCliStatus, withCliModel, type CliModelLaunch, type ResolveCliModel } from '../model-transport'
 /**
  * Codex CLI 后端适配器：基于 `codex app-server`（双向 JSON-RPC 2.0 over stdio）。
  * Codex Backend Adapter driving `codex app-server` over bidirectional stdio JSON-RPC 2.0.
  */
 
+import { CodexTimeline } from './timeline'
 import * as path from 'node:path'
 import type {
   AgentBackendAvailability,
@@ -53,7 +55,7 @@ export class CodexBackendAdapter implements AgentBackendAdapter {
   private cachedAvailability?: AgentBackendAvailability
   private probeGeneration = 0
 
-  constructor(private readonly getConfig: () => CliAgentBackendConfig) {}
+  constructor(private readonly getConfig: () => CliAgentBackendConfig, private readonly resolveModel?: ResolveCliModel) {}
 
   isEnabled(): boolean {
     return this.getConfig().enabled === true
@@ -77,6 +79,8 @@ export class CodexBackendAdapter implements AgentBackendAdapter {
 
   async getStatus(context: AgentBackendStatusContext): Promise<AgentBackendStatusPatch> {
     const config = this.getConfig()
+    const personal = personalCliStatus(this.id, config, context, this.resolveModel)
+    if (personal) return personal
     const generation = ++this.probeGeneration
     const { patch, availability } = await buildCliStatusPatch(this.id, config, context, this.cachedAvailability)
     if (generation === this.probeGeneration) this.cachedAvailability = availability
@@ -101,18 +105,20 @@ export class CodexBackendAdapter implements AgentBackendAdapter {
       isRuntimeThread: Boolean(context.runtimeRoot),
     })
 
-    let resumeSessionId = context.sessionId?.trim() || undefined
-    let retriedWithoutResume = false
+    return withCliModel(this.id, context.modelPick, this.resolveModel, async launch => {
+      let resumeSessionId = context.sessionId?.trim() || undefined
+      let retriedWithoutResume = false
 
-    while (true) {
-      const outcome = await this.executeSingleTurn(context, binary.executablePath, config, model, policy, resumeSessionId)
-      if (outcome.retryWithoutSession && resumeSessionId && !retriedWithoutResume) {
-        resumeSessionId = undefined
-        retriedWithoutResume = true
-        continue
+      while (true) {
+        const outcome = await this.executeSingleTurn(context, binary.executablePath, config, model, policy, launch, resumeSessionId)
+        if (outcome.retryWithoutSession && resumeSessionId && !retriedWithoutResume) {
+          resumeSessionId = undefined
+          retriedWithoutResume = true
+          continue
+        }
+        return
       }
-      return
-    }
+    })
   }
 
   private async executeSingleTurn(
@@ -121,16 +127,19 @@ export class CodexBackendAdapter implements AgentBackendAdapter {
     config: CliAgentBackendConfig,
     model: string,
     policy: ReturnType<typeof resolveCliPermissionPolicy>,
+    launch?: CliModelLaunch,
     resumeSessionId?: string,
   ): Promise<{ retryWithoutSession: boolean }> {
-    const args = ['app-server', ...(config.extraArgs ?? [])]
+    const args = launch?.args ?? ['app-server', ...(config.extraArgs ?? [])]
     let didEmitOutput = false
     let didEmitTerminal = false
     let activeThreadId = resumeSessionId || ''
     let activeTurnId = ''
-    let accumulatedText = ''
-    let thinkingOpen = false
-    const thinkingId = `thinking-${context.requestId}`
+    let accepting = false
+    const timeline = new CodexTimeline({ ...context, emit(event) {
+      didEmitOutput = true
+      context.emit(event)
+    } })
 
     let resolveTurnDone!: () => void
     let rejectTurnDone!: (error: Error) => void
@@ -142,111 +151,14 @@ export class CodexBackendAdapter implements AgentBackendAdapter {
     // initialize 和 resume 期间进程就可能退出，立即接住 rejection，随后仍由 await 处理。
     void turnDone.catch(() => undefined)
     const client = new StdioJsonRpcClient({
+      env: launch?.env,
       command: executablePath,
       args,
       cwd: context.cwd,
       onNotification: (method, params) => {
         if (didEmitTerminal || context.abortSignal.aborted) return
         const rec = asRecord(params)
-        if (method === 'item/agentMessage/delta' || method === 'agentMessage/delta') {
-          const delta = readString(rec, 'delta', 'text')
-          if (delta) {
-            didEmitOutput = true
-            accumulatedText += delta
-            context.emit({
-              type: 'assistant_delta',
-              requestId: context.requestId,
-              messageId: context.assistantMessageId,
-              text: delta,
-            })
-          }
-          return
-        }
-
-        if (
-          method === 'item/reasoning/summaryTextDelta' ||
-          method === 'item/reasoning/textDelta' ||
-          method === 'reasoning/delta'
-        ) {
-          const delta = readString(rec, 'delta', 'text')
-          if (delta) {
-            didEmitOutput = true
-            if (!thinkingOpen) {
-              thinkingOpen = true
-              context.emit({
-                type: 'thinking_start',
-                requestId: context.requestId,
-                thinkingId,
-                title: '思考中',
-              })
-            }
-            context.emit({
-              type: 'thinking_delta',
-              requestId: context.requestId,
-              thinkingId,
-              text: delta,
-            })
-          }
-          return
-        }
-
-        if (method === 'item/started') {
-          const item = asRecord(rec.item)
-          const itemType = readString(item, 'type')
-          const itemId = readString(item, 'id') || `tool-${Date.now()}`
-          if (itemType === 'commandExecution' || itemType === 'fileChange' || itemType === 'mcpToolCall') {
-            const name =
-              itemType === 'commandExecution'
-                ? 'Bash'
-                : itemType === 'fileChange'
-                  ? 'Edit'
-                  : readString(item, 'tool', 'name') || 'Tool'
-            const preview = readString(item, 'command', 'path', 'summary') || JSON.stringify(item).slice(0, 160)
-            didEmitOutput = true
-            context.notifyBeforeTool(itemId, name, item)
-            context.emit({
-              type: 'tool_start',
-              requestId: context.requestId,
-              toolUseId: itemId,
-              name,
-              inputPreview: preview,
-            })
-          }
-          return
-        }
-
-        if (method === 'item/completed') {
-          const item = asRecord(rec.item)
-          const itemType = readString(item, 'type')
-          const itemId = readString(item, 'id') || ''
-          if (itemType === 'commandExecution' || itemType === 'fileChange' || itemType === 'mcpToolCall') {
-            const statusRaw = readString(item, 'status')
-            const status: 'done' | 'error' | 'denied' =
-              statusRaw === 'declined' ? 'denied' : statusRaw === 'failed' || statusRaw === 'error' ? 'error' : 'done'
-            const name = itemType === 'commandExecution' ? 'Bash' : itemType === 'fileChange' ? 'Edit' : 'Tool'
-            context.notifyAfterTool(itemId, name, item, status === 'done', itemType === 'fileChange')
-            context.emit({
-              type: 'tool_done',
-              requestId: context.requestId,
-              toolUseId: itemId,
-              status,
-              detail: readString(item, 'aggregatedOutput', 'output', 'error') || undefined,
-            })
-          } else if (itemType === 'agentMessage') {
-            const finalText = readString(item, 'text')
-            if (finalText && !accumulatedText) {
-              didEmitOutput = true
-              accumulatedText = finalText
-              context.emit({
-                type: 'assistant_delta',
-                requestId: context.requestId,
-                messageId: context.assistantMessageId,
-                text: finalText,
-              })
-            }
-          }
-          return
-        }
+        if (!accepting || !timeline.handle(method, rec, activeThreadId)) return
 
         if (method === 'turn/diff/updated') {
           const diffText = readString(rec, 'diff', 'unifiedDiff')
@@ -265,10 +177,6 @@ export class CodexBackendAdapter implements AgentBackendAdapter {
         }
 
         if (method === 'turn/completed') {
-          if (thinkingOpen) {
-            thinkingOpen = false
-            context.emit({ type: 'thinking_done', requestId: context.requestId, thinkingId })
-          }
           const turn = asRecord(rec.turn)
           const status = readString(turn, 'status') || readString(rec, 'status')
           if (status !== 'completed') {
@@ -282,7 +190,7 @@ export class CodexBackendAdapter implements AgentBackendAdapter {
             type: 'result',
             requestId: context.requestId,
             sessionId: activeThreadId,
-            result: accumulatedText,
+            result: timeline.result,
           })
           resolveTurnDone()
           return
@@ -396,6 +304,7 @@ export class CodexBackendAdapter implements AgentBackendAdapter {
               threadId: resumeSessionId,
               cwd: context.cwd,
               ...(model ? { model } : {}),
+              ...(launch ? {modelProvider:launch.provider} : {}),
               approvalPolicy: policy.codexApprovalPolicy,
               sandbox: policy.codexSandboxMode,
             },
@@ -410,6 +319,7 @@ export class CodexBackendAdapter implements AgentBackendAdapter {
             {
               cwd: context.cwd,
               ...(model ? { model } : {}),
+              ...(launch ? {modelProvider:launch.provider} : {}),
               approvalPolicy: policy.codexApprovalPolicy,
               sandbox: policy.codexSandboxMode,
             },
@@ -442,11 +352,14 @@ export class CodexBackendAdapter implements AgentBackendAdapter {
         context.runtimeRoot,
       )
 
+      accepting = true
       const turnResp = asRecord(
         await client.request(
           'turn/start',
           {
             threadId: activeThreadId,
+            // 请求模型支持的公开摘要。自定义上游保留原本的能力协商。
+            ...(launch ? {} : { summary: 'auto' }),
             input: [{ type: 'text', text: finalPrompt }],
             ...(model ? { model } : {}),
             cwd: context.cwd,
@@ -468,9 +381,6 @@ export class CodexBackendAdapter implements AgentBackendAdapter {
       }
       if (resumeSessionId && !didEmitOutput && isCliSessionMissingError(error)) {
         return { retryWithoutSession: true }
-      }
-      if (thinkingOpen) {
-        context.emit({ type: 'thinking_done', requestId: context.requestId, thinkingId })
       }
       context.emit({
         type: 'error',

@@ -13,7 +13,7 @@ import type {
   ClaudeFileDiffLineKind,
 } from './claude-chat-types'
 import type {
-  ChatContextCompactionItem,
+  AgentStep, ChatContextCompactionItem,
   ChatMessageAttachment,
   ChatState,
   ChatThreadBase,
@@ -629,12 +629,33 @@ function normalizeStoredModelPick(value: unknown): ChatModelPick | undefined {
 function normalizeTranscriptItem(value: unknown): ChatState['items'] {
   if (!isRecord(value) || typeof value.id !== 'string' || typeof value.type !== 'string') return []
 
+  const requestId = typeof value.requestId === 'string' ? value.requestId : undefined
+  if (value.type === 'commentary' && typeof value.content === 'string') {
+    return [{ type: 'commentary', id: value.id, requestId, content: value.content }]
+  }
+  if (value.type === 'subagent' && typeof value.agentKey === 'string') {
+    // 磁盘只恢复公开的步骤，拒绝任意嵌套消息、授权或会话元数据。
+    const steps = Array.isArray(value.steps) ? value.steps.flatMap(step =>
+      isRecord(step) && (step.type === 'commentary' || step.type === 'tool' || step.type === 'thinking')
+        ? normalizeTranscriptItem(step) as AgentStep[] : []) : []
+    return [{ type: 'subagent', id: value.id, requestId, agentKey: value.agentKey, steps,
+      status: value.status === 'running' || value.status === 'done' || value.status === 'error' || value.status === 'cancelled'
+        ? value.status : 'unavailable',
+      title: typeof value.title === 'string' ? value.title : undefined,
+      task: typeof value.task === 'string' ? value.task : undefined,
+      result: typeof value.result === 'string' ? value.result : undefined,
+      summaryOnly: value.summaryOnly === true,
+      parentKey: typeof value.parentKey === 'string' ? value.parentKey : undefined,
+      startedAt: toOptionalFiniteNumber(value.startedAt), durationMs: toOptionalFiniteNumber(value.durationMs),
+    }]
+  }
   if (value.type === 'message' && (value.role === 'user' || value.role === 'assistant')) {
     return [
       {
         type: 'message',
         id: value.id,
         role: value.role,
+        blockId: typeof value.blockId === 'string' ? value.blockId : undefined,
         content: typeof value.content === 'string' ? value.content : '',
         status:
           value.status === 'streaming' || value.status === 'error' || value.status === 'cancelled'
@@ -655,11 +676,13 @@ function normalizeTranscriptItem(value: unknown): ChatState['items'] {
         type: 'tool',
         id: value.id,
         requestId: typeof value.requestId === 'string' ? value.requestId : undefined,
+        startedAt: toOptionalFiniteNumber(value.startedAt), durationMs: toOptionalFiniteNumber(value.durationMs),
+        output: typeof value.output === 'string' ? value.output : undefined,
         toolUseId: value.toolUseId,
         name: value.name,
         inputPreview: typeof value.inputPreview === 'string' ? value.inputPreview : '',
         status:
-          value.status === 'running' || value.status === 'error' || value.status === 'denied' ? value.status : 'done',
+          value.status === 'running' || value.status === 'error' || value.status === 'denied' || value.status === 'cancelled' ? value.status : 'done',
         detail: typeof value.detail === 'string' ? value.detail : undefined,
       },
     ]
@@ -671,10 +694,12 @@ function normalizeTranscriptItem(value: unknown): ChatState['items'] {
         type: 'thinking',
         id: value.id,
         requestId: typeof value.requestId === 'string' ? value.requestId : undefined,
+        summary: value.summary === true,
+        startedAt: toOptionalFiniteNumber(value.startedAt), durationMs: toOptionalFiniteNumber(value.durationMs),
         thinkingId: value.thinkingId,
         title: typeof value.title === 'string' ? value.title : 'Think',
         content: typeof value.content === 'string' ? value.content : '',
-        status: value.status === 'running' ? value.status : 'done',
+        status: value.status === 'running' || value.status === 'error' || value.status === 'cancelled' ? value.status : 'done',
       },
     ]
   }

@@ -31,8 +31,7 @@ import { CLAUDE_AGENT_MODEL_CATALOG_CHANGED_EVENT, CLAUDE_AGENT_SETTINGS_CHANGED
 import { useAutoSave, type AutoSaveState } from '../../hooks/useAutoSave'
 import { useI18n } from '../../i18n/i18n'
 import {
-  buildCliBackendModelPickRows,
-  buildModelPickRows,
+  buildAllModelPickRows,
   backendDisplayName,
   modelPickFromRow,
   modelRowForPick,
@@ -429,10 +428,7 @@ export function ProjectHomeSurface({
       }
       setModelSettingsSnapshot(snapshot)
       setCliBackendSettings(cliSettings)
-      setModelRows([
-        ...buildModelPickRows(snapshot.settings.providers, slots, t('chat.modelFallback')),
-        ...(cliSettings ? buildCliBackendModelPickRows(cliSettings, t('chat.modelFallback')) : []),
-      ])
+      setModelRows(buildAllModelPickRows(snapshot.settings.providers, slots, t('chat.modelFallback'), cliSettings ?? undefined))
     },
     [t],
   )
@@ -815,6 +811,7 @@ export function ProjectHomeSurface({
       const nextProjectPick = snap
         ? validateModelPick(snap.settings, pick, cliBackendSettingsRef.current ?? undefined)
         : pick
+      if (pick && !nextProjectPick) return {ok:false,error:t('chat.modelUnavailable')}
       const result = await saveAgentModeSettings(targetPath, { projectModelPick: nextProjectPick })
       if (!result.ok) return { ok: false, error: result.message }
       if (projectPathRef.current === targetPath) {
@@ -845,14 +842,8 @@ export function ProjectHomeSurface({
     save: async ({ projectPath: targetPath, overrides }) => {
       const saveAgentModeSettings = window.desktop?.saveAgentModeSettings
       if (!saveAgentModeSettings) return { ok: false, error: t('settings.agentMode.bridgeUnavailable') }
-      const skillPaths = new Set(skills.map((skill) => skill.path))
-      const snap = modelSettingsSnapshotRef.current
-      const next = Object.fromEntries(
-        Object.entries(overrides).filter(([skillPath, pick]) => {
-          if (!skillPaths.has(skillPath)) return false
-          return snap ? Boolean(validateModelPick(snap.settings, pick, cliBackendSettingsRef.current ?? undefined)) : true
-        }),
-      )
+      // 修改一项时保留其他已失效的显式绑定；改回跟随项目默认必须由用户操作。
+      const next = overrides
       const result = await saveAgentModeSettings(targetPath, { skillModelOverrides: next })
       if (!result.ok) return { ok: false, error: result.message }
       if (projectPathRef.current === targetPath) {
@@ -1935,7 +1926,8 @@ function skillModelLabelForCard(
   if (!pick || !modelSettingsSnapshot) return ''
   const validPick = validateModelPick(modelSettingsSnapshot.settings, pick, cliBackendSettings ?? undefined)
   if (!validPick) return ''
-  return [backendDisplayName(validPick.backendId), modelRowForPick(modelRows, validPick)?.headline ?? validPick.anthropicModel].join(' · ')
+  const row = modelRowForPick(modelRows, validPick)
+  return [backendDisplayName(validPick.backendId), row?.headline ?? validPick.anthropicModel, row?.metaLine !== row?.backendLabel && row?.metaLine].filter(Boolean).join(' · ')
 }
 
 /**
@@ -2806,7 +2798,7 @@ function ProjectSettingsPanel({
     ? validateModelPick(modelSettingsSnapshot.settings, draftProjectModelPick, cliBackendSettings ?? undefined)
     : draftProjectModelPick
   const row = modelRowForPick(modelRows, validPick)
-  const currentValue = row?.pickKey ?? ''
+  const currentValue = row?.pickKey ?? (draftProjectModelPick ? 'unavailable' : '')
   const setProjectPick = (pickKey: string) => {
     if (!pickKey) {
       onDraftProjectModelPickChange(undefined)
@@ -2836,7 +2828,7 @@ function ProjectSettingsPanel({
         </div>
         <p className="settings-section-caption">{t('workspace.agentSettingsProjectHint')}</p>
         <div className="settings-group">
-          <div className="settings-field-row settings-field-row--action">
+          <div className="settings-field-row settings-field-row--action agent-project-model">
             <div className="settings-field-row__meta">
               <div className="settings-field-row__label">
                 <IconInline name="chip" />
@@ -2854,6 +2846,7 @@ function ProjectSettingsPanel({
                 data-mm-exposure="value"
                 onChange={(event) => setProjectPick(event.target.value)}
               >
+                {draftProjectModelPick && !row && <option disabled value="unavailable">{t('chat.unavailablePick')} · {draftProjectModelPick.anthropicModel}</option>}
                 <option value="">{defaultLabel}</option>
                 {modelRows.map((item) => (
                   <option key={item.pickKey} value={item.pickKey}>
@@ -3109,7 +3102,7 @@ function SkillsModelSettingsPanel({
               ? validateModelPick(modelSettingsSnapshot.settings, rawPick, cliBackendSettings ?? undefined)
               : rawPick
             const row = modelRowForPick(modelRows, validPick)
-            const currentValue = row?.pickKey ?? ''
+            const currentValue = row?.pickKey ?? (rawPick ? 'unavailable' : '')
             return (
               <div key={skill.path} className="agent-skill-model-row" role="listitem">
                 <span className="agent-skill-model-row__icon" aria-hidden="true">
@@ -3130,6 +3123,7 @@ function SkillsModelSettingsPanel({
                     data-mm-exposure="value"
                     onChange={(event) => setSkillPick(skill.path, event.target.value)}
                   >
+                    {rawPick && !row && <option disabled value="unavailable">{t('chat.unavailablePick')} · {rawPick.anthropicModel}</option>}
                     <option value="">{defaultLabel}</option>
                     {modelRows.map((item) => (
                       <option key={item.pickKey} value={item.pickKey}>

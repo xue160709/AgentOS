@@ -177,7 +177,7 @@ export class ChatRun {
     this.requestThreadIds.delete(pendingRequestId)
     this.requestStartedAt.delete(pendingRequestId)
 
-    if (this.finishedRequestIds.delete(requestId)) {
+    if (this.finishedRequestIds.has(requestId)) {
       this.cleanupRequest(requestId)
       const current = this.runStates[threadId]
       if (current && (current.requestId === requestId || current.requestId === pendingRequestId)) {
@@ -225,6 +225,7 @@ export class ChatRun {
   }
 
   handleEvent(event: ClaudeChatEvent, context: ChatRunEventContext): ChatRunTransition {
+    if (this.finishedRequestIds.has(event.requestId) && event.type !== 'file_rewind_result') return { threadId: '' }
     const knownRequest = this.requestThreadIds.has(event.requestId)
     const resolvedThreadId = event.threadId ?? this.requestThreadIds.get(event.requestId)
     if (!resolvedThreadId && isUnsafeOrphanEvent(event)) {
@@ -286,6 +287,12 @@ export class ChatRun {
         now,
       )
       transition.prompt = event
+      return transition
+    }
+
+    if (event.type === 'subagent') {
+      // 子任务的进度不能解除主任务正在等待的授权或提问。
+      transition.updateState = (prev) => foldProjectChatRunEvent(prev, event, { now })
       return transition
     }
 
@@ -556,6 +563,7 @@ function isUnsafeOrphanEvent(event: ClaudeChatEvent): boolean {
     event.type === 'result' ||
     event.type === 'error' ||
     event.type === 'cancelled' ||
+    event.type === 'subagent' ||
     event.type === 'file_rewind_result'
   )
 }

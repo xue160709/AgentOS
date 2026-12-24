@@ -322,11 +322,13 @@ test('Model-switching & cross-window sync regressions are fixed across renderer 
   const projectChatIpc = read('electron/project-chat-ipc.ts')
   const runtimeChatIpc = read('electron/runtime-chat-ipc.ts')
 
-  // Multi-backend validateModelPick passes 3rd arg cliSettings
-  assert.match(appShell, /validateModelPick\(settingsSnapshot\.settings, agentSettings\.settings\.projectModelPick, cliSettings\)/)
+  // Keep an unavailable project or Skill binding instead of silently selecting a different account.
+  assert.match(appShell, /const pick = result.settings.projectModelPick/)
+  assert.match(appShell, /!validateModelPick\(settings, selected.pick, cliSettings\)/)
   assert.match(appShell, /CLAUDE_AGENT_MODEL_CATALOG_CHANGED_EVENT/)
   assert.match(workspace, /CLAUDE_AGENT_MODEL_CATALOG_CHANGED_EVENT/)
-  assert.match(projectHome, /buildCliBackendModelPickRows\(cliSettings/)
+  assert.match(projectHome, /buildAllModelPickRows\(snapshot.settings.providers, slots, .*cliSettings/)
+  assert.match(projectHome, /rawPick && !row && <option disabled/)
 
   // Main process invalidates CLI availability cache and broadcasts catalog changes
   assert.match(mainTs, /invalidateBackendAvailabilityCache\(\)/)

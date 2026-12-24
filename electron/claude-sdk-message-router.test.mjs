@@ -21,6 +21,14 @@ function loadRouterModule() {
   })
   const module = { exports: {} }
   const localRequire = (specifier) => {
+    if (specifier === '../agent-backends/timeline') {
+      const timeline = { exports: {} }
+      const source = readFileSync(resolve(testDir, 'agent-backends/timeline.ts'), 'utf8')
+      Function('exports', ts.transpileModule(source, { compilerOptions: {
+        module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020,
+      } }).outputText)(timeline.exports)
+      return timeline.exports
+    }
     if (specifier === './file-diff') return { fileDiffFromPostToolUse: () => undefined }
     return require(specifier)
   }
@@ -133,4 +141,30 @@ test('Claude SDK router surfaces context compaction as a transcript boundary eve
     durationMs: 1400,
     preservedMessageCount: 2,
   })
+})
+
+test('Claude reconciles thinking snapshots per block and never publishes incomplete JSON input', () => {
+  const { ClaudeSdkMessageRouter } = loadRouterModule()
+  const events = []
+  const router = new ClaudeSdkMessageRouter(event => events.push(event), () => ({}))
+  const request = createActiveRequest()
+  const stream = event => router.handleSdkMessage({ type: 'stream_event', event }, request)
+  stream({ type: 'message_start', message: { id: 'm1' } })
+  for (const index of [0,1]) {
+    stream({ type: 'content_block_start', index, content_block: { type: 'thinking', thinking: '' } })
+    if (index === 1) stream({ type: 'content_block_delta', index, delta: { type: 'thinking_delta', thinking: 'par' } })
+    stream({ type: 'content_block_stop', index })
+  }
+  stream({ type: 'content_block_start', index: 2, content_block: { type: 'tool_use', name: 'Bash', id: 'call' } })
+  stream({ type: 'content_block_delta', index: 2, delta: { type: 'input_json_delta', partial_json: '{"password":"dont-show' } })
+  const message = { type:'assistant', message: { id: 'm1', content: [
+    {type:'thinking', thinking:'late snapshot'}, {type:'thinking', thinking:'partial'},
+  ] } }
+  router.handleSdkMessage(message, request)
+  router.handleSdkMessage(message, request)
+  assert.doesNotMatch(JSON.stringify(events), /dont-show/)
+  const starts = events.filter(e => e.type === 'thinking_start')
+  assert.equal(starts.length, 2)
+  assert.deepEqual(starts.map(start => events.filter(e => e.thinkingId === start.thinkingId)
+    .reduce((text,e)=>e.content ?? text + (e.text ?? ''), '')), ['late snapshot', 'partial'])
 })

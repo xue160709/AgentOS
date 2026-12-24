@@ -105,7 +105,7 @@ export function resolveCliExecutablePath(
       ? path.join(options.homeDir ?? os.homedir(), trimmedCustom.slice(2))
       : trimmedCustom
     if (isExecutableFile(expanded, platform)) {
-      return { found: true, path: expanded, source: 'custom' }
+      return { found: true, path: path.resolve(expanded), source: 'custom' }
     }
     return { found: false, path: expanded, source: 'missing' }
   }

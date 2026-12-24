@@ -1,3 +1,4 @@
+import { withClaudeModel } from '../model-transport'
 /**
  * Claude Code 后端适配器：封装 `@anthropic-ai/claude-agent-sdk` 的全部调用、Hooks、状态探测与文件回滚。
  * Claude Code Backend Adapter encapsulating all `@anthropic-ai/claude-agent-sdk` usage.
@@ -131,7 +132,7 @@ export class ClaudeCodeBackendAdapter implements AgentBackendAdapter {
   async checkAvailability(): Promise<AgentBackendAvailability> {
     const config = this.options.resolveConfig()
     const executablePath = resolveClaudeCodeExecutablePath({ appRoot: this.options.appRoot })
-    const hasCredential = Boolean(config.apiKey || config.authToken)
+    const hasCredential = Boolean(config.native || config.apiKey || config.authToken)
     return {
       available: hasCredential,
       executablePath,
@@ -145,12 +146,16 @@ export class ClaudeCodeBackendAdapter implements AgentBackendAdapter {
 
   async runTurn(context: AgentBackendTurnContext): Promise<void> {
     const config = this.options.resolveConfig(context.modelPick)
+    return withClaudeModel(config, scoped => this.runScopedTurn(context, scoped, getConfigSignature(config)))
+  }
+
+  private async runScopedTurn(context: AgentBackendTurnContext, config: ClaudeAgentResolvedConfig, signature: string): Promise<void> {
     const cache = this.getThreadCache(context.threadId)
     cache.cwd = context.cwd
     cache.lastError = undefined
     cache.updatedAt = Date.now()
 
-    if (!config.apiKey && !config.authToken) {
+    if (!config.native && !config.apiKey && !config.authToken) {
       context.emit({
         type: 'error',
         requestId: context.requestId,
@@ -178,11 +183,11 @@ export class ClaudeCodeBackendAdapter implements AgentBackendAdapter {
     const sdkEnv = buildSdkEnv(config)
     const webSearchSettings = await this.getWebSearchSettings()
     const mcpRuntime = mergeMcpRuntimeOptions(
-      buildMcpRuntimeOptions(context.agentModeSettings, READ_ONLY_AUTO_ALLOWED_TOOLS, sdkEnv),
-      buildWebSearchRuntimeOptions(webSearchSettings, sdkEnv),
+      buildMcpRuntimeOptions(context.agentModeSettings, READ_ONLY_AUTO_ALLOWED_TOOLS, process.env),
+      buildWebSearchRuntimeOptions(webSearchSettings, process.env),
     )
 
-    const nextConfigSignature = JSON.stringify([getConfigSignature(config), mcpRuntime.configSignature])
+    const nextConfigSignature = JSON.stringify([signature, mcpRuntime.configSignature])
     let resumeSessionId = context.sessionId?.trim() || undefined
     if (cache.configSignature && cache.configSignature !== nextConfigSignature) {
       cache.sessionId = undefined
@@ -401,7 +406,7 @@ export class ClaudeCodeBackendAdapter implements AgentBackendAdapter {
 
     const cache = this.threadCaches.get(context.threadId)
     const config = this.options.resolveConfig(context.modelPick)
-    const hasCredential = Boolean(config.apiKey || config.authToken)
+    const hasCredential = Boolean(config.native || config.apiKey || config.authToken)
     const hasMcpIssue = (cache?.mcpServers ?? []).some(
       (server) => server.status !== 'connected' && server.status !== 'disabled',
     )
@@ -422,7 +427,7 @@ export class ClaudeCodeBackendAdapter implements AgentBackendAdapter {
       health,
       backendVersion: cache?.claudeCodeVersion ?? '',
       configSource: config.configSource,
-      authentication: config.authToken ? 'auth-token' : config.apiKey ? 'api-key' : 'missing',
+      authentication: config.native ? 'unverified' : config.authToken ? 'auth-token' : config.apiKey ? 'api-key' : 'missing',
       route: config.baseUrl ? 'custom-gateway' : 'anthropic-default',
       baseUrl: config.baseUrl,
       endpointHost: hostFromUrl(config.baseUrl),
@@ -454,7 +459,7 @@ export class ClaudeCodeBackendAdapter implements AgentBackendAdapter {
     }
 
     const config = this.options.resolveConfig(context.modelPick)
-    if (!config.apiKey && !config.authToken) {
+    if (!config.native && !config.apiKey && !config.authToken) {
       return {
         ok: false,
         changeSetId: context.payload.changeSetId,
@@ -462,6 +467,10 @@ export class ClaudeCodeBackendAdapter implements AgentBackendAdapter {
       }
     }
 
+    return withClaudeModel(config, scoped => this.rewindScoped(context, scoped, checkpointId))
+  }
+
+  private async rewindScoped(context: AgentBackendRewindContext, config: ClaudeAgentResolvedConfig, checkpointId: string): Promise<ClaudeFileRewindResult> {
     const abortController = new AbortController()
     const timeout = setTimeout(() => abortController.abort(), 30_000)
     const pathToClaudeCodeExecutable = resolveClaudeCodeExecutablePath({ appRoot: this.options.appRoot })
@@ -469,8 +478,8 @@ export class ClaudeCodeBackendAdapter implements AgentBackendAdapter {
     const agentModeSettings = await this.options.resolveAgentModeSettings(context.cwd).catch(() => undefined)
     const webSearchSettings = await this.getWebSearchSettings()
     const mcpRuntime = mergeMcpRuntimeOptions(
-      buildMcpRuntimeOptions(agentModeSettings, READ_ONLY_AUTO_ALLOWED_TOOLS, sdkEnv),
-      buildWebSearchRuntimeOptions(webSearchSettings, sdkEnv),
+      buildMcpRuntimeOptions(agentModeSettings, READ_ONLY_AUTO_ALLOWED_TOOLS, process.env),
+      buildWebSearchRuntimeOptions(webSearchSettings, process.env),
     )
 
     let response: Query | undefined
@@ -516,7 +525,11 @@ export class ClaudeCodeBackendAdapter implements AgentBackendAdapter {
     const cache = this.threadCaches.get(context.threadId)
     const sessionId = cache?.sessionId || context.sessionId?.trim()
     const config = this.options.resolveConfig(context.modelPick)
-    if (!sessionId || (!config.apiKey && !config.authToken)) return
+    if (!sessionId || (!config.native && !config.apiKey && !config.authToken)) return
+    return withClaudeModel(config, scoped => this.probeScoped(context, scoped, sessionId, cache))
+  }
+
+  private async probeScoped(context: AgentBackendStatusContext, config: ClaudeAgentResolvedConfig, sessionId: string, cache?: ClaudeThreadCache) {
 
     const abortController = new AbortController()
     const timeout = setTimeout(() => abortController.abort(), STATUS_PROBE_TIMEOUT_MS)
@@ -525,8 +538,8 @@ export class ClaudeCodeBackendAdapter implements AgentBackendAdapter {
     const agentModeSettings = await this.options.resolveAgentModeSettings(cwd).catch(() => undefined)
     const webSearchSettings = await this.getWebSearchSettings()
     const mcpRuntime = mergeMcpRuntimeOptions(
-      buildMcpRuntimeOptions(agentModeSettings, READ_ONLY_AUTO_ALLOWED_TOOLS, sdkEnv),
-      buildWebSearchRuntimeOptions(webSearchSettings, sdkEnv),
+      buildMcpRuntimeOptions(agentModeSettings, READ_ONLY_AUTO_ALLOWED_TOOLS, process.env),
+      buildWebSearchRuntimeOptions(webSearchSettings, process.env),
     )
 
     const response = query({

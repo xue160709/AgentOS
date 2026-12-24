@@ -96,5 +96,5 @@ const ThreadTranscript = memo(function ThreadTranscript({
   ...rest
 }: { threadId: string | undefined } & Omit<Parameters<typeof Transcript>[0], 'items'>) {
   const chatState = useThreadChatState(threadId)
-  return <Transcript items={chatState.items} {...rest} />
+  return <Transcript key={threadId} items={chatState.items} {...rest} />
 })

@@ -7,22 +7,13 @@ import { tmpdir } from 'node:os'
 import { fileURLToPath } from 'node:url'
 
 const require = createRequire(import.meta.url)
-const ts = require('typescript')
+const { buildSync } = require('esbuild')
 const testDir = dirname(fileURLToPath(import.meta.url))
 const presetCatalog = require('../src/model-provider-presets.json')
 
 function loadSettingsModule() {
   const modulePath = resolve(testDir, 'claude-agent-settings.ts')
-  const source = readFileSync(modulePath, 'utf8')
-  const { outputText } = ts.transpileModule(source, {
-    compilerOptions: {
-      module: ts.ModuleKind.CommonJS,
-      target: ts.ScriptTarget.ES2020,
-      esModuleInterop: true,
-      resolveJsonModule: true,
-    },
-    fileName: modulePath,
-  })
+  const outputText = buildSync({ entryPoints: [modulePath], bundle: true, platform:'node', format:'cjs', write:false }).outputFiles[0].text
   const module = { exports: {} }
   const localRequire = (specifier) => {
     if (specifier === './safe-console') return { safeConsoleInfo() {} }
@@ -38,7 +29,9 @@ function withSettingsStore(run) {
   const cleanup = () => rmSync(dir, { recursive: true, force: true })
   try {
     const { ClaudeAgentSettingsStore } = loadSettingsModule()
-    const result = run(new ClaudeAgentSettingsStore(dir), dir)
+    const result = run(new ClaudeAgentSettingsStore(dir, {safeStorage: {
+      isEncryptionAvailable: () => true, encryptString: s => Buffer.from(s), decryptString: b => b.toString(),
+    }}), dir)
     if (result && typeof result.then === 'function') {
       return result.finally(cleanup)
     }

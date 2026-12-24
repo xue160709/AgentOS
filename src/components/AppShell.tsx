@@ -27,6 +27,7 @@ import {
 import { workspaceRevisionOf } from '../workspace-snapshot-resolution'
 import {
   SIDEBAR_HIDDEN_SKILLS_STORAGE_KEY,
+  SIDEBAR_WORKBENCH_STORAGE_KEY,
   SIDEBAR_PROJECT_SKILLS_STORAGE_KEY,
   SIDEBAR_WIDTH_STORAGE_KEY,
   SIDEBAR_MAX_RATIO,
@@ -48,7 +49,7 @@ import { defaultThreadTitleSet, getInitialLocale, translate, useI18n } from '../
 import { IconInline } from '../icon-inline'
 import type { DesktopPreferences, HomePluginRunItem, HomePluginTaskEvent } from '../desktop-types'
 import type { RuntimeCreationResult, RuntimeInspectResult, WorkspaceTabResult, RuntimeRelocationResult } from '../desktop-api'
-import type { ChatModelPick, CliAgentBackendSettings, ClaudeAgentModelProvider, ClaudeAgentProviderAuthMode, ClaudeAgentSettingsSnapshot, ClaudePermissionMode } from '../claude-chat-types'
+import type { ChatModelPick, ClaudeAgentModelProvider, ClaudeAgentProviderAuthMode, ClaudeAgentSettingsSnapshot, ClaudePermissionMode } from '../claude-chat-types'
 import {
   LOCAL_PROVIDER_PRESET_CATALOG,
   localizeProviderPresetName,
@@ -364,11 +365,15 @@ export function AppShell() {
   const localAppFocusTabIdRef = useRef<string | null>(null)
   const localAppVisibilitySeqRef = useRef(0)
   const projectRuntimeRequestRef = useRef(0)
+  const [showWorkbenchInSidebar, setShowWorkbenchInSidebar] = useState(() =>
+    readStoredBoolean(SIDEBAR_WORKBENCH_STORAGE_KEY, true),
+  )
   const [showProjectSkillsInSidebar, setShowProjectSkillsInSidebar] = useState(() =>
     readStoredBoolean(SIDEBAR_PROJECT_SKILLS_STORAGE_KEY, true),
   )
   const [projectSkillStates, setProjectSkillStates] = useState<Record<string, ProjectSkillListState>>({})
-  const [projectDefaultModelPick, setProjectDefaultModelPick] = useState<ChatModelPick | undefined>(undefined)
+  const [projectDefault, setProjectDefault] = useState<{id:string; pick?: ChatModelPick}>()
+  const defaultLoad = useRef(0)
   const [projectHomeDraftModelPicks, setProjectHomeDraftModelPicks] = useState<Record<string, ChatModelPick>>({})
   const [threadRunStates, setThreadRunStates] = useState<Record<string, ThreadRunState>>({})
   const [threadCompletionStates, setThreadCompletionStates] = useState<Record<string, ThreadCompletionState>>({})
@@ -536,6 +541,11 @@ export function AppShell() {
     workspaceCommandClient.dispose()
   }, [workspaceCommandClient])
 
+  const updateShowWorkbenchInSidebar = useCallback((enabled: boolean) => {
+    setShowWorkbenchInSidebar(enabled)
+    writeStoredBoolean(SIDEBAR_WORKBENCH_STORAGE_KEY, enabled)
+  }, [])
+
   const updateShowProjectSkillsInSidebar = useCallback((enabled: boolean) => {
     setShowProjectSkillsInSidebar(enabled)
     writeStoredBoolean(SIDEBAR_PROJECT_SKILLS_STORAGE_KEY, enabled)
@@ -606,6 +616,7 @@ export function AppShell() {
 
   const activeWorkspace = chatWorkspace ? workspaceSession.active(chatWorkspace) : {}
   const activeProject = activeWorkspace.project
+  const projectDefaultModelPick = projectDefault?.id === activeProject?.id ? projectDefault?.pick : undefined
   const activeThread = activeWorkspace.thread
   const activeWorkspaceTab = activeWorkspace.workspaceTab
   const activeRuntimeDefinition = activeWorkspace.runtimeDefinition
@@ -1030,35 +1041,13 @@ export function AppShell() {
   }, [localAppChooserOpen, localAppInspect, setActiveLocalAppPreviewVisible])
 
   const loadProjectDefaultModelPick = useCallback(async (project = activeProject) => {
-    if (!project) {
-      setProjectDefaultModelPick((prev) => (sameModelPick(prev, undefined) ? prev : undefined))
-      return
-    }
-    try {
-      const [settingsSnapshot, cliSettings, agentSettings] = await Promise.all([
-        window.claudeChat?.getSettings?.().catch(() => undefined),
-        window.claudeChat?.getBackendSettings?.().catch(() => undefined),
-        window.desktop?.getAgentModeSettings?.(project.path).catch(() => undefined),
-      ])
-      const pick = settingsSnapshot && agentSettings?.ok
-        ? validateModelPick(settingsSnapshot.settings, agentSettings.settings.projectModelPick, cliSettings)
-        : undefined
-      if (settingsSnapshot) {
-        setProjectHomeDraftModelPicks((prev) => {
-          let changed = false
-          const next: Record<string, ChatModelPick> = {}
-          for (const [projectId, draftPick] of Object.entries(prev)) {
-            const valid = validateModelPick(settingsSnapshot.settings, draftPick, cliSettings)
-            if (valid) next[projectId] = valid
-            if (!valid || !sameModelPick(valid, draftPick)) changed = true
-          }
-          return changed ? next : prev
-        })
-      }
-      setProjectDefaultModelPick((prev) => (sameModelPick(prev, pick) ? prev : pick))
-    } catch {
-      setProjectDefaultModelPick((prev) => (sameModelPick(prev, undefined) ? prev : undefined))
-    }
+    const request = ++defaultLoad.current
+    if (!project) {setProjectDefault(undefined); return}
+    const result = await window.desktop?.getAgentModeSettings?.(project.path).catch(() => undefined)
+    if (request !== defaultLoad.current || !result?.ok) return
+    // 目录变化不能抹掉已选账号。让输入框显示失效状态并等待显式改选。
+    const pick = result.settings.projectModelPick
+    setProjectDefault(prev => prev?.id === project.id && sameModelPick(prev.pick,pick) ? prev : {id:project.id,pick})
   }, [activeProject])
 
   useEffect(() => {
@@ -1125,7 +1114,7 @@ export function AppShell() {
   const sidebarCollapsed = chatWorkspace?.sidebarPrefs.collapsed ?? false
   const isWindows = typeof window !== 'undefined' && window.desktop?.platform === 'win32'
   const initialProviderPresets = useMemo(
-    () => normalizePresetCatalog(LOCAL_PROVIDER_PRESET_CATALOG, locale).providers,
+    () => normalizePresetCatalog(LOCAL_PROVIDER_PRESET_CATALOG, locale).providers.filter(p => p.id !== 'openai'),
     [locale],
   )
 
@@ -1187,7 +1176,7 @@ export function AppShell() {
     (snapshot: ClaudeAgentSettingsSnapshot) => {
       if (initialModelTouchedRef.current) return
       const provider = selectInitialModelProvider(snapshot)
-      const localizedProvider = provider ? localizeProviderPresetName(provider, initialProviderPresets) : undefined
+      const localizedProvider = provider && !provider.sharedModels ? localizeProviderPresetName(provider, initialProviderPresets) : undefined
       setInitialModelForm({
         presetId: localizedProvider?.presetId ?? '',
         name: localizedProvider?.name ?? '',
@@ -1694,13 +1683,16 @@ export function AppShell() {
         return { modelPick: selected?.pick, consumedProjectDraft: selected?.source === 'project-draft' }
       }
       const settings = snapshot.settings
-      const selected = firstValidModelPickCandidate(settings, candidates, cliSettings)
+      const selected = firstDefinedModelPickCandidate(candidates)
+      if (selected?.pick && !validateModelPick(settings, selected.pick, cliSettings)) {
+        throw new Error(t('chat.modelUnavailable'))
+      }
       return {
         modelPick: resolveEffectiveModelPick(settings, selected?.pick, cliSettings),
         consumedProjectDraft: selected?.source === 'project-draft',
       }
     },
-    [activeProject?.id, chatWorkspace, projectDefaultModelPick, projectHomeDraftModelPicks],
+    [activeProject?.id, chatWorkspace, projectDefaultModelPick, projectHomeDraftModelPicks, t],
   )
 
   const runProjectSkill = useCallback(
@@ -1755,8 +1747,8 @@ export function AppShell() {
         const submitted = await chatRef.current?.submitPromptInThread(projectId, threadId, prompt, { modelPick, preserveComposerDraft })
         if (!submitted) setHeaderStatus(t('shell.headerProcessingThread'))
         return Boolean(submitted)
-      } catch {
-        setHeaderStatus(t('chat.sendFailedStatus'))
+      } catch (error) {
+        setHeaderStatus(error instanceof Error && error.message === t('chat.modelUnavailable') ? error.message : t('chat.sendFailedStatus'))
         return false
       }
     },
@@ -2342,7 +2334,7 @@ export function AppShell() {
         return false
       }
       const configuredProvider: ClaudeAgentModelProvider = {
-        ...activeProvider,
+        ...(activeProvider.sharedModels ? createInitialModelProvider() : activeProvider),
         presetId: initialModelForm.presetId,
         name: initialModelForm.name.trim(),
         apiKeyUrl: initialModelForm.apiKeyUrl.trim(),
@@ -3368,6 +3360,7 @@ export function AppShell() {
             activeProjectId={chatWorkspace.activeProjectId}
             activeThreadId={chatWorkspace.activeThreadId}
             collapsedProjectIds={chatWorkspace.sidebarPrefs.collapsedProjectIds}
+            showWorkbench={showWorkbenchInSidebar}
             showProjectSkills={showProjectSkillsInSidebar}
             projectSkillStates={projectSkillStates}
             selectedProjectSkill={selectedProjectSkill}
@@ -3464,7 +3457,9 @@ export function AppShell() {
             projectSkills={projectSkillStates[activeProject.id]?.skills ?? []}
             onRunProjectSkill={runProjectSkill}
             onStopProjectSkillRun={stopProjectSkillRun}
+            showWorkbenchInSidebar={showWorkbenchInSidebar}
             showProjectSkillsInSidebar={showProjectSkillsInSidebar}
+            onShowWorkbenchInSidebarChange={updateShowWorkbenchInSidebar}
             onShowProjectSkillsInSidebarChange={updateShowProjectSkillsInSidebar}
           />
           <RuntimeOnboardingDialog
@@ -3665,18 +3660,6 @@ function firstDefinedModelPickCandidate(
   candidates: SkillRunModelPickCandidate[],
 ): SkillRunModelPickCandidate | undefined {
   return candidates.find((candidate) => Boolean(candidate.pick))
-}
-
-function firstValidModelPickCandidate(
-  settings: ClaudeAgentSettingsSnapshot['settings'],
-  candidates: SkillRunModelPickCandidate[],
-  cliSettings?: CliAgentBackendSettings,
-): SkillRunModelPickCandidate | undefined {
-  for (const candidate of candidates) {
-    const pick = validateModelPick(settings, candidate.pick, cliSettings)
-    if (pick) return { ...candidate, pick }
-  }
-  return undefined
 }
 
 function readStoredBoolean(key: string, fallback: boolean): boolean {

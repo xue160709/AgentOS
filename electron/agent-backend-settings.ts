@@ -61,6 +61,16 @@ export function createDefaultCliAgentBackendSettings(): CliAgentBackendSettings 
   }
 }
 
+/** 只查找现有文件，不启动工具或探测登录。持久化时 normalize 会去掉安装信息。 */
+export function withCliInstallationStatus(settings: CliAgentBackendSettings): CliAgentBackendSettings {
+  const result = cloneSettings(settings)
+  for (const id of CLI_AGENT_BACKEND_IDS) {
+    const config = result.backends[id]
+    config.installed = resolveCliExecutablePath(CLI_BACKEND_BINARY_NAMES[id], config.executablePath).found
+  }
+  return result
+}
+
 export function normalizeCliAgentBackendSettings(raw: unknown): CliAgentBackendSettings {
   const defaults = createDefaultCliAgentBackendSettings()
   if (!raw || typeof raw !== 'object') return defaults

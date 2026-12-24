@@ -1,3 +1,4 @@
+import { publicModels } from '../src/shared-models'
 import path from 'node:path'
 import { providerHasCredential } from '../src/model-pick'
 import type { AgentBackendCapabilities, AgentBackendId, ChatModelPick, ClaudeAgentSettingsSnapshot, ClaudeAgentStatusRequest, ClaudeAgentStatusSnapshot, ClaudeChatSubmitPayload, ClaudePermissionResponsePayload, ClaudeFileRewindPayload, ClaudeFileRewindResult, CliAgentBackendSettings } from '../src/claude-chat-types'
@@ -59,7 +60,7 @@ export function createProjectChatScopedReadCollaborator(options: ProjectChatScop
         ...(projectDefaultModelPick ? { projectDefaultModelPick } : {}),
         activeProviderId: settings.activeProviderId,
         activeAnthropicModel: settings.activeAnthropicModel,
-        providers: settings.providers.filter(providerHasCredential).map((provider) => ({ id: provider.id, name: provider.name, model: provider.model, modelSupportsImages: provider.modelSupportsImages, defaultHaikuModel: provider.defaultHaikuModel, defaultHaikuSupportsImages: provider.defaultHaikuSupportsImages, defaultOpusModel: provider.defaultOpusModel, defaultOpusSupportsImages: provider.defaultOpusSupportsImages, defaultSonnetModel: provider.defaultSonnetModel, defaultSonnetSupportsImages: provider.defaultSonnetSupportsImages })),
+        providers: settings.providers.filter(providerHasCredential).map((provider) => ({ id: provider.id, name: provider.name, model: provider.model, modelSupportsImages: provider.modelSupportsImages, defaultHaikuModel: provider.defaultHaikuModel, defaultHaikuSupportsImages: provider.defaultHaikuSupportsImages, defaultOpusModel: provider.defaultOpusModel, defaultOpusSupportsImages: provider.defaultOpusSupportsImages, defaultSonnetModel: provider.defaultSonnetModel, defaultSonnetSupportsImages: provider.defaultSonnetSupportsImages, ...(provider.sharedModels !== undefined ? { sharedModels: publicModels(provider.sharedModels) } : {}) })),
         ...(cliBackends ? { cliBackends } : {}),
         ...(backendCapabilities ? { backendCapabilities } : {}),
       }
@@ -136,7 +137,7 @@ export function createRuntimeChatScopedReadCollaborator(options: RuntimeChatScop
         ...(projectDefaultModelPick ? { projectDefaultModelPick } : {}),
         activeProviderId: settings.activeProviderId,
         activeAnthropicModel: settings.activeAnthropicModel,
-        providers: settings.providers.filter(providerHasCredential).map((provider) => ({ id: provider.id, name: provider.name, model: provider.model, modelSupportsImages: provider.modelSupportsImages, defaultHaikuModel: provider.defaultHaikuModel, defaultHaikuSupportsImages: provider.defaultHaikuSupportsImages, defaultOpusModel: provider.defaultOpusModel, defaultOpusSupportsImages: provider.defaultOpusSupportsImages, defaultSonnetModel: provider.defaultSonnetModel, defaultSonnetSupportsImages: provider.defaultSonnetSupportsImages })),
+        providers: settings.providers.filter(providerHasCredential).map((provider) => ({ id: provider.id, name: provider.name, model: provider.model, modelSupportsImages: provider.modelSupportsImages, defaultHaikuModel: provider.defaultHaikuModel, defaultHaikuSupportsImages: provider.defaultHaikuSupportsImages, defaultOpusModel: provider.defaultOpusModel, defaultOpusSupportsImages: provider.defaultOpusSupportsImages, defaultSonnetModel: provider.defaultSonnetModel, defaultSonnetSupportsImages: provider.defaultSonnetSupportsImages, ...(provider.sharedModels !== undefined ? { sharedModels: publicModels(provider.sharedModels) } : {}) })),
         ...(cliBackends ? { cliBackends } : {}),
         ...(backendCapabilities ? { backendCapabilities } : {}),
       }

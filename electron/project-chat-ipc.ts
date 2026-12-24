@@ -1,3 +1,4 @@
+import { publicModels } from '../src/shared-models'
 /**
  * Disabled, injectable Project Chat IPC seam. This module deliberately does
  * not import ipcMain or register any production handler; M0-05 owns cutover.
@@ -762,7 +763,7 @@ function projectModelCatalog(raw: unknown): ProjectChatResult<ProjectChatModelCa
 
 function projectModelProvider(raw: unknown): ProjectChatModelCatalog['providers'][number] | null {
   if (!isRecord(raw) || !isString(raw.id) || !isString(raw.name) || !isString(raw.model) || !isBoolean(raw.modelSupportsImages) || !isString(raw.defaultHaikuModel) || !isBoolean(raw.defaultHaikuSupportsImages) || !isString(raw.defaultOpusModel) || !isBoolean(raw.defaultOpusSupportsImages) || !isString(raw.defaultSonnetModel) || !isBoolean(raw.defaultSonnetSupportsImages)) return null
-  return { id: raw.id, name: raw.name, model: raw.model, modelSupportsImages: raw.modelSupportsImages, defaultHaikuModel: raw.defaultHaikuModel, defaultHaikuSupportsImages: raw.defaultHaikuSupportsImages, defaultOpusModel: raw.defaultOpusModel, defaultOpusSupportsImages: raw.defaultOpusSupportsImages, defaultSonnetModel: raw.defaultSonnetModel, defaultSonnetSupportsImages: raw.defaultSonnetSupportsImages }
+  return { id: raw.id, name: raw.name, model: raw.model, modelSupportsImages: raw.modelSupportsImages, defaultHaikuModel: raw.defaultHaikuModel, defaultHaikuSupportsImages: raw.defaultHaikuSupportsImages, defaultOpusModel: raw.defaultOpusModel, defaultOpusSupportsImages: raw.defaultOpusSupportsImages, defaultSonnetModel: raw.defaultSonnetModel, defaultSonnetSupportsImages: raw.defaultSonnetSupportsImages, ...(raw.sharedModels !== undefined ? { sharedModels: publicModels(raw.sharedModels) } : {}) }
 }
 
 function projectAgentContext(raw: unknown): ProjectChatResult<ProjectChatAgentContext> | null {

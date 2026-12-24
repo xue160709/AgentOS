@@ -11,7 +11,7 @@ export type ChatPreflight = (input: Selection) => string | undefined
 export function validateChatSelection(input: Selection, settings: ClaudeAgentSettings, backends: CliAgentBackendSettings): string | undefined {
   const { modelPick: pick, attachments, text } = input
   const id = resolveBackendId(pick?.backendId)
-  if (pick && (!validateModelPick(settings, pick, backends) || (isCliBackendId(id) && pick.providerId !== id))) {
+  if (pick && !validateModelPick(settings, pick, backends)) {
     return `${backendDisplayName(id)} · ${pick.anthropicModel} 已停用或移除，请恢复设置或重新选择模型。`
   }
   if (isCliBackendId(id) && text !== undefined) {
@@ -38,6 +38,8 @@ export function createDshCheck(
     const id = 'deepseek-harness'
     const config = read().backends['deepseek-harness']
     if (!config.enabled) return 'DeepSeek Harness 已停用，请检查后端设置。'
+    // 个人模型只在实际启动时用本次 SDK 配置握手，不探测或缓存原生账号。
+    if (pick.providerId !== id) return
     const key = JSON.stringify([config, pick.anthropicModel])
     if (last?.key === key && last.expires > Date.now()) return
     const result = await probe({backendId: id, executablePath: config.executablePath, profile: config.profile,

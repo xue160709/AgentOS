@@ -56,6 +56,8 @@ export type AgentBackendDescriptor = {
 /** 单个 CLI 后端的持久化配置 / Persisted config for one CLI Agent backend */
 export type CliAgentBackendConfig = {
   enabled: boolean
+  /** Only included in the settings IPC response. Never persisted or treated as a successful login. */
+  installed?: boolean
   /** 留空则自动探测 PATH 与常见可执行目录 / Empty auto-detects from PATH and common bin dirs */
   executablePath: string
   defaultModel: string
@@ -393,8 +395,18 @@ export type ClaudeAgentConfigSource = 'settings' | 'env'
 /** 模型厂商鉴权写入方式 / How a provider credential is exposed to Claude-compatible runtimes */
 export type ClaudeAgentProviderAuthMode = 'apiKey' | 'authToken'
 
+export type ModelProtocol = 'anthropic' | 'responses' | 'chat'
+export type SharedModel = { id: string; protocols: ModelProtocol[]; supportsImages: boolean }
+export type ModelProbeFailure = { id: string; protocol: ModelProtocol; status?: number; reason: 'network' | 'timeout' | 'invalid' | 'http' }
+
 /** 单个模型提供商的配置块 / Per-provider Claude/agent configuration block */
 export type ClaudeAgentModelProvider = {
+  /** 缺省为旧的 Claude 配置。显式列表只包含用户勾选且接口验证通过的型号。 */
+  protocol?: ModelProtocol | 'both'
+  responsesBaseUrl?: string
+  sharedModels?: SharedModel[]
+  /** 用户取消勾选的已验证型号。仅供本机编辑，不参与模型目录、匹配或请求。 */
+  unselectedModels?: SharedModel[]
   id: string
   presetId: string
   name: string
@@ -460,6 +472,8 @@ export type ClaudeAgentSettingsSnapshot = {
 
 /** 主进程解析后的最终请求配置 / Fully resolved config used by the main-process runner */
 export type ClaudeAgentResolvedConfig = {
+  native?: boolean
+  shared?: boolean
   configSource: ClaudeAgentConfigSource
   apiKey: string
   authToken: string
@@ -473,6 +487,8 @@ export type ClaudeAgentResolvedConfig = {
 
 /** 设置页测试单个模型厂商连接的结果 / Connection test result for a single provider row */
 export type ClaudeAgentProviderTestResult = {
+  models?: SharedModel[]
+  failures?: ModelProbeFailure[]
   ok: boolean
   message: string
   status?: number
@@ -677,6 +693,77 @@ export type ClaudeFileRewindResult = {
 
 // --- Streaming events & API surface / 流式事件与 API ---
 
+// 子代理沿用主流程的内容事件，但不能携带会话切换、授权或主请求终态。
+export type ChatStepEvent =
+  | {
+      type: 'assistant_delta'
+      requestId: string
+      messageId: string
+      blockId?: string
+      text: string
+    }
+  | {
+      type: 'thinking_start'
+      requestId: string
+      thinkingId: string
+      title: string
+      summary?: boolean
+    }
+  | {
+      type: 'thinking_delta'
+      requestId: string
+      thinkingId: string
+      text: string
+    }
+  | {
+      type: 'thinking_done'
+      content?: string
+      durationMs?: number
+      requestId: string
+      thinkingId: string
+    }
+  | {
+      type: 'tool_start'
+      requestId: string
+      toolUseId: string
+      name: string
+      inputPreview: string
+    }
+  | {
+      type: 'tool_update'
+      permissionOnly?: true
+      requestId: string
+      toolUseId: string
+      inputPreview?: string
+      detail?: string
+      output?: string
+      name?: string
+    }
+  | {
+      type: 'tool_done'
+      permissionOnly?: true
+      requestId: string
+      toolUseId: string
+      status: 'done' | 'error' | 'denied' | 'cancelled'
+      durationMs?: number
+      detail?: string
+      output?: string
+      name?: string
+    }
+
+export type SubagentEvent = {
+  type: 'subagent'
+  requestId: string
+  agentKey: string
+  parentKey?: string
+  title?: string
+  task?: string
+  status?: 'running' | 'done' | 'error' | 'cancelled' | 'unavailable'
+  result?: string
+  summaryOnly?: boolean
+  step?: ChatStepEvent
+}
+
 /** 单条聊天事件（含可选线程归属）/ Single streamed chat event with optional thread id */
 export type ClaudeChatEvent = ClaudeChatEventBase & {
   /** 事件所属线程；旧负载可能缺省，UI 回退到 request 映射 / Owning thread; legacy events omit and UI maps by request */
@@ -700,50 +787,8 @@ export type ClaudeChatEventBase =
       permissionMode: string
       plugins: string[]
     }
-  | {
-      type: 'assistant_delta'
-      requestId: string
-      messageId: string
-      text: string
-    }
-  | {
-      type: 'thinking_start'
-      requestId: string
-      thinkingId: string
-      title: string
-    }
-  | {
-      type: 'thinking_delta'
-      requestId: string
-      thinkingId: string
-      text: string
-    }
-  | {
-      type: 'thinking_done'
-      requestId: string
-      thinkingId: string
-    }
-  | {
-      type: 'tool_start'
-      requestId: string
-      toolUseId: string
-      name: string
-      inputPreview: string
-    }
-  | {
-      type: 'tool_update'
-      requestId: string
-      toolUseId: string
-      inputPreview?: string
-      detail?: string
-    }
-  | {
-      type: 'tool_done'
-      requestId: string
-      toolUseId: string
-      status: 'done' | 'error' | 'denied'
-      detail?: string
-    }
+  | ChatStepEvent
+  | SubagentEvent
   | {
       type: 'task_create'
       requestId: string
@@ -860,9 +905,11 @@ export type ClaudeChatAPI = {
   getStatus(payload?: ClaudeAgentStatusRequest): Promise<ClaudeAgentStatusSnapshot>
   answerPermissionRequest(payload: ClaudePermissionResponsePayload): Promise<void>
   rewindFiles(payload: ClaudeFileRewindPayload): Promise<ClaudeFileRewindResult>
+  providerImpact?(id: string): Promise<{projects: string[]; threads: number; skills: number}>
   getSettings(): Promise<ClaudeAgentSettingsSnapshot>
   saveSettings(settings: ClaudeAgentSettings): Promise<ClaudeAgentSettingsSnapshot>
-  testProvider(provider: ClaudeAgentModelProvider): Promise<ClaudeAgentProviderTestResult>
+  testProvider(provider: ClaudeAgentModelProvider & {discoverModels?: boolean}, requestId?: string): Promise<ClaudeAgentProviderTestResult>
+  cancelProviderTest?(requestId: string): void
   setActiveChatPick(payload: ActiveChatPickPayload): Promise<ClaudeAgentSettingsSnapshot>
   listBackends?(): Promise<AgentBackendDescriptor[]>
   getBackendSettings?(): Promise<CliAgentBackendSettings>

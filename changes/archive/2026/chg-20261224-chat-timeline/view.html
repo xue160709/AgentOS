@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="change-status" content="verified">
+<meta name="change-revision" content="1">
+<meta name="change-stage" content="完成">
+<title>四种后端的聊天过程与子代理 · AgentOS</title>
+<style>
+:root{--paper:#fafaf7;--ink:#1d2824;--dim:#53605b;--brand:#07604c;--rule:#d2dad4;--tint:#e5f0e9}
+*{box-sizing:border-box}body{margin:0;color:var(--ink);background:var(--paper);font:16px/1.75 -apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif}main,footer{max-width:1180px;margin:auto;padding:0 clamp(18px,5vw,60px)}header{padding:48px 0 24px}.id{font:600 12px/1.45 ui-monospace,monospace;letter-spacing:.06em;text-transform:uppercase;color:var(--brand)}header .id{display:flex;justify-content:space-between;flex-wrap:wrap;gap:8px}h1{font-size:clamp(30px,4.1vw,50px);letter-spacing:-.045em;line-height:1.28;text-wrap:balance;margin:20px 0 14px}h2{font-size:20px;margin:0 0 10px;letter-spacing:-.01em}p,ul{margin:0 0 10px}p:last-child{margin:0}header p{font-size:18px;max-width:780px}a{color:var(--brand);text-underline-offset:4px}strong{font-weight:650}section{border-top:1px solid var(--rule);padding:23px 0}section.row{display:grid;grid-template-columns:minmax(175px,23%) 1fr;gap:10px}section.row h2{margin:0}code{font: .92em ui-monospace,monospace;color:var(--brand);font-weight:600}.note,figcaption,footer{font-size:14px;color:var(--dim)}.controls,.choices{display:flex;flex-wrap:wrap;gap:5px}.controls{margin:20px 0 14px;justify-content:space-between;gap:12px}button{font-family:inherit;line-height:1.4;font-size:14px;font-weight:500;padding:8px 13px;cursor:pointer;border:1px solid var(--rule);border-radius:6px;color:var(--dim);background:transparent}button:hover{border-color:var(--brand);color:var(--brand)}button[aria-pressed=true]{background:var(--brand);border-color:var(--brand);color:white}#mode button[aria-pressed=true]{background:var(--tint);color:var(--brand)}:focus-visible{outline:3px solid #ce7328;outline-offset:3px}figure{margin:0}#image-link{display:block;background:#edf0ec;padding:clamp(6px,1.5vw,18px);border-radius:10px}img{display:block;margin:0 auto;width:100%;height:auto;border-radius:5px;box-shadow:0 2px 12px #15261a14}img.narrow{max-width:360px}figcaption{display:flex;flex-wrap:wrap;gap:4px 18px;justify-content:space-between;padding:10px 0 0}table{width:100%;text-align:left;border-collapse:collapse;margin:12px 0 16px;line-height:1.55}td,th{padding:13px 10px;border-bottom:1px solid var(--rule);overflow-wrap:anywhere}thead th{font-weight:500;color:var(--dim);font-size:14px;background:#f1f3ef}tbody th{font-weight:600}td:last-child{color:var(--brand)}ul{padding-left:1.25em}li{padding-bottom:7px}footer{padding-bottom:44px;overflow-wrap:anywhere}footer div{padding:20px 0 6px;border-top:1px solid var(--rule)}nav{display:flex;flex-wrap:wrap;gap:3px 18px}
+@media(max-width:760px){section.row{display:block}section.row h2{margin-bottom:8px}header{padding-top:27px}header p{font-size:16px}td,th{padding:10px 5px;font-size:14px}thead th{font-size:13px}button{font-size:13px;padding:8px 10px}.choices{gap:5px}.id{font-size:11px}}
+@media print{button[aria-pressed=false],#original{display:none}section,figure{break-inside:avoid}}
+</style>
+</head>
+<body>
+<main>
+<header>
+<div class="id"><span>AgentOS &nbsp; / &nbsp; Chat</span><span>2026.12.24 &nbsp; · &nbsp; 独立复验通过</span></div>
+<h1>主对话看结论，点开子代理看它的回复</h1>
+<p>Claude Code、Codex、DeepSeek Harness 和 agy 都实际执行了同一个任务。四端均能分别看到主工具、子代理工具和子代理自己的回答。<a href="#gallery">对照四端截图 ↓</a></p>
+</header>
+<section class="row"><h2>需要你决定什么</h2><p>方案已确认，当前没有待决定项。代码已在工作区完成，未替换已安装的应用。</p></section>
+<section class="row"><h2>要解决什么问题</h2><p>以前很难判断一条命令是谁执行的，子任务也可能只显示“已派发”。这次把两个代号分别写进两个文件。主任务自己读到 <code>AQUA-47</code>，子代理独自读到 <code>MINT-83</code>。主回答只报告子任务是否成功，点开详情就能核对它读到的内容。</p></section>
+<section>
+<h2 id="gallery">实际做成什么样</h2>
+<p>思考和工具调用按照发生顺序排列。点开工具查看输入与输出，选择子代理查看任务、进度和回复。窄屏时可在对话区内查看详情，关闭后回到原来的位置。</p>
+<div class="controls">
+<div class="choices" role="group" aria-label="后端" id="backend">
+<button type="button" data-value="antigravity" aria-pressed="true">agy</button>
+<button type="button" data-value="claude-code" aria-pressed="false">Claude Code</button>
+<button type="button" data-value="codex" aria-pressed="false">Codex</button>
+<button type="button" data-value="deepseek-harness" aria-pressed="false">DeepSeek Harness</button>
+</div>
+<div class="choices" role="group" aria-label="查看方式" id="mode">
+<button type="button" data-value="overview" aria-pressed="false">主对话</button>
+<button type="button" data-value="inspect" aria-pressed="true">子代理详情</button>
+<button type="button" data-value="narrow" aria-pressed="false">窄屏</button>
+</div>
+</div>
+<figure>
+<a id="image-link" href="screens/antigravity-main-inspect.png" target="_blank" rel="noopener"><img src="screens/antigravity-main-inspect.png" alt="agy 在主窗口中展开子代理及其文件读取结果"></a>
+<figcaption><span id="caption" aria-live="polite">agy · 主窗口 · 子代理详情</span><a id="original" href="screens/antigravity-main-inspect.png" target="_blank" rel="noopener">打开原图 ↗</a></figcaption>
+</figure>
+<p class="note">图中使用本次真实运行记录。宽屏为生产构建的隔离窗口，窄屏为 375 像素英文深色会话组件。测试指令在气泡里作了简写。</p>
+</section>
+<section>
+<h2>四个后端实际返回了什么</h2>
+<table>
+<thead><tr><th scope="col">后端</th><th scope="col">主任务的思考</th><th scope="col">主工具</th><th scope="col">子工具和独立回复</th></tr></thead>
+<tbody>
+<tr><th scope="row">Claude Code</th><td>3 段有文字，可展开</td><td>可见</td><td>可见</td></tr>
+<tr><th scope="row">Codex</th><td>5 次有记录，无正文或摘要</td><td>可见</td><td>可见</td></tr>
+<tr><th scope="row">DeepSeek Harness</th><td>3 段有文字，可展开</td><td>可见</td><td>可见</td></tr>
+<tr><th scope="row">agy</th><td>3 段有文字，可展开</td><td>可见</td><td>可见</td></tr>
+</tbody>
+</table>
+<p>四端分别在运行中打开过子代理，跟随至结束。独立复验通过全部 6 个场景和 4 项交互要求。630 项自动化测试、类型检查和生产构建通过。另用 12 组窗口回放核对主窗口、项目对话和 Runtime 开发对话。</p>
+</section>
+<section class="row">
+<h2>使用时有哪些限制</h2>
+<div>
+<ul>
+<li><strong>Codex</strong> 实测两个模型都只提供思考事件。页面据此计时并注明“未返回思考正文”。</li>
+<li><strong>Claude Code</strong> 通过本机已配置的 GLM-5.3 端点运行。Anthropic 原生登录未通过认证。</li>
+<li><strong>agy</strong> 的派发回执不带子任务答案。只有本机 CLI 记录与当前任务吻合时才展示回复，找不到记录或归属不唯一时提示未收到回复。</li>
+</ul>
+<p class="note">每个后端实跑了一个子代理。多代理交错、工具重号、拒绝、取消和过长输出通过构造事件另外验证。</p>
+</div>
+</section>
+</main>
+<footer>
+<div>chg-20261224-chat-timeline · 第 1 版 · 完成 · 方案已由用户确认 · 独立正式复验通过</div>
+<nav aria-label="相关资料"><a href="verification.md">验收记录</a><a href="ExampleMapping.md">验收场景</a><a href="product.md">范围与决定</a><a href="design.md">交互约束</a><a href="TODO.md">任务清单</a></nav>
+</footer>
+<script>
+const byId = id => document.getElementById(id)
+const selected = id => byId(id).querySelector('[aria-pressed=true]')
+const picture = document.querySelector('img')
+function updateGallery() {
+  const provider = selected('backend')
+  const id = provider.dataset.value
+  const mode = selected('mode').dataset.value
+  const suffix = mode === 'narrow' ? '375' : mode === 'overview' ? 'project-chat-overview' : id === 'antigravity' ? 'main-inspect' : 'project-chat-inspect'
+  const label = mode === 'narrow' ? '375 像素 · 子代理详情' : mode === 'overview' ? '项目对话 · 主对话' : (id === 'antigravity' ? '主窗口' : '项目对话') + ' · 子代理详情'
+  const src = 'screens/' + id + '-' + suffix + '.png'
+  picture.classList.toggle('narrow', mode === 'narrow')
+  byId('caption').textContent = picture.alt = provider.textContent + ' · ' + label
+  byId('image-link').href = byId('original').href = picture.src = src
+}
+for (const group of document.querySelectorAll('.choices')) {
+  for (const button of group.querySelectorAll('button')) button.addEventListener('click', () => {
+    for (const item of group.querySelectorAll('button')) item.setAttribute('aria-pressed', String(item === button))
+    updateGallery()
+  })
+}
+</script>
+</body>
+</html>

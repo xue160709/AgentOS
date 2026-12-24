@@ -4,7 +4,7 @@
  */
 
 import { CLI_AGENT_BACKEND_IDS, DEFAULT_AGENT_BACKEND_ID } from '../../claude-chat-types'
-import { backendDisplayName } from '../../model-pick'
+import { backendDisplayName, isNativeRow } from '../../model-pick'
 import { createPortal } from 'react-dom'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import type {
@@ -52,7 +52,7 @@ type ComposerProps = {
   onReload?: () => void
   onRestoreFailed?: () => void
   retryWithAttachments?: boolean
-  onConfigure: () => void
+  onConfigure: (target?: string) => void
   inputValue: string
   isRunning: boolean
   disabled?: boolean
@@ -365,7 +365,7 @@ export function Composer({
               </button>
             )}
             {onReload && <button data-mm-label={t('chat.retryLoad')} type="button" onClick={onReload}>{t('chat.retryLoad')}</button>}
-            {showSettings && <button data-mm-label={t('chat.configureBackend')} type="button" onClick={onConfigure}>{t('chat.configureBackend')}</button>}
+            {showSettings && <button data-mm-label={t('chat.configureBackend')} type="button" onClick={()=>onConfigure()}>{t('chat.configureBackend')}</button>}
             {showHandoff && <span>{t('chat.handoffNotice')}</span>}
             {permissionManaged && <span>{t('chat.permissionModeManagedElsewhere')}</span>}
           </div>
@@ -407,7 +407,7 @@ export function Composer({
                 type="button"
                 className={`composer-model-button${modelPickerOpen ? ' is-open' : ''}`}
                 id="composer-model-trigger"
-                title={t('chat.modelPickerTitle')}
+                title={t('chat.modelPickerTitle') + ' · ' + displayModelName}
                 aria-label={t('chat.modelPickerAria') + ' · ' + displayModelName}
                 aria-expanded={modelPickerOpen}
                 aria-haspopup="menu"
@@ -435,36 +435,56 @@ export function Composer({
                         maxHeight: modelPopoverBox.maxHeight,
                       }}
                     >
-                      {modelMenuRows.map((row) => {
-                        const checked = row.pickKey === modelMenuSelectionKey
+                      {[false, true].map(native => {
+                        const options = modelMenuRows.filter(row => isNativeRow(row) === native)
+                        if (!options.length) return null
+                        const heading = native
+                          ? t('settings.models.nativeGroup', {name: backendDisplayName(backend)})
+                          : t('settings.models.providersHeading')
                         return (
-                          <button
-                            key={row.pickKey}
-                            type="button"
-                            role="menuitemradio"
-                            className={`composer-model-option${checked ? ' is-selected' : ''}`}
-                            aria-checked={checked}
-                            title={row.metaLine || undefined}
-                            data-mm-label={row.headline}
-                            data-mm-aliases={row.metaLine}
-                            onClick={() => onPickChatMenuRow(row)}
-                          >
-                            <span className="composer-model-option__label">
-                              <span>{row.headline}</span>
-                              {row.supportsImages ? (
-                                <span
-                                  className="composer-model-option__capability"
-                                  title={t('chat.modelSupportsImages')}
-                                  aria-label={t('chat.modelSupportsImages')}
+                          <div key={heading} role="group" aria-label={heading}>
+                            <div className="composer-model-group">{heading}</div>
+                            {options.map(row => {
+                              const checked = row.pickKey === modelMenuSelectionKey
+                              return (
+                                <button
+                                  key={row.pickKey}
+                                  type="button"
+                                  role="menuitemradio"
+                                  className={`composer-model-option${checked ? ' is-selected' : ''}`}
+                                  aria-checked={checked}
+                                  title={row.metaLine || undefined}
+                                  data-mm-label={row.headline}
+                                  data-mm-aliases={row.metaLine}
+                                  onClick={() => onPickChatMenuRow(row)}
                                 >
-                                  <IconInline name="image" />
-                                </span>
-                              ) : null}
-                            </span>
-                            <span className="composer-model-option__meta">{row.metaLine}</span>
-                          </button>
+                                  <span className="composer-model-option__label">
+                                    <span>{row.headline}</span>
+                                    {row.supportsImages ? (
+                                      <span
+                                        className="composer-model-option__capability"
+                                        title={t('chat.modelSupportsImages')}
+                                        aria-label={t('chat.modelSupportsImages')}
+                                      >
+                                        <IconInline name="image" />
+                                      </span>
+                                    ) : null}
+                                  </span>
+                                  {!native && <span className="composer-model-option__meta">{row.metaLine}</span>}
+                                </button>
+                              )
+                            })}
+                          </div>
                         )
                       })}
+                      <div className="composer-model-links">
+                        {backend!=='antigravity' && <button type="button" className="btn btn-ghost btn-compact" role="menuitem" data-mm-label={t('settings.models.add')} onClick={()=>onConfigure('add')}>
+                          <IconInline name="plus"/>{t('settings.models.add')}
+                        </button>}
+                        <button type="button" className="btn btn-ghost btn-compact" role="menuitem" data-mm-label={t('settings.models.manageModels')} onClick={()=>onConfigure('models')}>
+                          {t('settings.models.manageModels')}
+                        </button>
+                      </div>
                     </div>,
                     document.body,
                   )

@@ -9,6 +9,8 @@ import { useI18n } from '../../i18n/i18n'
 import type {
   ActivityStatus,
   ChatActivityItem,
+  ChatSubagentItem,
+  ChatCommentaryItem,
   ChatContextCompactionItem,
   ChatFileDiffItem,
   ChatMessageAttachment,
@@ -19,6 +21,7 @@ import type {
   ToolStatus,
   TranscriptItem,
 } from '../types'
+import { AgentGroup, SubagentPanel, type AgentSelection } from './SubagentPanel'
 import { AttachmentThumb } from './AttachmentThumb'
 import { formatBytes, formatDuration } from './format'
 import { GenerativeWidget } from './GenerativeWidget'
@@ -26,7 +29,7 @@ import { containsGenerativeWidget, parseGenerativeUiSegments } from './generativ
 import { escapeHtml, renderMarkdownSegments } from './markdown'
 import { RichCodeBlock } from './RichCodeBlock'
 
-type ProcessTranscriptItem = ChatToolItem | ChatThinkingItem | ChatActivityItem
+type ProcessTranscriptItem = ChatToolItem | ChatThinkingItem | ChatActivityItem | ChatSubagentItem | ChatCommentaryItem
 
 type TranscriptRenderEntry =
   | {
@@ -70,7 +73,27 @@ export const Transcript = memo(function Transcript({
   rewindUsesBrokerLookup?: boolean
 }) {
   const entries = useMemo(() => groupTranscriptForRendering(items, activeRunState), [items, activeRunState])
+  const [selection, select] = useState<AgentSelection>()
+  const groups = useMemo(() => {
+    const result = new Map<string, ChatSubagentItem[]>()
+    for (const item of items) {
+      if (item.type !== 'subagent') continue
+      const key = item.id.slice(0, item.id.lastIndexOf(':'))
+      const list = result.get(key) ?? []
+      list.push(item)
+      result.set(key, list)
+    }
+    return result
+  }, [items])
+  const selected = selection && groups.get(selection.id.slice(0, selection.id.lastIndexOf(':')))
   const renderItem = (item: TranscriptItem): ReactNode => {
+    if (item.type === 'subagent') {
+      const agents = groups.get(item.id.slice(0, item.id.lastIndexOf(':'))) ?? [item]
+      if (agents[0].id !== item.id) return null
+      return <AgentGroup key={item.id} agents={agents} selectedId={selection?.id} select={select} />
+    }
+    if (item.type === 'commentary') return <AssistantMarkdown key={item.id}
+      className="timeline-note markdown-body" content={item.content} />
     if (item.type === 'tool') return <ToolRow key={item.id} item={item} />
     if (item.type === 'thinking') return <ThinkingRow key={item.id} item={item} />
     if (item.type === 'activity') return <ActivityRow key={item.id} item={item} />
@@ -101,24 +124,26 @@ export const Transcript = memo(function Transcript({
 
   return (
     <>
+      {selection && selected && <SubagentPanel agents={selected} selection={selection} onSelect={select} renderStep={renderItem} />}
       {entries.map((entry) => {
         if (entry.kind === 'item') return renderItem(entry.item)
         if (entry.kind === 'process-group') {
           return (
+            <Fragment key={`assistant-turn-assistant-${entry.requestId}`}>
             <ProcessTraceBlock
-              key={`process-group-${entry.requestId}`}
               liveStartedAt={entry.startedAt}
               processItems={entry.processItems}
               renderItem={renderItem}
               isRunning
             />
+            </Fragment>
           )
         }
         const requestId = getAssistantRequestId(entry.message)
         const isActiveAssistantTurn = Boolean(activeRunState?.requestId && activeRunState.requestId === requestId)
         const liveStartedAt = isActiveAssistantTurn ? activeRunState?.startedAt : undefined
         const processDurationMs = entry.message.durationMs
-        const hasProcessTrace = Boolean((processDurationMs || liveStartedAt) && (entry.processItems.length > 0 || isActiveAssistantTurn))
+        const hasProcessTrace = entry.processItems.length > 0 || isActiveAssistantTurn
         return (
           <Fragment key={`assistant-turn-${entry.message.id}`}>
             {hasProcessTrace ? (
@@ -188,7 +213,6 @@ function groupTranscriptForRendering(items: TranscriptItem[], activeRunState?: T
   const activeProcessItems = shouldGroupActiveRequest
     ? items.filter((item): item is ProcessTranscriptItem => isProcessTranscriptItem(item) && getProcessRequestId(item) === activeRequestId)
     : []
-  const activeProcessKeys = new Set(activeProcessItems.map(getProcessItemKey))
 
   const entries: TranscriptRenderEntry[] = []
   let pendingProcessItems: ProcessTranscriptItem[] = []
@@ -214,7 +238,7 @@ function groupTranscriptForRendering(items: TranscriptItem[], activeRunState?: T
 
   for (const item of items) {
     if (isProcessTranscriptItem(item)) {
-      if (activeProcessKeys.has(getProcessItemKey(item))) {
+      if (shouldGroupActiveRequest && getProcessRequestId(item) === activeRequestId) {
         insertActiveProcessGroup()
         continue
       }
@@ -253,7 +277,7 @@ function groupTranscriptForRendering(items: TranscriptItem[], activeRunState?: T
 }
 
 function isProcessTranscriptItem(item: TranscriptItem): item is ProcessTranscriptItem {
-  return item.type === 'tool' || item.type === 'thinking' || item.type === 'activity'
+  return item.type === 'tool' || item.type === 'thinking' || item.type === 'activity' || item.type === 'subagent' || item.type === 'commentary'
 }
 
 function getAssistantRequestId(item: ChatMessageItem): string | undefined {
@@ -262,6 +286,9 @@ function getAssistantRequestId(item: ChatMessageItem): string | undefined {
 
 function getProcessRequestId(item: ProcessTranscriptItem): string | undefined {
   if ('requestId' in item && item.requestId) return item.requestId
+  // 独立窗口的投影不带内部 requestId，按新条目的展示 ID 恢复轮次。
+  const turn = item.id.match(/^(?:agent|tool|thinking|note):([^:]+):/)
+  if (turn) return turn[1]
   const id = item.type === 'activity' ? item.id : item.type === 'thinking' ? item.thinkingId : ''
   const match = id.match(/^(?:activity|thinking)-([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})-/i)
   return match?.[1]
@@ -280,9 +307,7 @@ function uniqueProcessItems(items: ProcessTranscriptItem[]): ProcessTranscriptIt
 }
 
 function getProcessItemKey(item: ProcessTranscriptItem): string {
-  if (item.type === 'tool') return `tool:${item.toolUseId}`
-  if (item.type === 'thinking') return `thinking:${item.thinkingId}`
-  return `activity:${item.id}`
+  return `${item.type}:${item.id}`
 }
 
 /** ChatPage ResizeObserver listens for this to skip stick-to-bottom during local expand/collapse. */
@@ -347,29 +372,78 @@ function ProcessTraceBlock({
 }) {
   const { t } = useI18n()
   const [isOpen, setIsOpen] = useState(false)
-  const traceLabel = t(status === 'error' || status === 'cancelled' ? 'chat.responseTrace' : 'chat.responseProcessed')
+  const [pinned, setPinned] = useState<ReadonlySet<string>>(new Set())
+  const section = useRef<HTMLElement>(null)
+  useEffect(() => {
+    const node = section.current
+    const trackExpanded = ({ target }: Event) => {
+      if (!(target instanceof HTMLDetailsElement) || target.closest('.tool-batch')) return
+      const id = target.dataset.transcriptItemId
+      if (!id) return
+      const expanded = target.open
+      setPinned(current => {
+        if (current.has(id) === expanded) return current
+        const next = new Set(current)
+        if (expanded) next.add(id)
+        else next.delete(id)
+        return next
+      })
+    }
+    node?.addEventListener('toggle', trackExpanded, true)
+    return () => node?.removeEventListener('toggle', trackExpanded, true)
+  }, [])
+  const traceLabel = t(isRunning ? 'chat.activeTrace' : status === 'error' || status === 'cancelled' ? 'chat.responseTrace' : 'chat.responseProcessed')
   const settledLabel = durationMs ? formatDuration(durationMs) : ''
-  const hasDuration = Boolean(settledLabel) || liveStartedAt !== undefined
-
-  if (!hasDuration || (!isRunning && processItems.length === 0)) return null
-
+  const hasAgents = processItems.some(item => item.type === 'subagent')
+  const primary = processItems.filter(item => {
+    if (item.type === 'activity') return item.status === 'error'
+    // 子任务已有独立入口；派发和等待的底层工具回执仍可在完整过程里核实。
+    return !(hasAgents && item.type === 'tool' && item.status === 'done' && ['subagent', 'wait_agent'].includes(item.name))
+  })
+  const rows = isOpen ? processItems : primary
+  const groups: ProcessTranscriptItem[][] = []
+  for (const item of rows) {
+    const group = groups[groups.length - 1]
+    const first = group?.[0]
+    if (item.type === 'tool' && item.status === 'done' && first?.type === 'tool' &&
+        first.status === 'done' && first.name === item.name && !pinned.has(item.id) && !pinned.has(first.id)) group.push(item)
+    else if (!isOpen && item.type === 'thinking' && first?.type === 'thinking' && item.status === 'done' &&
+      first.status === 'done' && !item.content.trim() && !first.content.trim()) group.push(item)
+    else groups.push([item])
+  }
+  // 长轮次仅预览最近动作，但保留所有失败、运行中和子任务入口。
+  const visible = isOpen ? groups : groups.filter(([item], index) =>
+    index >= groups.length - 6 || item.type === 'subagent' || pinned.has(item.id) ||
+    ('status' in item && item.status !== 'done' && item.status !== 'info'))
+  const canToggle = isOpen || primary.length < processItems.length || visible.length < groups.length ||
+    groups.some(group => group.length > 1 && group[0].type === 'thinking')
+  const toggle = t(isOpen ? 'chat.traceLess' : 'chat.traceMore')
+  const header = <>
+    <span>{traceLabel}</span>
+    {settledLabel ? <span>{settledLabel}</span> : liveStartedAt !== undefined ? <LiveProcessDuration startedAt={liveStartedAt} /> : null}
+    {primary.length > 0 && <span className="trace-count">{t(primary.length === 1 ? 'chat.singleStep' : 'chat.stepCount', { count: primary.length })}</span>}
+  </>
   return (
-    <section className="chat-process-group">
-      <button
-        type="button"
-        className="chat-message__duration chat-message__duration--toggle chat-process-group__summary"
-        title={t('chat.responseDurationTitle')}
-        aria-label={traceLabel + ' · ' + t('chat.responseDurationTitle')}
-        aria-expanded={isOpen}
-        data-mm-label={t('chat.responseDurationTitle')}
-        data-mm-aliases={t('chat.responseProcessed')}
-        onClick={(event) => handleTranscriptLayoutToggle(event, () => setIsOpen((value) => !value))}
-      >
-        <span>{traceLabel}</span>
-        {settledLabel ? <span>{settledLabel}</span> : liveStartedAt !== undefined ? <LiveProcessDuration startedAt={liveStartedAt} /> : null}
-        <IconInline name="chevron" />
-      </button>
-      {isOpen && processItems.length > 0 ? <div className="chat-process-group__body">{processItems.map((item) => renderItem(item))}</div> : null}
+    <section ref={section} className="chat-process-group">
+      {canToggle ? <button type="button" className="chat-message__duration chat-message__duration--toggle chat-process-group__summary"
+        title={toggle} aria-label={traceLabel + ' · ' + toggle} aria-expanded={isOpen}
+        data-mm-label={toggle} data-mm-aliases={t('chat.responseDurationTitle')}
+        onClick={event => handleTranscriptLayoutToggle(event, () => setIsOpen(value => !value))}>
+        {header}<IconInline name="chevron" />
+      </button> : <div className="chat-message__duration">{header}</div>}
+      {visible.length > 0 && <div className="chat-process-group__body">{visible.map(group => {
+        const first = group[0]
+        if (group.length > 1 && first.type === 'thinking') {
+          const durationMs = group.reduce((sum, item) => sum + (item.type === 'thinking' ? item.durationMs ?? 0 : 0), 0)
+          return <ThinkingRow key={first.id} item={{ ...first, durationMs }} count={group.length} />
+        }
+        if (group.length < 2 || first.type !== 'tool') return renderItem(first)
+        const label = t('chat.toolGroup', { name: toolLabel(first.name, t), count: group.length })
+        return <details key={first.id} className="tool-batch" data-testid="transcript-tool-batch">
+          <summary className="status-row__summary" data-mm-label={label}><span className="status-row__chevron" />{label}</summary>
+          {group.map(renderItem)}
+        </details>
+      })}</div>}
     </section>
   )
 }
@@ -633,55 +707,47 @@ const AssistantMarkdown = memo(function AssistantMarkdown({
 const ToolRow = memo(function ToolRow({ item }: { item: ChatToolItem }) {
   const { t } = useI18n()
   const statusLabel: Record<ToolStatus, string> = {
-    denied: t('chat.toolDenied'),
-    done: t('chat.toolDone'),
-    error: t('chat.toolError'),
-    running: t('chat.toolRunning'),
+    denied: t('chat.toolDenied'), done: t('chat.toolDone'), error: t('chat.toolError'),
+    running: t('chat.toolRunning'), cancelled: t('chat.stepCancelled'),
   }
-  const hasDetails = Boolean(item.inputPreview?.trim())
-  const inlineDetail = summarizeInlineToolInput(item) ?? item.detail
-  const [isOpen, setIsOpen] = useState(item.status === 'running')
-  const isMcpTool = item.name.startsWith('mcp__')
-
-  useEffect(() => {
-    setIsOpen(item.status === 'running')
-  }, [item.status])
-
-  const summary = (
-    <>
-      <span className={`status-row__chevron${hasDetails ? '' : ' status-row__chevron--hidden'}`} aria-hidden="true" />
-      <span className="tool-row__dot" />
-      <span className="tool-row__name">{formatToolDisplayName(item.name)}</span>
-      <span className="tool-row__status">{statusLabel[item.status]}</span>
-      {inlineDetail ? <span className="tool-row__detail">{inlineDetail}</span> : null}
-    </>
-  )
-
-  if (!hasDetails) {
-    return (
-      <div className={`tool-row tool-row--${item.status} tool-row--static`} data-transcript-item-id={item.id}>
-        <div className="status-row__summary status-row__summary--static" data-testid={isMcpTool ? 'transcript-mcp-tool-call' : undefined}>{summary}</div>
-      </div>
-    )
-  }
-
-  return (
-    <details
-      className={`tool-row tool-row--${item.status}`}
-      data-transcript-item-id={item.id}
-      data-testid={isMcpTool ? 'transcript-mcp-tool-call' : undefined}
-      data-mm-label={formatToolDisplayName(item.name)}
-      data-mm-aliases={statusLabel[item.status]}
-      open={isOpen}
-      onToggle={(event) => handleTranscriptLayoutToggle(event, () => setIsOpen(event.currentTarget.open))}
-    >
-      <summary className="status-row__summary" data-mm-label={formatToolDisplayName(item.name)} data-mm-aliases={statusLabel[item.status]}>{summary}</summary>
-      <div className="status-row__body">{item.inputPreview ? <code>{item.inputPreview}</code> : null}</div>
-    </details>
-  )
+  const failed = item.status === 'denied' || item.status === 'error'
+  const hasDetails = Boolean(item.inputPreview?.trim() || item.output?.trim() || item.detail?.trim())
+  const inlineDetail = failed ? item.output || item.detail : summarizeInlineToolInput(item) ?? item.detail
+  const [isOpen, setIsOpen] = useState(false)
+  const label = toolLabel(item.name, t)
+  const summary = <>
+    <span className={`status-row__chevron${hasDetails ? '' : ' status-row__chevron--hidden'}`} />
+    <span className="tool-row__name" title={item.name}>{label}</span>
+    {inlineDetail && <span className="tool-row__detail" title={inlineDetail.slice(0, 512)}>{inlineDetail}</span>}
+    <span className="tool-row__status">{statusLabel[item.status]}</span>
+    {!!item.durationMs && item.durationMs >= 1000 && <time>{formatDuration(item.durationMs)}</time>}
+  </>
+  const testId = item.name.startsWith('mcp__') ? 'transcript-mcp-tool-call' : 'transcript-tool-call'
+  if (!hasDetails) return <div className={`tool-row tool-row--${item.status} tool-row--static`} data-transcript-item-id={item.id}>
+    <div className="status-row__summary status-row__summary--static" data-testid={testId}>{summary}</div>
+  </div>
+  const output = item.output || (failed ? item.detail : undefined)
+  const show = (value: string) => value.replace(/\n… \[truncated\]$/, '\n… ' + t('chat.stepTruncated'))
+  return <details className={`tool-row tool-row--${item.status}`} data-transcript-item-id={item.id}
+    data-testid={testId} data-mm-label={label} data-mm-aliases={statusLabel[item.status]}
+    open={isOpen} onToggle={event => handleTranscriptLayoutToggle(event, () => setIsOpen(event.currentTarget.open))}>
+    <summary className="status-row__summary" data-mm-label={label} data-mm-aliases={statusLabel[item.status]}>{summary}</summary>
+    {isOpen && <div className="status-row__body">
+      {item.inputPreview && <><span>{t('chat.stepInput')}</span><code>{show(item.inputPreview)}</code></>}
+      {output && <><span>{t(failed ? 'chat.stepError' : 'chat.stepOutput')}</span><code data-testid="tool-output">{show(output)}</code></>}
+      {item.detail && item.detail !== output && <small>{item.detail}</small>}
+    </div>}
+  </details>
 })
 
-const INLINE_TOOL_INPUT_NAMES = new Set(['Bash', 'Read', 'Glob', 'Grep', 'LS'])
+const TOOL_LABELS: Record<string, string> = {
+  read: 'toolRead', read_file: 'toolRead', bash: 'toolRun', run_command: 'toolRun', shell: 'toolRun',
+  glob: 'toolFind', grep: 'toolSearch', grep_search: 'toolSearch', edit: 'toolEdit', replace_file_content: 'toolEdit',
+}
+function toolLabel(name: string, t: (key: string) => string) {
+  const key = TOOL_LABELS[name.toLowerCase()]
+  return typeof key === 'string' ? t(`chat.${key}`) : formatToolDisplayName(name)
+}
 
 function formatToolDisplayName(toolName: string): string {
   const match = /^mcp__(.+?)__(.+)$/.exec(toolName)
@@ -690,16 +756,16 @@ function formatToolDisplayName(toolName: string): string {
 }
 
 function summarizeInlineToolInput(item: ChatToolItem): string | undefined {
-  if (!INLINE_TOOL_INPUT_NAMES.has(item.name)) return undefined
+  const kind = TOOL_LABELS[item.name.toLowerCase()]
   const input = parseToolInputPreview(item.inputPreview)
-  if (!input) return item.inputPreview.trim() || undefined
+  if (!input) return item.inputPreview.trim().slice(0, 240) || undefined
 
-  if (item.name === 'Bash') {
-    return pickString(input.command) || pickString(input.description) || item.inputPreview.trim() || undefined
+  if (kind === 'toolRun') {
+    return pickString(input.command ?? input.CommandLine) || pickString(input.description) || item.inputPreview.trim() || undefined
   }
-  if (item.name === 'Read') {
+  if (kind === 'toolRead' || kind === 'toolEdit') {
     return joinInlineParts([
-      pickString(input.file_path),
+      pickString(input.file_path ?? input.Path ?? input.path ?? input.TargetFile).split(/[\\/]/).pop() ?? '',
       formatInlineNumber('offset', input.offset),
       formatInlineNumber('limit', input.limit),
     ])
@@ -740,45 +806,28 @@ function joinInlineParts(parts: string[]): string | undefined {
   return text || undefined
 }
 
-const ThinkingRow = memo(function ThinkingRow({ item }: { item: ChatThinkingItem }) {
+const ThinkingRow = memo(function ThinkingRow({ item, count = 1 }: { item: ChatThinkingItem; count?: number }) {
   const { t } = useI18n()
-  const hasDetails = Boolean(item.content.trim())
-  const [isOpen, setIsOpen] = useState(item.status === 'running')
-
-  useEffect(() => {
-    setIsOpen(item.status === 'running')
-  }, [item.status])
-
-  const summary = (
-    <>
-      <span className={`status-row__chevron${hasDetails ? '' : ' status-row__chevron--hidden'}`} aria-hidden="true" />
-      <span className="thinking-row__dot" />
-      <span className="thinking-row__title">{item.title}</span>
-      <span className="thinking-row__status">{item.status === 'running' ? t('chat.thinkingRunning') : t('chat.thinkingDone')}</span>
-    </>
-  )
-
-  if (!hasDetails) {
-    return (
-      <div className={`thinking-row thinking-row--${item.status} thinking-row--static`} data-transcript-item-id={item.id}>
-        <div className="thinking-row__header thinking-row__header--static">{summary}</div>
-      </div>
-    )
-  }
-
-  return (
-    <details
-      className={`thinking-row thinking-row--${item.status}`}
-      data-transcript-item-id={item.id}
-      data-mm-label={item.title}
-      data-mm-aliases={item.status === 'running' ? t('chat.thinkingRunning') : t('chat.thinkingDone')}
-      open={isOpen}
-      onToggle={(event) => handleTranscriptLayoutToggle(event, () => setIsOpen(event.currentTarget.open))}
-    >
-      <summary className="thinking-row__header" data-mm-label={item.title}>{summary}</summary>
-      {item.content ? <pre>{item.content}</pre> : null}
-    </details>
-  )
+  const [isOpen, setIsOpen] = useState(false)
+  const running = item.status === 'running'
+  const title = count > 1 ? t('chat.thoughtCount', { count }) : t(running ? 'chat.thinkingRunning' : item.status === 'cancelled' ? 'chat.stepCancelled'
+    : item.status === 'error' ? 'chat.responseInterrupted' : item.summary && item.content ? 'chat.thoughtSummary' : 'chat.thoughtFinished')
+  const summary = <>
+    <span className={`status-row__chevron${item.content ? '' : ' status-row__chevron--hidden'}`} />
+    <span className="thinking-row__title">{title}</span>
+    {running && item.startedAt ? <LiveProcessDuration startedAt={item.startedAt} /> : null}
+    {!!item.durationMs && <time>{formatDuration(item.durationMs)}</time>}
+    {!running && !item.content && <span className="thinking-row__status">{t('chat.thoughtHidden')}</span>}
+  </>
+  if (!item.content) return <div className={`thinking-row thinking-row--${item.status}`} data-transcript-item-id={item.id} data-count={count}>
+    <div className="thinking-row__header thinking-row__header--static">{summary}</div>
+  </div>
+  return <details className={`thinking-row thinking-row--${item.status}`} data-transcript-item-id={item.id}
+    data-testid="transcript-thinking" data-mm-label={title} open={isOpen}
+    onToggle={event => handleTranscriptLayoutToggle(event, () => setIsOpen(event.currentTarget.open))}>
+    <summary className="thinking-row__header" data-mm-label={title}>{summary}</summary>
+    {isOpen && <pre>{item.content}</pre>}
+  </details>
 })
 
 const ActivityRow = memo(function ActivityRow({ item }: { item: ChatActivityItem }) {

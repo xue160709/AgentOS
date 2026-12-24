@@ -1,6 +1,6 @@
-import type { ClaudeChatEvent } from './claude-chat-types'
+import type { ChatStepEvent, ClaudeChatEvent, SubagentEvent } from './claude-chat-types'
 import type {
-  ChatActivityItem, ChatContextCompactionItem, ChatFileDiffItem, ChatMessageItem, ChatState,
+  AgentStep, ChatSubagentItem, ChatActivityItem, ChatContextCompactionItem, ChatFileDiffItem, ChatMessageItem, ChatState,
   ChatTaskItem, ChatTaskState, ChatThinkingItem, ChatToolItem, TranscriptItem,
 } from './components/types'
 
@@ -18,16 +18,45 @@ export function reduceProjectChatEvent(state: ProjectChatFoldState, event: Claud
 export function foldChatRunEvent(prev: ChatState, event: ClaudeChatEvent, context: ChatRunEventFoldContext = {}): ChatState {
   const now = context.now ?? Date.now(), started = context.requestStartedAt ?? now
   if (event.type === 'session_start') return { ...prev, sessionId: event.sessionId, sessionBackendId: event.backendId ?? prev.sessionBackendId ?? 'claude-code', model: event.model || context.fallbackModel || prev.model, cwd: event.cwd }
+  if (event.type === 'subagent') return foldSubagent(prev, event, now)
   if (event.type === 'assistant_delta') {
-    const existing = prev.items.findIndex((item) => item.type === 'message' && item.id === event.messageId)
-    if (existing >= 0) { const item = prev.items[existing] as ChatMessageItem; return { ...prev, items: replaceAt(prev.items, existing, { ...item, content: item.content + event.text, status: 'streaming', startedAt: item.startedAt ?? started }) } }
-    const pending = prev.items.findIndex((item) => item.type === 'message' && item.id === context.assistantMessageId && item.role === 'assistant')
-    if (pending >= 0) { const item = prev.items[pending] as ChatMessageItem; return { ...prev, items: replaceAt(prev.items, pending, { ...item, id: event.messageId, content: item.content + event.text, status: 'streaming', startedAt: item.startedAt ?? started }) } }
     if (!event.text) return prev
-    return { ...prev, items: [...prev.items, { type: 'message', id: event.messageId, role: 'assistant', content: event.text, status: 'streaming', createdAt: started, startedAt: started }] }
+    const index = prev.items.findIndex(item => item.type === 'message' && item.role === 'assistant' &&
+      (item.id === event.messageId || item.id === context.assistantMessageId))
+    const items = [...prev.items]
+    if (index >= 0) {
+      const item = items[index] as ChatMessageItem
+      // 保持最终回复 ID 稳定，新的正文块出现时才把上一段留在原处作为过程说明。
+      if (item.content && event.blockId && item.blockId && item.blockId !== event.blockId) {
+        items[index] = { type: 'commentary', requestId: event.requestId, id: `note:${event.requestId}:${index}`, content: item.content }
+      } else {
+        const next: ChatMessageItem = { ...item, id: event.messageId, ...(event.blockId ? { blockId: event.blockId } : {}),
+          content: item.content + event.text, status: 'streaming', startedAt: item.startedAt ?? started }
+        if (item.content || index === items.length - 1) items[index] = next
+        else { items.splice(index, 1); items.push(next) }
+        return { ...prev, items }
+      }
+    }
+    items.push({ type: 'message', id: event.messageId, ...(event.blockId ? { blockId: event.blockId } : {}), role: 'assistant', content: event.text,
+      status: 'streaming', createdAt: started, startedAt: started })
+    return { ...prev, items }
   }
-  if (event.type === 'thinking_start' || event.type === 'thinking_delta' || event.type === 'thinking_done') return foldThinking(prev, event)
-  if (event.type === 'tool_start' || event.type === 'tool_update' || event.type === 'tool_done') return foldTool(prev, event)
+  if ((event.type === 'tool_update' || event.type === 'tool_done') && event.permissionOnly) {
+    // 宿主审批只带裸调用号，不能据此创建工具，也不能在多个同号工具间猜测归属。
+    const matches = (step: TranscriptItem) => step.type === 'tool' && step.requestId === event.requestId &&
+      step.toolUseId === event.toolUseId && step.status === 'running'
+    const owners = prev.items.filter(item => matches(item) || (item.type === 'subagent' &&
+      item.requestId === event.requestId && item.status === 'running' && item.steps.some(matches)))
+    if (owners.length !== 1) return prev
+    const owner = owners[0]
+    if (owner.type === 'subagent') return foldSubagent(prev, {
+      type: 'subagent', requestId: event.requestId, agentKey: owner.agentKey, step: event,
+    }, now)
+  }
+  if (event.type === 'thinking_start' || event.type === 'thinking_delta' || event.type === 'thinking_done' ||
+      event.type === 'tool_start' || event.type === 'tool_update' || event.type === 'tool_done') {
+    return { ...prev, items: foldStep(prev.items, event, now) }
+  }
   if (event.type === 'task_create') return applyTaskCreateEvent(prev, event, now)
   if (event.type === 'task_update') return applyTaskUpdateEvent(prev, event, now)
   if (event.type === 'task_list') return applyTaskListEvent(prev, event, now)
@@ -41,22 +70,87 @@ export function foldChatRunEvent(prev: ChatState, event: ClaudeChatEvent, contex
   return prev
 }
 
-function foldThinking(prev: ChatState, event: Extract<ClaudeChatEvent, { type: 'thinking_start' | 'thinking_delta' | 'thinking_done' }>): ChatState {
-  const index = prev.items.findIndex((item) => item.type === 'thinking' && item.thinkingId === event.thinkingId)
-  if (event.type === 'thinking_done') { if (index < 0) return prev; const item = prev.items[index] as ChatThinkingItem; return { ...prev, items: replaceAt(prev.items, index, { ...item, requestId: item.requestId ?? event.requestId, status: 'done' }) } }
-  if (index >= 0) { const item = prev.items[index] as ChatThinkingItem; return { ...prev, items: replaceAt(prev.items, index, { ...item, requestId: item.requestId ?? event.requestId, content: event.type === 'thinking_delta' ? item.content + event.text : item.content, status: 'running' }) } }
-  return { ...prev, items: [...prev.items, { type: 'thinking', id: event.thinkingId, requestId: event.requestId, thinkingId: event.thinkingId, title: event.type === 'thinking_start' ? event.title : 'Think', content: event.type === 'thinking_delta' ? event.text : '', status: 'running' }] }
+// 主对话和子任务共用同一套分块规则。每次请求独立编号，允许只带结果的快照。
+function foldStep(items: AgentStep[], event: ChatStepEvent, now: number): AgentStep[]
+function foldStep(items: TranscriptItem[], event: ChatStepEvent, now: number): TranscriptItem[]
+function foldStep(items: TranscriptItem[], event: ChatStepEvent, now: number): TranscriptItem[] {
+  const { requestId } = event
+  if (event.type === 'assistant_delta') {
+    const id = `note-${requestId}-${event.blockId || event.messageId}`
+    const index = items.findIndex(item => item.type === 'commentary' && item.id === id)
+    const previous = items[index]
+    const content = (previous?.type === 'commentary' ? previous.content : '') + event.text
+    return replaceAt(items, index < 0 ? items.length : index, { type: 'commentary', id, requestId, content })
+  }
+  if ('thinkingId' in event) {
+    const { thinkingId } = event
+    const index = items.findIndex(item => item.type === 'thinking' && item.requestId === requestId && item.thinkingId === thinkingId)
+    const prev = items[index] as ChatThinkingItem | undefined
+    if (prev && prev.status !== 'running') {
+      if (prev.status === 'done' && event.type === 'thinking_done' && event.content?.startsWith(prev.content) &&
+          event.content.length > prev.content.length) return replaceAt(items, index, { ...prev, content: event.content })
+      return items
+    }
+    if (!prev && event.type === 'thinking_done') return items
+    const startedAt = prev?.startedAt ?? now
+    const item: ChatThinkingItem = {
+      type: 'thinking', id: prev?.id ?? `thinking:${requestId}:${thinkingId}`, requestId, thinkingId,
+      title: event.type === 'thinking_start' ? event.title : prev?.title ?? 'Think',
+      summary: event.type === 'thinking_start' ? event.summary : prev?.summary,
+      content: event.type === 'thinking_done' && event.content?.startsWith(prev?.content ?? '') ? event.content
+        : (prev?.content ?? '') + (event.type === 'thinking_delta' ? event.text : ''),
+      status: event.type === 'thinking_done' ? 'done' : 'running', startedAt,
+      durationMs: event.type === 'thinking_done' ? event.durationMs ?? Math.max(0, now - startedAt) : undefined,
+    }
+    return replaceAt(items, index < 0 ? items.length : index, item)
+  }
+  const { toolUseId } = event
+  const index = items.findIndex(item => item.type === 'tool' && item.requestId === requestId && item.toolUseId === toolUseId)
+  const prev = items[index] as ChatToolItem | undefined
+  const startedAt = prev?.startedAt ?? now
+  const finished = prev && prev.status !== 'running'
+  // 既保留先到的拒绝，也接受后到的输入、输出补全，不能把终态改回运行中。
+  const item: ChatToolItem = {
+    type: 'tool', id: prev?.id ?? `tool:${requestId}:${toolUseId}`, requestId, toolUseId,
+    name: event.name || prev?.name || 'Tool',
+    inputPreview: ('inputPreview' in event && event.inputPreview) || prev?.inputPreview || '',
+    detail: finished ? prev.detail : event.type === 'tool_done' ? event.detail : ('detail' in event && event.detail) || prev?.detail,
+    output: ('output' in event ? event.output : undefined) ?? prev?.output,
+    status: finished ? prev.status : event.type === 'tool_done' ? event.status : 'running',
+    startedAt, durationMs: event.type === 'tool_done' ? event.durationMs ?? prev?.durationMs ?? Math.max(0, now - startedAt) : prev?.durationMs,
+  }
+  return replaceAt(items, index < 0 ? items.length : index, item)
 }
 
-function foldTool(prev: ChatState, event: Extract<ClaudeChatEvent, { type: 'tool_start' | 'tool_update' | 'tool_done' }>): ChatState {
-  const index = prev.items.findIndex((item) => item.type === 'tool' && item.toolUseId === event.toolUseId)
-  if (event.type === 'tool_start') {
-    if (index >= 0) { const item = prev.items[index] as ChatToolItem; return { ...prev, items: replaceAt(prev.items, index, { ...item, requestId: item.requestId ?? event.requestId, inputPreview: event.inputPreview || item.inputPreview, status: 'running' }) } }
-    return { ...prev, items: [...prev.items, { type: 'tool', id: `tool-${event.toolUseId}`, requestId: event.requestId, toolUseId: event.toolUseId, name: event.name, inputPreview: event.inputPreview, status: 'running' }] }
+function stopStep<T extends TranscriptItem>(item: T, now: number, failed: boolean): T {
+  if ((item.type === 'tool' || item.type === 'thinking') && item.status === 'running') {
+    return { ...item, status: failed ? 'error' : 'cancelled', durationMs: Math.max(0, now - (item.startedAt ?? now)) }
   }
-  if (index < 0) return prev
-  const item = prev.items[index] as ChatToolItem
-  return { ...prev, items: replaceAt(prev.items, index, event.type === 'tool_update' ? { ...item, requestId: item.requestId ?? event.requestId, inputPreview: event.inputPreview ?? item.inputPreview, detail: event.detail ?? item.detail } : { ...item, requestId: item.requestId ?? event.requestId, status: event.status, detail: event.detail ?? item.detail }) }
+  return item
+}
+
+function foldSubagent(prev: ChatState, event: SubagentEvent, now: number): ChatState {
+  const { requestId, agentKey } = event
+  const index = prev.items.findIndex(item => item.type === 'subagent' && item.requestId === requestId && item.agentKey === agentKey)
+  const current = prev.items[index] as ChatSubagentItem | undefined
+  const startedAt = current?.startedAt ?? now
+  const status = current && current.status !== 'running' ? current.status : event.status ?? 'running'
+  let steps = current?.steps ?? []
+  // 父端可能先报告成功，随后才收到同一个子流的正文及工具快照。取消或失败后保持冻结。
+  if (current && (current.status === 'cancelled' || current.status === 'error')) return prev
+  if (event.step && event.step.requestId === requestId) {
+    steps = foldStep(steps, event.step, now)
+  }
+  if (status !== 'running' && !event.step) steps = steps.map(step => stopStep(step, now, status === 'error'))
+  const keepReply = current?.result && !current.summaryOnly && event.summaryOnly
+  const item: ChatSubagentItem = {
+    type: 'subagent', id: `agent:${requestId}:${agentKey}`, requestId, agentKey, status, startedAt, steps,
+    parentKey: event.parentKey ?? current?.parentKey, title: event.title || current?.title, task: event.task || current?.task,
+    result: keepReply ? current.result : event.result || current?.result,
+    summaryOnly: keepReply ? false : event.summaryOnly ?? (event.result ? false : current?.summaryOnly),
+    durationMs: current?.durationMs ?? (status === 'running' ? undefined : Math.max(0, now - startedAt)),
+  }
+  return { ...prev, items: replaceAt(prev.items, index < 0 ? prev.items.length : index, item) }
 }
 
 function foldActivity(prev: ChatState, event: Extract<ClaudeChatEvent, { type: 'agent_activity' }>): ChatState {
@@ -84,9 +178,26 @@ function foldRewind(prev: ChatState, event: Extract<ClaudeChatEvent, { type: 'fi
   return { ...prev, items: replaceAt(prev.items, index, { ...item, status: event.status === 'reverted' ? 'reverted' : 'error', detail: event.detail ?? item.detail }) }
 }
 
-function completeAssistantMessage(items: TranscriptItem[], requestId: string, assistantMessageId: string | undefined, fallbackContent: string, status: ChatMessageItem['status'], startedAt: number, completedAt: number): TranscriptItem[] {
-  const expectedId = `assistant-${requestId}`; let found = false
-  const mapped = items.map((item): TranscriptItem => { if (item.type !== 'message' || item.role !== 'assistant' || (item.id !== expectedId && item.id !== assistantMessageId)) return item; found = true; const itemStartedAt = item.startedAt ?? startedAt; return { ...item, content: !item.content.trim() ? fallbackContent : item.content, status, startedAt: itemStartedAt, completedAt, durationMs: Math.max(0, completedAt - itemStartedAt) } })
+function completeAssistantMessage(items: TranscriptItem[], requestId: string, assistantMessageId: string | undefined, fallbackContent: string, status: Exclude<ChatMessageItem['status'], 'streaming'>, startedAt: number, completedAt: number): TranscriptItem[] {
+  const expectedId = `assistant-${requestId}`
+  let found = false
+  const mapped = items.map((item): TranscriptItem => {
+    if ('requestId' in item && item.requestId === requestId) {
+      if (item.type === 'subagent') {
+        return { ...item, status: item.status !== 'running' ? item.status : status === 'done' ? 'unavailable' : status,
+          durationMs: item.durationMs ?? Math.max(0, completedAt - (item.startedAt ?? startedAt)),
+          steps: item.steps.map(step => stopStep(step, completedAt, status === 'error')) }
+      }
+      if (item.type === 'activity' && item.status === 'running') return { ...item, status: status === 'error' ? 'error' : 'info' }
+      return stopStep(item, completedAt, status === 'error')
+    }
+    if (item.type !== 'message' || item.role !== 'assistant' || (item.id !== expectedId && item.id !== assistantMessageId)) return item
+    found = true
+    const start = item.startedAt ?? startedAt
+    const content = !item.content.trim() ? fallbackContent : status === 'error' && fallbackContent && item.content !== fallbackContent
+      ? item.content + '\n\n' + fallbackContent : item.content
+    return { ...item, content, status, startedAt: start, completedAt, durationMs: Math.max(0, completedAt - start) }
+  })
   return found || (status !== 'cancelled' && !fallbackContent.trim()) ? mapped : [...mapped, { type: 'message', id: expectedId, role: 'assistant', content: fallbackContent, status, createdAt: startedAt, startedAt, completedAt, durationMs: Math.max(0, completedAt - startedAt) }]
 }
 

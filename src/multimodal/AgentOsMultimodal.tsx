@@ -332,7 +332,7 @@ export function AgentOsMultimodalRuntime({
       ? Promise.resolve(true)
       : new Promise((resolve) => { onResolved.current = (last) => resolve(last === resolution) }),
     preview: async (command) => {
-      const preview = await previewCommand(command, activeProject, threads, projects, projectSkills, api.getSnapshot(), t)
+      const preview = await previewCommand(command, activeProject, threads, projects, projectSkills, api.getSnapshot(), t, chatRef.current?.currentModelPick()?.backendId)
       if ('target' in preview) binding.current = { commandId: command.commandId, target: preview.target }
       return preview
     },

@@ -6,15 +6,17 @@ AgentOS 是面向本地项目与长期任务的 Electron 桌面 Agent 工作台�
 
 本目录在 2026-06-23 基于产品代码和历史资料重建。2026-07-05 的模块验收快照覆盖 11 个模块和 124 个场景，115 项通过，9 项保留为真实环境人工确认。后续变更按各自的验收场景单独记录，避免把新旧范围合计或替代。
 
+[产品架构与模型选择流程](architecture.md)
+
 ## 模块索引
 
 | 模块 | 状态 | 产品文档 | 技术文档 |
 | --- | --- | --- | --- |
 | 产品总览 | 已实现，正式验收通过 | `agentos/README.md` | `agentos/technical.md` |
 | 工作区与会话 | 已实现，正式验收通过 | `workspace-session/README.md` | `workspace-session/technical.md` |
-| 聊天与 Agent 运行时 | 三种对话窗口共用多后端运行时 | `chat-agent-runtime/README.md` | `chat-agent-runtime/technical.md` |
+| 聊天与 Agent 运行时 | 三种窗口共用四个后端，支持分段思考、工具结果和子代理详情 | [使用说明](chat-agent-runtime/README.md) · [交互](chat-agent-runtime/design.md) | [技术实现](chat-agent-runtime/technical.md) |
 | 本地文件上下文 | 已实现，正式验收通过 | `file-context/README.md` | `file-context/technical.md` |
-| 模型与 Provider 设置 | 支持 Claude Provider 与三种 CLI 配置 | `model-settings/README.md` | `model-settings/technical.md` |
+| 模型与账号 | Claude Code、Codex 和 DeepSeek Harness 共用兼容的个人模型，保留工具自带模型 | [使用说明](model-settings/README.md) · [交互](model-settings/design.md) | [技术实现](model-settings/technical.md) |
 | 持久化 | 已实现，正式验收通过 | `persistence/README.md` | `persistence/technical.md` |
 | Agent Mode | 已实现，正式验收通过 | `agent-mode/README.md` | `agent-mode/technical.md` |
 | Home Plugin 数据卡片 | 已实现，正式验收通过 | `home-plugin/README.md` | `home-plugin/technical.md` |

@@ -1,4 +1,7 @@
+import '@xue160709/omni-ui-react/styles.css'
 import '../src/style.css'
+import { MultimodalProvider } from '@xue160709/omni-ui-react'
+import { agentOsMultimodalConfig } from '../src/multimodal/config'
 import { createRoot } from 'react-dom/client'
 import { I18nProvider, LOCALE_STORAGE_KEY } from '../src/i18n/i18n'
 import { Transcript } from '../src/components/chat/Transcript'
@@ -67,7 +70,11 @@ async function chat(kind) {
     onStatusChange:noop,onRefreshAgentStatus:noop,hiddenSkillPaths:[],onThreadChatStateChange:noop,
     projectWindow:kind==='main'?undefined:{draft:'',onDraftChange:noop}}
   threadChatStore.set('t',{model:'same',modelPick,items:[{id:'msg',type:'message',role:'user',status:'done',content:'old-history'}]})
-  root.render(<I18nProvider><ChatPage key={kind} {...props}/></I18nProvider>)
+  root.render(<I18nProvider>
+    <MultimodalProvider config={agentOsMultimodalConfig} resolverMode="rule-first" language="zh-CN" device="desktop">
+      <ChatPage key={kind} {...props}/>
+    </MultimodalProvider>
+  </I18nProvider>)
   await wait();await wait()
   const backend=find('.composer-backend select'), model=find('#composer-model-trigger'), permission=find('.composer-mode-button'), send=find('#btn-send'), text=find('#chat-form textarea')
   check(backend?.value==='codex' && model.textContent.includes('same') && permission,kind+' missing separate controls')

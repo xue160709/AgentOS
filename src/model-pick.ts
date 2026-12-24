@@ -1,3 +1,4 @@
+import { CLAUDE_ALIASES, CLAUDE_NATIVE, TOOL_DEFAULT, claudeModels, protocolForTool } from './shared-models'
 /**
  * Shared helpers for concrete backend/provider/model picks used by composer, threads, and Skill settings.
  */
@@ -75,6 +76,12 @@ export function buildModelPickRows(
       })
     }
 
+    if (provider.sharedModels) {
+      for (const model of provider.sharedModels) {
+        if (protocolForTool(model, 'claude-code')) add(model.id, '', model.id !== provider.model, model.supportsImages)
+      }
+      continue
+    }
     add(provider.model, slots.primary, false, providerSupportsImagesForModel(provider, provider.model, false))
     add(provider.defaultHaikuModel, slots.haiku, true, providerSupportsImagesForModel(provider, provider.defaultHaikuModel, false))
     add(provider.defaultSonnetModel, slots.sonnet, true, providerSupportsImagesForModel(provider, provider.defaultSonnetModel, false))
@@ -130,10 +137,36 @@ export function buildAllModelPickRows(
   cliSettings?: CliAgentBackendSettings,
   capabilitiesByBackend?: Partial<Record<AgentBackendId, AgentBackendCapabilities>>,
 ): ModelPickMenuRow[] {
-  return [
+  const rows = [
     ...buildModelPickRows(providers, slots, fallbackLabel),
     ...buildCliBackendModelPickRows(cliSettings, fallbackLabel, capabilitiesByBackend),
   ]
+  // 内置 Claude 使用 SDK 的本地登录，不向其传入任何个人账号。
+  for (const model of CLAUDE_ALIASES) {
+    rows.push({
+      pickKey: modelPickKey({ providerId: CLAUDE_NATIVE, anthropicModel: model }),
+      backendId: 'claude-code', backendLabel: 'Claude Code', providerId: CLAUDE_NATIVE,
+      anthropicModelId: model, useOverlayPick: false, supportsImages: true,
+      headline: 'Claude ' + model[0].toUpperCase() + model.slice(1), metaLine: 'Claude Code',
+    })
+  }
+  for (const backendId of ['codex', 'deepseek-harness'] as const) {
+    if (!cliSettings?.backends[backendId]?.enabled) continue
+    const label = backendDisplayName(backendId)
+    for (const provider of providers) {
+      if (!providerHasCredential(provider)) continue
+      for (const model of provider.sharedModels ?? []) {
+        if (!protocolForTool(model, backendId)) continue
+        rows.push({
+          pickKey: modelPickKey({ backendId, providerId: provider.id, anthropicModel: model.id }),
+          backendId, backendLabel: label, providerId: provider.id, anthropicModelId: model.id, useOverlayPick: false,
+          supportsImages: model.supportsImages && (capabilitiesByBackend?.[backendId]?.images ?? defaultCliBackendSupportsImages(backendId)),
+          headline: compactModelName(model.id, fallbackLabel), metaLine: providerMenuSubtitle(provider),
+        })
+      }
+    }
+  }
+  return rows
 }
 
 export function modelPickFromRow(row: ModelPickMenuRow): ChatModelPick {
@@ -188,8 +221,7 @@ export function resolveEffectiveModelPick(
   preferredPick?: ChatModelPick,
   cliSettings?: CliAgentBackendSettings,
 ): ChatModelPick | undefined {
-  const preferred = preferredPick ? validateModelPick(settings, preferredPick, cliSettings) : undefined
-  return preferred ?? defaultModelPickForSettings(settings, cliSettings)
+  return preferredPick ? validateModelPick(settings, preferredPick, cliSettings) : defaultModelPickForSettings(settings, cliSettings)
 }
 
 export function validateModelPick(
@@ -204,14 +236,18 @@ export function validateModelPick(
     const config = cliSettings?.backends?.[backendId]
     if (!config?.enabled) return undefined
     const model = pick.anthropicModel.trim()
-    const allowedModels = collectCliBackendModels(config.defaultModel, config.models)
-    if (!model || !allowedModels.includes(model)) return undefined
+    if (pick.providerId !== backendId) {
+      const provider = settings.providers.find(p => p.id === pick.providerId)
+      const shared = provider?.sharedModels?.find(item => item.id === model)
+      if (!provider || !providerHasCredential(provider) || !shared || !protocolForTool(shared, backendId)) return undefined
+    } else if (!model || !collectCliBackendModels(config.defaultModel, config.models).includes(model)) return undefined
     return {
       backendId,
       providerId: pick.providerId.trim() || backendId,
       anthropicModel: model,
     }
   }
+  if (pick.providerId === CLAUDE_NATIVE) return CLAUDE_ALIASES.includes(pick.anthropicModel) ? pick : undefined
   const provider = settings.providers.find((item) => item.id === pick.providerId)
   if (!provider || !providerHasCredential(provider) || !providerAcceptsAnthropicId(provider, pick.anthropicModel)) {
     return undefined
@@ -223,8 +259,8 @@ export function defaultModelPickForSettings(
   settings: ClaudeAgentSettings,
   cliSettings?: CliAgentBackendSettings,
 ): ChatModelPick | undefined {
-  const activeProvider =
-    settings.providers.find((item) => item.id === settings.activeProviderId) ?? settings.providers[0]
+  const personal = settings.activeProviderId === TOOL_DEFAULT ? [] : settings.providers
+  const activeProvider = personal.find(item => item.id === settings.activeProviderId) ?? personal[0]
   const activeModel = settings.activeAnthropicModel.trim()
   if (activeProvider && providerHasCredential(activeProvider)) {
     if (activeModel && providerAcceptsAnthropicId(activeProvider, activeModel)) {
@@ -234,7 +270,7 @@ export function defaultModelPickForSettings(
     if (first) return { providerId: activeProvider.id, anthropicModel: first }
   }
 
-  for (const provider of settings.providers) {
+  for (const provider of personal) {
     if (!providerHasCredential(provider)) continue
     const model = firstModelForProvider(provider)
     if (model) return { providerId: provider.id, anthropicModel: model }
@@ -256,7 +292,30 @@ export function defaultModelPickForSettings(
     }
   }
 
-  return undefined
+  return {providerId: CLAUDE_NATIVE, anthropicModel: CLAUDE_ALIASES[0]}
+}
+
+/** 新增、删号或取消型号时只保留原先的明确选择，不能将另一把密钥设为默认。 */
+export function retainAccountDefault(settings: ClaudeAgentSettings, providers: ClaudeAgentModelProvider[]) {
+  const previous = settings.providers.find(p => p.id === settings.activeProviderId)
+  const active = providers.find(p => p.id === previous?.id)
+  const model = settings.activeAnthropicModel || (previous && firstModelForProvider(previous))
+  if (previous && providerHasCredential(previous) && active && providerHasCredential(active) &&
+      model && providerAcceptsAnthropicId(active, model)) {
+    return { activeProviderId: active.id, activeAnthropicModel: model === active.model ? '' : model }
+  }
+  return { activeProviderId: TOOL_DEFAULT, activeAnthropicModel: '' }
+}
+
+export function isNativeRow(row: ModelPickMenuRow) {
+  const backend = resolveBackendId(row.backendId)
+  return row.providerId === (backend === 'claude-code' ? CLAUDE_NATIVE : backend)
+}
+
+export function matchingAccountRow(rows: ModelPickMenuRow[], current: ModelPickMenuRow | undefined, next: string) {
+  if (!current || isNativeRow(current)) return undefined
+  return rows.find(row => !isNativeRow(row) && resolveBackendId(row.backendId) === next &&
+    row.providerId === current.providerId && row.anthropicModelId === current.anthropicModelId)
 }
 
 export function modelRowForPick(rows: ModelPickMenuRow[], pick: ChatModelPick | undefined): ModelPickMenuRow | undefined {
@@ -291,6 +350,12 @@ export function supportsImagesForPick(
   if (pick) {
     const backendId = resolveBackendId(pick.backendId)
     if (backendId !== DEFAULT_AGENT_BACKEND_ID) {
+      if (pick.providerId !== backendId) {
+        const valid = validateModelPick(settings, pick, cliSettings)
+        if (!valid || !isCliBackendId(backendId)) return false
+        const model = settings.providers.find(p => p.id === valid.providerId)?.sharedModels?.find(m => m.id === valid.anthropicModel)
+        return Boolean(model?.supportsImages && (capabilitiesByBackend?.[backendId]?.images ?? defaultCliBackendSupportsImages(backendId)))
+      }
       const cap = capabilitiesByBackend?.[backendId]
       if (cap) return cap.images
       if (isCliBackendId(backendId)) return defaultCliBackendSupportsImages(backendId)
@@ -299,6 +364,7 @@ export function supportsImagesForPick(
   }
   const valid = validateModelPick(settings, pick, cliSettings)
   if (!valid) return fallback
+  if (valid.providerId === CLAUDE_NATIVE) return true
   const provider = settings.providers.find((item) => item.id === valid.providerId)
   return provider ? providerSupportsImagesForModel(provider, valid.anthropicModel, fallback) : fallback
 }
@@ -306,15 +372,7 @@ export function supportsImagesForPick(
 export function providerAcceptsAnthropicId(provider: ClaudeAgentModelProvider, modelId: string): boolean {
   const normalized = modelId.trim()
   if (!normalized) return false
-  return [
-    provider.model,
-    provider.defaultHaikuModel,
-    provider.defaultSonnetModel,
-    provider.defaultOpusModel,
-  ]
-    .map((value) => value.trim())
-    .filter(Boolean)
-    .includes(normalized)
+  return claudeModels(provider).includes(normalized)
 }
 
 export function providerHasCredential(provider: ClaudeAgentModelProvider): boolean {
@@ -328,6 +386,7 @@ export function providerSupportsImagesForModel(
 ): boolean {
   const normalized = modelId.trim()
   if (!normalized) return fallback
+  if (provider.sharedModels) return provider.sharedModels.find(m => m.id === normalized)?.supportsImages ?? fallback
   const matches = [
     { model: provider.model, supportsImages: provider.modelSupportsImages },
     { model: provider.defaultHaikuModel, supportsImages: provider.defaultHaikuSupportsImages },
@@ -368,22 +427,9 @@ function defaultCliBackendSupportsImages(backendId: CliAgentBackendId): boolean 
 }
 
 function firstModelForProvider(provider: ClaudeAgentModelProvider): string {
-  return [
-    provider.model,
-    provider.defaultSonnetModel,
-    provider.defaultOpusModel,
-    provider.defaultHaikuModel,
-  ]
-    .map((value) => value.trim())
-    .find(Boolean) ?? ''
+  return claudeModels(provider)[0] ?? ''
 }
 
 function providerMenuSubtitle(provider: ClaudeAgentModelProvider): string {
-  const parts = [
-    provider.name.trim() && provider.model.trim() && provider.name.trim() !== provider.model.trim()
-      ? provider.name.trim()
-      : '',
-    provider.baseUrl.trim(),
-  ].filter(Boolean)
-  return parts.join(' · ')
+  return provider.name.trim() || provider.id
 }

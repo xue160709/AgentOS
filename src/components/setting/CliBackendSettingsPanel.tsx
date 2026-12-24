@@ -173,19 +173,6 @@ export function CliBackendSettingsPanel({
             onRetry={onRetry}
             testId={`cli-backend-save-status-${backendId}`}
           />
-          <label style={{ display: 'inline-flex', alignItems: 'center', gap: 8, cursor: 'pointer', fontSize: 13 }}>
-            <input data-mm-label={t('settings.cli.enable', { name: displayName })}
-              type="checkbox"
-              checked={config.enabled}
-              onChange={(e) =>
-                onChangeImmediate(
-                  (prev) => ({ ...prev, enabled: e.target.checked }),
-                  { discreteRollback: true },
-                )
-              }
-            />
-            <span>{t('settings.cli.enable', { name: displayName })}</span>
-          </label>
         </div>
       </div>
 
