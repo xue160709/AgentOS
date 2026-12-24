@@ -1145,6 +1145,15 @@ export const ChatPage = forwardRef<ChatPageHandle, ChatPageProps>(function ChatP
   const currentRow = legacyClaude ? legacyRow : boundPick ? modelRowForPick(modelMenuRows, boundPick) : modelMenuRows.find(row => row.pickKey === modelMenuSelectionKey)
   const boundBackend = resolveBackendId((boundPick ?? currentRow)?.backendId)
   const backend = pendingBackend ?? boundBackend
+  // 直接进入聊天时也能发现工具型号，无需先打开全局设置。
+  const lastModelProbe = useRef(new Map<string, number>())
+  useEffect(() => {
+    if (!modelPickerOpen || (backend !== 'codex' && backend !== 'antigravity')) return
+    const now = Date.now()
+    if (now - (lastModelProbe.current.get(backend) ?? 0) < 60000) return
+    lastModelProbe.current.set(backend, now)
+    void window.claudeChat?.manageTools?.({ action: 'account', id: backend }).catch(() => undefined)
+  }, [backend, modelPickerOpen])
   const backendRows = modelMenuRows.filter(row => resolveBackendId(row.backendId) === backend)
   const effortOptions = !pendingBackend && currentRow && !legacyClaude
     ? availableEfforts(modelPickFromRow(currentRow), projectChatEnabled ? projectModelCatalog?.cliBackends : cliBackendSettings) : []

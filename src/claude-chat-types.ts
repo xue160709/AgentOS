@@ -60,6 +60,8 @@ export type CliAgentBackendConfig = {
   enabled: boolean
   /** Only included in the settings IPC response. Never persisted or treated as a successful login. */
   installed?: boolean
+  /** 本机发现的公开型号，只读，不随编辑写回。 */
+  discoveredModels?: string[]
   /** 本机工具公布的模型档位。仅随目录读取返回，不采信界面写入值。 */
   reasoningEfforts?: import('./reasoning-effort').EffortCatalog
   /** 留空则自动探测 PATH 与常见可执行目录 / Empty auto-detects from PATH and common bin dirs */

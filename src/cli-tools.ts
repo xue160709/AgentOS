@@ -20,6 +20,7 @@ export type ToolAction =
   | 'mirrorInstall'
   | 'mirrorUpdate'
   | 'cancel'
+  | 'account'
   | 'login'
   | 'website'
   | 'releaseNotes'
@@ -49,7 +50,19 @@ export type ToolCopy = {
   recommended?: boolean
   incompatible?: boolean
 }
+export type ToolAccount =
+  | 'token'
+  | 'signedIn'
+  | 'chatgpt'
+  | 'apiKey'
+  | 'signedOut'
+  | 'expired'
+  | 'unknown'
+  | 'configured'
 export type ToolState = {
+  connected?: boolean
+  account?: ToolAccount | 'checking'
+
   guided?: boolean
   copies?: ToolCopy[]
   mirrorVersion?: string

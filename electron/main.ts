@@ -2276,7 +2276,7 @@ if (gotSingleInstanceLock) {
     })
     ipcMain.handle('agent-backend-settings:test', (event, payload: CliAgentBackendTestPayload) => {
       if (!isAuthorizedMainWindowInvoke(event)) throw new Error('无效的设置请求。')
-      return testCliBackendAvailability(payload)
+      return testCliBackendAvailability(payload, {listModels:true})
     })
     // 本机会话可能跨项目，禁止项目窗口、预览、语音、子框架或外部文档使用。
     const requireMainDocument = (event: Electron.IpcMainInvokeEvent) => {

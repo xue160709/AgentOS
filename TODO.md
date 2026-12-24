@@ -16,7 +16,7 @@
 
 - [x] 聊天文件预览与终端启动目录，独立验收 5/5。[截图](changes/archive/2026/chg-20261225-workspace-media/view.html) · [记录](changes/archive/2026/chg-20261225-workspace-media/TODO.md)
 
-- [x] 文件、浏览器、终端、BTW 与协作。独立验收 5/5。[桌面测试](scripts/verify-side-tabs.cjs)
+- [x] 文件、浏览器、终端、BTW 与协作。独立验收 5/5。[实机截图](changes/archive/2026/chg-20261225-side-tabs/view.html) · [验收](changes/archive/2026/chg-20261225-side-tabs/TODO.md)
 
 ## 聊天智能界面
 
@@ -27,6 +27,8 @@
 - [x] 多文件夹项目与原生自定义首页。点项目名打开应用，点 ＋ 进入聊天。运行日历、日报、写作和三个 Neon 示例已完成开发自检，正式验收延后。[实测](changes/deferred/chg-20261224-project-app/view.html) · [记录](changes/deferred/chg-20261224-project-app/TODO.md)
 
 ## 模型与工具
+
+- [x] 四工具列表直显连接与账号状态、Codex 与 Antigravity 型号发现。独立验收通过。[界面](changes/archive/2026/chg-20261224-cli-account/view.html) · [验收](changes/archive/2026/chg-20261224-cli-account/verification.md)
 
 - [~] [微信聊天](changes/active/chg-20261224-weixin/TODO.md) 全局扫码、当前 CLI 对话、主动发文字与附件、任务通知、日报和单选答题已自检。6 项回归已修复，微信分支 691 项通过，待真实账号联调。
 

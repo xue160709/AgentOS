@@ -24,6 +24,9 @@ export function projectCliBackends(raw: unknown): CliAgentBackendSettings | unde
       models: Array.isArray(entry.models) ? entry.models.filter((m): m is string => typeof m === 'string') : [],
       extraArgs: [],
     }
+    if (Array.isArray(entry.discoveredModels)) {
+      config.models = [...new Set([...config.models,...entry.discoveredModels.filter((m):m is string=>typeof m==='string')])]
+    }
     const catalog = cleanEffortCatalog(entry.reasoningEfforts)
     if (catalog) {
       const models = new Set([config.defaultModel, ...config.models])

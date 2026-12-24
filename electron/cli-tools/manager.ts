@@ -8,9 +8,22 @@ import {
 } from '../../src/claude-chat-types'
 import type { ToolCommand, ToolProblem, ToolState, ToolsSnapshot } from '../../src/cli-tools'
 import { getRelease, mirrorRelease, sites, ToolError } from './releases'
-import { recommendedCopy, discoverCopies, installRelease, localVersion, locate, login } from './installation'
+import {
+  recommendedCopy,
+  discoverCopies,
+  installRelease,
+  localVersion,
+  locate,
+  login,
+  readAccount,
+  accountEnvironment,
+} from './installation'
 import { recommendExecutable } from '../agent-backends/cli-env'
-import { CLI_BACKEND_BINARY_NAMES } from '../agent-backend-settings'
+import {
+  CLI_BACKEND_BINARY_NAMES,
+  testCliBackendAvailability,
+  updateDiscoveredModels,
+} from '../agent-backend-settings'
 import { cliUsage } from './usage'
 
 export { ToolError }
@@ -29,7 +42,17 @@ type Options = {
   open(url: string): Promise<void>
   runtime?: Partial<typeof defaults>
 }
-const defaults = { discoverCopies, getRelease, installRelease, localVersion, locate, login, now: Date.now }
+const defaults = {
+  readAccount,
+  testCliBackendAvailability,
+  discoverCopies,
+  getRelease,
+  installRelease,
+  localVersion,
+  locate,
+  login,
+  now: Date.now,
+}
 type VersionCache = Partial<Record<Id, { at: number; origin: string; latest: string }>>
 
 const actions = [
@@ -40,6 +63,7 @@ const actions = [
   'install',
   'update',
   'cancel',
+  'account',
   'login',
   'website',
   'releaseNotes',
@@ -71,6 +95,8 @@ export class CliToolManager {
   private readonly cachePath: string
   private cache: VersionCache = {}
   private readonly states: ToolsSnapshot['tools'] = {}
+  private readonly connections = new Map<Id, Pick<ToolState, 'path' | 'account' | 'connected'>>()
+  private readonly checking = new Map<Id, AbortController>()
   private readonly jobs = new Map<Id, { controller: AbortController; done: Promise<void> }>()
   private readonly fallback = new Map<Id, string | undefined>()
   private readonly inspected = new Map<Id, string | undefined>()
@@ -109,6 +135,7 @@ export class CliToolManager {
     clearInterval(this.timer)
     for (const timer of this.noticeTimers.values()) clearTimeout(timer)
     for (const job of this.jobs.values()) job.controller.abort()
+    for (const check of this.checking.values()) check.abort()
     await this.settled()
   }
   async settled() {
@@ -119,7 +146,12 @@ export class CliToolManager {
     return Number.isFinite(at) && age >= 0 && age < DAY
   }
   private snapshot(): ToolsSnapshot {
-    return { sequence: this.sequence, tools: structuredClone(this.states) }
+    const tools = structuredClone(this.states)
+    for (const [id, info] of this.connections) {
+      const state = tools[id]
+      if (state && state.path === info.path) Object.assign(state, info)
+    }
+    return { sequence: this.sequence, tools }
   }
   private publish(state: ToolState) {
     const { id, notice } = state
@@ -140,10 +172,72 @@ export class CliToolManager {
     if (!this.disposed) this.options.emit(this.snapshot())
   }
 
+  // 登录和本机握手独立于发行站点的检查，不写入版本缓存。
+  private async checkConnection(id: Id) {
+    const read = () => this.options.store.load({ forEditing: true }).backends[id]
+    const config = read()
+    const found = this.runtime.locate(id, config.executablePath)
+    const path = found.path
+    this.checking.get(id)?.abort()
+    this.connections.delete(id)
+    if (!config.enabled || !path || this.disposed) return
+    const controller = new AbortController()
+    this.checking.set(id, controller)
+    const publish = (info: Pick<ToolState, 'account' | 'connected'>) => {
+      this.connections.set(id, { path, ...info })
+      this.sequence++
+      this.options.emit(this.snapshot())
+    }
+    publish({ account: 'checking' })
+    try {
+      const [account, probe] = await Promise.all([
+        cliUsage
+          .use(id, () => this.runtime.readAccount(found, controller.signal))
+          .catch(() => 'unknown' as const),
+        this.runtime
+          .testCliBackendAvailability(
+            {
+              backendId: id,
+              executablePath: path,
+              model: config.defaultModel,
+              profile: config.profile,
+              provider: config.provider,
+            },
+            { timeoutMs: 10000, listModels: true, env: accountEnvironment() },
+          )
+          .catch(() => undefined),
+      ])
+      if (controller.signal.aborted || this.disposed) return
+      const latest = read()
+      if (
+        !latest.enabled ||
+        config.defaultModel !== latest.defaultModel ||
+        config.executablePath !== latest.executablePath ||
+        latest.profile !== config.profile ||
+        latest.provider !== config.provider ||
+        this.runtime.locate(id, latest.executablePath).identity !== found.identity
+      ) {
+        this.connections.delete(id)
+        return
+      }
+      const changed =
+        probe?.discoveredModels?.length || account === 'signedOut' || account === 'expired'
+          ? updateDiscoveredModels(id, path, probe?.discoveredModels)
+          : false
+      publish({ account, connected: probe?.handshake === 'passed' })
+      if (changed || id === 'codex') this.options.catalogChanged()
+      return account
+    } finally {
+      if (this.checking.get(id) === controller) this.checking.delete(id)
+    }
+  }
+
   async command(authorized: boolean, value: unknown) {
     if (!authorized || !allowedCommand(value) || this.disposed) throw new Error('无效的工具管理请求。')
     const { action, id } = value
-    if (id && (action === 'website' || action === 'releaseNotes' || action === 'node')) {
+    if (action === 'account' && id) {
+      if (!this.states[id]?.operation) await this.checkConnection(id)
+    } else if (id && (action === 'website' || action === 'releaseNotes' || action === 'node')) {
       await this.options.open(
         action === 'node' ? 'https://nodejs.org/en/download' : sites[id][action === 'website' ? 0 : 1],
       )
@@ -295,10 +389,22 @@ export class CliToolManager {
       return
     }
     if (action === 'login') {
-      if (!path || !initial.enabled) throw new ToolError('changed')
+      if (!path || !initial.enabled || !same || id === 'deepseek-harness') throw new ToolError('changed')
+      const before = await cliUsage.use(id, () => this.runtime.readAccount(found, signal))
+      if (current().identity !== found.identity) throw new ToolError('changed')
+      if (before !== 'signedOut' && before !== 'expired') {
+        await this.checkConnection(id)
+        return
+      }
       set({ phase: 'signingIn', operation: 'login' })
       await cliUsage.use(id, () => this.runtime.login(found, signal))
-      set({ phase: 'idle', operation: undefined, notice: 'signedIn' })
+      const result = await this.checkConnection(id)
+      if (result === 'signedOut' || result === 'expired') throw new ToolError('login')
+      set({
+        phase: 'idle',
+        operation: undefined,
+        notice: result === 'signedIn' || result === 'chatgpt' ? 'signedIn' : undefined,
+      })
       this.options.catalogChanged()
       return
     }

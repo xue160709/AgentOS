@@ -15,6 +15,7 @@ import { backendDisplayName } from '../../model-pick'
 import { SaveStatusIndicator } from '../SaveStatusIndicator'
 
 type CliBackendSettingsPanelProps = {
+  accountLabel?: string
   backendId: CliAgentBackendId
   config: CliAgentBackendConfig
   saveStatus: AutoSaveStatus
@@ -46,6 +47,7 @@ const BACKEND_HINTS: Record<CliAgentBackendId, { binary: string; protocol: strin
 }
 
 export function CliBackendSettingsPanel({
+  accountLabel,
   backendId,
   config,
   saveStatus,
@@ -81,6 +83,7 @@ export function CliBackendSettingsPanel({
 
   const hint = BACKEND_HINTS[backendId]
   const displayName = backendDisplayName(backendId)
+  const choices = [...new Set([...config.models, ...(config.discoveredModels??[]), ...(testResult?.discoveredModels??[])])]
 
   const handleTest = async () => {
     if (!window.claudeChat?.testBackend) return
@@ -100,23 +103,7 @@ export function CliBackendSettingsPanel({
       })
       if (!isCurrent() || result.backendId !== targetBackendId) return
       setTestResult(result)
-      if (result.available && result.discoveredModels && result.discoveredModels.length > 0) {
-        const discovered = result.discoveredModels
-        onChangeImmediate((prev) => {
-          if (!isCurrent() || current !== prev) return prev
-          // 老版本首次探测时修正已下线的出厂列表。用户增删过模型或选过其他默认值时完整保留。
-          if (targetBackendId === 'antigravity' && prev.defaultModel === 'gemini-3-pro' &&
-            prev.models.join(',') === 'gemini-3-pro,gemini-3-flash' && !discovered.includes(prev.defaultModel)) {
-            return { ...prev, models: discovered, defaultModel: discovered[0] }
-          }
-          const merged = Array.from(new Set([...prev.models, ...discovered]))
-          return {
-            ...prev,
-            models: merged,
-            defaultModel: prev.defaultModel || merged[0] || '',
-          }
-        })
-      }
+      // 自动发现结果只作为选项，不能覆盖默认选择或持久化整个远端目录。
     } catch (error) {
       if (!isCurrent()) return
       setTestResult({
@@ -250,7 +237,7 @@ export function CliBackendSettingsPanel({
         >
           <div>{t('chat.probeVersion')} · {testResult.version || t('chat.probeUnknown')}</div>
           <div>{t('chat.probeProtocol')} · {t(testResult.handshake === 'passed' ? 'chat.probePassed' : testResult.handshake === 'failed' ? 'chat.probeFailed' : 'chat.probeUnknown')}</div>
-          <div>{t('chat.probeAccount')} · {t('chat.probeUnknown')}</div>
+          <div>{t('chat.probeAccount')} · {accountLabel??t('chat.probeUnknown')}</div>
           <div>{t('chat.probeModels')} · {testResult.discoveredModels?.length ? t('chat.detectedModels', { count: testResult.discoveredModels.length }) : t('chat.probeUnknown')}</div>
           {testResult.executablePath && <div>{testResult.executablePath}</div>}
           {!testResult.available && <strong>{testResult.reason || t('chat.probeFailed')}</strong>}
@@ -269,8 +256,8 @@ export function CliBackendSettingsPanel({
             onChangeImmediate((prev) => ({ ...prev, defaultModel: value }))
           }}
         >
-          {config.models.length === 0 ? <option value="">{t('settings.cli.empty')}</option> : null}
-          {config.models.map((model) => (
+          {choices.length === 0 ? <option value="">{t('settings.cli.empty')}</option> : null}
+          {choices.map((model) => (
             <option key={model} value={model}>
               {model}
             </option>

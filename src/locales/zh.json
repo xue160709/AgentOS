@@ -1847,7 +1847,7 @@
       "resetPath": "清除失效路径，自动查找",
       "login": "登录 {{name}}",
       "signingIn": "请在浏览器中登录…",
-      "signedIn": "登录成功，可以使用工具自带的模型了。",
+      "signedIn": "登录成功。",
       "personal": "使用我的模型",
       "personalHelp": "在聊天里选择 {{tool}}，再从「我的模型」选择 {{names}} 下的型号。",
       "manualHint": "请通过原安装渠道更新。更新完成后，点击「重新检测」。",
@@ -1870,6 +1870,22 @@
       "current": "当前使用",
       "mirror": "用备用源下载",
       "mirrorHint": "本次从第三方 npmmirror 下载 {{version}}，按预存的官方摘要校验。不会更改系统下载源或模型服务。",
+      "connection": {
+        "checking": "正在检测…",
+        "connected": "本机已连接",
+        "disconnected": "本机连接失败"
+      },
+      "account": {
+        "token": "本机已配置令牌",
+        "checking": "正在检查账号…",
+        "signedIn": "已登录",
+        "chatgpt": "已通过 ChatGPT 登录",
+        "apiKey": "已配置 API Key",
+        "signedOut": "自带账号未登录",
+        "expired": "登录已过期",
+        "unknown": "暂时无法确认登录状态",
+        "configured": "使用本机配置或我的模型"
+      },
       "origin": {
         "app": "随其他应用安装",
         "bun": "Bun",

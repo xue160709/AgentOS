@@ -671,3 +671,116 @@ test('AC-CD-001 prefer a working stable CLI over a preview bundled with another 
   assert.equal(mod.exports.recommendedCopy([preview, stable]), stable)
   assert.equal(mod.exports.recommendedCopy([preview]), preview)
 })
+
+test('AC-AUTH-001/002 account responses stay distinct from failed or unsupported status commands', () => {
+  const { parseAccount: parse } = mod.exports
+  assert.equal(parse('codex', 0, '', 'Warning: PATH\nLogged in using ChatGPT'), 'chatgpt')
+  assert.equal(parse('codex', 0, '', 'Logged in using an API key - sk-test-hidden'), 'apiKey')
+  assert.equal(parse('codex', 1, '', 'Not logged in'), 'signedOut')
+  assert.equal(parse('codex', 2, '', 'Not logged in'), 'unknown')
+  assert.equal(parse('claude-code', 0, '{"loggedIn":true,"authMethod":"api_key"}', ''), 'apiKey')
+  assert.equal(parse('claude-code', 0, '{"loggedIn":true,"authMethod":"oauth_token"}', ''), 'token')
+  assert.equal(parse('claude-code', 1, '{"loggedIn":false,"authMethod":"none"}', ''), 'signedOut')
+  assert.equal(parse('claude-code', 1, 'invalid', ''), 'unknown')
+  assert.equal(parse('antigravity', 0, 'Signed in as demo@example.invalid (Google OAuth).', ''), 'signedIn')
+  assert.equal(parse('antigravity', 1, '', "Error: not signed in; run 'agy login' to sign in"), 'signedOut')
+  assert.equal(
+    parse('antigravity', 1, '', 'Error: could not verify saved credentials: network error'),
+    'unknown',
+  )
+  assert.equal(parse('antigravity', 1, '', 'Error: session expired'), 'expired')
+})
+
+test('AC-AUTH-002/004 login exit is insufficient, independent of version server or handshake status', async (t) => {
+  let account = 'signedOut',
+    connected = true,
+    logins = 0
+  const f = fixture(t, home(t), {
+    readAccount: async () => account,
+    login: async () => {
+      logins++
+    },
+    getRelease: async () => {
+      throw new ToolError('network')
+    },
+    testCliBackendAvailability: async () => ({ handshake: connected ? 'passed' : 'failed' }),
+  })
+  f.config.backends.codex.enabled = true
+  await f.run('inspect', 'codex')
+  await f.run('account', 'codex')
+  assert.equal(f.row('codex').problem, 'network')
+  assert.equal(f.row('codex').account, 'signedOut')
+  assert.equal(f.row('codex').connected, true)
+  await f.run('login', 'codex')
+  assert.equal(logins, 1)
+  assert.equal(f.row('codex').problem, 'login')
+  assert.notEqual(f.row('codex').notice, 'signedIn')
+  account = 'chatgpt'
+  connected = false
+  await f.run('login', 'codex')
+  assert.equal(logins, 1)
+  assert.equal(f.row('codex').connected, false)
+  assert.equal(f.row('codex').account, 'chatgpt')
+})
+
+test('AC-AUTH-003 stale account result cannot overwrite a new executable', async (t) => {
+  let finish
+  const pending = new Promise((resolve) => {
+    finish = resolve
+  })
+  const f = fixture(t, home(t), {
+    readAccount: async (file) => (file.path === '/replacement' ? 'apiKey' : pending),
+    testCliBackendAvailability: async () => ({ handshake: 'passed', reason: 'secret-credential' }),
+  })
+  f.config.backends.codex.enabled = true
+  await f.run('inspect', 'codex')
+  const first = f.manager.command(true, { id: 'codex', action: 'account' })
+  await tick()
+  f.config.backends.codex.executablePath = '/replacement'
+  Object.assign(f.files.codex, { path: '/replacement', identity: 'new' })
+  await f.run('inspect', 'codex')
+  await f.run('account', 'codex')
+  finish('signedOut')
+  await first
+  assert.equal(f.row('codex').account, 'apiKey')
+  assert.ok(!JSON.stringify(f.events).includes('secret-credential'))
+})
+
+test('AC-AUTH-005 visible cached and live Codex models reach the public menu without writing the catalogue', (t) => {
+  const base = home(t),
+    prev = process.env.CODEX_HOME
+  process.env.CODEX_HOME = base
+  t.after(() => {
+    if (prev === undefined) delete process.env.CODEX_HOME
+    else process.env.CODEX_HOME = prev
+  })
+  const path = join(base, 'codex')
+  writeExecutable(path, '1.0.0')
+  const settings = createDefaultCliAgentBackendSettings()
+  Object.assign(settings.backends.codex, {
+    enabled: true,
+    executablePath: path,
+    defaultModel: 'pinned',
+    models: ['pinned'],
+  })
+  writeFileSync(
+    join(base, 'models_cache.json'),
+    JSON.stringify({
+      models: [
+        { slug: 'new-model', visibility: 'list', supported_reasoning_levels: [{ effort: 'high' }] },
+        { slug: 'hidden', visibility: 'hide' },
+        { slug: 'sk-test-secret', visibility: 'list' },
+      ],
+    }),
+  )
+  const { withCliInstallationStatus, updateDiscoveredModels, normalizeCliAgentBackendSettings } = mod.exports
+  const local = withCliInstallationStatus(settings)
+  assert.deepEqual(local.backends.codex.discoveredModels, ['new-model'])
+  assert.deepEqual(local.backends.codex.reasoningEfforts['new-model'], ['high'])
+  updateDiscoveredModels('codex', path, ['one', 'two', 'two'])
+  const live = withCliInstallationStatus(settings)
+  assert.deepEqual(live.backends.codex.discoveredModels, ['one', 'two'])
+  assert.deepEqual(normalizeCliAgentBackendSettings(live).backends.codex.models, ['pinned'])
+  assert.equal(normalizeCliAgentBackendSettings(live).backends.codex.discoveredModels, undefined)
+  updateDiscoveredModels('codex', path)
+})

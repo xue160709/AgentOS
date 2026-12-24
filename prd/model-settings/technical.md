@@ -22,6 +22,9 @@
 
 ## 本机工具的发现和维护
 
+- 账号检查与发行站点分开。使用当前选定程序的只读状态命令和握手，主进程只返回状态枚举，切换路径后丢弃旧响应，登录返回后复查。DeepSeek Harness 仅报告配置方式。
+- Codex 使用 model/list 和本机 models_cache.json 的可见型号，Antigravity 读取 agy models。发现项按程序路径保留在内存中，合并到公开目录、思考强度与提交前校验。单独保存用户选择，不批量回写发现项。
+
 - [配置仓库](../../electron/agent-backend-settings.ts) 将四个工具的启用偏好、指定路径和候选保存在 `agent-backend-settings.json`。[程序解析](../../electron/agent-backends/cli-env.ts) 复用于检测、更新和运行。显式路径无效时停止，交给用户修改或清除。迁移保留 Claude Code 原有的默认启用偏好，实际可用还需要本机程序。
 - [主进程管理器](../../electron/cli-tools/manager.ts) 只接受主窗口发出的固定操作和工具标识。每个工具各自串行处理，界面按序号读取进度。版本信息存于 `cli-release-checks.json`，有效期 24 小时。启动和每小时检查到期项，手动检查绕过缓存。缺失时不查远端版本。只检查版本不会安装或更新。
 - Claude Code 测试连接和实际运行使用相同的必需启动参数。不能识别参数时，返回固定更新提示和实际路径。检测版本号成功不代表握手成功。

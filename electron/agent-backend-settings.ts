@@ -68,9 +68,24 @@ export function createDefaultCliAgentBackendSettings(): CliAgentBackendSettings 
   }
 }
 
-let effortCache: { file: string; mtime: number; value: EffortCatalog } | undefined
+let effortCache: { file: string; mtime: number; names:string[]; value: EffortCatalog } | undefined
 
-// 读取 Codex 已缓存的模型能力，无需启动工具或联网。只投影配置中模型的公开档位。
+const discovered = new Map<CliAgentBackendId,{path:string;names:string[]}>()
+function publicNames(values:unknown[]) {
+  return [...new Set(values.filter((name):name is string => typeof name==='string' &&
+    /^[a-z0-9][a-z0-9._:/-]{0,127}$/i.test(name) && !/^sk-/i.test(name)))].slice(0,256)
+}
+export function updateDiscoveredModels(id:CliAgentBackendId, path:string, models?:string[]) {
+  if(id!=='codex' && id!=='antigravity') return false
+  const previous=discovered.get(id)
+  const names=publicNames(models??[])
+  if(!names.length) return discovered.delete(id)
+  if(previous?.path===path && JSON.stringify(previous.names)===JSON.stringify(names)) return false
+  discovered.set(id,{path,names})
+  return true
+}
+// Codex 本地目录可用于离线选择，不据此推断已登录。
+
 function codexEfforts(config: CliAgentBackendConfig) {
   const file = path.join(process.env.CODEX_HOME || path.join(os.homedir(),'.codex'),'models_cache.json')
   try {
@@ -81,10 +96,12 @@ function codexEfforts(config: CliAgentBackendConfig) {
       if (!Array.isArray(models)) return
       const rows = models.filter(m=>typeof m?.slug === 'string' && Array.isArray(m.supported_reasoning_levels))
         .map(m=>[m.slug,m.supported_reasoning_levels.map((item:{effort?:string})=>item?.effort)])
-      effortCache = {file,mtime:stat.mtimeMs,value:cleanEffortCatalog(Object.fromEntries(rows)) ?? {}}
+      const names=publicNames(models.filter(m=>m?.visibility==='list' && !m.hidden).map(m=>m.slug))
+      effortCache = {file,mtime:stat.mtimeMs,names,value:cleanEffortCatalog(Object.fromEntries(rows)) ?? {}}
     }
+    config.discoveredModels ??= effortCache.names
     const catalog = effortCache.value
-    return Object.fromEntries([config.defaultModel,...config.models].filter(m=>Object.hasOwn(catalog,m)).map(m=>[m,catalog[m]]))
+    return Object.fromEntries([config.defaultModel,...config.models,...(config.discoveredModels??[])].filter(m=>Object.hasOwn(catalog,m)).map(m=>[m,catalog[m]]))
   } catch { return undefined }
 }
 
@@ -93,7 +110,10 @@ export function withCliInstallationStatus(settings: CliAgentBackendSettings): Cl
   const result = cloneSettings(settings)
   for (const id of CLI_AGENT_BACKEND_IDS) {
     const config = result.backends[id]
-    config.installed = resolveCliExecutablePath(CLI_BACKEND_BINARY_NAMES[id], config.executablePath).found
+    const resolved=resolveCliExecutablePath(CLI_BACKEND_BINARY_NAMES[id], config.executablePath)
+    config.installed=resolved.found
+    const live=discovered.get(id)
+    if(resolved.found && live && live.path===resolved.path) config.discoveredModels=[...live.names]
     if (config.installed && id === 'codex') {
       const catalog = codexEfforts(config)
       if (catalog && Object.keys(catalog).length) config.reasoningEfforts = catalog
@@ -209,12 +229,12 @@ function cloneSettings(settings: CliAgentBackendSettings): CliAgentBackendSettin
  */
 export async function testCliBackendAvailability(
   payload: CliAgentBackendTestPayload,
-  options: { timeoutMs?: number; env?: Record<string, string | undefined> } = {},
+  options: { listModels?:boolean; timeoutMs?: number; env?: Record<string, string | undefined> } = {},
 ): Promise<CliAgentBackendTestResult> {
   return cliUsage.use(payload.backendId, () => probeTool(payload, options))
 }
 
-async function probeTool(payload: CliAgentBackendTestPayload, options: {timeoutMs?: number; env?: Record<string, string | undefined>}): Promise<CliAgentBackendTestResult> {
+async function probeTool(payload: CliAgentBackendTestPayload, options: {listModels?:boolean;timeoutMs?: number; env?: Record<string, string | undefined>}): Promise<CliAgentBackendTestResult> {
   const { backendId } = payload
   const binaryName = CLI_BACKEND_BINARY_NAMES[backendId]
   if (!CLI_AGENT_BACKEND_IDS.includes(backendId) || !binaryName) {
@@ -288,6 +308,7 @@ async function probeTool(payload: CliAgentBackendTestPayload, options: {timeoutM
       await client.close()
     }
   }
+  let discoveredModels: string[] | undefined
   const args = backendId === 'codex' ? ['app-server'] : backendId === 'antigravity' ? ['acp'] : ['--profile', payload.profile?.trim() || 'sdk']
   const client = new StdioJsonRpcClient({ command: resolved.path, args, env })
   try {
@@ -295,6 +316,13 @@ async function probeTool(payload: CliAgentBackendTestPayload, options: {timeoutM
       timeoutMs: options.timeoutMs ?? 30000, provider: payload.provider,
       model: payload.model || createDefaultCliAgentBackendSettings().backends[backendId].defaultModel,
     })
+    if(backendId==='codex' && options.listModels){
+      try {
+        const result=await client.request<{data?:Array<{id?:string;model?:string;hidden?:boolean}>}>(
+          'model/list',{includeHidden:false,limit:100},{timeoutMs:Math.min(timeoutMs,5000)})
+        if(Array.isArray(result?.data)) discoveredModels=publicNames(result.data.filter(m=>m && !m.hidden).map(m=>m.model||m.id))
+      } catch { /* 无网络或不支持目录时仍保留握手结果 */ }
+    }
   } catch (error) {
     return { backendId, version, executablePath: resolved.path, available: false, handshake: 'failed',
       reason: '协议握手失败，请检查路径和配置后重试。' }
@@ -303,7 +331,6 @@ async function probeTool(payload: CliAgentBackendTestPayload, options: {timeoutM
   }
 
   // 对 Antigravity 额外尝试探测 `agy models`（Q-003 = A）
-  let discoveredModels: string[] | undefined
   if (backendId === 'antigravity') {
     discoveredModels = await probeAntigravityModels(resolved.path, env, timeoutMs).catch(() => undefined)
   }

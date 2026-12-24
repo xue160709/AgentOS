@@ -43,6 +43,15 @@ exports.fixture = ({ profile, load, backends, catalogChanged, emit }) => {
           ? { id, identity: found.path, ...found }
           : { id, origin: 'missing' }
       },
+      async readAccount({ id }) {
+        if (id === 'deepseek-harness') return 'configured'
+        if (id === 'codex') return state.auth || 'chatgpt'
+        if (id === 'antigravity') return 'signedIn'
+        return logins.includes(id) ? 'signedIn' : 'signedOut'
+      },
+      async testCliBackendAvailability() {
+        return { available: true, handshake: 'passed' }
+      },
       async login({ id }) {
         logins.push(id)
       },
@@ -221,7 +230,30 @@ exports.verify = async ({ main, js, body, count, click, capture, until, wait, pa
       )
     await press(row(id) + ' .model-tool-more')
   }
+  await see('已通过 ChatGPT 登录')
+  await until(
+    () => run('document.querySelectorAll(".model-tool-health[data-connection=connected]").length===4'),
+    'four local handshakes',
+  )
+  assert.equal(await count(main, '.model-tool-panel'), 0)
   await snap('09-installed')
+  await press(row('codex') + ' .model-tool-more')
+  assert.ok(!(await body(main)).includes('登录 Codex'))
+  f.state.auth = 'unknown'
+  await run('window.dispatchEvent(new Event("focus"))')
+  await see('暂时无法确认登录状态')
+  assert.ok(!(await body(main)).includes('登录 Codex'))
+  f.state.auth = 'apiKey'
+  await run('window.dispatchEvent(new Event("focus"))')
+  await until(
+    () => run('document.querySelector("#model-tool-codex").innerText.includes("已配置 API Key")'),
+    'key state',
+  )
+  f.state.auth = 'chatgpt'
+  await run('window.dispatchEvent(new Event("focus"))')
+  await see('已通过 ChatGPT 登录')
+  await press(row('codex') + ' .model-tool-more')
+  pass('AC-AUTH-001/002/003/004 visible health, sign-in verified, unknown and API key, focus recovery')
   main.setContentSize(700, 670)
   await wait(260)
   await snap('10-narrow')
@@ -244,5 +276,38 @@ exports.verify = async ({ main, js, body, count, click, capture, until, wait, pa
   assert.equal(await count(main, '.model-tools [role=switch]:checked'), 0)
   assert.equal(await count(main, '.model-tools .model-tool-panel'), 0)
   await snap('11-disabled')
+  assert.equal(await count(main, '.model-tool-health'), 0)
+  f.backends.backends.codex.models = ['gpt-6.1-terra']
+  f.backends.backends.codex.defaultModel = 'gpt-6.1-terra'
+  f.backends.backends.codex.discoveredModels = ['gpt-6.1-terra', 'gpt-6.2-astra', 'gpt-6.3-astra']
+  await press('[data-testid=tools-check]:not(:disabled)')
+  await wait(250)
+  await press(toggle('codex'))
+  await ready('codex')
+  await go('')
+  await find('#composer-model-trigger:enabled')
+  await wait(300)
+  await press('#composer-model-trigger')
+  await find('.composer-backend select')
+  await run(
+    '(()=>{const el=document.querySelector(".composer-backend select");el.value="codex";el.dispatchEvent(new Event("change",{bubbles:true}))})()',
+  )
+  await until(
+    () =>
+      run(
+        '[...document.querySelectorAll(".composer-model-option")].some(el=>el.innerText.includes("gpt-6.3-astra"))',
+      ),
+    'discovered Codex option',
+  )
+  await wait(180)
+  await capture(main, 'tools-codex-choices')
+  await run(
+    '[...document.querySelectorAll(".composer-model-option")].find(el=>el.innerText.includes("gpt-6.3-astra")).click()',
+  )
+  await until(
+    () => run('document.querySelector("#composer-model-trigger").innerText.includes("gpt-6.3-astra")'),
+    'picked discovered model',
+  )
+  pass('AC-AUTH-005 choose a discovered native Codex model from the chat menu')
   pass('AC-CLI-001/006 four installed tools, narrow window, disabled state persists, no hidden fallback')
 }

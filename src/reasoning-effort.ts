@@ -62,7 +62,7 @@ export function availableEfforts(pick?: ChatModelPick, settings?: CliAgentBacken
     case 'antigravity': {
       const { family, effort } = agyVariant(model)
       const variants = new Set(
-        (settings?.backends.antigravity?.models ?? [])
+        [...(settings?.backends.antigravity?.models ?? []), ...(settings?.backends.antigravity?.discoveredModels ?? [])]
           .map(agyVariant)
           .filter((v) => v.family === family)
           .map((v) => v.effort),

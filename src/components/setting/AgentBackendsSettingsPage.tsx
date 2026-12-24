@@ -134,14 +134,16 @@ export function AgentBackendsSettingsPage() {
     setUnavailable(false)
   }
   const command = async (action: ToolAction, id?: Id) => {
-    if (action !== 'cancel') {
+    if (action !== 'cancel' && action !== 'account') {
       await autoSave.flush()
       if (autoSave.getState().status === 'error') return
     }
     try {
       const result = await window.claudeChat?.manageTools?.({ action, id })
       if (result) receive(result)
-      if (action === 'inspect' || action === 'check') loadSettings()
+      if (action === 'inspect' || action === 'check' || action === 'account' || action === 'login')
+        loadSettings()
+      if (action === 'inspect' && id) void command('account', id)
     } catch {
       setUnavailable(true)
     }
@@ -204,6 +206,40 @@ export function AgentBackendsSettingsPage() {
     if (!requested()) setActive(completed)
     void autoSave.flush().then(loadSettings)
   }, [snapshot])
+
+  // 只在设置可见时检查已启用的安装。切换路径、登录返回或从终端回来时刷新。
+  const probeKeys = useRef(new Map<Id, string>())
+  useEffect(() => {
+    if (!settings || save.status === 'saving') return
+    for (const id of CLI_AGENT_BACKEND_IDS) {
+      const config = settings.backends[id]
+      const tool = snapshot.tools[id]
+      if (!config.enabled || !config.installed || !tool?.path) {
+        probeKeys.current.delete(id)
+        continue
+      }
+      if (tool.operation || (tool.phase === 'checking' && !tool.version)) continue
+      const key = JSON.stringify([
+        tool.path,
+        tool.version,
+        config.executablePath,
+        config.profile,
+        config.provider,
+        config.defaultModel,
+      ])
+      if (probeKeys.current.get(id) === key) continue
+      probeKeys.current.set(id, key)
+      void command('account', id)
+    }
+  }, [settings, snapshot, save.status])
+  useEffect(() => {
+    const refresh = () => {
+      if (document.hidden) return
+      for (const id of probeKeys.current.keys()) void command('account', id)
+    }
+    window.addEventListener('focus', refresh)
+    return () => window.removeEventListener('focus', refresh)
+  }, [])
 
   const noneInstalled = settings && CLI_AGENT_BACKEND_IDS.every((id) => !settings.backends[id].installed)
   const checkLabel = t(noneInstalled ? 'settings.tools.inspect' : 'settings.tools.check')
@@ -277,6 +313,14 @@ export function AgentBackendsSettingsPage() {
                       ['brew', 'bun', 'pnpm', 'yarn'].includes(state.origin) &&
                       state.phase === 'installing'
                     )
+                  const account = state?.account ?? 'checking'
+                  const needsLogin = account === 'signedOut' || account === 'expired'
+                  const connection =
+                    state?.connected === undefined
+                      ? 'checking'
+                      : state.connected
+                        ? 'connected'
+                        : 'disconnected'
                   const manual = state?.guided || state?.origin === 'manual'
                   const invalid = missing && Boolean(config.executablePath)
                   const currentCopy = state?.copies?.find((copy) => copy.path === state.path)
@@ -338,7 +382,20 @@ export function AgentBackendsSettingsPage() {
                     >
                       <div className={'model-tool-heading' + (missing ? ' is-missing' : '')}>
                         <div className="model-tool-name">
-                          <strong>{label}</strong>
+                          <div className="model-tool-identity">
+                            <strong>{label}</strong>
+                            {!missing && config.enabled && (
+                              <span
+                                className="model-tool-health"
+                                role="status"
+                                data-testid={'health-' + id}
+                                data-connection={connection}
+                              >
+                                {t(`settings.tools.connection.${connection}`)}
+                                {account !== 'checking' && ' · ' + t(`settings.tools.account.${account}`)}
+                              </span>
+                            )}
+                          </div>
                           <span className="model-tool-state" role="status">
                             {[version, status].filter(Boolean).join(' · ')}
                           </span>
@@ -442,7 +499,7 @@ export function AgentBackendsSettingsPage() {
                       {selected && (
                         <div className="model-tool-panel" id={'panel-' + id}>
                           <div className="model-tool-actions">
-                            {!missing && config.enabled && id !== 'deepseek-harness' && (
+                            {!missing && config.enabled && needsLogin && id !== 'deepseek-harness' && (
                               <button
                                 className="btn btn-secondary btn-compact"
                                 data-mm-label={t('settings.tools.login', { name: label })}
@@ -557,6 +614,9 @@ export function AgentBackendsSettingsPage() {
                                 </div>
                               )}
                               <CliBackendSettingsPanel
+                                accountLabel={
+                                  config.enabled ? t(`settings.tools.account.${account}`) : undefined
+                                }
                                 backendId={id}
                                 config={config}
                                 saveStatus={save.status}

@@ -1847,7 +1847,7 @@
       "resetPath": "Clear invalid path and detect again",
       "login": "Sign in to {{name}}",
       "signingIn": "Finish signing in using your browser…",
-      "signedIn": "Signed in. You can now use the built-in models.",
+      "signedIn": "Signed in.",
       "personal": "Use my models",
       "personalHelp": "Choose {{tool}} in chat, then pick a model from {{names}} under My models.",
       "manualHint": "Update through the original installation source, then select Detect again.",
@@ -1870,6 +1870,22 @@
       "current": "In use",
       "mirror": "Try a mirror",
       "mirrorHint": "Use third-party npmmirror for {{version}} this time only. Files are checked against pinned official hashes. System settings and model services stay unchanged.",
+      "connection": {
+        "checking": "Checking…",
+        "connected": "CLI connected",
+        "disconnected": "CLI connection failed"
+      },
+      "account": {
+        "token": "Local token configured",
+        "checking": "Checking account…",
+        "signedIn": "Signed in",
+        "chatgpt": "Signed in with ChatGPT",
+        "apiKey": "API key configured",
+        "signedOut": "Not signed in",
+        "expired": "Sign-in expired",
+        "unknown": "Sign-in could not be verified",
+        "configured": "Local configuration or personal models"
+      },
       "origin": {
         "app": "Bundled with another app",
         "bun": "Bun",

@@ -112,7 +112,7 @@ export function buildCliBackendModelPickRows(
   for (const backendId of CLI_AGENT_BACKEND_IDS) {
     const config = cliSettings.backends[backendId]
     if (backendId === 'claude-code' || !config || !toolReady(cliSettings, backendId)) continue
-    const candidateModels = collectCliBackendModels(config.defaultModel, config.models)
+    const candidateModels = collectCliBackendModels(config.defaultModel, [...config.models,...(config.discoveredModels ?? [])])
     if (candidateModels.length === 0) continue
     const label = backendDisplayName(backendId)
     const supportsImages = capabilitiesByBackend?.[backendId]?.images ?? defaultCliBackendSupportsImages(backendId)
@@ -257,7 +257,7 @@ export function validateModelPick(
       const provider = settings.providers.find(p => p.id === pick.providerId)
       const shared = provider?.sharedModels?.find(item => item.id === model)
       if (!provider || !providerHasCredential(provider) || !shared || !protocolForTool(shared, backendId)) return undefined
-    } else if (!model || !collectCliBackendModels(config.defaultModel, config.models).includes(model)) return undefined
+    } else if (!model || !collectCliBackendModels(config.defaultModel, [...config.models,...(config.discoveredModels ?? [])]).includes(model)) return undefined
     return {
       backendId,
       providerId: pick.providerId.trim() || backendId,
@@ -303,7 +303,7 @@ export function defaultModelPickForSettings(
     for (const backendId of CLI_AGENT_BACKEND_IDS) {
       const config = cliSettings.backends[backendId]
       if (backendId === 'claude-code' || !config || !toolReady(cliSettings, backendId)) continue
-      const models = collectCliBackendModels(config.defaultModel, config.models)
+      const models = collectCliBackendModels(config.defaultModel, [...config.models,...(config.discoveredModels ?? [])])
       if (models.length > 0) {
         return {
           backendId,

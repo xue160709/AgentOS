@@ -4,9 +4,11 @@
 |---|---|---|---|
 | `chg-20261225-file-actions` | 项目文件操作 | 已归档（verified · 4/4） | [截图](archive/2026/chg-20261225-file-actions/view.html) · [验收](archive/2026/chg-20261225-file-actions/TODO.md) |
 | `chg-20261225-workspace-media` | 聊天文件与终端目录 | 已归档（verified · 5/5） | [截图](archive/2026/chg-20261225-workspace-media/view.html) · [验收](archive/2026/chg-20261225-workspace-media/TODO.md) |
-| `chg-20261225-side-tabs` | 右侧多标签工作区 | 已归档（verified · 5/5） | [桌面测试](../scripts/verify-side-tabs.cjs) |
+| `chg-20261225-group-context` | 群聊上下文与状态 | 实施中 | [方案](active/chg-20261225-group-context/view.html) · [开发清单](active/chg-20261225-group-context/TODO.md) |
+| `chg-20261225-side-tabs` | 右侧多标签工作区 | 已归档（verified · 5/5） | [截图](archive/2026/chg-20261225-side-tabs/view.html) · [验收](archive/2026/chg-20261225-side-tabs/TODO.md) |
 | `chg-20261224-chat-ui` | 聊天智能界面 | delivered · 修订 1 · 5 项待验收 | [界面](deferred/chg-20261224-chat-ui/view.html) · [自检](deferred/chg-20261224-chat-ui/TODO.md) |
 | `chg-20261224-project-app` | 多文件夹与原生项目首页 | delivered · 修订 2 · 10 项待验收 | [实测](deferred/chg-20261224-project-app/view.html) · [自检](deferred/chg-20261224-project-app/TODO.md) |
+| `chg-20261224-cli-account` | 工具账号与型号选择 | 已归档（verified · 修订 2） | [界面](archive/2026/chg-20261224-cli-account/view.html) · [记录](archive/2026/chg-20261224-cli-account/verification.md) |
 | `chg-20261224-weixin` | 微信聊天 | 开发自检通过，待真实账号联调 | [进度](active/chg-20261224-weixin/TODO.md) |
 | `chg-20261224-cli-discovery` | 多版本与下载恢复 | 已归档（verified · 5/5） | [界面](archive/2026/chg-20261224-cli-discovery/view.html) · [验收](archive/2026/chg-20261224-cli-discovery/verification.md) |
 | `chg-20261224-group-threads` | 群聊与子对话 | 已归档（verified · revision 1 · 9/9） | [使用说明](archive/2026/chg-20261224-group-threads/view.html) · [验收记录](archive/2026/chg-20261224-group-threads/verification.md) |

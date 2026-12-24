@@ -21,7 +21,7 @@ import { dirname, join, relative, resolve, sep } from 'node:path'
 import { promisify } from 'node:util'
 import { prerelease, rcompare, satisfies, valid } from 'semver'
 import type { CliAgentBackendId as Id } from '../../src/claude-chat-types'
-import type { ToolCopy, ToolOrigin, ToolPhase } from '../../src/cli-tools'
+import type { ToolAccount, ToolCopy, ToolOrigin, ToolPhase } from '../../src/cli-tools'
 import { CLI_BACKEND_BINARY_NAMES as binaries } from '../agent-backend-settings'
 import {
   buildCliExecutableEnv,
@@ -313,6 +313,100 @@ export async function discoverCopies(
   return rows
 }
 
+export function accountEnvironment(home = homedir()) {
+  const env = environment(home)
+  for (const key of ['CODEX_HOME', 'CLAUDE_CONFIG_DIR', 'XDG_CONFIG_HOME'])
+    if (process.env[key]) env[key] = process.env[key]
+  return env
+}
+
+// 只返回枚举。CLI 可能把邮箱、密钥片段或授权地址写到 stdout 或 stderr。
+export function parseAccount(id: Id, code: number, stdout: string, stderr: string): ToolAccount {
+  const output = (stdout + '\n' + stderr).trim()
+  if (code !== 0 && code !== 1) return 'unknown'
+  if (id === 'claude-code') {
+    try {
+      const info = JSON.parse(stdout)
+      if (info.loggedIn === true && code === 0) {
+        if (info.authMethod === 'oauth_token') return 'token'
+        return /^(api[_-]?key|apiKeyHelper)$/i.test(info.authMethod) || info.apiKeySource
+          ? 'apiKey'
+          : 'signedIn'
+      }
+      if (
+        info.loggedIn === false &&
+        (!info.authMethod || info.authMethod === 'none') &&
+        !info.error &&
+        !stderr.trim()
+      )
+        return 'signedOut'
+    } catch {
+      /* 非结构化结果不能证明未登录 */
+    }
+    return 'unknown'
+  }
+  if (
+    code === 1 &&
+    /^(?:error: )?(?:session expired|credentials (?:have )?expired|refresh token (?:has )?expired)[.!]?$/im.test(
+      output,
+    )
+  )
+    return 'expired'
+  if (id === 'codex') {
+    if (code === 1 && /^Not logged in[.]?$/im.test(output)) return 'signedOut'
+    if (code === 0 && /^Logged in using ChatGPT\b/im.test(output)) return 'chatgpt'
+    if (code === 0 && /^Logged in using (?:an? )?API key\b/im.test(output)) return 'apiKey'
+  }
+  if (id === 'antigravity') {
+    if (code === 0 && /^Signed in(?: as .+)?$/im.test(output)) return 'signedIn'
+    if (code === 1 && /^(?:Error: )?not signed in(?:;.*)?$/im.test(output)) return 'signedOut'
+  }
+  return 'unknown'
+}
+
+export async function readAccount(
+  installation: Installation,
+  signal: AbortSignal,
+  home = homedir(),
+): Promise<ToolAccount> {
+  const { id, path } = installation
+  if (!path) return 'unknown'
+  if (id === 'deepseek-harness') return 'configured'
+  const run = (args: string[]) => {
+    const launch = cliInvocation(path, args)
+    const child = exec(launch.command, launch.args, {
+      cwd: home,
+      env: accountEnvironment(home),
+      signal,
+      timeout: 8000,
+      windowsHide: true,
+      killSignal: 'SIGKILL',
+      maxBuffer: 128 * 1024,
+    })
+    child.child.stdin?.end()
+    return child
+  }
+  try {
+    if (id === 'antigravity') {
+      const help = await run(['login', '--help'])
+      if (!/--status\b/.test(help.stdout + help.stderr)) return 'unknown'
+    }
+    const args =
+      id === 'codex'
+        ? ['login', 'status']
+        : id === 'claude-code'
+          ? ['auth', 'status', '--json']
+          : ['login', '--status']
+    const result = await run(args).catch((error) => {
+      if (error.code !== 1 || error.killed || error.signal) throw error
+      return { code: 1, stdout: String(error.stdout ?? ''), stderr: String(error.stderr ?? '') }
+    })
+    return parseAccount(id, 'code' in result ? result.code : 0, result.stdout, result.stderr)
+  } catch {
+    return 'unknown'
+  }
+}
+
 export async function login(installation: Installation, signal: AbortSignal, home = homedir()) {
   const { id, path } = installation
   if (!path || id === 'deepseek-harness') throw new ToolError('unsupported')
@@ -320,9 +414,7 @@ export async function login(installation: Installation, signal: AbortSignal, hom
   const launch = cliInvocation(path, args)
   // 浏览器登录由厂商 CLI 发起，原始输出（含临时登录地址）不回传给渲染进程。
   try {
-    const env = environment(home)
-    for (const key of ['CODEX_HOME', 'CLAUDE_CONFIG_DIR', 'XDG_CONFIG_HOME'])
-      if (process.env[key]) env[key] = process.env[key]
+    const env = accountEnvironment(home)
     const child = exec(launch.command, launch.args, {
       cwd: home,
       env,
