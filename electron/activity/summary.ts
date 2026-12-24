@@ -22,17 +22,17 @@ export type MeasuredSession = {
 export type MessageTotals = Map<string, Map<string, Tokens>>
 
 // 一次回复会出现多条快照。基线属于具体工具、原生会话和计数器，不随界面切换或重启而重置。
-export function summarizeReceipts(records: Receipt[]) {
+export function createReceiptLedger() {
   const sessions = new Map<string, MeasuredSession>()
   const messages: MessageTotals = new Map()
   const owners = new Map<string, string>()
   const counters = new Map<string, Tokens>()
   const seen = new Set<string>()
   const requests = new Set<string>()
-  for (const r of records) {
+  function append(r: Receipt) {
     const root = r.tool + ':' + r.session
     const requestKey = root + '/' + r.requestId
-    if (requests.has(requestKey)) continue
+    if (requests.has(requestKey)) return false
     requests.add(requestKey)
     owners.set(root, r.threadId)
     if (!sessions.has(root)) sessions.set(root, { tool: r.tool, project: r.project, time: r.time, daily: [] })
@@ -71,8 +71,15 @@ export function summarizeReceipts(records: Receipt[]) {
       thread.set(r.assistantId, sumTokens(thread.get(r.assistantId), counts))
       session.daily.push({ time: dayStart(r.time), model: sample.model || r.model, counts })
     }
+    return true
   }
-  return { sessions, messages, owners }
+  return { sessions, messages, owners, append }
+}
+
+export function summarizeReceipts(records: Receipt[]) {
+  const { append, ...result } = createReceiptLedger()
+  for (const record of records) append(record)
+  return result
 }
 
 export function combineSessions(ledger: Map<string, MeasuredSession>, native: Map<string, MeasuredSession>) {
@@ -112,6 +119,13 @@ export function summarizePeriod(
   period: ActivityPeriod,
   now = Date.now(),
 ): UsageOverview {
+  const summary = createPeriodSummary(period, now)
+  for (const session of sessions) summary.include(session)
+  return summary.value()
+}
+
+// 首次扫描只累加新完成的会话，轮询时只整理日期与排行榜。
+export function createPeriodSummary(period: ActivityPeriod, now: number) {
   const start = periodStart(period, now)
   const result: UsageOverview = {
     tools: {},
@@ -133,8 +147,8 @@ export function summarizePeriod(
       .map(([name, counts]) => ({ name, counts }))
       .sort((a, b) => b.counts.total - a.counts.total)
       .slice(0, 10)
-  for (const s of sessions) {
-    if (s.time < start && !s.daily.some((d) => d.time >= start)) continue
+  function include(s: MeasuredSession) {
+    if (s.time < start && !s.daily.some((d) => d.time >= start)) return
     if (!s.daily.length && !s.undated) result.unknown++
     if (s.partial) result.partial++
     if (s.undated) result.undated += s.undated
@@ -155,8 +169,15 @@ export function summarizePeriod(
       days.set(day.time, (days.get(day.time) ?? 0) + day.counts.total)
     }
   }
-  result.days = [...days].sort(([a], [b]) => a - b).map(([date, total]) => ({ date, total }))
-  result.models = top(models)
-  result.projects = top(projects)
-  return result
+  function value(): UsageOverview {
+    return {
+      ...result,
+      tools: { ...result.tools },
+      known: structuredClone(result.known),
+      days: [...days].sort(([a], [b]) => a - b).map(([date, total]) => ({ date, total })),
+      models: top(models),
+      projects: top(projects),
+    }
+  }
+  return { include, value }
 }

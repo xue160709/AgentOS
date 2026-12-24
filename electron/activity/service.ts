@@ -40,7 +40,8 @@ export function workspaceRows(state: ChatWorkspaceState | null, runtime: ChatThr
     const withAgents: string[] = []
     if (target === t.id && !hidden) {
       for (const item of chat.items) {
-        if (item.type === 'message' && item.role === 'assistant') {
+        // 群聊按独立执行收据计量，不把同文回答再次匹配到主线原生会话。
+        if (item.type === 'message' && item.role === 'assistant' && !item.group) {
           assistants.push(item.id)
           signatures.push(replySignature(item.content))
         } else if (item.type === 'subagent') {

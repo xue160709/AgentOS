@@ -394,3 +394,243 @@ test('AC-REC-3 Codex database fallback keeps the parent total when only child to
   await catalog.measure()
   assert.equal(catalog.overview('all').tools.codex.total, records[1].total)
 })
+
+test('usage cache restores before discovery, reuses unchanged logs and replaces changed sessions', async (t) => {
+  const { catalog, home } = await catalogFor(t)
+  await catalog.measure()
+  const expected = catalog.overview('all').total.total
+  const reboot = new ActivityCatalog(activityHomes(home, {}), home)
+  await reboot.load(join(home, 'token-receipts.jsonl'))
+  const first = reboot.overview('week')
+  assert.equal(first.loading, true)
+  await reboot.measure()
+  assert.equal(first.total?.total, expected)
+  const fs = createRequire(import.meta.url)('node:fs/promises')
+  const open = t.mock.method(fs, 'open')
+  const write = t.mock.method(fs, 'writeFile')
+  const refresh = async () => {
+    const previous = reboot.overview('all', true)
+    await reboot.measure()
+    return previous.total.total
+  }
+  assert.equal(await refresh(), expected)
+  for (const p of ['all', 'week', 'today', 'month']) assert.equal(reboot.overview(p).total.total, expected)
+  assert.equal(open.mock.callCount(), 0)
+  assert.equal(write.mock.callCount(), 0)
+  const file = join(home, '.claude/projects/demo/main-0.jsonl')
+  appendFileSync(
+    file,
+    JSON.stringify({ type: 'assistant', message: { id: 'more', usage: { input_tokens: 7, output_tokens: 2 } } }) + '\n',
+  )
+  assert.equal(await refresh(), expected)
+  assert.deepEqual([...new Set(open.mock.calls.map((c) => c.arguments[0]))], [file])
+  assert.equal(await refresh(), expected + 9)
+  unlinkSync(file)
+  await refresh()
+  assert.equal(reboot.overview('all').tools['claude-code'], undefined)
+})
+
+test('usage index refresh skips unchanged SQLite indexes and notices a changed database', async (t) => {
+  const { catalog, home } = await catalogFor(t)
+  await catalog.measure()
+  const cp = createRequire(import.meta.url)('node:child_process')
+  const exec = t.mock.method(cp.ChildProcess.prototype, 'spawn')
+  await catalog.scan(true)
+  assert.equal(exec.mock.callCount(), 0)
+  cp.execFileSync('sqlite3', [
+    join(home, '.codex/state_5.sqlite'),
+    "UPDATE threads SET title='updated' WHERE id='main-1'",
+  ])
+  exec.mock.resetCalls()
+  await catalog.scan(true)
+  assert.equal(catalog.list({ tool: 'codex' }, []).rows[0].title, 'updated')
+  assert.ok(exec.mock.callCount() > 0)
+})
+
+test('corrupt cache rebuilds and a new session is counted once on concurrent refresh', async (t) => {
+  const { home } = await catalogFor(t)
+  fixture.write(join(home, 'local-activity-v2.json'), '{')
+  const catalog = new ActivityCatalog(activityHomes(home, {}), home)
+  await catalog.load(join(home, 'token-receipts.jsonl'))
+  await catalog.measure()
+  const before = catalog.overview('all').total.total
+  const file = join(home, '.claude/projects/demo/new.jsonl')
+  fixture.write(
+    file,
+    JSON.stringify({ type: 'assistant', message: { id: 'new', usage: { input_tokens: 8, output_tokens: 5 } } }) + '\n',
+  )
+  for (const period of ['week', 'month', 'all']) assert.equal(catalog.overview(period, true).total.total, before)
+  await catalog.measure()
+  assert.equal(catalog.overview('all').total.total, before + 13)
+  assert.equal(catalog.overview('week').total.total, before + 13)
+})
+
+test('legacy byte and millisecond cache upgrades without parsing unchanged transcripts', async (t) => {
+  const { catalog, home } = await catalogFor(t)
+  await catalog.measure()
+  const path = join(home, 'local-activity-v2.json')
+  const { zone, data } = JSON.parse(readFileSync(path, 'utf8'))
+  for (const [, entry] of data) {
+    const [size, time] = entry.stamp.split(':')
+    entry.stamp = size + ':' + Math.floor(Number(time))
+  }
+  fixture.write(path, JSON.stringify({ zone, data }))
+  const restart = new ActivityCatalog(activityHomes(home, {}), home)
+  await restart.scan()
+  const open = t.mock.method(createRequire(import.meta.url)('node:fs/promises'), 'open')
+  await restart.measure()
+  assert.equal(open.mock.callCount(), 0)
+  assert.equal(restart.overview('all').total.total, catalog.overview('all').total.total)
+  assert.ok(JSON.parse(readFileSync(path, 'utf8')).data.every(([, entry]) => entry.stamp.split(':').length === 4))
+})
+
+test('first scan shows a deduplicated subtotal before the last file and keeps the final total on refresh', async (t) => {
+  const { catalog, records, home } = await catalogFor(t)
+  const fs = createRequire(import.meta.url)('node:fs/promises')
+  const original = fs.open
+  let release
+  const gate = new Promise((resolve) => {
+    release = resolve
+  })
+  const slow = fixture.location(home, 'antigravity', 'child-3', 'main-3')
+  t.mock.method(fs, 'open', async (file, ...args) => {
+    if (file === slow) await gate
+    return original(file, ...args)
+  })
+  const expected = records.reduce((sum, r) => sum + r.total, 0)
+  catalog.record(records[0].receipt)
+  const pending = catalog.measure()
+  try {
+    let result
+    for (let i = 0; i < 200; i++) {
+      await new Promise((resolve) => setTimeout(resolve, 5))
+      result = catalog.overview('week')
+      if (result.progress && result.progress.complete === result.progress.total - 1) break
+    }
+    assert.equal(result.loading, true)
+    assert.equal(result.tools['claude-code'].total, records[0].total)
+    assert.equal(result.total.total, expected - records[3].receipt.samples[1].counts.total)
+    assert.equal(result.preview, 'partial')
+    assert.equal(catalog.overview('week').total.total, result.total.total)
+    assert.equal(catalog.overview('all').total.total, result.total.total)
+    assert.equal(catalog.overview('week').total.total, result.total.total)
+  } finally {
+    release()
+    await pending
+  }
+  assert.equal(catalog.overview('week').total.total, expected)
+  assert.equal(catalog.overview('week').preview, undefined)
+  const refresh = catalog.overview('week', true)
+  assert.equal(refresh.preview, 'previous')
+  assert.equal(refresh.total.total, expected)
+  await catalog.measure()
+})
+
+test('paginated Codex counters exclude parent history on both paths and retain a same-thread continuation', async (t) => {
+  const root = temp(t)
+  for (const [id, meta, expected] of [
+    ['fork', { forked_from_id: 'parent', history_base: { thread_id: 'fork' } }, 87],
+    ['child', { history_base: { thread_id: 'parent' } }, 87],
+    ['self', { history_base: { thread_id: 'self' } }, 10087],
+    ['root', {}, 10087],
+  ]) {
+    const time = Date.now()
+    const source = { tool: 'codex', id, time, start: time, model: 'sample', root, file: join(root, id + '.jsonl') }
+    const usage = (total, last) => ({
+      type: 'event_msg',
+      timestamp: time,
+      payload: {
+        type: 'token_count',
+        info: {
+          total_token_usage: { total_tokens: total },
+          last_token_usage: { total_tokens: last },
+        },
+      },
+    })
+    const events = [
+      { type: 'session_meta', payload: { id, history_mode: 'paginated', timestamp: time, ...meta } },
+      { type: 'event_msg', timestamp: time, payload: { type: 'task_started', thread_id: id } },
+      usage(10077, 77),
+      usage(10077, 77),
+      usage(10087, 10),
+    ]
+    fixture.write(source.file, events.map((e) => JSON.stringify(e)).join('\n') + '\n')
+    assert.equal(10087 - (await mod.exports.codexBaseline(source)), expected)
+    const reader = await readSource(source, false)
+    assert.equal([...reader.daily.values()][0].counts.total, expected)
+  }
+})
+
+test('older paginated user threads cache only their own usage and skip repeat header reads', async (t) => {
+  const home = temp(t)
+  const time = new Date().setHours(12, 0, 0, 0)
+  const codex = Array.from({ length: 129 }, (_, i) => ({
+    id: 'index-' + i,
+    file: fixture.location(home, 'codex', 'index-' + i),
+    time: time - i * 1000,
+    project: home,
+    title: 'indexed',
+    model: 'sample',
+    counts: { total: i === 128 ? 200077 : 1 },
+  }))
+  fixture.makeIndexes(home, { codex, antigravity: [] })
+  const cp = createRequire(import.meta.url)('node:child_process')
+  cp.execFileSync('sqlite3', [
+    join(home, '.codex/state_5.sqlite'),
+    "ALTER TABLE threads ADD COLUMN history_mode TEXT DEFAULT 'paginated'",
+  ])
+  for (const [i, row] of codex.entries()) {
+    fixture.write(
+      row.file,
+      [
+        {
+          type: 'session_meta',
+          payload: { id: row.id, history_mode: 'paginated', ...(i === 128 ? { forked_from_id: 'parent' } : {}) },
+        },
+        { type: 'event_msg', timestamp: row.time, payload: { type: 'task_started', thread_id: row.id } },
+        {
+          type: 'event_msg',
+          timestamp: row.time,
+          payload: {
+            type: 'token_count',
+            info: {
+              total_token_usage: { total_tokens: row.counts.total },
+              last_token_usage: { total_tokens: i === 128 ? 77 : 1 },
+            },
+          },
+        },
+      ]
+        .map((v) => JSON.stringify(v))
+        .join('\n') + '\n',
+    )
+  }
+  const measure = async () => {
+    const catalog = new ActivityCatalog(activityHomes(home, {}), home)
+    await catalog.measure()
+    assert.equal(catalog.overview('all').total.total, 205)
+  }
+  await measure()
+  const open = t.mock.method(createRequire(import.meta.url)('node:fs/promises'), 'open')
+  await measure()
+  assert.equal(open.mock.callCount(), 0)
+})
+
+test('embedded parent metadata cannot replace the child baseline or turn boundary', async (t) => {
+  const root = temp(t)
+  const time = Date.now()
+  const source = { tool: 'codex', id: 'child', root, file: join(root, 'nested.jsonl'), time, start: time }
+  const usage = (at, n) => ({
+    type: 'event_msg', timestamp: at, payload: { type: 'token_count', info: { total_token_usage: { total_tokens: n } } },
+  })
+  const events = [
+    { type: 'session_meta', payload: { id: 'child', timestamp: time, forked_from_id: 'parent' } },
+    { type: 'session_meta', payload: { id: 'parent', timestamp: time - 2000 } },
+    { type: 'event_msg', timestamp: time - 1000, payload: { type: 'task_started' } },
+    usage(time - 500, 900),
+    { type: 'event_msg', timestamp: time + 1, payload: { type: 'task_started' } },
+    usage(time + 20, 932),
+  ]
+  fixture.write(source.file, events.map(v => JSON.stringify(v)).join('\n') + '\n')
+  assert.equal(await mod.exports.codexBaseline(source), 900)
+  assert.equal([...(await readSource(source, false)).daily.values()][0].counts.total, 32)
+})

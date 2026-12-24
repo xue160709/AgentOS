@@ -57,6 +57,7 @@ export type NativeChat = TokenSummary & {
 }
 export type UsageGroup = { name: string; counts: Tokens }
 export type UsageOverview = ActivityState & {
+  preview?: 'partial' | 'previous'
   total?: Tokens
   tools: Partial<Record<ToolId, Tokens>>
   // 同一维度仅部分会话有明细时，保留可证实的下限。

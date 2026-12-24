@@ -33,10 +33,11 @@ function TokenUsage() {
     async (force: boolean) => ({ ...(await window.desktop!.getTokenOverview!(period, force)), period }),
     [period],
   )
-  const { data: result, error, refresh } = useActivity(load)
+  const { data: result, error, refresh } = useActivity(load, true, load)
   const data = result?.period === period ? result : undefined
   const tools = data?.tools ?? {}
   const total = data?.total?.total
+  const progress = data?.progress
   const now = Date.now()
   const start = periodStart(period, now) || data?.days[0]?.date || dayStart(now)
   const barCount = Math.max(1, Math.min(36, Math.round((dayStart(now) - start) / 86400000) + 1))
@@ -62,7 +63,15 @@ function TokenUsage() {
       <div className="usage-surface">
         <div className="usage-top">
           <div>
-            <small>{t('activity.recorded')}</small>
+            <small>
+              {t(
+                data?.preview === 'partial'
+                  ? 'activity.subtotal'
+                  : data?.preview === 'previous'
+                    ? 'activity.previousTotal'
+                    : 'activity.recorded',
+              )}
+            </small>
             <strong data-testid="token-total">{formatTokens(total)}</strong>
           </div>
           {total && barCount > 1 ? (
@@ -101,6 +110,19 @@ function TokenUsage() {
             )
           })}
         </div>
+        {!error && data?.loading && (
+          <div className="usage-status" role="status">
+            <small>{t(data.preview === 'previous' ? 'activity.updatingUsage' : 'activity.scanning')}</small>
+            {progress && progress.total > 0 && (
+              <>
+                <progress aria-label={t('activity.scanning')} value={progress.complete} max={progress.total} />
+                <small>
+                  {formatTokens(progress.complete)} / {formatTokens(progress.total)}
+                </small>
+              </>
+            )}
+          </div>
+        )}
         {data && (
           <details className="usage-detail">
             <summary data-mm-label={t('activity.detail')}>{t('activity.detail')}</summary>
@@ -144,7 +166,11 @@ function TokenUsage() {
         )}
       </div>
       <div className="usage-foot">
-        {error ? <small role="alert">{t('activity.error')}</small> : <SourceNote state={data} />}
+        {error ? (
+          <small role="alert">{t('activity.error')}</small>
+        ) : (
+          <SourceNote state={data && { ...data, loading: false }} />
+        )}
         {!error &&
           data &&
           !data.loading &&

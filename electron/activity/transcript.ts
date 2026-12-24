@@ -23,6 +23,7 @@ export type Source = {
   children?: Source[]
   role?: string
   forked?: boolean
+  paginated?: boolean
 }
 export type Daily = { time: number; model: string; counts: Tokens }
 export type Turn = {
@@ -51,6 +52,12 @@ function cleanPrompt(s: string) {
   return (s.match(/<USER_REQUEST>\s*([\s\S]*?)\s*<\/USER_REQUEST>/)?.[1] ?? s).trim()
 }
 
+// 分页续写可以指向当前会话自身。仅明确的分叉或跨会话引用需要扣除继承量。
+function inheritedHistory(meta: Fields, id: string) {
+  const parent = stringOf(fields(meta.history_base).thread_id)
+  return Boolean(meta.forked_from_id || meta.forkedFromId || (parent && parent !== id))
+}
+
 // 只抽取人类输入、助手可见文本、工具结果和用量；跳过系统指令、凭据、原始推理和二进制附件。
 export class TranscriptReader {
   readonly turns: Turn[] = []
@@ -62,6 +69,9 @@ export class TranscriptReader {
   private snapshot?: Tokens
   private userTurns = new Set<string>()
   private inherited = false
+  private hasHistoryBase = false
+  codexOffset?: number
+  baselineChecked = false
   private forkTime = 0
   private counterMayReset = false
   private serial = 0
@@ -184,7 +194,14 @@ export class TranscriptReader {
   private codex(row: Fields) {
     const p = fields(row.payload)
     if (row.type === 'session_meta') {
-      this.inherited = Boolean(this.source.forked || p.forked_from_id || p.forkedFromId)
+      // 压缩的分支日志可能在本线程元数据之后嵌入父线程元数据。
+      if (p.id && p.id !== this.source.id) return
+      this.hasHistoryBase = Boolean(this.source.forked || inheritedHistory(p, this.source.id))
+      if (!this.hasHistoryBase) {
+        this.codexOffset = 0
+        this.baselineChecked = true
+      }
+      this.inherited = this.hasHistoryBase
       if (this.inherited) {
         this.source.forked = true
         this.forkTime = timestamp(p.timestamp) || this.source.start || 0
@@ -212,8 +229,17 @@ export class TranscriptReader {
       const current = normalizeTokens('codex', fields(p.info).total_token_usage)
       if (!current) return
       // 累积快照不能逐行累加。分叉沿用的旧快照只作为基线。
-      const delta = difference(current, this.snapshot) ?? (this.counterMayReset ? current : undefined)
+      let delta = difference(current, this.snapshot) ?? (this.counterMayReset ? current : undefined)
+      // 分页历史可能只给出当前线程的事件，首个累计值已含父线程。仅采信当前调用。
+      if (!this.snapshot && this.hasHistoryBase && !this.inherited) {
+        const last = normalizeTokens('codex', fields(p.info).last_token_usage)
+        delta = last && last.total <= current.total ? last : undefined
+      }
       if (!this.inherited) {
+        if (!this.baselineChecked) {
+          this.baselineChecked = true
+          if (delta) this.codexOffset = current.total - delta.total
+        }
         if (delta) this.add(delta)
         else this.incomplete = true
         this.counterMayReset = false
@@ -342,6 +368,21 @@ export class TranscriptReader {
       }
     }
   }
+}
+
+// 旧的同日会话只需判定首个计数器的继承部分。无历史基线时读完元数据就停止。
+export async function codexBaseline(source: Source) {
+  await resolveRollout(source)
+  const reader = new TranscriptReader({ ...source }, false)
+  await scanLines(
+    source.root,
+    source.file,
+    (row) => reader.accept(row),
+    false,
+    (line) => /"session_meta"|"task_started"|"token_count"/.test(line),
+    () => reader.baselineChecked,
+  )
+  return reader.codexOffset
 }
 
 export async function readSource(src: Source, detail: boolean, headOnly = false) {

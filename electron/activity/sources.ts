@@ -1,7 +1,7 @@
 import { basename, join, resolve } from 'node:path'
 import { realpath, stat } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
-import { children, database, fileStamp, inside, validId } from './files'
+import { children, database, databaseStamp, fileStamp, inside, validId } from './files'
 import { label, readSource, sourceKey, type Source } from './transcript'
 import { count } from './usage'
 import type { ToolId } from '../../src/cli-activity'
@@ -33,7 +33,17 @@ export async function present(dir: string) {
     throw error
   }
 }
-async function claude(root: string): Promise<Catalog> {
+// 只在同一个工作线程内复用标题和归属，不将对话内容写入统计缓存。
+type Previous = ReadonlyMap<string, Source>
+async function readHeader(record: Source, previous?: Previous) {
+  const old = previous?.get(sourceKey(record))
+  if (old && old.file === record.file && old.stamp === record.stamp) {
+    return { ...old, children: undefined }
+  }
+  return (await readSource(record, false, true)).source
+}
+
+async function claude(root: string, previous?: Previous): Promise<Catalog> {
   const sources: Source[] = []
   let partial = false
   const base = join(root, 'projects')
@@ -45,20 +55,20 @@ async function claude(root: string): Promise<Catalog> {
       try {
         const file = join(dir, n),
           id = n.slice(0, -6)
-        const { size, time } = await fileStamp(root, file)
+        const { stamp, time } = await fileStamp(root, file)
         const record: Source = {
           tool: 'claude-code',
           id,
           root,
           file,
           time,
-          stamp: size + ':' + time,
+          stamp,
           project: '',
           model: '',
           title: '',
         }
-        const parsed = await readSource(record, false, true)
-        if (!parsed.source.hidden) sources.push(parsed.source)
+        const parsed = await readHeader(record, previous)
+        if (!parsed.hidden) sources.push(parsed)
         const sub = join(dir, id, 'subagents')
         if (!(await present(sub))) return
         for (const child of await children(root, sub, false)) {
@@ -69,10 +79,10 @@ async function claude(root: string): Promise<Catalog> {
             ...record,
             id: child.slice(6, -6),
             parent: id,
-            project: parsed.source.project,
+            project: parsed.project,
             file,
             time: stamp.time,
-            stamp: stamp.size + ':' + stamp.time,
+            stamp: stamp.stamp,
             hidden: true,
           })
         }
@@ -84,7 +94,7 @@ async function claude(root: string): Promise<Catalog> {
   return { sources, partial }
 }
 
-async function deepseek(root: string): Promise<Catalog> {
+async function deepseek(root: string, previous?: Previous): Promise<Catalog> {
   const sources: Source[] = []
   let partial = false
   const base = join(root, 'sessions')
@@ -101,27 +111,26 @@ async function deepseek(root: string): Promise<Catalog> {
             .sort((a, b) => b.localeCompare(a, 'en', { numeric: true }))[0]
           if (!latest) return
           const file = join(folder, latest)
-          const { size, time } = await fileStamp(root, file)
-          const parsed = await readSource(
+          const { stamp, time } = await fileStamp(root, file)
+          const parsed = await readHeader(
             {
               tool: 'deepseek-harness',
               root,
               file,
               time,
               id,
-              stamp: size + ':' + time,
+              stamp,
               project: '',
               model: '',
               title: '',
             },
-            false,
-            true,
+            previous,
           )
-          if (!parsed.source.start) {
+          if (!parsed.start) {
             partial = true
             return
           }
-          sources.push(parsed.source)
+          sources.push(parsed)
         } catch {
           partial = true
         }
@@ -132,9 +141,19 @@ async function deepseek(root: string): Promise<Catalog> {
   return { sources, partial }
 }
 
+const indexes = { antigravity: /^conversation_summaries\.db$/, codex: /^state_\d+\.sqlite$/ }
+export async function indexStamp(tool: ToolId, dir: string) {
+  if (tool !== 'codex' && tool !== 'antigravity') return
+  try {
+    return await databaseStamp(await realpath(dir), indexes[tool])
+  } catch {
+    return undefined
+  }
+}
+
 type AgyRow = { id: string; title: string; time: string; parent: string; nested: number; role: string; uris: string }
 async function agy(root: string): Promise<Catalog> {
-  const query = await database(root, /^conversation_summaries\.db$/)
+  const query = await database(root, indexes.antigravity)
   const rows = await query<AgyRow>(`SELECT conversation_id id, substr(title,1,150) title,
     last_modified_time time, coalesce(nullif(parent_conversation_id,''),nullif(spawner_conversation_id,'')) parent,
     agent_name role, workspace_uris uris,
@@ -182,10 +201,11 @@ type CodexRow = {
   m: string
   r: string
   cursor: number
+  paginated: number
   fork: number
 }
 async function codex(root: string, recentOnly = false): Promise<Catalog> {
-  const query = await database(root, /^state_\d+\.sqlite$/)
+  const query = await database(root, indexes.codex)
   const cols = new Set((await query<{ name: string }>('pragma table_info(threads)')).map((x) => x.name))
   const edges = Boolean(
     (await query("select name from sqlite_master where type='table' and name='thread_spawn_edges'")).length,
@@ -222,7 +242,9 @@ async function codex(root: string, recentOnly = false): Promise<Catalog> {
     role +
     ' r,(' +
     kind +
-    "='agent_forked_thread') fork"
+    "='agent_forked_thread') fork," +
+    (cols.has('history_mode') ? "t.history_mode='paginated'" : '0') +
+    ' paginated'
   const sources: Source[] = []
   // 侧栏首屏只索引最近的主会话和它们实际关联的子树。旧库没有关系表时仍按完整 source 解析。
   const fast = recentOnly && edges
@@ -260,6 +282,7 @@ async function codex(root: string, recentOnly = false): Promise<Catalog> {
         start: row.c * 1000,
         time: row.t * 1000,
         forked: Boolean(row.fork),
+        paginated: Boolean(row.paginated),
         parent: row.s || undefined,
         hidden: Boolean(row.h || row.s),
         counts: total ? { total } : undefined,
@@ -273,13 +296,15 @@ async function codex(root: string, recentOnly = false): Promise<Catalog> {
   return { sources, partial: false }
 }
 
-export async function discover(tool: ToolId, dir: string, recentOnly = false): Promise<Catalog> {
+export async function discover(tool: ToolId, dir: string, recentOnly = false, previous?: Previous): Promise<Catalog> {
   if (!(await present(dir))) return { sources: [], partial: false }
   const root = await realpath(dir)
-  const result = await { codex, 'claude-code': claude, 'deepseek-harness': deepseek, antigravity: agy }[tool](
-    root,
-    recentOnly,
-  )
+  const result =
+    tool === 'codex'
+      ? await codex(root, recentOnly)
+      : tool === 'antigravity'
+        ? await agy(root)
+        : await (tool === 'claude-code' ? claude : deepseek)(root, previous)
   const map = new Map(result.sources.map((s) => [sourceKey(s), s]))
   for (const source of map.values()) {
     if (!source.parent) continue
