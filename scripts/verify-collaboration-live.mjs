@@ -249,11 +249,29 @@ async function liveGroup(index, pair = false) {
   const first = receipts.length
   const key = 'DEMO-' + randomUUID().slice(0, 6).toUpperCase()
   const traces = []
+  // In the long fixture, start time depends on the first user message and a
+  // later clarification separated by more than one full window of background.
+  const padding =
+    process.env.CHAT_TEST_LONG === '1'
+      ? '\nAuthorization: Basic DO-NOT-SHARE\n' +
+        '.'.repeat(6800) + 'TRIM-MIDDLE' + '.'.repeat(6800) +
+        '\npassword="masked !DO-NOT-SHARE"\n'
+      : ''
   const h = groupHarness(api, host, async (r) => {
     assert.ok(!r.prompt.includes('DO-NOT-SHARE'))
+    const { goal, publicMessages } = JSON.parse(r.prompt.split('\n').at(-1))
+    const characters = goal.length + publicMessages.reduce((count, m) => count + m.text.length, 0)
+    assert.ok(characters <= 12000 && publicMessages.length < 18)
+    assert.ok(!r.prompt.includes('TRIM-MIDDLE'))
+    if (padding) {
+      assert.ok(publicMessages.some((m) => m.text.includes('10:05') && m.text.includes(key)))
+      assert.ok(publicMessages.some((m) => m.text.includes('35 minutes after opening')))
+    }
     const result = await turn(r)
     traces.push({
       cli: r.pick.backendId,
+      messages: publicMessages.length + 1,
+      characters,
       model: r.pick.anthropicModel,
       reportedModel: result.reportedModel,
       tokens: result.tokens,
@@ -266,11 +284,20 @@ async function liveGroup(index, pair = false) {
         type: 'message',
         id: 'earlier',
         role: 'user',
-        content: 'Our fictional event opens at 10:05 and starts 35 minutes later. Its ticket code is ' + key + '.',
+        content: (padding ? 'Our fictional event opens at 10:05. ' : 'Our fictional event opens at 10:05 and starts 35 minutes later. ') +
+          padding + 'Its ticket code is ' + key + '.',
         status: 'done',
       },
       { type: 'tool', id: 'private', toolUseId: 'test', name: 'test', output: 'DO-NOT-SHARE', status: 'done' },
     ]
+    if (padding) {
+      const history = h.lookup().chatState.items
+      for (let i = 0; i < 20; i++) {
+        history.push({ type: 'message', id: 'note-' + i, role: 'assistant', content: 'Note ' + i + ' reviewed.', status: 'done' })
+      }
+      history.push({ type: 'message', id: 'rule', role: 'user', content: 'The event starts 35 minutes after opening.', status: 'done' })
+    }
+    const initialCount = h.items().length
     const text = pair
       ? '和 Neon、Opus 交流一下上面的活动。请分别核对开始时间和票码。每位成员都要引用完整的票码和开始时间，主持人总结时也要包含这两项。只需简短回答。'
       : `Discuss with ${guests.map((g) => g.anthropicModel).join(', ')}. ` +
@@ -287,6 +314,8 @@ async function liveGroup(index, pair = false) {
         scenario: pair ? 'neon-opus' : 'group',
         host: host.backendId,
         steps: rows.map((i) => [i.group.kind, i.group.speaker?.anthropicModel, i.group.tokens]),
+        initialCount,
+        shared: last.group.shared,
         outcome: last.group.outcome,
         sharedCode: last.content.includes(key),
         time: last.content.includes('10:40'),
@@ -301,6 +330,10 @@ async function liveGroup(index, pair = false) {
     )
     assert.equal(last.group.outcome, 'done')
     assert.equal(last.group.kind, 'summary')
+    if (padding) {
+      assert.ok(rows.filter((i) => i.group.speaker).every((i) => i.group.shared?.compacted))
+      assert.ok(h.items()[0].content.includes('TRIM-MIDDLE'))
+    }
     assert.ok(last.content.includes(key) && last.content.includes('10:40'))
     for (const guest of guests)
       assert.ok(
@@ -318,6 +351,7 @@ async function liveGroup(index, pair = false) {
     const child = (await h.send({ kind: 'branch', id: randomUUID(), title: 'Follow-up', pick: guests[0] }))
       .createdThread
     assert.equal(h.lookup(child).creationSource.parentThreadId, 'main')
+    assert.doesNotMatch(JSON.stringify(h.items(child)), /DO-NOT-SHARE|TRIM-MIDDLE/)
     assert.ok(!h.lookup(child).chatState.sessionId)
     const follow =
       'Use the earlier public record to reply with the exact ticket code and corrected event start time HH:MM only.'
@@ -326,7 +360,7 @@ async function liveGroup(index, pair = false) {
     const answer = h.items(child).at(-1)
     assert.equal(answer.group.outcome, 'done')
     assert.ok(answer.content.includes(key) && answer.content.includes('10:40'))
-    assert.equal(h.items().length, rows.length + 2)
+    assert.equal(h.items().length, rows.length + initialCount)
     const { sessions, owners } = api.summarizeReceipts(receipts.slice(first))
     const total = traces.reduce((a, t) => a + t.tokens, 0)
     const billed = Array.from(sessions.values())

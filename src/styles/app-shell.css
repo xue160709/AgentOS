@@ -1147,6 +1147,7 @@ html[data-window-effects='mac-vibrancy'] .app-sidebar {
 }
 
 .app-workspace-header {
+  position: relative;
   flex-shrink: 0;
   display: flex;
   align-items: center;
@@ -1155,6 +1156,10 @@ html[data-window-effects='mac-vibrancy'] .app-sidebar {
   min-height: var(--height-toolbar-pane);
   padding: 0 calc(var(--spacing) * 3);
   background: var(--color-token-main-surface-primary);
+}
+
+/* Electron 的尺寸查询容器会隔离浮层。只有工作台预览需要这条窄屏规则。 */
+.app-workspace-header:has(> .local-app-runtime-actions) {
   container-name: app-workspace-header;
   container-type: inline-size;
 }

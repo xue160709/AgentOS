@@ -1,10 +1,16 @@
 import { publicName, speakerName, type GroupStart, type GroupKind } from '../../src/group-chat'
 import type { ChatModelPick } from '../../src/claude-chat-types'
-import { redact, type publicContext } from './group-context'
+import { redact, type discussionSnapshot } from './group-context'
 import { planFrom, reviewFrom, signature } from './protocol'
 
-type Snapshot = ReturnType<typeof publicContext>
-export type Contribution = { text: string; tokens: number; through: number; reportedModel?: string }
+type Snapshot = ReturnType<typeof discussionSnapshot>
+export type Contribution = {
+  text: string
+  tokens: number
+  through: number
+  shared: Snapshot['shared']
+  reportedModel?: string
+}
 type DiscussionPort = {
   snapshot: () => Snapshot
   speak: (pick: ChatModelPick, instruction: string, context: Snapshot, extra: object) => Promise<Contribution>
@@ -16,14 +22,14 @@ export async function runDiscussion(c: GroupStart, { speak, publish, snapshot }:
   const { host, targets } = c
 
   const start = snapshot()
-  const roster = targets.map((p, i) => ({ member: i + 1, model: publicName(p) }))
+  const roster = targets.map((p, i) => ({ member: i + 1, model: redact(publicName(p)) }))
   const seen = new Set<string>()
-  const reply = async (p: ChatModelPick, task: string, context: ReturnType<typeof publicContext>) => {
+  const reply = async (p: ChatModelPick, task: string | undefined, context: Snapshot) => {
     const answer = await speak(
       p,
-      'You are a guest in a group conversation. Answer your assignment directly with specific reasoning. Address objections if supplied. Do not speak for anyone else.',
+      'You are a guest in a group conversation. Answer your assignment (or the goal if no assignment) directly with specific reasoning. Address objections if supplied. Do not speak for anyone else.',
       context,
-      { yourName: publicName(p), task: redact(task) },
+      { yourName: redact(publicName(p)), ...(task ? { task: redact(task) } : {}) },
     )
     const key = publicName(p) + '/' + signature(answer.text)
     if (seen.has(key)) throw new Error('repeat')
@@ -32,7 +38,7 @@ export async function runDiscussion(c: GroupStart, { speak, publish, snapshot }:
   }
   // 明确单点追问只唤醒被点名者，不再额外请求主持模型。
   if (targets.length === 1) {
-    await reply(targets[0], c.text, start)
+    await reply(targets[0], undefined, start)
     return
   }
   const plan = await speak(
@@ -45,7 +51,9 @@ export async function runDiscussion(c: GroupStart, { speak, publish, snapshot }:
   await publish(
     host,
     'plan',
-    [parsed.criteria, ...parsed.tasks.map((task, i) => '@' + speakerName(targets[i]) + ' · ' + task)].join('\n\n'),
+    [parsed.criteria, ...parsed.tasks.map((task, i) => '@' + speakerName(targets[i]) + ' · ' + task)].join(
+      '\n\n',
+    ),
     plan,
   )
   // 首轮使用同一份不可变的上下文，不受他人回复速度影响。

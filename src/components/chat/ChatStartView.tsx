@@ -34,6 +34,7 @@ function useProjectHomeRuntimeContext() {
 }
 
 type ChatStartViewProps = {
+  settingsOnly?: boolean
   project: WorkspaceProject
   projects: WorkspaceProject[]
   projectOrderIds: readonly string[]
@@ -64,36 +65,39 @@ type ChatStartViewProps = {
 
 /** 项目主页空状态 / Project home empty rail */
 export function ChatStartView({
+  settingsOnly = false,
   project,
   projects,
   projectOrderIds,
   composer,
   agentMode,
   agentModeEnabled,
-  todoEnabled,
   agentModeLoading,
-  agentStatusSnapshot,
-  agentSettingsOpen,
-  agentSettingsPanel,
-  onOpenAgentSettings,
-  onAgentSettingsPanelChange,
-  onCloseAgentSettings,
-  threads,
-  threadRunStates,
-  hiddenSkillPaths,
   heading,
-  onStartDataCardDraft,
   onCreateProject,
   onSelectProject,
-  onEditHomePluginCard,
-  onOpenProjectFile,
-  onRunProjectSkill,
-  onStopProjectSkillRun,
-  onRefreshAgentStatus,
+  ...homeProps
 }: ChatStartViewProps) {
   const { t } = useI18n()
   const runtimeContext = useProjectHomeRuntimeContext()
   const projectHomeViewMode = runtimeContext?.viewMode ?? 'overview'
+
+  const showCards = !settingsOnly && agentModeEnabled && projectHomeViewMode === 'overview'
+  const surface = (
+    <ProjectHomeSurface
+      key={project.path}
+      {...homeProps}
+      project={project}
+      projects={projects}
+      projectOrderIds={projectOrderIds}
+      agent={agentMode}
+      loading={agentModeLoading}
+      onCreateProject={onCreateProject}
+      onSelectProject={onSelectProject}
+      settingsOnly={!showCards}
+    />
+  )
+  if (settingsOnly) return surface
 
   return (
     <div className="chat-start-view">
@@ -103,6 +107,7 @@ export function ChatStartView({
           <p>{t('shell.projectPathMissingHint')}</p>
         </div>
       ) : null}
+      {!showCards && homeProps.agentSettingsOpen ? surface : null}
       <div className="chat-start-view__hero" id="chat-project-home">
         <h1>{heading ?? t('chat.emptyHeading')}</h1>
       </div>
@@ -119,32 +124,7 @@ export function ChatStartView({
         ) : (
           <div className="project-home-overview-panel" data-testid="project-home-overview-panel">
             {agentModeEnabled ? (
-              <ProjectHomeSurface
-                key={project.path}
-                project={project}
-                projects={projects}
-                projectOrderIds={projectOrderIds}
-                agent={agentMode}
-                todoEnabled={todoEnabled}
-                loading={agentModeLoading}
-                agentStatusSnapshot={agentStatusSnapshot}
-                agentSettingsOpen={agentSettingsOpen}
-                agentSettingsPanel={agentSettingsPanel}
-                onOpenAgentSettings={onOpenAgentSettings}
-                onAgentSettingsPanelChange={onAgentSettingsPanelChange}
-                onCloseAgentSettings={onCloseAgentSettings}
-                threads={threads}
-                threadRunStates={threadRunStates}
-                hiddenSkillPaths={hiddenSkillPaths}
-                onStartDataCardDraft={onStartDataCardDraft}
-                onCreateProject={onCreateProject}
-                onSelectProject={onSelectProject}
-                onEditHomePluginCard={onEditHomePluginCard}
-                onOpenProjectFile={onOpenProjectFile}
-                onRunProjectSkill={onRunProjectSkill}
-                onStopProjectSkillRun={onStopProjectSkillRun}
-                onRefreshAgentStatus={onRefreshAgentStatus}
-              />
+              surface
             ) : (
               <ProjectHomeProjectSelector
                 project={project}

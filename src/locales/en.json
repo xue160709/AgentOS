@@ -1201,6 +1201,12 @@
       "missing": "Not configured"
     },
     "contextSection": "Context usage",
+    "loadFailed": "Status unavailable. Refresh to try again.",
+    "groupSection": "Shared with the last speaker",
+    "compacted": "Condensed",
+    "sharedSize": "{{messages}} msgs · {{characters}} chars",
+    "publicOnly": "Counts only the question and public messages shared for this turn. The full chat stays intact.",
+    "hostContext": "Main session context",
     "contextUnavailable": "Context statistics have not been loaded yet. Refresh an existing session or check again after the next turn.",
     "contextTokens": "Tokens",
     "contextProgress": "Context is {{percent}}% used",

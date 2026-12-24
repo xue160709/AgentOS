@@ -571,7 +571,8 @@ export class AgentRunner {
           : 'Review the specified material or current changes. Report concrete bugs and regressions with file references, severity and missing tests. Do not make changes.',
         shortcut[2]?.trim(),
       ].filter(Boolean).join('\n\n') : resolvedPrompt
-      const freshPrompt = withHandoffContext(turnPrompt, activeRequest.payload.retryHandoffContext ?? activeRequest.handoffContext)
+      const nativeCompact = compact && !summarize
+      const freshPrompt = nativeCompact ? turnPrompt : withHandoffContext(turnPrompt, activeRequest.payload.retryHandoffContext ?? activeRequest.handoffContext)
 
       if (attachments.length > 0) {
         const imageCount = attachments.filter((a) => a.kind === 'image').length
@@ -601,7 +602,9 @@ export class AgentRunner {
         modelPick: activeRequest.modelPick,
         sessionId: resumeSessionId,
         payload: activeRequest.payload,
-        prompt: resumeSessionId ? withHandoffContext(turnPrompt,activeRequest.payload.discussionDelta) : freshPrompt,
+        // Native slash commands must start at byte zero. The pending discussion
+        // remains available for the next normal turn. A generated handoff needs it now.
+        prompt: !resumeSessionId || nativeCompact ? freshPrompt : withHandoffContext(turnPrompt, activeRequest.payload.discussionDelta),
         freshPrompt,
         appendSystemPrompt,
         attachments,

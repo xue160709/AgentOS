@@ -367,7 +367,7 @@ function handlers() {
     }],
   } }))
   ipcMain.handle('claude-chat:get-status', (_, request) => ({
-    threadId: request?.threadId ?? '', health: 'ready', active: false, configSource: 'settings',
+    threadId: request?.threadId ?? '', cwd: request?.cwd, health: 'ready', active: false, configSource: 'settings',
     authentication: 'api-key', baseUrl: '', endpointHost: '', configuredModel: 'MiniMax-M2', reportedModel: '',
     permissionMode: 'default', tools: [], skills: [], plugins: [], mcpServers: [],
     ...(mcpChecks ? mcpFixture.status : {}),

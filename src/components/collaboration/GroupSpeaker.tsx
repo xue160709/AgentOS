@@ -27,6 +27,7 @@ export function GroupSpeaker({ group }: { group: GroupMessage }) {
         {group.through}
         {label('seenSuffix')}
       </span>
+      {group.shared?.compacted && <span data-testid="group-compacted">{label('compacted')}</span>}
       {group.tokens && <span>{group.tokens.toLocaleString()} Token</span>}
     </div>
   )

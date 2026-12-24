@@ -5,6 +5,7 @@
 
 import { useEffect, useMemo, useRef, type CSSProperties, type ReactNode } from 'react'
 import type { ClaudeAgentStatusHealth, ClaudeAgentStatusSnapshot } from '../claude-chat-types'
+import type { SharedSize } from '../discussion-context'
 import { IconInline } from '../icon-inline'
 import { useI18n } from '../i18n/i18n'
 import { formatDuration } from './chat/format'
@@ -14,6 +15,7 @@ type AppAgentStatusPopoverProps = {
   loading: boolean
   running: boolean
   snapshot: ClaudeAgentStatusSnapshot | null
+  shared?: SharedSize
   onOpenChange: (open: boolean) => void
   onRefresh: () => void
   onOpenMcpSettings?: () => void
@@ -27,6 +29,7 @@ export function AppAgentStatusPopover({
   loading,
   running,
   snapshot,
+  shared,
   onOpenChange,
   onRefresh,
   onOpenMcpSettings,
@@ -99,7 +102,14 @@ export function AppAgentStatusPopover({
               <IconInline name="refresh" />
             </button>
           </header>
-          {loading && !snapshot ? <p className="agent-status-panel__empty">{t('statusPanel.loading')}</p> : null}
+          {!snapshot ? (
+            <div className="agent-status-panel__body">
+              {shared && <SharedContextSection shared={shared} />}
+              <p className="agent-status-panel__empty" role="status">
+                {t(loading ? 'statusPanel.loading' : 'statusPanel.loadFailed')}
+              </p>
+            </div>
+          ) : null}
           {snapshot ? (
             <div className="agent-status-panel__body">
               <section className="agent-status-panel__overview">
@@ -115,7 +125,8 @@ export function AppAgentStatusPopover({
               {health === 'error' || health === 'partial' || health === 'unconfigured' ? (
                 <p className={`agent-status-panel__notice agent-status-panel__notice--${health}`}>{t(`statusPanel.healthHint.${health}`)}</p>
               ) : null}
-              <StatusSection title={t('statusPanel.contextSection')} accessory={context ? `${Math.round(context.percentage)}%` : undefined}>
+              {shared && <SharedContextSection shared={shared} />}
+              <StatusSection title={t(shared ? 'statusPanel.hostContext' : 'statusPanel.contextSection')} accessory={context ? `${Math.round(context.percentage)}%` : undefined}>
                 {context ? (
                   <ContextUsageView context={context} categories={categories} />
                 ) : (
@@ -168,6 +179,23 @@ export function AppAgentStatusPopover({
         </section>
       ) : null}
     </div>
+  )
+}
+
+function SharedContextSection({ shared }: { shared: SharedSize }) {
+  const { t } = useI18n()
+  return (
+    <StatusSection
+      title={t('statusPanel.groupSection')}
+      accessory={shared.compacted ? t('statusPanel.compacted') : undefined}
+    >
+      <div data-testid="agent-status-shared" className="agent-status-panel__context-total">
+        <strong>
+          {t('statusPanel.sharedSize', { messages: shared.messages, characters: shared.characters.toLocaleString() })}
+        </strong>
+      </div>
+      <p className="agent-status-panel__section-empty">{t('statusPanel.publicOnly')}</p>
+    </StatusSection>
   )
 }
 

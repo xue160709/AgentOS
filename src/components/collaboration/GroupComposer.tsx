@@ -1,6 +1,7 @@
 import { forwardRef, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react'
 import type { ChatModelPick as Pick, CliAgentBackendSettings } from '../../claude-chat-types'
 import type { CollaborationCommand } from '../../collaboration'
+import { isCompactCommand } from '../../chat-preflight'
 import { declinedInvitation, groupIntent, redirectsDiscussion } from '../../group-intent'
 import { currentGuests, lastGroup, identity, speakerName, type GroupActivity } from '../../group-chat'
 import { familyLink } from '../../thread-family'
@@ -148,13 +149,14 @@ export const GroupComposer = forwardRef<GroupHandle, Props>(function GroupCompos
     return [...unique.values()]
   }, [catalog, settings])
   const parse = (body: string) => {
+    if (isCompactCommand(body)) return
     const typed = groupIntent(body, candidates, roster, host, prefs)
     if (!typed && progress && roster.length && redirectsDiscussion(body))
       return { targets: roster, unresolved: [] }
     return typed
   }
   const intent = parse(text)
-  const selected = manual ?? intent?.targets ?? []
+  const selected = isCompactCommand(text) ? [] : manual ?? intent?.targets ?? []
   const unresolved = manual ? [] : (intent?.unresolved ?? [])
   const visible = rosterOf([...roster, ...selected], host)
   const resolve = (name: string, p: Pick) => {
@@ -236,7 +238,7 @@ export const GroupComposer = forwardRef<GroupHandle, Props>(function GroupCompos
     stop,
     async send(body, files) {
       const request = parse(body)
-      if (manual?.length === 0) {
+      if (manual?.length === 0 || isCompactCommand(body)) {
         if (progress && !(await stop())) return 'blocked'
         setManual(undefined)
         setMode(undefined)

@@ -236,13 +236,14 @@ const snap = async name => {
 }
 // DOM .click() alone would not catch a clipped control or a native site
 // painting in front of the renderer. Test the actual minimum window sizes.
-async function compactShot(name, controls) {
+async function compactShot(name, controls, checkLayout) {
   const original = win.getBounds()
   const [width, height] = win.getMinimumSize()
   win.setSize(width, height)
   try {
     await pause(250)
     await snap(name)
+    await checkLayout?.()
     for (const selector of controls) {
       const hit = await js('('+function (sel) {
         const button = document.querySelector(sel)
@@ -400,6 +401,12 @@ async function run() {
   pass('trusted project with missing dependencies installs a local package exactly once, after confirmation')
   await snap('04-first-page')
   pass('single build and visible first page')
+  // Chat popovers and the native preview share a header. Only the preview needs size queries.
+  const headerGap = () => js('getComputedStyle(document.querySelector(".local-app-runtime-actions")).gap')
+  const normalGap = await headerGap()
+  await compactShot('04a-compact-toolbar', [tid('runtime-open-development'), tid('runtime-preview-refresh')], async () => {
+    assert.ok(parseFloat(await headerGap()) < parseFloat(normalGap), 'Preview toolbar should compact')
+  })
   const first = currentPreview()
   simulateDisconnect(first, false)
   await pause(560)

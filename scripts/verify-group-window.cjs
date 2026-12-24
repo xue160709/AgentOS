@@ -102,7 +102,25 @@ module.exports = async function verifyGroup({
   assert.equal((await threads()).length, 1)
   assert.equal((await js('window.desktop.listRecentChats({refresh:true})')).rows.length, 3)
   assert.equal((await js('window.desktop.getTokenOverview("all",true)')).total.total, 160)
+  const inspectSharing = async (name, heading) => {
+    const last = (await main()).chatState.items.filter((i) => i.group).at(-1).group
+    assert.ok(last.shared && last.shared.characters > 0 && last.shared.characters <= 12000)
+    await click('.agent-status-trigger')
+    await wait('!!' + q(by('agent-status-shared')) + ' && !!' + q('.agent-status-panel__overview'))
+    const shown = await js(q(by('agent-status-shared')) + '.innerText')
+    assert.ok(shown.includes(last.shared.characters.toLocaleString()), shown)
+    const panel = await js(q('#agent-status-panel') + '.innerText')
+    assert.ok(panel.includes(heading), panel)
+    if (name === 'narrow-shared') {
+      assert.equal(last.shared.compacted, true)
+      assert.match(panel, /Condensed/)
+      assert.ok(await js('!!' + q(by('group-compacted'))))
+    }
+    await snap(name)
+    await click('.agent-status-trigger')
+  }
   await snap('discussion')
+  await inspectSharing('group-shared', '主会话上下文占用')
   await submit('@Neon 继续')
   await done(5)
   assert.match((await main()).chatState.items.at(-1).content, /增加标记/)
@@ -196,12 +214,17 @@ module.exports = async function verifyGroup({
   assert.equal((await threads()).find((t) => t.id === child.id).link.parentThreadId, 't0')
   assert.ok(await js('document.querySelector(".chat-transcript").innerText.includes("分支已继承公开发言")'))
   await snap('narrow-child')
+  await click('.agent-status-trigger')
+  await wait('!!' + q('.agent-status-panel__overview'))
+  assert.ok(await js('!' + q(by('agent-status-shared'))), 'Copied records are not a live group')
+  await click('.agent-status-trigger')
   await click(by('group-parent'))
   await wait('!!' + q(by('group-manage')))
   await wait(q(by('group-manage')) + '.innerText==="Manage discussion"')
   await submit('discuss again')
   await done(17)
   await snap('narrow-group')
+  await inspectSharing('narrow-shared','MAIN SESSION CONTEXT')
   assert.ok(
     await js(
       '[...document.querySelectorAll(".group-composer,.group-line,.chat-composer")].every(e=>e.scrollWidth<=e.clientWidth+1)',

@@ -51,6 +51,7 @@ import {
   resolveBackendId,
   defaultModelPickForSettings,
   sameModelPick,
+  isLegacyClaudeThread,
   sameModelTarget,
   supportsImagesForPick,
 } from '../../model-pick'
@@ -573,7 +574,7 @@ export const ChatPage = forwardRef<ChatPageHandle, ChatPageProps>(function ChatP
   const activeThreadModelPick = useThreadChatSelector(activeThread?.id, (chatState) => chatState.modelPick, sameModelPick)
   // 旧版 Claude 线程可能只有模型名和历史。不能把当前目录首项当成它的选择。
   const historicalModel = useThreadChatSelector(activeThread?.id, state => state.model)
-  const legacyClaude = Boolean(activeThread?.id && !activeThreadModelPick && (hasMessages || activeThreadSessionId))
+  const legacyClaude = useThreadChatSelector(activeThread?.id, isLegacyClaudeThread)
   const legacyProvider = projectChatEnabled ? projectModelCatalog : claudeSettingsSnapshot?.settings
   const legacyRow = legacyClaude ? modelMenuRows.find(row =>
     resolveBackendId(row.backendId) === 'claude-code' && row.providerId === legacyProvider?.activeProviderId &&
@@ -3151,8 +3152,10 @@ export const ChatPage = forwardRef<ChatPageHandle, ChatPageProps>(function ChatP
           onRewindFileChanges={rewindFileChanges}
           rewindUsesBrokerLookup={projectChatEnabled}
         />
-      ) : (
+      ) : null}
+      {(!showThreadView || agentSettingsOpen) && (
         <ChatStartView
+          settingsOnly={showThreadView}
           project={activeProject}
           projects={projects}
           projectOrderIds={projectOrderIds}

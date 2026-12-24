@@ -49,6 +49,7 @@ import { formatBytes } from './format'
 import { threadChatStore } from './thread-chat-state-store'
 
 type ProjectHomeSurfaceProps = {
+  settingsOnly?: boolean
   project: WorkspaceProject
   projects: WorkspaceProject[]
   projectOrderIds: readonly string[]
@@ -253,6 +254,7 @@ export function ProjectHomeProjectSelector({
 
 /** Runs all card Home Plugins and renders the Agent Mode card grid. */
 export function ProjectHomeSurface({
+  settingsOnly = false,
   project,
   projects,
   projectOrderIds,
@@ -369,7 +371,10 @@ export function ProjectHomeSurface({
   }, [agentSettingsOpen, agentSettingsPanel, cancelProjectMcpProbe])
 
   const homeAreaRef = useRef<HTMLDivElement>(null)
+  // Opening permissions from a conversation must not execute dashboard cards.
+  const loadCards = !settingsOnly || agentSettingsPanel === 'card-order'
   const loadHomePlugins = useCallback(async () => {
+    if (!loadCards) return
     const runHomePlugin = window.desktop?.runHomePlugin
     if (!runHomePlugin) return
     try {
@@ -401,7 +406,7 @@ export function ProjectHomeSurface({
     } catch (error) {
       setError(error instanceof Error ? error.message : String(error))
     }
-  }, [cacheKey, project.path])
+  }, [cacheKey, project.path, loadCards])
 
   const loadProjectSkills = useCallback(async () => {
     const listAgentContext = window.desktop?.listAgentContext
@@ -1217,7 +1222,7 @@ export function ProjectHomeSurface({
     }
   }
 
-  return (
+  const home = !settingsOnly && (
     <div className="project-home-area" ref={homeAreaRef}>
       <div className="project-home-toolbar">
         <ProjectHomeProjectSelector
@@ -1386,6 +1391,11 @@ export function ProjectHomeSurface({
           }}
         />
       ) : null}
+    </div>
+  )
+  return (
+    <>
+      {home}
       {agentSettingsOpen ? (
         <AgentSettingsModal
           agent={agent}
@@ -1453,7 +1463,7 @@ export function ProjectHomeSurface({
           onClose={handleCloseAgentSettingsWithFlush}
         />
       ) : null}
-    </div>
+    </>
   )
 }
 

@@ -9,6 +9,7 @@ const js = buildSync({
   stdin: {
     contents: [
       'src/group-chat',
+      'src/chat-handoff',
       'src/group-intent',
       'src/thread-family',
       'src/chat-workspace-persistence',
@@ -408,7 +409,7 @@ test('AC-GT-002 guest takes over as moderator, original roles and precise remova
 })
 test('AC-GT-003/4 do not share a stopped prompt or private IDs in later native turns and branches', async (t) => {
   const h = setup(t, (r, p) =>
-    p.task === 'DROP-ME'
+    p.goal === 'DROP-ME'
       ? new Promise((resolve) => r.signal.addEventListener('abort', () => resolve({ text: 'stale', tokens: 5 })))
       : undefined,
   )
@@ -712,4 +713,310 @@ test('AC-GT-001 final participation decision is separate from discussion limits,
     'Answer on your own.',
   ])
     assert.equal(groupIntent('Discuss with Neon and Opus.\n' + phrase, all, [], host), undefined, phrase)
+})
+
+const note = (role, content, extra) => ({
+  type: 'message',
+  role,
+  content,
+  id: randomUUID(),
+  status: 'done',
+  ...extra,
+})
+const manualSummary = (summary) => ({
+  type: 'context_compaction',
+  id: 'handoff-' + randomUUID(),
+  status: 'done',
+  trigger: 'manual',
+  summary,
+})
+
+test('AC-GC-001 one shared goal and room for every voice, even in a long mixed transcript', async (t) => {
+  const h = setup(t, (r, p) => {
+    if (!p.task) return
+    const voice = r.pick.anthropicModel
+    return { text: 'DISSENT-' + voice + '\n' + '细节🪴'.repeat(5000) + '\nEND-' + voice, tokens: 31 }
+  })
+  await h.send(h.group([neon, opus], { text: 'ORIGINAL-DEBATE' }))
+  await h.idle()
+  const initial = JSON.stringify(h.items())
+  h.items().push(...Array.from({ length: 36 }, (_, i) => note('user', 'later-' + i + '中'.repeat(2500))))
+  h.items().push(note('user', 'LATEST-RULE'), note('assistant', 'OK'))
+  const target = [neon, opus, deep]
+  const goal = 'ONE-COPY-' + '问'.repeat(5990)
+  await h.send(h.group(target, { text: goal }))
+  await h.idle()
+  const calls = h.calls.slice(-5)
+  assert.equal(calls.length, 5)
+  assert.ok(h.items().at(-1).group.outcome === 'done')
+  assert.deepEqual(calls[1].publicMessages, calls[2].publicMessages)
+  assert.deepEqual(calls[1].publicMessages, calls[3].publicMessages)
+  for (const c of calls) {
+    assert.equal(c.prompt.split('ONE-COPY-').length, 2)
+    assert.equal(c.goal, goal)
+    assert.ok(c.publicMessages.length + 1 <= 18)
+    assert.ok(c.goal.length + c.publicMessages.reduce((n, x) => n + x.text.length, 0) <= 12000)
+    for (const needle of ['CLOCK-72', 'LATEST-RULE', 'ORIGINAL-DEBATE', 'Final-clock'])
+      assert.ok(c.prompt.includes(needle), needle)
+    assert.doesNotMatch(c.prompt, /HIDDEN|native-main|[\uD800-\uDFFF]/u)
+  }
+  const final = calls.at(-1)
+  for (const member of target) {
+    const text = final.publicMessages.findLast((m) => m.from.includes(member.anthropicModel)).text
+    assert.ok(text.startsWith('DISSENT-' + member.anthropicModel))
+    assert.ok(text.endsWith('END-' + member.anthropicModel))
+    assert.match(text, /…/)
+  }
+  assert.equal(JSON.stringify(h.items().slice(0, JSON.parse(initial).length)), initial)
+  const share = h.items().at(-1).group.shared
+  assert.equal(share.messages, final.publicMessages.length + 1)
+  assert.equal(share.characters, goal.length + final.publicMessages.reduce((n, x) => n + x.text.length, 0))
+  assert.equal(share.compacted, true)
+  h.restart()
+  assert.deepEqual(h.items().at(-1).group.shared, share)
+  const out = publicGroup({ ...h.items().at(-1).group, shared: { ...share, rawText: 'HIDDEN' } })
+  assert.deepEqual(out.shared, share)
+  for (const invalid of [
+    { messages: 19, characters: 1, compacted: true },
+    { messages: 3, characters: 12001, compacted: true },
+    { ...share, compacted: 'yes' },
+  ])
+    assert.equal(publicGroup({ ...out, shared: invalid }).shared, undefined)
+})
+
+test('AC-GC-002/3 /compact is private, pending discussion reaches the host once, and old transcripts stay usable', async (t) => {
+  const h = setup(t)
+  await h.send(h.group([neon, opus]))
+  await h.idle()
+  const before = h.items().at(-1).group
+  h.items().push(note('user', '/compact PRIVATE-FOCUS'), note('assistant', 'PRIVATE-RESPONSE'))
+  assert.match(groupDelta(h.items()), /Final-clock/)
+  h.items().push(note('user', 'retry'), note('assistant', 'error', { status: 'error' }))
+  assert.match(groupDelta(h.items()), /Final-clock/)
+  h.items().push(note('user', 'continue'), note('assistant', 'done'))
+  assert.equal(groupDelta(h.items()), undefined)
+  h.items().push(manualSummary('PRIVATE-DIGEST'))
+  h.items().push(note('user', 'New after summary api_key=SECRET8984'))
+  const msg = '@Neon ONLY-ONCE'
+  await h.send(h.group([neon], { text: msg, members: [neon, opus] }))
+  await h.idle()
+  const last = h.calls.at(-1)
+  assert.ok(last.prompt.includes('Final-clock'))
+  assert.equal(last.prompt.split('ONLY-ONCE').length, 2)
+  assert.doesNotMatch(last.prompt, /PRIVATE-|SECRET8984|HIDDEN|native-main/)
+  const child = await h.send({ kind: 'branch', id: randomUUID(), title: 'Continuity', pick: deep })
+  const copied = JSON.stringify(h.items(child.createdThread))
+  assert.doesNotMatch(copied, /PRIVATE-|SECRET8984|HIDDEN|native-main/)
+  assert.match(copied, /Final-clock/)
+  assert.equal(publicGroup({ ...before, shared: undefined }).shared, undefined)
+  assert.equal(h.calls.length, 5)
+})
+
+test('AC-GC-003 main handoff preserves the private digest and bounded attributed updates, including after retry', async (t) => {
+  const h = setup(t, (r, p) =>
+    p.task
+      ? {
+          text:
+            'BEGIN-' +
+            r.pick.anthropicModel +
+            ' \n' +
+            '🪴"\n'.repeat(4500) +
+            ' LAST-' +
+            r.pick.anthropicModel,
+          tokens: 19,
+        }
+      : undefined,
+  )
+  h.items().push(manualSummary('KEEP-DIGEST ' + '摘'.repeat(5990)))
+  await h.send(h.group([neon, opus, deep], { text: 'NEW-DECISION' }))
+  await h.idle()
+  const handoff = m.exports.buildHandoffContext(h.items())
+  assert.ok(handoff.length <= 12000)
+  assert.match(handoff, /KEEP-DIGEST/)
+  assert.doesNotMatch(handoff, /CLOCK-72|HIDDEN/)
+  const delta = groupDelta(h.items())
+  assert.ok(delta.length <= 10000)
+  for (const context of [handoff, delta]) {
+    for (const marker of [
+      'NEW-DECISION',
+      'Final-clock',
+      ...[neon, opus, deep].flatMap((m) => ['BEGIN-' + m.anthropicModel, 'LAST-' + m.anthropicModel]),
+    ])
+      assert.ok(context.includes(marker), marker)
+    assert.doesNotMatch(context, /[\uD800-\uDFFF]/u)
+  }
+  await h.broker.submitRun({ projectId: 'a', threadId: 'main', text: 'continue', routeGeneration: 1 })
+  assert.equal(h.submissions[0].retryHandoffContext, handoff)
+  assert.equal(h.submissions[0].discussionDelta, delta)
+  assert.equal(h.submissions[0].handoffContext, undefined)
+})
+
+test('AC-GC-002 an abandoned round is still readable but not replayed after restart', async (t) => {
+  const h = setup(t)
+  const raw = { round: randomUUID(), host, members: [neon], through: 1 }
+  h.items().push(note('user', 'ORPHAN-PRIVATE', { group: { ...raw, kind: 'request' } }))
+  h.items().push(
+    note('assistant', 'ORPHAN-REPLY', { group: { ...raw, kind: 'answer', speaker: neon, through: 2 } }),
+  )
+  h.restart()
+  assert.match(JSON.stringify(h.items()), /ORPHAN-REPLY/)
+  assert.equal(groupDelta(h.items()), undefined)
+  assert.doesNotMatch(m.exports.buildHandoffContext(h.items()), /ORPHAN-/)
+  await assert.rejects(h.send(h.group([neon], { text: '/compact SECRET-FOCUS' })))
+  assert.equal(h.calls.length, 0)
+  await h.send(h.group([neon], { text: 'Fresh question' }))
+  await h.idle()
+  assert.doesNotMatch(h.calls.at(-1).prompt, /ORPHAN-|SECRET-FOCUS/)
+  assert.match(h.calls.at(-1).prompt, /CLOCK-72/)
+  assert.equal(h.items().at(-1).group.outcome, 'done')
+})
+
+test('AC-GC-001 complete rounds get smaller on follow-up and before native resume', async (t) => {
+  const h = setup(t, (r, p) =>
+    p.task
+      ? { text: 'Open ' + r.pick.anthropicModel + ' ' + '细节'.repeat(4000) + ' End', tokens: 31 }
+      : undefined,
+  )
+  await h.send(h.group([neon, opus, deep]))
+  await h.idle()
+  const review = h.calls.at(-1)
+  assert.ok(review.publicMessages.some((m) => m.text.length > 1700))
+  await h.send(h.group([neon], { text: 'Follow up once', members: [neon, opus, deep] }))
+  await h.idle()
+  const follow = h.calls.at(-1)
+  const delta = groupDelta(h.items())
+  for (const payload of [follow.prompt, delta]) {
+    assert.match(payload, /Final-clock/)
+    for (const m of [neon, opus, deep]) assert.ok(payload.includes(m.anthropicModel))
+    assert.ok(payload.length < 5000)
+  }
+  assert.equal(h.items().at(-1).group.shared.compacted, true)
+  assert.equal(h.calls.length, 6)
+})
+
+test('AC-GC-002/3 ordinary host context survives a model switch without forwarding file metadata to guests', async (t) => {
+  const h = setup(t)
+  h.items().push(
+    note('user', 'Check /Users/local/task.md', {
+      attachments: [{ name: 'PRIVATE-PLAN.txt', kind: 'text', text: 'NEVER-IN-PROMPT' }],
+    }),
+  )
+  await h.send(h.group([neon, opus]))
+  await h.idle()
+  for (const call of h.calls) assert.doesNotMatch(call.prompt, /PRIVATE-PLAN|NEVER-IN-PROMPT|\/Users\/local/)
+  const branch = await h.send({ kind: 'branch', title: 'Branch', id: randomUUID(), pick: deep })
+  assert.doesNotMatch(
+    JSON.stringify(h.items(branch.createdThread)),
+    /PRIVATE-PLAN|NEVER-IN-PROMPT|\/Users\/local/,
+  )
+  assert.ok(
+    (await h.broker.setThreadModel({ projectId: 'a', threadId: 'main', modelPick: deep, routeGeneration: 1 }))
+      .ok,
+  )
+  assert.ok(
+    (await h.broker.submitRun({ projectId: 'a', threadId: 'main', text: 'continue', routeGeneration: 1 })).ok,
+  )
+  const payload = h.submissions[0]
+  assert.equal(payload.discussionDelta, undefined)
+  assert.equal(payload.retryHandoffContext, undefined)
+  assert.match(payload.handoffContext, /PRIVATE-PLAN\.txt/)
+  assert.match(payload.handoffContext, /\/Users\/local\/task\.md/)
+  assert.doesNotMatch(payload.handoffContext, /NEVER-IN-PROMPT|native-main/)
+  assert.match(payload.handoffContext, /Final-clock/)
+})
+
+test('AC-GC-002 redact complete credential values before taking excerpts or branching', async (t) => {
+  const h = setup(t, (_r, p) => {
+    if (p.task) return { text: 'safe answer\nCLIENT_SECRET="MEMBER!VALUE"\nstill safe', tokens: 9 }
+  })
+  const examples = [
+    'Authorization: Basic U3ludGhldGljOkhJRERFTg==',
+    'password="ab!SYNTH-SUFFIX"',
+    'password=VALUE!SYNTH-SECOND',
+    'OPENAI_API_KEY=syn!SYNTH-KEY',
+    '密码：\'SYNTH 中文 !*\'',
+    '{"accessToken":"ONE\\\" and SYNTH-TWO","status":"ok"}',
+    'Proxy-Authorization: Bearer SYNTH.SECRET!END',
+    'client_secret="long ' + 'x'.repeat(13600) + ' SYNTH-TAIL"',
+    'token=`SYNTH hidden text`',
+    'token SYNTH_123',
+    'Authorization Basic SYNTH-U3ludGhldGlj',
+    'See "/Users/local/My Project/SYNTH-PLAN.md" here',
+  ]
+  const ordinary = 'Keep the token budget and token usage visible. Token 12000.'
+  h.items().push(...examples.map((text) => note('user', text)), note('user', ordinary))
+  await h.send(h.group([neon, opus], { text: 'Check plan\npassword="SYNTH!Goal"\nRemember both endpoints' }))
+  await h.idle()
+  assert.equal(h.calls.length, 4)
+  const branch = await h.send({ kind: 'branch', id: randomUUID(), pick: deep, title: 'Safe child' })
+  const copied = JSON.stringify(h.items(branch.createdThread))
+  for (const text of [...h.calls.map((c) => c.prompt), copied, groupDelta(h.items())]) {
+    assert.doesNotMatch(text, /U3ludG|SYNTH|MEMBER!|VALUE!|ONE\\\\/)
+    assert.match(text, /Remember both endpoints/)
+  }
+  for (const text of [...h.calls.map((c) => c.prompt), copied]) assert.ok(text.includes(ordinary))
+  assert.match(copied, /still safe/)
+  for (const text of examples) assert.ok(h.items().some((m) => m.content === text))
+})
+
+test('AC-GC-001 keep the original main task as well as constraints before and after the first invitation', async (t) => {
+  const h = setup(t)
+  const filler = () => Array.from({ length: 22 }, (_, i) => note('assistant', 'background-' + i + 'x'.repeat(2000)))
+  h.items().push(...filler(), note('user', 'BEFORE-INVITE'), note('assistant', 'OK'))
+  for (let i = 1; i <= 4; i++) {
+    if (i > 1) h.items().push(note('user', 'NEW-RULE-' + i), note('assistant', 'ACK'))
+    await h.send(h.group([neon, opus, deep], { text: 'ROUND-' + i }))
+    await h.idle()
+    for (const { prompt } of h.calls.slice(-5)) {
+      const markers = ['CLOCK-72', 'BEFORE-INVITE', 'ROUND-1']
+      if (i > 1) markers.push('NEW-RULE-' + i)
+      for (const marker of markers)
+        assert.ok(prompt.includes(marker), marker + ' missing in round ' + i)
+    }
+  }
+  for (const text of [m.exports.buildHandoffContext(h.items()), JSON.stringify(publicContext(h.items()))]) {
+    assert.match(text, /CLOCK-72/)
+    assert.match(text, /NEW-RULE-4/)
+  }
+  const child = (await h.send({ kind: 'branch', id: randomUUID(), title: 'Independent follow-up', pick: neon })).createdThread
+  h.restart()
+  await h.send(h.group([host], { threadId: child, text: 'CHILD-FOLLOWUP' }))
+  await h.idle(child)
+  assert.match(h.calls.at(-1).prompt, /CHILD-FOLLOWUP/)
+  assert.match(h.calls.at(-1).prompt, /CLOCK-72/)
+  assert.match(h.calls.at(-1).prompt, /NEW-RULE-4/)
+  assert.equal(h.items(child).at(-1).group.usage.calls, 1)
+
+  await h.send({ kind: 'leaveGroup', round: h.items().at(-1).group.round })
+  h.items().push(note('user', 'NEXT-ORIGINAL'), ...filler(), note('user', 'NEXT-RULE'))
+  await h.send(h.group([neon], { text: 'NEXT-ROUND' }))
+  await h.idle()
+  const next = h.calls.at(-1).prompt
+  assert.match(next, /NEXT-ORIGINAL/)
+  assert.match(next, /NEXT-RULE/)
+  assert.doesNotMatch(next, /CLOCK-72|BEFORE-INVITE/)
+})
+
+test('AC-GC-001/2 direct questions in a child do not evict the parent task at the 18-message boundary', async (t) => {
+  const h = setup(t)
+  for (let i = 0; i < 26; i++) h.items().push(note('assistant', 'NOTE-' + i))
+  h.items().push(note('user', 'PREVIOUS-RULE'))
+  await h.send(h.group([neon], { text: 'DIRECT-QUESTION' }))
+  await h.idle()
+  const child = (await h.send({ kind: 'branch', id: randomUUID(), title: 'Next', pick: neon })).createdThread
+  assert.equal(h.items(child).length, 18)
+  assert.match(JSON.stringify(h.items(child)), /CLOCK-72/)
+  h.restart()
+  const inherited = h.items(child).filter((item) => item.group)
+  assert.ok(inherited.length > 0)
+  assert.ok(inherited.every(({ group }) => group.copied && group.closed && !group.usage && !group.tokens))
+  assert.equal(lastGroup(h.items(child)), undefined)
+  await h.send(h.group([host], { threadId: child, text: 'RECALL' }))
+  await h.idle(child)
+  const call = h.calls.at(-1)
+  assert.equal(call.goal, 'RECALL')
+  for (const marker of ['CLOCK-72', 'PREVIOUS-RULE', 'DIRECT-QUESTION'])
+    assert.ok(call.prompt.includes(marker), marker)
+  assert.equal(call.publicMessages.length, 17)
+  assert.equal(h.calls.length, 2)
 })

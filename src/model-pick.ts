@@ -193,12 +193,16 @@ export function modelPickKey(pick: ChatModelPick): string {
 }
 
 // 未保存 pick 的历史来自旧版 Claude。CLI 只能通过显式 setThreadModel 接手。
+type ThreadModelState = { modelPick?: ChatModelPick; sessionId?: string; items: readonly unknown[] }
+export function isLegacyClaudeThread(state: ThreadModelState): boolean {
+  return !state.modelPick && Boolean(state.sessionId || state.items.length)
+}
+
 export function implicitBackendSwitch(
-  state: { modelPick?: ChatModelPick; sessionId?: string; items: readonly unknown[] },
+  state: ThreadModelState,
   requested?: ChatModelPick,
 ): boolean {
-  return !state.modelPick && Boolean(state.sessionId || state.items.length) &&
-    resolveBackendId(requested?.backendId) !== DEFAULT_AGENT_BACKEND_ID
+  return isLegacyClaudeThread(state) && resolveBackendId(requested?.backendId) !== DEFAULT_AGENT_BACKEND_ID
 }
 
 export function sameModelPick(a: ChatModelPick | undefined, b: ChatModelPick | undefined): boolean {

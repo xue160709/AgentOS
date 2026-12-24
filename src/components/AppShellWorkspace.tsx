@@ -8,13 +8,14 @@ import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState, type
 import { useUnreadThreads } from './collaboration/unread'
 import { CollaborationPanel, type Fields, type Prefill } from './collaboration/Panel'
 import { useLabels } from './collaboration/labels'
+import { lastGroup } from '../group-chat'
 import { SelectionActions } from './collaboration/SelectionActions'
 import { RecentReader } from './RecentChats'
 import { IconInline } from '../icon-inline'
 import { useI18n } from '../i18n/i18n'
 import { SemanticButton, semanticAliases } from '../multimodal/semantic-controls'
 import { mcpStatus, mcpSupported } from '../mcp-connections'
-import { sameModelPick } from '../model-pick'
+import { isLegacyClaudeThread, sameModelPick } from '../model-pick'
 import type { AgentContextSlashItem, AgentKnowledgeSearchItem, ChatModelPick, ClaudeAgentStatusSnapshot, ProjectFileSearchItem } from '../claude-chat-types'
 import { CLAUDE_AGENT_MODEL_CATALOG_CHANGED_EVENT, CLAUDE_AGENT_SETTINGS_CHANGED_EVENT, OPEN_AGENT_STATUS_EVENT } from '../app-events'
 import type {
@@ -246,14 +247,19 @@ export function AppShellWorkspace({
   // 只订阅会话身份，不订阅 items：一次流式回答里这两个值不变，因此这里不会重渲染。
   const activeThreadSessionId = useThreadChatSelector(activeThread?.id, (chatState) => chatState.sessionId)
   const activeThreadModelPick = useThreadChatSelector(activeThread?.id, (chatState) => chatState.modelPick, sameModelPick)
+  const legacyClaude = useThreadChatSelector(activeThread?.id, isLegacyClaudeThread)
+  // Only subscribe while the popover is open. The selector caches by thread snapshot.
+  const lastSharedContext = useThreadChatSelector(agentStatusOpen ? activeThread?.id : undefined,
+    (state) => lastGroup(state.items)?.shared,
+  )
   const agentStatusRequest = useMemo(
     () => ({
       threadId: activeThread?.id,
       sessionId: activeThreadSessionId,
-      modelPick: activeThreadModelPick ?? projectHomeModelPick ?? projectDefaultModelPick,
+      modelPick: legacyClaude ? undefined : activeThreadModelPick ?? projectHomeModelPick ?? projectDefaultModelPick,
       cwd: activeProject.path,
     }),
-    [activeProject.path, activeThreadModelPick, activeThreadSessionId, activeThread?.id, projectDefaultModelPick, projectHomeModelPick],
+    [activeProject.path, activeThreadModelPick, activeThreadSessionId, activeThread?.id, legacyClaude, projectDefaultModelPick, projectHomeModelPick],
   )
 
   /** 与 ChatPage.showThreadView 一致：有消息或插件定制线程时视为对话流，否则为项目首页 / Mirrors ChatPage.showThreadView */
@@ -333,19 +339,20 @@ export function AppShellWorkspace({
   }, [])
 
   useEffect(() => {
+    setAgentSettingsOpen(false)
+  }, [activeProject.id, activeThread?.id, isRuntimeActive])
+
+  useEffect(() => {
     if (activeViewId === 'settings') setAgentSettingsOpen(false)
   }, [activeViewId])
 
-  const openAgentSettings = useCallback((panel: AgentSettingsPanelId, options?: { showProjectHome?: boolean }) => {
+  const openAgentSettings = useCallback((panel: AgentSettingsPanelId) => {
     if (activeViewId !== 'home') {
       window.location.hash = ''
     }
-    if (options?.showProjectHome) {
-      onSelectProject(activeProject.id)
-    }
     setAgentSettingsPanel(panel)
     setAgentSettingsOpen(true)
-  }, [activeProject.id, activeViewId, onSelectProject])
+  }, [activeViewId])
 
   const refreshAgentStatus = useCallback(async (refresh = false) => {
     const getStatus = window.claudeChat?.getStatus
@@ -370,6 +377,11 @@ export function AppShellWorkspace({
       if (agentStatusRequestSeqRef.current === requestSeq) setAgentStatusLoading(false)
     }
   }, [activeProject.path, agentStatusRequest])
+
+  useEffect(() => {
+    // Never attribute a previous thread's statistics to a newly selected model.
+    setAgentStatusSnapshot(null)
+  }, [agentStatusRequest])
 
   useEffect(() => {
     void refreshAgentStatus(false)
@@ -641,11 +653,12 @@ export function AppShellWorkspace({
                 loading={agentStatusLoading}
                 running={activeThreadRunning}
                 snapshot={agentStatusSnapshot}
+                shared={lastSharedContext}
                 onOpenChange={setAgentStatusOpen}
                 onRefresh={() => void refreshAgentStatus(true)}
                 onOpenMcpSettings={() => {
                   setAgentStatusOpen(false)
-                  openAgentSettings('mcp', { showProjectHome: true })
+                  openAgentSettings('mcp')
                 }}
               />
             ) : null}
@@ -788,7 +801,7 @@ export function AppShellWorkspace({
                 showProjectSkillsInSidebar={showProjectSkillsInSidebar}
                 onShowWorkbenchInSidebarChange={onShowWorkbenchInSidebarChange}
                 onShowProjectSkillsInSidebarChange={onShowProjectSkillsInSidebarChange}
-                onOpenAgentSettings={panel => openAgentSettings(panel, { showProjectHome: panel === 'mcp' })}
+                onOpenAgentSettings={openAgentSettings}
               />
             </Suspense>
           ) : null}

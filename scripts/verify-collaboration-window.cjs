@@ -96,7 +96,6 @@ require('node:readline').createInterface({input:process.stdin}).on('line',line=>
     executablePath,
   }
 }
-write(join(profile, 'agent-backend-settings.json'), { version: 1, backends })
 const threads = ['Main task', 'Check the API', 'Review'].map((title, i) => {
   const backendId = i === 1 ? 'antigravity' : 'codex'
   const model = tools[backendId]
@@ -127,6 +126,9 @@ if (process.argv.includes('--group')) {
 }
 if(process.argv.includes('--file-actions')) require('./verify-file-actions.cjs').prepare(home,projects,threads)
 if(process.argv.includes('--workspace-media')) require('./verify-workspace-media.cjs').prepare(home,projects,threads)
+const statusTest = process.argv.includes('--status') ? require('./verify-status-window.cjs') : null
+statusTest?.seed({ threads, backends, temp, profile, projects })
+write(join(profile, 'agent-backend-settings.json'), { version: 1, backends })
 write(join(profile, 'chat-workspace.json'), {
   activeProjectId: 'p0',
   activeThreadId: 't0',
@@ -214,6 +216,7 @@ async function run() {
   )
   win.setContentSize(1280, 845)
   nativeTheme.themeSource = 'light'
+  if (statusTest) return statusTest.run({ win, nativeTheme, js, wait, snap, pause, errors, write, out, fill })
   await wait('!!' + q(by('open-btw')))
   await wait('!' + q('#btn-send') + '?.disabled || !!' + q('#chat-input'))
   if(process.argv.includes('--file-actions'))return require('./verify-file-actions.cjs').run({js,wait,click,by,q,snap,fill,win,projects,out})

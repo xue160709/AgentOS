@@ -38,10 +38,11 @@ const labels: Record<string, [string, string]> = {
     'Mention a guest or say “discuss again”. Otherwise only the host replies.',
   ],
   share: [
-    '共享问题背景和近期发言，最多 18 条、12,000 字。讨论不用工具。',
-    'Shares the topic and recent public messages (18 messages, 12,000 characters). Tools off.',
+    '共享问题和公开发言，最多 18 条、12,000 字。长讨论会自动精简，原文保留。讨论不用工具。',
+    'Shares up to 18 public messages and 12,000 characters, including the question. Long discussions are condensed. Originals stay in chat. Tools off.',
   ],
-  seen: ['看到第', 'Through #'],
+  seen: ['共享至第', 'Through #'],
+  compacted: ['已精简', 'Condensed'],
   seenSuffix: ['条', ''],
   groupLimit: ['每次最多邀请 3 位不同于主持的模型。', 'Invite up to three models other than the moderator.'],
   groupTextOnly: [

@@ -589,3 +589,42 @@ test('AC-CMP-02 plan blocks tool mutations in Claude hooks even outside a Runtim
   assert.deepEqual(checks, [[true, false, false, false], [true, false, false, false], [true, true, true, true]])
   await h.runner.dispose()
 })
+
+test(
+  'AC-GC-003 keep native /compact independent from discussion data, include it for a handoff summary',
+  { timeout: 5000 },
+  async () => {
+    for (const id of ['claude-code', 'codex']) {
+      const native = id === 'claude-code'
+      let freshPrompt
+      const h = compactHarness(id, {
+        capabilities: { nativeCompact: native },
+        onRunTurn(ctx) {
+          freshPrompt = ctx.freshPrompt
+          ctx.emit({
+            type: 'result',
+            requestId: ctx.requestId,
+            sessionId: ctx.sessionId,
+            result: native ? 'done' : '<handoff>carried</handoff>',
+          })
+        },
+      })
+      try {
+        const event = await h.submit('/compact keep tests', {
+          sessionId: 'old',
+          sessionBackendId: id,
+          discussionDelta: 'PENDING-DISCUSSION',
+          retryHandoffContext: 'RETRY-HISTORY',
+        })
+        assert.equal(event.type, 'result')
+        const prompt = h.adapter.calls[0].prompt
+        if (native) {
+          assert.equal(prompt, '/compact keep tests')
+          assert.equal(freshPrompt, '/compact keep tests')
+        } else assert.match(prompt, /PENDING-DISCUSSION/)
+      } finally {
+        await h.runner.dispose()
+      }
+    }
+  },
+)

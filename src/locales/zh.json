@@ -1201,6 +1201,12 @@
       "missing": "未配置"
     },
     "contextSection": "上下文占用",
+    "loadFailed": "暂时无法读取状态，请点击刷新重试。",
+    "groupSection": "群聊共享 · 最近一次发言",
+    "compacted": "已精简",
+    "sharedSize": "{{messages}} 条 · {{characters}} 字",
+    "publicOnly": "只统计本次共享的问题和公开发言。精简后，聊天原文仍然保留。",
+    "hostContext": "主会话上下文占用",
     "contextUnavailable": "尚未读取上下文统计。刷新已有会话，或在下一轮对话后查看。",
     "contextTokens": "Tokens",
     "contextProgress": "上下文已使用 {{percent}}%",

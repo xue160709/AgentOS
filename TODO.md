@@ -40,6 +40,8 @@
 
 ## 聊天执行过程
 
+- [~] **群聊上下文与状态** 已修复右上角面板，群聊按发言人分配共享空间。四 CLI 实测、116 项定向和 8 组窗口检查通过。按要求停止全量回归与独立复验，未归档。
+
 - [x] **群聊与子对话** 当前模型主持跨 CLI 讨论，公开文字限量共享，同项目子对话能独立续聊和回信。四 CLI 真实测试通过，独立验收 9/9、设计约束 4/4。[使用说明](changes/archive/2026/chg-20261224-group-threads/view.html) · [验收记录](changes/archive/2026/chg-20261224-group-threads/verification.md)
 
 - [x] **旁聊和线程协作** 可选文后换 CLI 追问、追加草稿或转正式对话，支持跨项目传信、授权求助与自主讨论。独立验收 7/7，设计约束 4/4。[用法](changes/archive/2026/chg-20261224-thread-collaboration/view.html) · [四工具实测与验收](changes/archive/2026/chg-20261224-thread-collaboration/verification.md)

@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { isCompactCommand } from '../../src/chat-preflight'
 import { CLI_AGENT_BACKEND_IDS } from '../../src/claude-chat-types'
 import { effortLevels } from '../../src/reasoning-effort'
 import type { CollaborationCommand } from '../../src/collaboration'
@@ -30,7 +31,7 @@ const command = z.union([
       kind: z.literal('group'),
       id: key,
       host: pick,
-      text,
+      text: text.refine((value) => !isCompactCommand(value)),
       members: picks,
       targets: picks,
       budget,
@@ -52,7 +53,9 @@ const command = z.union([
     .strict(),
   z.object({ ...base, kind: z.enum(['get', 'read', 'clear']) }).strict(),
   z.object({ ...base, kind: z.enum(['stop', 'promote']), id: key }).strict(),
-  z.object({ ...base, kind: z.literal('btw'), id: key, question: text, quote: text.optional(), pick }).strict(),
+  z
+    .object({ ...base, kind: z.literal('btw'), id: key, question: text, quote: text.optional(), pick })
+    .strict(),
   z.object({ ...base, kind: z.literal('reply'), id: key, discussion: key, text }).strict(),
   z
     .object({
