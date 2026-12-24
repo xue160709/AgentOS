@@ -9,6 +9,7 @@ import type { ProjectFileSearchItem, ProjectFileSearchResult } from '../src/clau
 import type { FileTreeNode, FileTreeResult, ProjectFilePreviewKind, ProjectFilePreviewResult } from '../src/components/types'
 import type { ProjectFilesChangedEvent, ProjectFileWatchResult } from '../src/desktop-types'
 import { formatProjectPathError, resolveProjectPath } from './project-path'
+import { parseFolderHandle } from '../src/project-folder-files'
 
 type ProjectFilePreviewTextKind = Exclude<ProjectFilePreviewKind, 'image'>
 
@@ -155,14 +156,33 @@ const PROJECT_FILE_IMAGE_MEDIA_TYPES = new Map<string, 'image/jpeg' | 'image/png
 
 const projectFileWatchers = new Map<string, ProjectFileWatcherState>()
 let emitProjectFilesChanged: ProjectFilesChangedEmitter = () => {}
+type FolderResolver = (projectId: string, folderId: string) => string | undefined
+let resolveFolder: FolderResolver | undefined
 
-export function configureProjectContentEvents(emitter: ProjectFilesChangedEmitter): void {
+export function configureProjectContentEvents(emitter: ProjectFilesChangedEmitter, resolver?: FolderResolver): void {
   emitProjectFilesChanged = emitter
+  resolveFolder = resolver
+}
+
+function contentRoot(value: string): string {
+  const key = parseFolderHandle(value)
+  if (!key) return resolveProjectPath(value)
+  const root = resolveFolder?.(key.projectId, key.folderId)
+  if (!root || !path.isAbsolute(root)) throw new Error('该文件夹已断开，请重新选择')
+  return root
+}
+
+async function checkBinding(value: string, root: string) {
+  if (!parseFolderHandle(value)) return
+  const canonical = await fs.realpath(root)
+  if (path.relative(root, canonical) || contentRoot(value) !== root) throw new Error('该文件夹已变更，请重新选择')
 }
 
 export async function readProjectFileTree(rootPath: string): Promise<FileTreeResult> {
-  const resolvedRootPath = resolveProjectPath(rootPath)
+  let resolvedRootPath = ''
   try {
+    resolvedRootPath = contentRoot(rootPath)
+    await checkBinding(rootPath, resolvedRootPath)
     const stat = await fs.stat(resolvedRootPath)
     if (!stat.isDirectory()) {
       return {
@@ -175,11 +195,13 @@ export async function readProjectFileTree(rootPath: string): Promise<FileTreeRes
     const rootRealPath = await fs.realpath(resolvedRootPath)
     const visitedRealPaths = new Set([rootRealPath])
 
+    const nodes = await readProjectDirectory(resolvedRootPath, '', visitedRealPaths, rootRealPath)
+    await checkBinding(rootPath, resolvedRootPath)
     return {
       ok: true,
       rootPath: resolvedRootPath,
       rootName: path.basename(resolvedRootPath) || resolvedRootPath,
-      nodes: await readProjectDirectory(resolvedRootPath, '', visitedRealPaths),
+      nodes,
       truncated: false,
     }
   } catch (error) {
@@ -192,14 +214,17 @@ export async function readProjectFileTree(rootPath: string): Promise<FileTreeRes
 }
 
 export async function searchProjectFiles(rootPath: string, query: string): Promise<ProjectFileSearchResult> {
-  const resolvedRootPath = resolveProjectPath(rootPath)
+  let resolvedRootPath = ''
   try {
+    resolvedRootPath = contentRoot(rootPath)
+    await checkBinding(rootPath, resolvedRootPath)
     const stat = await fs.stat(resolvedRootPath)
     if (!stat.isDirectory()) {
       return { ok: false, rootPath: resolvedRootPath, message: '当前项目路径不是文件夹' }
     }
 
     const normalizedQuery = normalizeQuery(query)
+    const canonicalRoot = await fs.realpath(resolvedRootPath)
     const items: ProjectFileSearchItem[] = []
     let entriesRead = 0
 
@@ -229,6 +254,7 @@ export async function searchProjectFiles(rootPath: string, query: string): Promi
         }
 
         if ((entry.isFile() || entry.isSymbolicLink()) && matchesQuery(entry.name, relativePath, normalizedQuery)) {
+          if (entry.isSymbolicLink() && !await insideProject(canonicalRoot, entryPath)) continue
           items.push({
             label: entry.name,
             path: entryPath,
@@ -240,6 +266,7 @@ export async function searchProjectFiles(rootPath: string, query: string): Promi
     }
 
     await walk(resolvedRootPath, '', 0)
+    await checkBinding(rootPath, resolvedRootPath)
 
     return {
       ok: true,
@@ -258,9 +285,11 @@ export async function searchProjectFiles(rootPath: string, query: string): Promi
 }
 
 export async function watchProjectFiles(rootPath: string): Promise<ProjectFileWatchResult> {
-  const resolvedRootPath = resolveProjectPath(rootPath)
+  let resolvedRootPath = ''
   try {
+    resolvedRootPath = contentRoot(rootPath)
     const stat = await fs.stat(resolvedRootPath)
+    await checkBinding(rootPath, resolvedRootPath)
     if (!stat.isDirectory()) {
       return { ok: false, rootPath: resolvedRootPath, message: '当前项目路径不是文件夹' }
     }
@@ -313,7 +342,13 @@ export async function readProjectFilePreview(rootPath: unknown, filePath: unknow
     }
   }
 
-  const resolvedRootPath = resolveProjectPath(rootPath)
+  let resolvedRootPath = ''
+  try {
+    resolvedRootPath = contentRoot(rootPath)
+    await checkBinding(rootPath, resolvedRootPath)
+  } catch (error) {
+    return { ok: false, rootPath: '', path: '', message: formatProjectPathError(error) }
+  }
   const trimmedFilePath = filePath.trim()
   const requestedPath = path.isAbsolute(trimmedFilePath)
     ? path.resolve(trimmedFilePath)
@@ -338,12 +373,14 @@ export async function readProjectFilePreview(rootPath: unknown, filePath: unknow
       return fail('只能预览当前项目内的文件')
     }
 
-    const stat = await fs.stat(requestedPath)
+    const [canonicalRoot, canonicalFile] = await Promise.all([fs.realpath(resolvedRootPath), fs.realpath(requestedPath)])
+    if (!isSameOrInsidePath(canonicalRoot, canonicalFile)) return fail('只能预览当前项目内的文件')
+    const stat = await fs.stat(canonicalFile)
     if (!stat.isFile()) return fail('只能预览文件')
 
     const extension = path.extname(name).toLowerCase()
     const imageMimeType = PROJECT_FILE_IMAGE_MEDIA_TYPES.get(extension)
-    const textKind = await getProjectFilePreviewTextKind(requestedPath, name, stat.size)
+    const textKind = await getProjectFilePreviewTextKind(canonicalFile, name, stat.size)
 
     if (!textKind && !imageMimeType) {
       return fail('仅支持预览纯文本文件或 PNG、JPG、GIF、WEBP 图片')
@@ -353,7 +390,8 @@ export async function readProjectFilePreview(rootPath: unknown, filePath: unknow
       if (stat.size > PROJECT_FILE_PREVIEW_TEXT_MAX_BYTES) {
         return fail('文本文件超过 5MB，暂不在应用内预览')
       }
-      const content = await fs.readFile(requestedPath, 'utf8')
+      const content = await fs.readFile(canonicalFile, 'utf8')
+      await checkBinding(rootPath, resolvedRootPath)
       return {
         ok: true,
         rootPath: resolvedRootPath,
@@ -371,7 +409,8 @@ export async function readProjectFilePreview(rootPath: unknown, filePath: unknow
     if (stat.size > PROJECT_FILE_PREVIEW_IMAGE_MAX_BYTES) {
       return fail('图片超过 5MB，暂不在应用内预览')
     }
-    const data = await fs.readFile(requestedPath)
+    const data = await fs.readFile(canonicalFile)
+    await checkBinding(rootPath, resolvedRootPath)
     return {
       ok: true,
       rootPath: resolvedRootPath,
@@ -404,7 +443,15 @@ export async function pathExistsUnderProject(rootPath: unknown, relativePath: un
   }
 }
 
-async function readProjectDirectory(directoryPath: string, relativeBase: string, visitedRealPaths: Set<string>): Promise<FileTreeNode[]> {
+async function insideProject(root: string, candidate: string) {
+  try {
+    return isSameOrInsidePath(root, await fs.realpath(candidate))
+  } catch {
+    return false
+  }
+}
+
+async function readProjectDirectory(directoryPath: string, relativeBase: string, visitedRealPaths: Set<string>, root: string): Promise<FileTreeNode[]> {
   let entries = await fs.readdir(directoryPath, { withFileTypes: true })
   entries = entries
     .filter((entry) => !shouldIgnoreProjectContentEntry(entry))
@@ -413,6 +460,7 @@ async function readProjectDirectory(directoryPath: string, relativeBase: string,
   const nodes: FileTreeNode[] = []
   for (const entry of entries) {
     const entryPath = path.join(directoryPath, entry.name)
+    if (entry.isSymbolicLink() && !await insideProject(root, entryPath)) continue
     const relativePath = normalizeRelativePath(path.join(relativeBase, entry.name))
     const entryStat = await statProjectContentEntry(entryPath)
     const isDirectory = entry.isDirectory() || Boolean(entry.isSymbolicLink() && entryStat?.isDirectory())
@@ -424,7 +472,7 @@ async function readProjectDirectory(directoryPath: string, relativeBase: string,
         path: entryPath,
         relativePath,
         type: 'directory',
-        children: await readChildDirectory(entryPath, relativePath, visitedRealPaths),
+        children: await readChildDirectory(entryPath, relativePath, visitedRealPaths, root),
       })
       continue
     }
@@ -442,13 +490,13 @@ async function readProjectDirectory(directoryPath: string, relativeBase: string,
   return nodes
 }
 
-async function readChildDirectory(directoryPath: string, relativePath: string, parentVisitedRealPaths: Set<string>): Promise<FileTreeNode[]> {
+async function readChildDirectory(directoryPath: string, relativePath: string, parentVisitedRealPaths: Set<string>, root: string): Promise<FileTreeNode[]> {
   try {
     const realPath = await fs.realpath(directoryPath)
-    if (parentVisitedRealPaths.has(realPath)) return []
+    if (!isSameOrInsidePath(root, realPath) || parentVisitedRealPaths.has(realPath)) return []
     const nextVisitedRealPaths = new Set(parentVisitedRealPaths)
     nextVisitedRealPaths.add(realPath)
-    return await readProjectDirectory(directoryPath, relativePath, nextVisitedRealPaths)
+    return await readProjectDirectory(directoryPath, relativePath, nextVisitedRealPaths, root)
   } catch {
     return []
   }

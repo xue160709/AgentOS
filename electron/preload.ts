@@ -796,6 +796,11 @@ if (isRuntimeDevelopmentWindowProfile()) {
 } else if (isProjectChatWindowProfile()) {
   contextBridge.exposeInMainWorld('projectChat', projectChatAdapter)
 } else {
+  contextBridge.exposeInMainWorld('workspaceMedia', {
+    open: (project, source, folder) => ipcRenderer.invoke('side:media-open', project, source, folder),
+    release: url => ipcRenderer.send('side:media-release', url),
+    act: (project, target, action) => ipcRenderer.invoke('side:file-action', project, target, action),
+  } satisfies NonNullable<Window['workspaceMedia']>)
   contextBridge.exposeInMainWorld('sideTerminal', {
     send: request => ipcRenderer.invoke('side:terminal', request),
     listen(callback) {

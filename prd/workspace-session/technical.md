@@ -84,3 +84,7 @@
 ## 右侧多标签工作区
 
 AppShellWorkspace 按项目 ID 保存右栏状态，AppWorkspaceSidePanel 持续挂载工具实例。SideBrowser 使用按项目隔离的临时 Electron webview 分区，限 HTTP(S)，禁用 Node、预加载、下载和弹窗。SideTerminal 用 xterm 显示真实 PTY。主窗口主框架通过受限 IPC 创建终端，主进程从项目记录解析工作目录，以本机用户身份运行。关闭标签释放会话，刷新主窗口或退出不恢复。BTW 草稿仍按线程 ID 管理。
+
+工作区把文件引用分派给 SideMedia。本地文件经主进程检查项目绑定和真实路径，按单个文件发放临时 URL，支持字节范围读取。PDF 使用原生查看器，本地 HTML 只允许内联脚本与样式及嵌入资源，远程网页通过隔离浏览器打开。终端向主进程传项目 ID 及文件夹 ID，由绑定记录解析启动目录。
+
+WorkspaceFileActions 调用主窗口专用的 side:file-action。主进程按项目绑定、来源目录和规范化路径检查文件，媒体标签复用单文件预览授权。搜索结果传递文件夹 ID，避免同名文件混淆。

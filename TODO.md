@@ -12,6 +12,10 @@
 
 ## 右侧多标签工作区
 
+- [x] 复制文件路径和打开所在目录，独立验收 4/4。[截图](changes/archive/2026/chg-20261225-file-actions/view.html) · [记录](changes/archive/2026/chg-20261225-file-actions/TODO.md)
+
+- [x] 聊天文件预览与终端启动目录，独立验收 5/5。[截图](changes/archive/2026/chg-20261225-workspace-media/view.html) · [记录](changes/archive/2026/chg-20261225-workspace-media/TODO.md)
+
 - [x] 文件、浏览器、终端、BTW 与协作。独立验收 5/5。[桌面测试](scripts/verify-side-tabs.cjs)
 
 ## 模型与工具

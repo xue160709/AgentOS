@@ -142,6 +142,26 @@ test('Project Content search normalizes adapter failures', async () => {
   })
 })
 
+test('configured project searches use the scoped bridge and never retry with raw renderer paths', async () => {
+  const { ProjectContent } = loadProjectContent()
+  let bridge
+  const calls = []
+  const service = new ProjectContent({
+    getAdapter: () => ({ searchProjectFiles: async () => calls.push('unexpected-path-search') }),
+    getProjectChat: () => bridge,
+  })
+  assert.equal((await service.search('/renderer-path', 'README.md', 'p')).ok, false)
+  const hit = { folderId: 'b', folderLabel: 'B', label: 'README.md', relativePath: 'docs/README.md', type: 'file' }
+  bridge = { searchProjectFiles: async input => {
+    calls.push(input)
+    return { ok: true, value: [hit] }
+  } }
+  const result = await service.search('/renderer-path', 'README.md', 'p')
+  assert.equal(result.ok, true)
+  assert.deepEqual(result.items, [{ ...hit, path: hit.relativePath }])
+  assert.deepEqual(calls, [{ projectId: 'p', query: 'README.md' }])
+})
+
 test('Project Content search session only delivers the latest result', async () => {
   const { ProjectContent } = loadProjectContent()
   const pending = []

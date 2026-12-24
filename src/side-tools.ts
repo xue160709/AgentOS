@@ -1,5 +1,5 @@
 export type TerminalRequest =
-  | { kind: 'start'; id: string; project: string; cols: number; rows: number }
+  | { kind: 'start'; id: string; project: string; folder?: string; cols: number; rows: number }
   | { kind: 'resize'; id: string; cols: number; rows: number }
   | { kind: 'input'; id: string; data: string }
   | { kind: 'close'; id: string }

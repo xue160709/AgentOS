@@ -1,4 +1,5 @@
 import { publicModels } from '../src/shared-models'
+import { folderLabel } from '../src/project-folder-files'
 import path from 'node:path'
 import { providerHasCredential } from '../src/model-pick'
 import type { AgentBackendCapabilities, AgentBackendId, ChatModelPick, ClaudeAgentSettingsSnapshot, ClaudeAgentStatusRequest, ClaudeAgentStatusSnapshot, ClaudeChatSubmitPayload, ClaudePermissionResponsePayload, ClaudeFileRewindPayload, ClaudeFileRewindResult, CliAgentBackendSettings } from '../src/claude-chat-types'
@@ -44,10 +45,29 @@ export type ProjectChatScopedReadOptions = {
 }
 
 export function createProjectChatScopedReadCollaborator(options: ProjectChatScopedReadOptions) {
-  const projectPath = (projectId: string) => {
+  const projectPath = (projectId: string, allowSecondary = false) => {
     const state = options.workspace.read()
     const project = state?.projects.find((item) => item.id === projectId)
-    return state && project && !project.pathMissing && project.path.trim() ? { state, project, path: project.path } : null
+    return state && project && (!project.pathMissing || (allowSecondary && project.space)) && project.path.trim() ? { state, project, path: project.path } : null
+  }
+  const fileScope = (projectId: string) => {
+    const resolved = projectPath(projectId, true)
+    if (!resolved) throw new Error('project-unavailable')
+    const { project } = resolved
+    const folders = project.space?.folders
+    const revision = JSON.stringify([project.path, folders])
+    const check = () => {
+      const now = projectPath(projectId, true)?.project
+      if (!now || JSON.stringify([now.path, now.space?.folders]) !== revision) throw new Error('project-folders-changed')
+    }
+    return { project, folders, check }
+  }
+  const boundRoot = async (root: string) => {
+    // Configured folder paths are canonical at association time. A symlink
+    // replacing an unplugged/revoked location cannot grant a different tree.
+    const canonical = await options.realpath(root)
+    if (path.relative(root, canonical)) throw new Error('project-folder-unavailable')
+    return canonical
   }
   return {
     async getModelCatalog(projectId?: string): Promise<ProjectChatModelCatalog> {
@@ -71,9 +91,38 @@ export function createProjectChatScopedReadCollaborator(options: ProjectChatScop
       return projectContext(await options.discoverAgentContext(resolved.path))
     },
     async searchProjectFiles(input: SearchProjectChatFilesInput): Promise<ProjectChatFileSearchItem[]> {
-      const resolved = projectPath(input.projectId)
-      if (!resolved) throw new Error('project-unavailable')
-      return projectFiles(await options.searchProjectFiles(resolved.path, input.query))
+      const { project, folders, check } = fileScope(input.projectId)
+      if (!folders) {
+        const files = projectFiles(await options.searchProjectFiles(project.path, input.query))
+        check()
+        return files
+      }
+      // Bound concurrency and interleave per-folder rankings so a busy primary
+      // directory doesn't hide every match in another attached repository.
+      const lists: ProjectChatFileSearchItem[][] = []
+      const query = input.query.replaceAll('\\', '/')
+      const filter = folders.find(folder => query.startsWith(folderLabel(folder, folders) + '/'))
+      const selected = filter ? [filter] : folders
+      const term = filter ? query.slice(folderLabel(filter, folders).length + 1) : query
+      for (let offset = 0; offset < selected.length; offset += 4) {
+        check()
+        const batch = await Promise.allSettled(selected.slice(offset, offset + 4).map(async folder => {
+          const root = await boundRoot(folder.path)
+          const files = projectFiles(await options.searchProjectFiles(root, term))
+          await boundRoot(root)
+          const label = folders.length > 1 ? folderLabel(folder, folders) : undefined
+          return files.map(file => ({ ...file, folderId: folder.id, ...(label ? { folderLabel: label } : {}) }))
+        }))
+        for (const result of batch) if (result.status === 'fulfilled') lists.push(result.value)
+      }
+      check()
+      if (!lists.length) throw new Error('project-folders-unavailable')
+      const files: ProjectChatFileSearchItem[] = []
+      const limit = Math.max(24, folders.length)
+      for (let i = 0; files.length < limit && lists.some(list => i < list.length); i++) {
+        for (const list of lists) if (list[i] && files.length < limit) files.push(list[i])
+      }
+      return files
     },
     async pickAttachments(input?: { allowImages?: boolean }): Promise<unknown> {
       return options.pickAttachments(input?.allowImages === true)

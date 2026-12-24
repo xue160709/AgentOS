@@ -3,6 +3,7 @@
  * Sync Markdown rendering with DOMPurify sanitization for assistant bubbles.
  */
 
+import { mediaParts, workspaceMedia } from '../../workspace-media'
 import DOMPurify from 'dompurify'
 import { marked } from 'marked'
 import markedKatex from 'marked-katex-extension'
@@ -35,13 +36,46 @@ function ensureKatexStyles(html: string): void {
 }
 
 /** 渲染助手 Markdown 为安全 HTML / Render assistant markdown into sanitized HTML */
-export function renderMarkdown(markdown: string): string {
-  const html = marked.parse(markdown, { async: false }) as string
+export function renderMarkdown(markdown: string, chat = false): string {
+  const html = marked.parse(markdown, {
+    async: false,
+    walkTokens(token) {
+      if (chat && token.type === 'link' && /^file:\/\/\//i.test(token.href) && workspaceMedia(token.href)) {
+        token.href = new URL(token.href).pathname
+      }
+    },
+  }) as string
   ensureKatexStyles(html)
-  return DOMPurify.sanitize(html, {
+  const clean = DOMPurify.sanitize(html, {
     ADD_ATTR: ['target', 'rel', 'display', 'encoding', 'xmlns'],
+    FORBID_ATTR: ['autoplay'],
     USE_PROFILES: { html: true, mathMl: true },
   })
+  if (!chat || !/\.(pdf|html?|mp[34]|m4[av]|webm|og[gv]|mov|wav|opus|flac|aac)\b/i.test(markdown)) return clean
+  const template = document.createElement('template')
+  template.innerHTML = clean
+  const walker = document.createTreeWalker(template.content, NodeFilter.SHOW_TEXT)
+  const nodes: Node[] = []
+  while (walker.nextNode()) nodes.push(walker.currentNode)
+  for (const node of nodes) {
+    if (node.parentElement?.closest('a,pre,button,textarea,math,.katex')) continue
+    const parts = mediaParts(node.textContent ?? '')
+    if (!parts.some((part) => part.source)) continue
+    const fragment = document.createDocumentFragment()
+    for (const part of parts) {
+      if (!part.source) {
+        fragment.append(part.text)
+        continue
+      }
+      const link = document.createElement('a')
+      link.href = '#'
+      link.dataset.media = part.source
+      link.textContent = part.text
+      fragment.append(link)
+    }
+    node.parentNode?.replaceChild(fragment, node)
+  }
+  return template.innerHTML
 }
 
 export type RenderedMarkdownSegment =
@@ -73,7 +107,7 @@ export function renderMarkdownSegments(markdown: string): RenderedMarkdownSegmen
       pendingMarkdown = ''
       return
     }
-    const html = renderMarkdown(pendingMarkdown)
+    const html = renderMarkdown(pendingMarkdown, true)
     if (html.trim()) segments.push({ type: 'html', html })
     pendingMarkdown = ''
   }

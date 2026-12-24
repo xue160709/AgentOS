@@ -37,6 +37,7 @@ const sessionId=randomUUID()
 const emit=o=>process.stdout.write(JSON.stringify(o)+'\n')
 const notify=(method,params)=>emit({jsonrpc:'2.0',method,params})
 function answer(text){
+ if(text.includes('MEDIA-CHECK'))return '[PDF](example.pdf) [HTML](demo.html) clip.webm sound.wav ![sample](local.png)'
  if(text.includes('You are the moderator.'))return '{"criteria":"核对刷新策略和异常处理。","tasks":["核对刷新次数","检查失败时的处理"]}'
  if(text.includes('Moderate the discussion'))return '{"action":"finish","summary":"最多刷新一次，失败后请用户重新登录。","evidence":"登录已失效时，重复刷新会造成请求循环。"}'
  if(text.includes('You are a guest')){
@@ -124,6 +125,8 @@ if (process.argv.includes('--group')) {
   threads[1].creationSource.parentThreadId = 't2'
   threads[2].creationSource.parentThreadId = 't1'
 }
+if(process.argv.includes('--file-actions')) require('./verify-file-actions.cjs').prepare(home,projects,threads)
+if(process.argv.includes('--workspace-media')) require('./verify-workspace-media.cjs').prepare(home,projects,threads)
 write(join(profile, 'chat-workspace.json'), {
   activeProjectId: 'p0',
   activeThreadId: 't0',
@@ -213,6 +216,8 @@ async function run() {
   nativeTheme.themeSource = 'light'
   await wait('!!' + q(by('open-btw')))
   await wait('!' + q('#btn-send') + '?.disabled || !!' + q('#chat-input'))
+  if(process.argv.includes('--file-actions'))return require('./verify-file-actions.cjs').run({js,wait,click,by,q,snap,fill,win,projects,out})
+  if(process.argv.includes('--workspace-media'))return require('./verify-workspace-media.cjs').run({js,wait,click,by,q,snap,fill,win,projects,out})
   if (process.argv.includes("--side-tabs")) return require("./verify-side-tabs.cjs")({win, nativeTheme, js, wait, click, by, q, snap, fill, projects, out})
   if (process.argv.includes('--group'))
     return require('./verify-group-window.cjs')({

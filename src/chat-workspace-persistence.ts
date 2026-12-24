@@ -3,6 +3,7 @@
  * Dual-write chat workspace state (localStorage + Electron) with normalization helpers.
  */
 
+import { normalizeProjectSpace } from './project-app/contract'
 import { publicGroup } from './group-chat'
 import { normalizeThreadLinks } from './thread-family'
 import { effortField } from './reasoning-effort'
@@ -314,6 +315,7 @@ export function normalizeChatWorkspaceState(value: unknown): ChatWorkspaceState 
         id: project.id,
         name: project.name || 'Untitled Project',
         path: typeof project.path === 'string' ? project.path : '',
+        ...(project.space ? { space: normalizeProjectSpace(project.space, typeof project.path === 'string' ? project.path : '') } : {}),
         createdAt: toFiniteNumber(project.createdAt, Date.now()),
         updatedAt: toFiniteNumber(project.updatedAt, Date.now()),
         pinnedAt: toOptionalFiniteNumber(project.pinnedAt),

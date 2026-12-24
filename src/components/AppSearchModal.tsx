@@ -14,6 +14,7 @@ import type { AgentContextSlashItem, AgentKnowledgeSearchItem, ChatHistorySearch
 import { IconInline } from '../icon-inline'
 import { useI18n } from '../i18n/i18n'
 import { projectContent } from '../project-content'
+import { sourcePath } from '../project-folder-files'
 import { threadChatStore } from './chat/thread-chat-state-store'
 import '../styles/app-search.css'
 import type {
@@ -153,7 +154,7 @@ export function AppSearchModal({
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape') return
+      if (event.key !== 'Escape' || document.querySelector('.workspace-file-menu')) return
       event.preventDefault()
       event.stopPropagation()
       onClose()
@@ -162,6 +163,7 @@ export function AppSearchModal({
     return () => window.removeEventListener('keydown', onKeyDown, { capture: true })
   }, [onClose])
 
+  const fileScope = JSON.stringify(activeProject.space?.folders)
   useEffect(() => {
     if (!shouldSearchFiles) {
       setFileItems([])
@@ -171,11 +173,13 @@ export function AppSearchModal({
     }
 
     const searchSession = projectContent.createSearchSession()
+    setFileItems([])
     setFileLoading(true)
     setFileError('')
 
     const timer = window.setTimeout(() => {
       searchSession.search({
+        projectId: fileScope ? activeProject.id : undefined,
         rootPath: activeProject.path,
         query: trimmedQuery,
         onResult: (result) => {
@@ -190,7 +194,7 @@ export function AppSearchModal({
       window.clearTimeout(timer)
       searchSession.dispose()
     }
-  }, [activeProject.path, shouldSearchFiles, trimmedQuery])
+  }, [activeProject.id, activeProject.path, fileScope, shouldSearchFiles, trimmedQuery])
 
   useEffect(() => {
     if (!shouldSearchMessages) {
@@ -590,6 +594,9 @@ export function AppSearchModal({
                           type="button"
                           id={`app-search-result-${index}`}
                           data-search-index={index}
+                          data-workspace-path={'file' in hit ? hit.file.path : undefined}
+                          data-workspace-folder={'file' in hit ? hit.file.folderId : undefined}
+                          data-directory={hit.kind === 'directory' || undefined}
                           data-mm-label={hit.title}
                           data-mm-aliases={[hit.subtitle, actionLabelForHit(hit, t)].filter(Boolean).join('|')}
                           role="option"
@@ -742,11 +749,11 @@ function buildFileHits({
   return fileItems
     .map((file, index): SearchHit => {
       const title = file.type === 'directory' ? `${file.label}/` : file.label
-      const subtitle = file.relativePath
+      const subtitle = sourcePath(file)
       const titleMatch = scoreText(title, query)
       const subtitleMatch = scoreText(subtitle, query)
       return {
-        id: `file:${file.path}`,
+        id: `file:${file.folderId ?? ''}:${file.path}`,
         kind: file.type,
         projectId: activeProject.id,
         title,

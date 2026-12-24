@@ -770,12 +770,22 @@ function projectAgent(raw: unknown): ProjectChatAgentContext['agents'][number] |
   return relativePath ? { kind: 'agent', name: raw.name, description: raw.description, relativePath, scope: raw.scope, source: raw.source, native: raw.native, ...(raw.model === undefined ? {} : { model: raw.model }), tools: raw.tools } : null
 }
 
+function validFolderId(raw: unknown): raw is string {
+  return typeof raw === 'string' && /^[A-Za-z0-9_-][A-Za-z0-9_.:-]{0,127}$/.test(raw)
+}
+
 function projectFileSearchItems(raw: unknown): ProjectChatResult<ProjectChatFileSearchItem[]> | null {
   if (!Array.isArray(raw)) return null
   const items = raw.map((item) => {
     if (!isRecord(item) || !isString(item.label) || !isString(item.relativePath) || (item.type !== 'file' && item.type !== 'directory')) return null
     const relativePath = normalizeProjectChatRelativePath(item.relativePath)
-    return relativePath ? { label: item.label, relativePath, type: item.type } : null
+    if (!relativePath) return null
+    const file = { label: item.label, relativePath, type: item.type }
+    if (item.folderId === undefined && item.folderLabel === undefined) return file
+    if (!validFolderId(item.folderId)) return null
+    if (item.folderLabel === undefined) return { ...file, folderId: item.folderId }
+    if (typeof item.folderLabel !== 'string' || projectChatBasename(item.folderLabel) !== item.folderLabel || /[\u0000-\u001f]/.test(item.folderLabel)) return null
+    return { ...file, folderId: item.folderId, folderLabel: item.folderLabel }
   })
   return items.every((item) => item !== null) ? { ok: true, value: items as ProjectChatFileSearchItem[] } : null
 }

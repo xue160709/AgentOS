@@ -3,6 +3,7 @@
  * Persist chat workspace snapshot (projects, threads, sidebar prefs) to disk.
  */
 
+import { normalizeProjectSpace } from '../src/project-app/contract'
 import { execFileSync } from 'node:child_process'
 import { existsSync, readFileSync, statSync } from 'node:fs'
 import { mkdir, rename, unlink, writeFile } from 'node:fs/promises'
@@ -54,6 +55,7 @@ export type ChatWorkspaceStoreOptions = {
 }
 
 type ProjectRow = {
+  spaceJson: string | null
   id: string
   name: string
   path: string
@@ -345,7 +347,7 @@ export class ChatWorkspaceStore {
       const projects = this.selectJson<ProjectRow>(
         [
           'SELECT',
-          'id, name, path,',
+          'id, name, path, space_json AS spaceJson,',
           'created_at AS createdAt, updated_at AS updatedAt, pinned_at AS pinnedAt',
           'FROM projects',
           'ORDER BY pinned_at DESC NULLS LAST, created_at DESC',
@@ -400,6 +402,7 @@ export class ChatWorkspaceStore {
           id: project.id,
           name: project.name,
           path: project.path,
+          space: normalizeProjectSpace(safeJsonParse(project.spaceJson ?? undefined, undefined), project.path),
           createdAt: project.createdAt,
           updatedAt: project.updatedAt,
           pinnedAt: project.pinnedAt ?? undefined,
@@ -492,7 +495,8 @@ export class ChatWorkspaceStore {
           path TEXT NOT NULL,
           created_at INTEGER NOT NULL,
           updated_at INTEGER NOT NULL,
-          pinned_at INTEGER
+          pinned_at INTEGER,
+          space_json TEXT
         );`,
         `CREATE TABLE IF NOT EXISTS threads (
           id TEXT PRIMARY KEY,
@@ -557,12 +561,13 @@ export class ChatWorkspaceStore {
 
       for (const project of state.projects) {
         statements.push(
-          `INSERT INTO projects (id, name, path, created_at, updated_at, pinned_at)
+          `INSERT INTO projects (id, name, path, created_at, updated_at, pinned_at, space_json)
            VALUES (${sqlValue(project.id)}, ${sqlValue(project.name)}, ${sqlValue(project.path)}, ${sqlValue(project.createdAt)},
-             ${sqlValue(project.updatedAt)}, ${sqlValue(project.pinnedAt)})
+             ${sqlValue(project.updatedAt)}, ${sqlValue(project.pinnedAt)}, ${sqlValue(project.space ? JSON.stringify(project.space) : null)})
            ON CONFLICT(id) DO UPDATE SET
              name = excluded.name,
              path = excluded.path,
+             space_json = excluded.space_json,
              created_at = excluded.created_at,
              updated_at = excluded.updated_at,
              pinned_at = excluded.pinned_at;`,
@@ -724,6 +729,10 @@ export class ChatWorkspaceStore {
         this.runSql('ALTER TABLE workspace_meta ADD COLUMN saved_at INTEGER NOT NULL DEFAULT 0;')
       }
 
+      const projects = this.selectJson<{ name: string }>('PRAGMA table_info(projects)')
+      if (projects.length && !projects.some(column => column.name === 'space_json')) {
+        this.runSql('ALTER TABLE projects ADD COLUMN space_json TEXT;')
+      }
       const columns = this.selectJson<{ name: string }>('PRAGMA table_info(threads)')
       if (columns.length > 0 && !columns.some((column) => column.name === 'purpose')) {
         this.runSql('ALTER TABLE threads ADD COLUMN purpose TEXT;')

@@ -363,7 +363,13 @@ export type ProjectChatAgentContext = {
   }>
 }
 export type SearchProjectChatFilesInput = { projectId: string; query: string }
-export type ProjectChatFileSearchItem = { label: string; relativePath: string; type: 'directory' | 'file' }
+export type ProjectChatFileSearchItem = {
+  folderId?: string
+  folderLabel?: string
+  label: string
+  relativePath: string
+  type: 'directory' | 'file'
+}
 export type ProjectChatAttachment = {
   id: string
   kind: 'text' | 'image'

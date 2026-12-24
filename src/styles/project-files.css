@@ -105,6 +105,20 @@
   color: var(--color-token-text-primary);
 }
 
+select.app-file-panel-project-name {
+  width: 100%;
+  padding: var(--space-1) var(--space-2);
+  border: 1px solid var(--color-token-border);
+  border-radius: var(--radius-md);
+  background: var(--color-token-input-background);
+  font-family: inherit;
+}
+
+select.app-file-panel-project-name:focus-visible {
+  outline: 2px solid var(--color-focus-border);
+  outline-offset: 1px;
+}
+
 .app-file-panel-count {
   overflow: hidden;
   text-overflow: ellipsis;

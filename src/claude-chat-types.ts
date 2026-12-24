@@ -278,6 +278,8 @@ export type AgentContextResult =
 
 /** 搜索结果的单个文件或目录项 / Single file or directory hit from project search */
 export type ProjectFileSearchItem = {
+  folderId?: string
+  folderLabel?: string
   label: string
   path: string
   relativePath: string

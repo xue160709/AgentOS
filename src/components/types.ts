@@ -395,6 +395,8 @@ export type ChatState = {
 
 /** 工作区中的项目卡片 / Workspace project card metadata */
 export type WorkspaceProject = {
+  /** Legacy single-root projects are migrated on first explicit edit. */
+  space?: import('../project-app/contract').ProjectSpace
   id: string
   name: string
   path: string

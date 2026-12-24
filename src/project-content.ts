@@ -1,6 +1,7 @@
 import type { ProjectFileSearchResult } from './claude-chat-types'
 import type { FileTreeResult, ProjectFilePreviewResult } from './components/types'
 import type { ProjectFilesChangedEvent, ProjectFileWatchResult } from './desktop-types'
+import type { ProjectChatAPI } from './project-chat-contract'
 
 export type ProjectContentAdapter = {
   listProjectFiles?: (rootPath: string) => Promise<FileTreeResult>
@@ -13,9 +14,11 @@ export type ProjectContentAdapter = {
 
 export type ProjectContentOptions = {
   getAdapter?: () => ProjectContentAdapter | undefined
+  getProjectChat?: () => Pick<ProjectChatAPI, 'searchProjectFiles'> | undefined
 }
 
 export type ProjectContentSearchRequest = {
+  projectId?: string
   rootPath: string
   query: string
   onResult: (result: ProjectFileSearchResult) => void
@@ -33,11 +36,13 @@ const PROJECT_FILE_SEARCH_FAILED_MESSAGE = '搜索项目文件失败'
 
 export class ProjectContent {
   private readonly getAdapter: NonNullable<ProjectContentOptions['getAdapter']>
+  private readonly getProjectChat: NonNullable<ProjectContentOptions['getProjectChat']>
 
   constructor(options: ProjectContentOptions = {}) {
     this.getAdapter =
       options.getAdapter ??
       (() => (typeof window === 'undefined' ? undefined : window.desktop))
+    this.getProjectChat = options.getProjectChat ?? (() => typeof window === 'undefined' ? undefined : window.projectChat)
   }
 
   async list(rootPath: string): Promise<FileTreeResult | null> {
@@ -50,7 +55,18 @@ export class ProjectContent {
     return operation ? operation(rootPath, filePath) : null
   }
 
-  async search(rootPath: string, query: string): Promise<ProjectFileSearchResult> {
+  async search(rootPath: string, query: string, projectId?: string): Promise<ProjectFileSearchResult> {
+    // Configured workspaces use the same scoped search as chat mentions.
+    // Never fan out to renderer-supplied paths, even on a partial failure.
+    if (projectId) {
+      try {
+        const result = await this.getProjectChat()?.searchProjectFiles({ projectId, query })
+        if (!result?.ok) return createProjectFileSearchFailure(rootPath, result?.error.message ?? PROJECT_FILE_SEARCH_UNAVAILABLE_MESSAGE)
+        return { ok: true, rootPath, items: result.value.map(item => ({ ...item, path: item.relativePath })) }
+      } catch (error) {
+        return createProjectFileSearchFailure(rootPath, formatProjectFileSearchError(error))
+      }
+    }
     const operation = this.getAdapter()?.searchProjectFiles
     if (!operation) return createProjectFileSearchFailure(rootPath, PROJECT_FILE_SEARCH_UNAVAILABLE_MESSAGE)
 
@@ -113,7 +129,7 @@ class ProjectContentSearchLifecycle implements ProjectContentSearchSession {
 
   search(request: ProjectContentSearchRequest): void {
     const sequence = ++this.sequence
-    void this.content.search(request.rootPath, request.query)
+    void this.content.search(request.rootPath, request.query, request.projectId)
       .then((result) => {
         if (!this.isCurrent(sequence)) return
         request.onResult(result)

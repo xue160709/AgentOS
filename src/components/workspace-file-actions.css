@@ -1,0 +1,93 @@
+.workspace-file-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex: none;
+}
+.workspace-file-actions .btn.btn-toolbar {
+  width: 26px;
+  height: 26px;
+  padding: 4px;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.workspace-file-actions svg {
+  width: 15px;
+  height: 15px;
+  display: block;
+}
+.workspace-tree-line {
+  position: relative;
+  min-width: 0;
+}
+.workspace-tree-line .workspace-file-actions {
+  position: absolute;
+  right: 2px;
+  top: 1px;
+  opacity: 0;
+  pointer-events: none;
+}
+.workspace-tree-line:is(:hover, :focus-within) .workspace-file-actions {
+  opacity: 1;
+  pointer-events: auto;
+}
+.workspace-tree-line:is(:hover, :focus-within) .app-file-tree-row {
+  padding-right: 58px;
+}
+.workspace-file-menu,
+.workspace-file-notice {
+  position: fixed;
+  z-index: 100000;
+  background: var(--color-token-main-surface-primary);
+  color: var(--color-token-text-primary);
+  border: 1px solid var(--color-token-border);
+  border-radius: 12px;
+  box-shadow: 0 6px 26px #0002;
+  padding: 5px;
+  font-size: 13px;
+  -webkit-app-region: no-drag;
+}
+.workspace-file-menu .workspace-file-actions {
+  display: flex;
+  flex-direction: column;
+}
+.workspace-file-menu .btn.btn-toolbar {
+  width: 100%;
+  min-width: 172px;
+  justify-content: flex-start;
+  gap: 10px;
+  height: 32px;
+  padding: 0 12px;
+  color: inherit;
+  font-size: 13px;
+}
+.workspace-file-menu .btn.btn-toolbar:is(:hover, :focus-visible) {
+  background: var(--color-token-list-hover-background);
+}
+.workspace-file-notice {
+  bottom: 28px;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 9px 16px;
+  pointer-events: none;
+}
+.workspace-root-line {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.workspace-root-line .app-file-panel-project-name {
+  flex: 1;
+  min-width: 0;
+}
+@media (max-width: 850px) {
+  .project-file-preview-actions:has(.workspace-file-actions) .project-file-preview-chip {
+    display: none;
+  }
+}
+
+.terminal-directory .workspace-file-actions button.btn.btn-toolbar {
+  color: inherit;
+}

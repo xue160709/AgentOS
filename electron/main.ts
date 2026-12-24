@@ -1,3 +1,4 @@
+import { folderAvailable } from './project-app/source'
 import { bindSideTools } from './side-tools'
 import { chooseFiles, saveFile } from './weixin/dialogs'
 import { WeixinService } from './weixin/service'
@@ -531,9 +532,12 @@ function createWindow() {
     onAgentOSDeepLink: enqueueAgentOSPreviewDeepLink,
   })
 
-  bindSideTools(win, id => {
+  bindSideTools(win, (id, folder) => {
     const project = getChatWorkspaceStore().read()?.projects.find(p => p.id === id)
-    return project?.pathMissing ? undefined : project?.path
+    if (!project) return []
+    const folders = project.space?.folders
+    if (folder !== undefined) return folders?.filter(f => f.id === folder && folderAvailable(f.path)).map(f => f.path) ?? []
+    return folders?.length ? folders.filter(f => folderAvailable(f.path)).map(f => f.path) : project.pathMissing ? [] : [project.path]
   }, VITE_DEV_SERVER_URL ?? pathToFileURL(path.join(RENDERER_DIST, 'index.html')).href)
   attachExternalLinkHandlers(win.webContents)
 
@@ -1840,7 +1844,8 @@ if (gotSingleInstanceLock) {
     void localAppTrustStore.load()
     applyLoginItemSettingsOnStartup(getDesktopPreferencesStore().read())
     currentTrayLocale = normalizeUiLocale(getDesktopPreferencesStore().read().locale)
-    configureProjectContentEvents(sendProjectFilesChanged)
+    configureProjectContentEvents(sendProjectFilesChanged, (projectId, folderId) =>
+      getChatWorkspaceStore().read()?.projects.find(p => p.id === projectId)?.space?.folders.find(f => f.id === folderId)?.path)
 
     // --- IPC handlers / IPC 注册 ---
 

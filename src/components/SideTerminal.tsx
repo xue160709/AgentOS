@@ -1,10 +1,24 @@
+import { FileActions } from './WorkspaceFileActions'
 import { useEffect, useRef, useState } from 'react'
 import { Terminal } from '@xterm/xterm'
 import { FitAddon } from '@xterm/addon-fit'
 import '@xterm/xterm/css/xterm.css'
 import { useI18n } from '../i18n/i18n'
 
-export default function SideTerminal({ project, visible }: { project: string; visible: boolean }) {
+import type { ProjectFolder } from '../project-app/contract'
+import { folderLabel } from '../project-folder-files'
+
+export default function SideTerminal({
+  project,
+  visible,
+  folders = [],
+}: {
+  project: string
+  visible: boolean
+  folders?: ProjectFolder[]
+}) {
+  const [folder, choose] = useState(folders[0]?.id)
+  const [used, setUsed] = useState(false)
   const { locale } = useI18n()
   const host = useRef<HTMLDivElement>(null)
   const instance = useRef<Terminal | null>(null)
@@ -44,8 +58,9 @@ export default function SideTerminal({ project, visible }: { project: string; vi
     const failed = () => {
       if (running) stop('!')
     }
-    void bridge.send({ kind: 'start', id, project, cols: term.cols, rows: term.rows }).catch(failed)
+    void bridge.send({ kind: 'start', id, project, folder, cols: term.cols, rows: term.rows }).catch(failed)
     term.onData((data) => {
+      if (running) setUsed(true)
       if (running) void bridge.send({ kind: 'input', id, data }).catch(failed)
     })
     term.onResize(({ cols, rows }) => {
@@ -62,13 +77,38 @@ export default function SideTerminal({ project, visible }: { project: string; vi
       term.dispose()
       void bridge.send({ kind: 'close', id }).catch(() => {})
     }
-  }, [project, attempt])
+  }, [project, attempt, folder])
   useEffect(() => {
     if (visible) instance.current?.focus()
-  }, [visible, attempt])
+  }, [visible, attempt, folder])
+  const directory = folders.find((f) => f.id === folder)?.path ?? folders[0]?.path
   return (
     <div className="side-terminal" onKeyDown={(event) => event.stopPropagation()}>
-      <div ref={host} />
+      <div className="terminal-host" ref={host} />
+      {folders.length > 1 && (!used || exit) && (
+        <div className="terminal-directory" data-workspace-path={directory} data-directory="true">
+          {locale === 'zh' ? '启动目录' : 'Start in'}
+          <select
+            data-testid="terminal-folder"
+            data-mm-label={locale === 'zh' ? '启动目录' : 'Start in'}
+            value={folder ?? folders[0].id}
+            aria-label={locale === 'zh' ? '启动目录' : 'Start in'}
+            title={directory}
+            onChange={(e) => {
+              choose(e.target.value)
+              setExit(undefined)
+              setUsed(false)
+            }}
+          >
+            {folders.map((f) => (
+              <option key={f.id} value={f.id} title={f.path}>
+                {folderLabel(f, folders)}
+              </option>
+            ))}
+          </select>
+          {directory && <FileActions target={{ source: directory, literal: true, directory: true }} />}
+        </div>
+      )}
       {exit && (
         <p role="status">
           {exit === '!'
@@ -77,8 +117,10 @@ export default function SideTerminal({ project, visible }: { project: string; vi
               : 'Terminal unavailable. Check the project folder.'
             : (locale === 'zh' ? '终端已退出 ' : 'Exited ') + exit}
           <button
+            data-mm-label={locale === 'zh' ? '重新启动终端' : 'Restart terminal'}
             onClick={() => {
               setExit(undefined)
+              setUsed(false)
               retry((n) => n + 1)
             }}
           >

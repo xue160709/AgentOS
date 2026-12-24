@@ -29,7 +29,9 @@ import { AttachmentThumb } from './AttachmentThumb'
 import { formatBytes, formatDuration } from './format'
 import { GenerativeWidget } from './GenerativeWidget'
 import { containsGenerativeWidget, parseGenerativeUiSegments } from './generative-ui'
-import { escapeHtml, renderMarkdownSegments } from './markdown'
+import { workspaceMedia } from '../../workspace-media'
+import { MediaText } from './MediaText'
+import { renderMarkdownSegments } from './markdown'
 import { RichCodeBlock } from './RichCodeBlock'
 
 type ProcessTranscriptItem = ChatToolItem | ChatThinkingItem | ChatActivityItem | ChatSubagentItem | ChatCommentaryItem
@@ -500,11 +502,6 @@ const ChatMessage = memo(function ChatMessage({
     editTextareaRef.current?.focus({ preventScroll: true })
   }, [isEditing])
 
-  const bodyHtml = useMemo(() => {
-    if (item.role === 'assistant') return ''
-    return `<p>${escapeHtml(item.content).replace(/\n/g, '<br>')}</p>`
-  }, [item.content, item.role])
-
   if (item.role === 'assistant' && !item.content.trim() && item.status === 'streaming') return null
 
   const attachments = item.attachments ?? []
@@ -582,7 +579,7 @@ const ChatMessage = memo(function ChatMessage({
           readOnly ? <div className="recent-plain">{item.content}</div> :
             <AssistantMessageContent content={item.content} status={item.status} />
         ) : (
-          <div dangerouslySetInnerHTML={{ __html: bodyHtml }} />
+          <div><p style={{whiteSpace:"pre-wrap"}}>{readOnly?item.content:<MediaText text={item.content}/>}</p></div>
         )
       ) : null}
     </>
@@ -1114,10 +1111,10 @@ function ChatAttachmentList({ attachments }: { attachments: ChatMessageAttachmen
   return (
     <div className="chat-message-attachments">
       {attachments.map((attachment) => (
-        <div key={attachment.id} className={`chat-message-attachment chat-message-attachment--${attachment.kind}`}>
+        <div key={attachment.id} data-workspace-path={attachment.path || undefined} className={`chat-message-attachment chat-message-attachment--${attachment.kind}`}>
           <AttachmentThumb attachment={attachment} />
           <span className="chat-message-attachment__copy">
-            <span>{attachment.name}</span>
+            <span>{workspaceMedia(attachment.path) ? <a href="#" data-media={attachment.path} data-mm-label={attachment.name}>{attachment.name}</a> : attachment.name}</span>
             <span>{attachment.preview || formatBytes(attachment.size)}</span>
           </span>
         </div>

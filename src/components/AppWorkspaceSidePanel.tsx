@@ -1,4 +1,17 @@
-import { lazy, Suspense, useEffect, useRef, useState, type ReactNode, type RefObject } from 'react'
+import { FileActions } from './WorkspaceFileActions'
+import { SideMedia } from './SideMedia'
+import type { Media } from '../workspace-media'
+import {
+  useCallback,
+  useImperativeHandle,
+  lazy,
+  Suspense,
+  useEffect,
+  useRef,
+  useState,
+  type ReactNode,
+  type RefObject,
+} from 'react'
 import { useLabels } from './collaboration/labels'
 import { IconInline } from '../icon-inline'
 import { useI18n } from '../i18n/i18n'
@@ -9,9 +22,22 @@ import './side-tabs.css'
 
 const SideTerminal = lazy(() => import('./SideTerminal'))
 type Fixed = 'files' | 'btw' | 'team'
-type Tool = 'browser' | 'terminal'
+type Tool = 'browser' | 'terminal' | 'media'
+export type OpenMedia = (media: Media, folder?: string) => void
 type ToolId = `tool-${string}`
-type Tab = { id: ToolId; project: string; kind: Tool; partition: string; number: number; title?: string }
+type Tab = {
+  id: ToolId
+  project: string
+  kind: Tool
+  partition: string
+  number: number
+  lease?: string
+  title?: string
+  media?: Media & { folder?: string }
+}
+function actionSource(tab?: Tab) {
+  return tab?.media?.remote ? tab.media.source : tab?.lease
+}
 export type WorkspaceSidePanelTab = Fixed | 'start' | ToolId
 type Props = {
   project: WorkspaceProject
@@ -20,11 +46,13 @@ type Props = {
   activeTab: WorkspaceSidePanelTab
   onActiveTabChange: (tab: WorkspaceSidePanelTab) => void
   onClose: () => void
+  mediaRef: RefObject<OpenMedia | null>
   filePaneRef: RefObject<AppFileTreePaneHandle | null>
   filesPane: ReactNode
   discussion?: ReactNode
 }
 function SymbolIcon({ kind }: { kind: Fixed | Tool | 'start' }) {
+  if (kind === 'media') return <IconInline name="file" />
   if (kind === 'files' || kind === 'browser') return <IconInline name={kind === 'files' ? 'folder' : 'globe'} />
   return (
     <svg
@@ -60,6 +88,7 @@ export function AppWorkspaceSidePanel({
   onActiveTabChange: select,
   discussion,
   onClose,
+  mediaRef,
   filePaneRef,
   filesPane,
 }: Props) {
@@ -71,8 +100,13 @@ export function AppWorkspaceSidePanel({
   const strip = useRef<HTMLDivElement>(null)
   const panel = useRef<HTMLElement>(null)
   const local = tabs.filter((tab) => tab.project === project.id)
+  const source = actionSource(local.find(tab => tab.id === activeTab))
+  const onLease = useCallback((id: string, lease: string) => {
+    setTabs(old => old.map(tab => tab.id === id ? { ...tab, lease } : tab))
+  }, [])
   const fixed: Fixed[] = discussion ? ['files', 'btw', 'team'] : ['files']
   const names = {
+    media: zh ? '预览' : 'Preview',
     files: label('files'),
     btw: 'BTW',
     team: label('teamTab'),
@@ -80,7 +114,7 @@ export function AppWorkspaceSidePanel({
     browser: zh ? '浏览器' : 'Browser',
     terminal: zh ? '终端' : 'Terminal',
   }
-  const actions: [Fixed | Tool, string, string][] = [
+  const actions: [Fixed | Exclude<Tool, 'media'>, string, string][] = [
     [
       'files',
       zh ? '工作区文件' : 'Workspace files',
@@ -114,7 +148,7 @@ export function AppWorkspaceSidePanel({
     window.addEventListener('keydown', escape)
     return () => window.removeEventListener('keydown', escape)
   }, [open, onClose])
-  function create(kind: Fixed | Tool) {
+  function create(kind: Fixed | Exclude<Tool, 'media'>) {
     if (kind !== 'browser' && kind !== 'terminal') return select(kind)
     const id: ToolId = `tool-${crypto.randomUUID()}`
     const number = 1 + Math.max(0, ...local.filter((tab) => tab.kind === kind).map((tab) => tab.number))
@@ -122,6 +156,25 @@ export function AppWorkspaceSidePanel({
     setTabs((old) => [...old, { id, project: project.id, kind, number, partition }])
     select(id)
   }
+  useImperativeHandle(mediaRef, () => (media, folder) => {
+    const existing = local.find((tab) => tab.media?.source === media.source && tab.media.folder === folder)
+    if (existing) return select(existing.id)
+    const id: ToolId = `tool-${crypto.randomUUID()}`
+    const partition = local[0]?.partition ?? 'side-' + crypto.randomUUID()
+    setTabs((old) => [
+      ...old,
+      {
+        id,
+        project: project.id,
+        kind: 'media',
+        partition,
+        number: 0,
+        title: media.title,
+        media: { ...media, folder },
+      },
+    ])
+    select(id)
+  })
   function close(id: ToolId | 'start') {
     if (id === activeTab) {
       const index = local.findIndex((tab) => tab.id === id)
@@ -147,6 +200,7 @@ export function AppWorkspaceSidePanel({
     >
       <div
         className="side-divider"
+        data-mm-label={zh ? '调整侧栏宽度' : 'Resize side panel'}
         onPointerDown={(e) => e.currentTarget.setPointerCapture(e.pointerId)}
         onPointerMove={(e) => {
           if (e.currentTarget.hasPointerCapture(e.pointerId))
@@ -164,7 +218,7 @@ export function AppWorkspaceSidePanel({
           }}
         >
           {items.map(({ id, kind, name }, index) => (
-            <div key={id} className={'side-tab ' + kind + (activeTab === id ? ' current' : '')}>
+            <div key={id} data-workspace-path={actionSource(local.find(tab => tab.id === id))} className={'side-tab ' + kind + (activeTab === id ? ' current' : '')}>
               <button
                 role="tab"
                 title={name}
@@ -185,7 +239,12 @@ export function AppWorkspaceSidePanel({
                 <span>{name}</span>
               </button>
               {id !== 'files' && id !== 'btw' && id !== 'team' && (
-                <button className="side-remove" title={(zh ? '关闭 ' : 'Close ') + name} onClick={() => close(id)}>
+                <button
+                  className="side-remove"
+                  data-mm-label={(zh ? '关闭 ' : 'Close ') + name}
+                  title={(zh ? '关闭 ' : 'Close ') + name}
+                  onClick={() => close(id)}
+                >
                   <IconInline name="x" />
                 </button>
               )}
@@ -193,10 +252,12 @@ export function AppWorkspaceSidePanel({
           ))}
         </div>
         <div className="app-file-panel-actions">
+          {source && <FileActions target={{ source }} />}
           <button
             className="btn btn-toolbar"
             title={add}
             aria-label={add}
+            data-mm-label={add}
             data-testid="side-add"
             onClick={() => select('start')}
           >
@@ -243,7 +304,13 @@ export function AppWorkspaceSidePanel({
             <SymbolIcon kind="start" />
             {actions.map(([kind, name, hint]) =>
               !discussion && (kind === 'team' || kind === 'btw') ? null : (
-                <button key={kind} className={kind} data-testid={'side-new-' + kind} onClick={() => create(kind)}>
+                <button
+                  key={kind}
+                  className={kind}
+                  data-mm-label={name}
+                  data-testid={'side-new-' + kind}
+                  onClick={() => create(kind)}
+                >
                   <SymbolIcon kind={kind} />
                   <span>
                     {name}
@@ -258,14 +325,27 @@ export function AppWorkspaceSidePanel({
           const active = tab.project === project.id && tab.id === activeTab
           return (
             <div key={tab.id} className="app-workspace-side-panel-pane" role="tabpanel" hidden={!active}>
-              {tab.kind === 'browser' ? (
+              {tab.media ? (
+                <SideMedia
+                  id={tab.id}
+                  onLease={onLease}
+                  media={tab.media}
+                  partition={tab.partition}
+                  project={tab.project}
+                  visible={open && active}
+                />
+              ) : tab.kind === 'browser' ? (
                 <SideBrowser
                   partition={tab.partition}
                   title={(title) => setTabs((old) => old.map((t) => (t.id === tab.id ? { ...t, title } : t)))}
                 />
               ) : (
                 <Suspense fallback={null}>
-                  <SideTerminal project={tab.project} visible={open && active} />
+                  <SideTerminal
+                    folders={projects.find((p) => p.id === tab.project)?.space?.folders}
+                    project={tab.project}
+                    visible={open && active}
+                  />
                 </Suspense>
               )}
             </div>

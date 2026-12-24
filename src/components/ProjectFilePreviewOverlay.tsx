@@ -1,3 +1,4 @@
+import { FileActions } from './WorkspaceFileActions'
 /**
  * 项目文件预览浮层：只覆盖中央工作区，不进入左右侧栏。
  * Project file preview overlay scoped to the center workspace only.
@@ -48,7 +49,7 @@ export function ProjectFilePreviewOverlay({ preview, onClose }: ProjectFilePrevi
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape') return
+      if (event.key !== 'Escape' || document.querySelector('.workspace-file-menu')) return
       event.preventDefault()
       event.stopImmediatePropagation()
       onClose()
@@ -60,7 +61,7 @@ export function ProjectFilePreviewOverlay({ preview, onClose }: ProjectFilePrevi
   return (
     <div className="project-file-preview-overlay" onMouseDown={(event) => event.currentTarget === event.target && onClose()}>
       <section className="project-file-preview-panel" role="dialog" aria-labelledby="project-file-preview-title" onMouseDown={(event) => event.stopPropagation()}>
-        <header className="project-file-preview-header">
+        <header className="project-file-preview-header" data-workspace-path={preview.status === 'ready' ? preview.file.path : undefined}>
           <div className="project-file-preview-title-block">
             <span className="project-file-preview-title-icon">
               <IconInline name={kind === 'image' ? 'image' : 'file'} />
@@ -71,6 +72,7 @@ export function ProjectFilePreviewOverlay({ preview, onClose }: ProjectFilePrevi
             </div>
           </div>
           <div className="project-file-preview-actions">
+            {preview.status === 'ready' && <FileActions target={{ source: preview.file.path, literal: true }} />}
             {kind ? <span className="project-file-preview-chip">{previewKindLabel(kind, t)}</span> : null}
             {size !== null ? <span className="project-file-preview-chip">{formatBytes(size)}</span> : null}
             <button

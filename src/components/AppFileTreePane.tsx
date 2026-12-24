@@ -1,3 +1,4 @@
+import { FileActions } from './WorkspaceFileActions'
 /**
  * 项目文件树侧栏（Electron `listProjectFiles`）。
  * Collapsible project tree backed by desktop file listing IPC.
@@ -7,6 +8,7 @@ import { forwardRef, useCallback, useEffect, useImperativeHandle, useMemo, useRe
 import { IconInline } from '../icon-inline'
 import { useI18n } from '../i18n/i18n'
 import { projectContent } from '../project-content'
+import { folderLabel, projectFolderHandle } from '../project-folder-files'
 import type { FileTreeNode, FileTreeResult, WorkspaceProject } from './types'
 
 /** `AppFileTreePane` 暴露的命令式接口 / Imperative API for parent drawers */
@@ -19,27 +21,40 @@ type AppFileTreePaneProps = {
   /** 侧栏可见性：隐藏时保留展开状态 / Visibility toggle keeps expansion memory */
   isVisible: boolean
   activeFilePath?: string | null
-  onOpenFile?: (node: FileTreeNode) => void
+  target?: { folderId?: string; relativePath: string }
+  onOpenFile?: (node: FileTreeNode, folderId?: string) => void
 }
 
 /** `forwardRef` 文件树面板，暴露 `refresh()` / File tree pane exposing imperative refresh */
 export const AppFileTreePane = forwardRef<AppFileTreePaneHandle, AppFileTreePaneProps>(function AppFileTreePane(
-  { project, isVisible, activeFilePath = null, onOpenFile },
+  { project, isVisible, activeFilePath = null, onOpenFile, target },
   ref,
 ) {
   const { t } = useI18n()
+  const folders = project.space?.folders
+  const [selection, setSelection] = useState<string>()
+  const folder = folders?.find(item => item.id === selection) ?? folders?.[0]
+  const root = folder ? projectFolderHandle(project.id, folder.id) : project.path
+  const selectedPath = folder?.path ?? project.path
   const [result, setResult] = useState<FileTreeResult | null>(null)
   const [loading, setLoading] = useState(false)
   const [expandedPaths, setExpandedPaths] = useState<Set<string>>(() => new Set())
   const loadRequestRef = useRef(0)
   const lastLoadedPathRef = useRef<string | null>(null)
   const autoRefreshTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const pendingTarget = useRef<typeof target>(undefined)
 
   useEffect(() => {
+    if (target) setSelection(target.folderId)
+    pendingTarget.current = target
+  }, [target])
+
+  useEffect(() => {
+    loadRequestRef.current++
     setResult(null)
     setExpandedPaths(new Set())
     lastLoadedPathRef.current = null
-  }, [project.path])
+  }, [root, selectedPath])
 
   const loadProjectFiles = useCallback(async (options?: { showLoading?: boolean }) => {
     const requestId = loadRequestRef.current + 1
@@ -48,12 +63,12 @@ export const AppFileTreePane = forwardRef<AppFileTreePaneHandle, AppFileTreePane
     if (showLoading) setLoading(true)
 
     try {
-      const nextResult = await projectContent.list(project.path)
+      const nextResult = await projectContent.list(root)
       if (loadRequestRef.current !== requestId) return
       setResult(
         nextResult ?? {
           ok: false,
-          rootPath: project.path,
+          rootPath: selectedPath,
           message: t('filePanel.unsupported'),
         },
       )
@@ -61,22 +76,37 @@ export const AppFileTreePane = forwardRef<AppFileTreePaneHandle, AppFileTreePane
       if (loadRequestRef.current !== requestId) return
       setResult({
         ok: false,
-        rootPath: project.path,
+        rootPath: selectedPath,
         message: error instanceof Error ? error.message : t('filePanel.loadFailed'),
       })
     } finally {
       if (loadRequestRef.current === requestId) {
         setLoading(false)
-        lastLoadedPathRef.current = project.path
+        lastLoadedPathRef.current = root
       }
     }
-  }, [project.path, t])
+  }, [root, selectedPath, t])
 
   useEffect(() => {
     if (!isVisible) return
-    if (lastLoadedPathRef.current === project.path) return
+    if (lastLoadedPathRef.current === root) return
     void loadProjectFiles()
-  }, [isVisible, project.path, loadProjectFiles])
+  }, [isVisible, root, loadProjectFiles])
+
+  useEffect(() => {
+    const request = pendingTarget.current
+    if (!request || !result?.ok || result.rootPath !== selectedPath || request.folderId !== folder?.id) return
+    const ancestors: string[] = []
+    let nodes = result.nodes
+    for (const segment of request.relativePath.split('/')) {
+      const node = nodes.find(item => item.name === segment && item.type === 'directory')
+      if (!node) return
+      ancestors.push(node.path)
+      nodes = node.children ?? []
+    }
+    pendingTarget.current = undefined
+    setExpandedPaths(previous => new Set([...previous, ...ancestors]))
+  }, [target, result, selectedPath, folder?.id])
 
   useEffect(() => {
     if (!isVisible) return
@@ -89,7 +119,7 @@ export const AppFileTreePane = forwardRef<AppFileTreePaneHandle, AppFileTreePane
       }, 250)
     }
 
-    const unsubscribe = projectContent.subscribe(project.path, () => {
+    const unsubscribe = projectContent.subscribe(root, () => {
       scheduleSilentRefresh()
     })
 
@@ -100,7 +130,7 @@ export const AppFileTreePane = forwardRef<AppFileTreePaneHandle, AppFileTreePane
         autoRefreshTimerRef.current = null
       }
     }
-  }, [isVisible, project.path, loadProjectFiles])
+  }, [isVisible, root, loadProjectFiles])
 
   useImperativeHandle(
     ref,
@@ -129,9 +159,20 @@ export const AppFileTreePane = forwardRef<AppFileTreePaneHandle, AppFileTreePane
   return (
     <div className="app-file-tree-pane">
       <div className="app-file-panel-project">
-        <span className="app-file-panel-project-name" title={result?.rootPath ?? project.path}>
-          {result?.ok ? result.rootName : project.name}
-        </span>
+        <div className="workspace-root-line" data-workspace-path={selectedPath} data-directory="true">
+          {folders && folders.length > 1 ? (
+            <select className="app-file-panel-project-name" title={selectedPath}
+              data-mm-label={t('filePanel.aria')} aria-label={t('filePanel.aria')}
+              value={folder?.id} onChange={event => { pendingTarget.current = undefined; setSelection(event.currentTarget.value) }}>
+              {folders.map(item => <option key={item.id} value={item.id}>{folderLabel(item, folders)}</option>)}
+            </select>
+          ) : (
+            <span className="app-file-panel-project-name" title={result?.rootPath ?? selectedPath}>
+              {result?.ok ? result.rootName : project.name}
+            </span>
+          )}
+          <FileActions target={{ source: selectedPath, literal: true, directory: true }} />
+        </div>
         {summary ? (
           <span className="app-file-panel-count">
             {t('filePanel.countSummary', { dirs: summary.directories, files: summary.files })}
@@ -155,7 +196,7 @@ export const AppFileTreePane = forwardRef<AppFileTreePaneHandle, AppFileTreePane
                 expandedPaths={expandedPaths}
                 activeFilePath={activeFilePath}
                 onToggle={toggleExpanded}
-                onOpenFile={onOpenFile}
+                onOpenFile={node => onOpenFile?.(node, folder?.id)}
                 openFileLabel={(name) => t('filePanel.openFileAria', { name })}
               />
             </div>
@@ -194,38 +235,41 @@ function FileTreeRows({ nodes, expandedPaths, activeFilePath, onToggle, onOpenFi
             aria-expanded={isDirectory ? isExpanded : undefined}
             aria-selected={isActiveFile || undefined}
           >
-            {isDirectory ? (
-              <button
-                type="button"
-                className={`app-file-tree-row is-directory${isExpanded ? ' is-expanded' : ''}`}
-                style={style}
-                title={node.relativePath}
-                data-mm-label={node.name}
-                data-mm-aliases={node.relativePath}
-                onClick={() => onToggle(node.path)}
-              >
-                <span className="app-file-tree-chevron">
-                  <IconInline name="chevron" />
-                </span>
-                <IconInline name="folder" />
-                <span className="app-file-tree-name">{node.name}</span>
-              </button>
-            ) : (
-              <button
-                type="button"
-                className={`app-file-tree-row is-file${isActiveFile ? ' is-selected' : ''}`}
-                style={style}
-                title={node.relativePath}
-                aria-label={openFileLabel(node.name)}
-                data-mm-label={openFileLabel(node.name)}
-                data-mm-aliases={node.relativePath}
-                onClick={() => onOpenFile?.(node)}
-              >
-                <span className="app-file-tree-spacer" />
-                <IconInline name={isImagePreviewFile(node.name) ? 'image' : 'file'} />
-                <span className="app-file-tree-name">{node.name}</span>
-              </button>
-            )}
+            <div className="workspace-tree-line" data-workspace-path={node.path} data-directory={isDirectory || undefined}>
+              {isDirectory ? (
+                <button
+                  type="button"
+                  className={`app-file-tree-row is-directory${isExpanded ? ' is-expanded' : ''}`}
+                  style={style}
+                  title={node.relativePath}
+                  data-mm-label={node.name}
+                  data-mm-aliases={node.relativePath}
+                  onClick={() => onToggle(node.path)}
+                >
+                  <span className="app-file-tree-chevron">
+                    <IconInline name="chevron" />
+                  </span>
+                  <IconInline name="folder" />
+                  <span className="app-file-tree-name">{node.name}</span>
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  className={`app-file-tree-row is-file${isActiveFile ? ' is-selected' : ''}`}
+                  style={style}
+                  title={node.relativePath}
+                  aria-label={openFileLabel(node.name)}
+                  data-mm-label={openFileLabel(node.name)}
+                  data-mm-aliases={node.relativePath}
+                  onClick={() => onOpenFile?.(node)}
+                >
+                  <span className="app-file-tree-spacer" />
+                  <IconInline name={isImagePreviewFile(node.name) ? 'image' : 'file'} />
+                  <span className="app-file-tree-name">{node.name}</span>
+                </button>
+              )}
+              <FileActions target={{ source: node.path, literal: true, directory: isDirectory }} />
+            </div>
             {isDirectory && isExpanded && node.children && node.children.length > 0 ? (
               <div role="group">
                 <FileTreeRows

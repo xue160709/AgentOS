@@ -1,3 +1,4 @@
+import { WorkspaceFileActions } from './WorkspaceFileActions'
 /**
  * 中央工作区：聊天页、文档、设置与侧栏抽屉协同。
  * Center pane coordinating Chat/Docs/Settings routes plus auxiliary drawers.
@@ -38,7 +39,8 @@ import { AppAgentStatusPopover } from './AppAgentStatusPopover'
 import { AppFileTreePane, type AppFileTreePaneHandle } from './AppFileTreePane'
 // Opened only from the search shortcut; keep it out of first paint.
 const AppSearchModal = lazy(async () => ({ default: (await import('./AppSearchModal')).AppSearchModal }))
-import { AppWorkspaceSidePanel, type WorkspaceSidePanelTab } from './AppWorkspaceSidePanel'
+import { workspaceMedia } from '../workspace-media'
+import { AppWorkspaceSidePanel, type OpenMedia, type WorkspaceSidePanelTab } from './AppWorkspaceSidePanel'
 import { ChatPage, type ChatPageHandle } from './chat/ChatPage'
 import { DocsPage } from './DocsPage'
 import { ProjectFilePreviewOverlay, type ProjectFilePreviewOverlayState } from './ProjectFilePreviewOverlay'
@@ -51,6 +53,7 @@ export const WorkbenchToolSettings = lazy(async () => ({ default: (await import(
 import { useWorkspaceAgentMode } from './useWorkspaceAgentMode'
 import type { AgentModeSettingsResult, HomePluginRunItem } from '../desktop-types'
 import { projectContent } from '../project-content'
+import { folderLabel, projectFolderHandle } from '../project-folder-files'
 import { RuntimeWorkspace } from './RuntimeWorkspace'
 import type { ChatBrokerSnapshotSource } from './chat/broker-snapshot-source'
 import { WeixinPage } from './WeixinPage'
@@ -222,6 +225,8 @@ export function AppShellWorkspace({
     })
   }, [activeProject.id])
   const [filePreview, setFilePreview] = useState<ProjectFilePreviewOverlayState | null>(null)
+  const [treeTarget, setTreeTarget] = useState<ProjectFileSearchItem>()
+  const folderScope = JSON.stringify(activeProject.space?.folders)
   const [searchOpen, setSearchOpen] = useState(false)
   const [searchRequest, setSearchRequest] = useState<{ scope: AppSearchScope; query?: string; id: number }>({ scope: 'all', id: 0 })
   const [agentSettingsOpen, setAgentSettingsOpen] = useState(false)
@@ -231,6 +236,7 @@ export function AppShellWorkspace({
   const [agentStatusSnapshot, setAgentStatusSnapshot] = useState<ClaudeAgentStatusSnapshot | null>(null)
   const [localAppLogsOpen, setLocalAppLogsOpen] = useState(false)
   const [runtimeNavigation, setRuntimeNavigation] = useState({ canGoBack: false, canGoForward: false })
+  const mediaRef = useRef<OpenMedia|null>(null)
   const filePaneRef = useRef<AppFileTreePaneHandle>(null)
   const filePreviewRequestRef = useRef(0)
   const agentStatusRequestSeqRef = useRef(0)
@@ -298,7 +304,8 @@ export function AppShellWorkspace({
   useEffect(() => {
     filePreviewRequestRef.current += 1
     setFilePreview(null)
-  }, [activeProject.path])
+    setTreeTarget(undefined)
+  }, [activeProject.id, activeProject.path, folderScope])
 
   useEffect(() => {
     if (activeViewId !== 'home') {
@@ -466,18 +473,30 @@ export function AppShellWorkspace({
   }, [openSearch])
 
   const openProjectFilePreview = useCallback(
-    async (node: FileTreeNode) => {
+    async (node: FileTreeNode, folderId?: string) => {
+      const media = workspaceMedia(node.path)
+      if (media && mediaRef.current) {
+        filePreviewRequestRef.current++
+        setFilePreview(null)
+        mediaRef.current(media, folderId)
+        return
+      }
+      const folders = activeProject.space?.folders
+      const folder = folderId ? folders?.find(item => item.id === folderId) : folders?.[0]
+      if (folderId && !folder) return
+      const root = folder ? projectFolderHandle(activeProject.id, folder.id) : activeProject.path
+      const prefix = folders && folders.length > 1 && folder ? folderLabel(folder, folders) + '/' : ''
       const requestId = filePreviewRequestRef.current + 1
       filePreviewRequestRef.current = requestId
       setFilePreview({
         status: 'loading',
         path: node.path,
-        relativePath: node.relativePath,
+        relativePath: prefix + node.relativePath,
         name: node.name,
       })
 
       try {
-        const result = await projectContent.preview(activeProject.path, node.path)
+        const result = await projectContent.preview(root, node.path)
         if (filePreviewRequestRef.current !== requestId) return
         if (!result) {
           setFilePreview({
@@ -490,7 +509,7 @@ export function AppShellWorkspace({
           return
         }
         if (result.ok) {
-          setFilePreview({ status: 'ready', file: result })
+          setFilePreview({ status: 'ready', file: { ...result, relativePath: prefix + result.relativePath } })
           return
         }
         setFilePreview({
@@ -511,12 +530,13 @@ export function AppShellWorkspace({
         })
       }
     },
-    [activeProject.path, t],
+    [activeProject.id, activeProject.path, activeProject.space?.folders, t],
   )
 
   const openSearchFileResult = useCallback(
     (item: ProjectFileSearchItem) => {
       if (item.type === 'directory') {
+        setTreeTarget(item)
         setSidePanel({ open: true, tab: 'files' })
         return
       }
@@ -525,7 +545,7 @@ export function AppShellWorkspace({
         path: item.path,
         relativePath: item.relativePath,
         type: item.type,
-      })
+      }, item.folderId)
     },
     [openProjectFilePreview, setSidePanel],
   )
@@ -590,7 +610,7 @@ export function AppShellWorkspace({
   // --- Layout: title bar (hidden in settings), routed `<main>`, right drawer / 布局：标题栏（设置页隐藏）、路由主区、右侧抽屉 ---
 
   return (
-    <div className="app-workspace">
+    <WorkspaceFileActions project={activeProject.id}>
       {isSettingsChromeHidden ? (
         <div className="app-workspace-top-drag draggable" aria-hidden />
       ) : (
@@ -662,7 +682,15 @@ export function AppShellWorkspace({
           </div>
         </header>
       )}
-      <div className="app-workspace-content">
+      <div className="app-workspace-content" onClick={event => {
+        const anchor = (event.target as Element).closest('a')
+        if (!anchor?.closest('.chat-message__bubble, .btw-turn') || !mediaRef.current) return
+        const media = workspaceMedia(anchor.dataset.media || anchor.getAttribute('href') || '')
+        if (!media) return
+        event.preventDefault()
+        event.stopPropagation()
+        mediaRef.current(media)
+      }}>
         <main className="app-main" role="main">
           {/* 三视图互斥：`hidden` 保留挂载以维持 Chat 内存态 / Mutually exclusive routes; `hidden` keeps Chat mounted */}
           {isRuntimeActive && activeWorkspaceTab && activeRuntimeDefinition ? <RuntimeWorkspace key={activeWorkspaceTab.id}
@@ -791,11 +819,14 @@ export function AppShellWorkspace({
           activeTab={sidePanel.tab}
           onActiveTabChange={(tab) => setSidePanel((prev) => ({ ...prev, open: true, tab }))}
           onClose={() => setSidePanel((prev) => ({ ...prev, open: false }))}
+          mediaRef={mediaRef}
           filePaneRef={filePaneRef}
           filesPane={
             <AppFileTreePane
               ref={filePaneRef}
+              key={activeProject.id}
               project={activeProject}
+              target={treeTarget}
               isVisible={sidePanel.open && sidePanel.tab === 'files'}
               activeFilePath={activePreviewPath}
               onOpenFile={openProjectFilePreview}
@@ -825,6 +856,6 @@ export function AppShellWorkspace({
         />
         </Suspense>
       ) : null}
-    </div>
+    </WorkspaceFileActions>
   )
 }

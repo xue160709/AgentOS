@@ -1,11 +1,22 @@
-import { session, type BrowserWindow } from 'electron'
+import { bindWorkspaceMedia } from './workspace-media'
+import { session, type BrowserWindow, type IpcMainInvokeEvent } from 'electron'
 import { userInfo } from 'node:os'
 import { createRequire } from 'node:module'
 import type { IPty } from '@lydell/node-pty'
 import { browserUrl, type TerminalRequest } from '../src/side-tools'
 
-export function bindSideTools(win: BrowserWindow, projectRoot: (id: string) => string | undefined, entry: string) {
+export function bindSideTools(
+  win: BrowserWindow,
+  projectRoots: (id: string, folder?: string) => string[],
+  entry: string,
+) {
   const host = win.webContents
+  const trusted = (event: IpcMainInvokeEvent) =>
+    event.sender === host &&
+    !!event.senderFrame &&
+    event.senderFrame === host.mainFrame &&
+    event.senderFrame.url.split('#')[0] === new URL(entry).href.split('#')[0]
+  bindWorkspaceMedia(win, projectRoots, trusted)
   const terminals = new Map<string, IPty>()
   const allowed = (url: string) => browserUrl(url) === url && new URL(url).origin !== new URL(entry).origin
   host.on('will-attach-webview', (event, prefs, params) => {
@@ -64,14 +75,7 @@ export function bindSideTools(win: BrowserWindow, projectRoot: (id: string) => s
   host.on('render-process-gone', dispose)
   host.once('destroyed', dispose)
   host.ipc.handle('side:terminal', (event, req: TerminalRequest) => {
-    if (
-      event.sender !== host ||
-      !event.senderFrame ||
-      event.senderFrame !== host.mainFrame ||
-      event.senderFrame.url.split('#')[0] !== new URL(entry).href.split('#')[0] ||
-      !/^[a-f0-9-]{36}$/.test(req.id)
-    )
-      throw Error('Invalid terminal request')
+    if (!trusted(event) || !/^[a-f0-9-]{36}$/.test(req.id)) throw Error('Invalid terminal request')
     const { id } = req
     const current = terminals.get(id)
     if (req.kind === 'close') return stop(id)
@@ -83,7 +87,7 @@ export function bindSideTools(win: BrowserWindow, projectRoot: (id: string) => s
     if (![cols, rows].every((n) => Number.isInteger(n) && n > 0 && n <= 2000)) throw Error('Invalid terminal size')
     if (req.kind === 'resize') return current?.resize(cols, rows)
     if (req.kind !== 'start' || current) throw Error('Invalid terminal')
-    const cwd = projectRoot(req.project)
+    const cwd = projectRoots(req.project, req.folder)[0]
     if (!cwd) throw Error('Project folder unavailable')
     const pty: typeof import('@lydell/node-pty') = createRequire(import.meta.url)('@lydell/node-pty')
     const shell = process.platform === 'win32' ? 'powershell.exe' : userInfo().shell || '/bin/sh'

@@ -2,6 +2,8 @@
 
 | Change ID | 标题 | 状态 | 路径 |
 |---|---|---|---|
+| `chg-20261225-file-actions` | 项目文件操作 | 已归档（verified · 4/4） | [截图](archive/2026/chg-20261225-file-actions/view.html) · [验收](archive/2026/chg-20261225-file-actions/TODO.md) |
+| `chg-20261225-workspace-media` | 聊天文件与终端目录 | 已归档（verified · 5/5） | [截图](archive/2026/chg-20261225-workspace-media/view.html) · [验收](archive/2026/chg-20261225-workspace-media/TODO.md) |
 | `chg-20261225-side-tabs` | 右侧多标签工作区 | 已归档（verified · 5/5） | [桌面测试](../scripts/verify-side-tabs.cjs) |
 | `chg-20261224-weixin` | 微信聊天 | 开发自检通过，待真实账号联调 | [进度](active/chg-20261224-weixin/TODO.md) |
 | `chg-20261224-cli-discovery` | 多版本与下载恢复 | 已归档（verified · 5/5） | [界面](archive/2026/chg-20261224-cli-discovery/view.html) · [验收](archive/2026/chg-20261224-cli-discovery/verification.md) |

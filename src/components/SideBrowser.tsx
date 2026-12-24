@@ -3,11 +3,11 @@ import { browserUrl } from '../side-tools'
 import { useI18n } from '../i18n/i18n'
 import { IconInline } from '../icon-inline'
 
-export function SideBrowser({ partition, title }: { partition: string; title: (text: string) => void }) {
+export function SideBrowser({ partition, title, initialUrl='' }: { partition: string; initialUrl?:string; title: (text: string) => void }) {
   const { locale } = useI18n()
   const zh = locale === 'zh'
-  const [address, setAddress] = useState('')
-  const [src, setSrc] = useState('')
+  const [address, setAddress] = useState(initialUrl)
+  const [src, setSrc] = useState(initialUrl)
   const [error, fail] = useState('')
   const [history, setHistory] = useState({ back: false, forward: false })
   const web = useRef<Electron.WebviewTag | null>(null)
@@ -57,7 +57,7 @@ export function SideBrowser({ partition, title }: { partition: string; title: (t
         <button
           type="button"
           disabled={!history.back}
-          title={zh ? '后退' : 'Back'}
+          data-mm-label={zh ? '后退' : 'Back'} title={zh ? '后退' : 'Back'}
           onClick={() => web.current?.goBack()}
         >
           ←
@@ -65,16 +65,17 @@ export function SideBrowser({ partition, title }: { partition: string; title: (t
         <button
           type="button"
           disabled={!history.forward}
-          title={zh ? '前进' : 'Forward'}
+          data-mm-label={zh ? '前进' : 'Forward'} title={zh ? '前进' : 'Forward'}
           onClick={() => web.current?.goForward()}
         >
           →
         </button>
-        <button type="button" disabled={!src} title={zh ? '刷新' : 'Reload'} onClick={() => web.current?.reload()}>
+        <button type="button" disabled={!src} data-mm-label={zh ? '刷新' : 'Reload'} title={zh ? '刷新' : 'Reload'} onClick={() => web.current?.reload()}>
           <IconInline name="refresh" />
         </button>
         <input
           autoFocus
+          data-mm-label={zh ? '网址' : 'URL'}
           aria-label={zh ? '网址' : 'URL'}
           placeholder={zh ? '输入网址，按回车访问' : 'Enter a URL'}
           value={address}

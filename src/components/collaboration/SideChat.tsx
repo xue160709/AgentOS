@@ -3,6 +3,7 @@ import { backendDisplayName, modelRowForPick } from '../../model-pick'
 import type { Aside } from '../../collaboration'
 import type { EditProps, Send } from './fields'
 import { useLabels } from './labels'
+import { MediaText } from '../chat/MediaText'
 import { ModelSelect } from './models'
 
 export function SideChat({
@@ -77,15 +78,15 @@ export function SideChat({
         )}
         {turns.map((t) => (
           <section key={t.id} className="btw-turn">
-            {t.quote && <blockquote>{t.quote}</blockquote>}
-            <div className="discussion-question">{t.question}</div>
+            {t.quote && <blockquote><MediaText text={t.quote}/></blockquote>}
+            <div className="discussion-question"><MediaText text={t.question}/></div>
             <small>
               {backendDisplayName(t.pick.backendId)} · {t.pick.anthropicModel}
               {t.tokens !== undefined ? ' · ' + t.tokens.toLocaleString() + ' Token' : ''}
             </small>
             {t.answer && (
               <div className="discussion-text" data-testid="btw-answer">
-                {t.answer}
+                <MediaText text={t.answer}/>
               </div>
             )}
             {t.state === 'running' && (
