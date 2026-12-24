@@ -24,6 +24,7 @@
 
 - [~] **MCP 工具连接 P0 + P1** 11 项均已实现并完成开发自检。推荐、链接、JSON 与手动配置均已接入，默认仅当前项目可用。4 个免登录服务实查成功，待独立验收。[11 项 TODO](changes/active/chg-20261224-mcp/TODO.md) · [实机体验](changes/active/chg-20261224-mcp/view.html) · [验证记录](changes/active/chg-20261224-mcp/verification.md)
 
+- [ ] 最近会话按 CLI 和时间组织，优化侧栏响应。已实现并自检，待独立验收。[任务](changes/active/chg-20261224-recent-navigation/TODO.md)
 - [x] 项目列表下方的最近主对话、聊天内子代理与全局设置首页 Token 用量，以及四个 CLI 的思考强度选择与执行。[6 项验收与四工具实测](changes/archive/2026/chg-20261224-recent-usage/verification.md)
 
 - [x] **当前交付** 仅使用支持完整运行参数的本机 Claude Code。缺少必需能力时引导更新，无参数降级或用量估算。新增 3/3 与四工具回归 9/9 独立通过，验收版本 `ef8ec28`。[界面与用法](changes/archive/2026/chg-20261224-claude-current/view.html) · [最终验收](changes/archive/2026/chg-20261224-claude-current/verification.md)

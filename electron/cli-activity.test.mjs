@@ -111,6 +111,21 @@ test('AC-REC-1/2 four real layouts, only main conversations in Recent, one child
     fixture.titles,
   )
   assert.equal(catalog.list({ limit: 2 }, []).more, true)
+  assert.deepEqual(catalog.list({ sort: 'oldest', limit: 1 }, []).rows, rows.slice(-1))
+  const ascending = ['antigravity', 'claude-code', 'codex', 'deepseek-harness']
+  assert.deepEqual(catalog.list({ sort: 'cliAsc' }, []).rows.map(r => r.tool), ascending)
+  assert.deepEqual(catalog.list({ sort: 'cliDesc', group: 'cli', limit: 1 }, []).rows.map(r => r.group), ascending.reverse())
+  for (const q of [{ group: 'bad' }, { sort: 1 }, { sort: ['oldest'] }]) assert.throws(() => recentQuery(q))
+  const today = new Date().setHours(12, 0, 0, 0)
+  const local = [0, 0, 1, 6, 7, 20].map((days, i) => {
+    const date = new Date(today)
+    return { ...rows[0], key: 'test'+i, title: 'local-only', updatedAt: date.setDate(date.getDate()-days) + i }
+  })
+  const page = catalog.list({ search: 'local-only', group: 'time', sort: 'oldest', limit: 1 }, local)
+  assert.equal(page.more, true)
+  assert.deepEqual(page.rows.map(r => [r.group, r.key]), [
+    ['older','test5'], ['lastWeek','test3'], ['yesterday','test2'], ['today','test0'],
+  ])
   assert.deepEqual(
     catalog.list({ search: '报告' }, []).rows.map((r) => r.title),
     [fixture.titles[2]],

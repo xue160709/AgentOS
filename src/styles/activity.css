@@ -310,3 +310,35 @@
     font-size: 21px;
   }
 }
+
+.recent-options label,
+.recent-group {
+  font-size: var(--text-xs);
+  color: var(--color-token-text-secondary);
+}
+.recent-options select {
+  display: block;
+  width: 100%;
+  margin-top: 4px;
+}
+.recent-group {
+  margin: 10px 9px 3px;
+  font-weight: 600;
+}
+.recent-arrange:is([aria-expanded='true'], [data-active='true']) {
+  background: var(--color-token-list-active-selection-background);
+}
+.recent-row small[data-cli]::before {
+  content: '';
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  margin-right: 5px;
+  vertical-align: 1px;
+  border-radius: 50%;
+  background: var(--cli-color, currentColor);
+}
+.recent-row [data-cli='codex'] { --cli-color: #19a488; }
+.recent-row [data-cli='claude-code'] { --cli-color: #d77b53; }
+.recent-row [data-cli='antigravity'] { --cli-color: #a583ed; }
+.recent-row [data-cli='deepseek-harness'] { --cli-color: #508cf5; }

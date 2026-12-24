@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useState } from 'react'
-import type { ActivityPeriod, NativeChat, RecentChat, ToolId } from '../cli-activity'
+import { Fragment, memo, useMemo, useCallback, useEffect, useState } from 'react'
+import type { ActivityPeriod, NativeChat, RecentChat, RecentQuery, ToolId } from '../cli-activity'
 import { CLI_AGENT_BACKEND_IDS } from '../claude-chat-types'
 import { useI18n } from '../i18n/i18n'
 import { backendDisplayName } from '../model-pick'
@@ -15,24 +15,30 @@ type Props = {
   formatTime: (time: number) => string
 }
 
-export function RecentChats({ current, threads, onOpen, formatTime }: Props) {
-  const { t } = useI18n()
+export const RecentChats = memo(function RecentChats({ current, threads, onOpen, formatTime }: Props) {
+  const { t, locale } = useI18n()
+  const timestamp = useMemo(() => new Intl.DateTimeFormat(locale, { dateStyle: 'short', timeStyle: 'medium' }), [locale])
+  const [arrange, setArrange] = useState(false)
+  const [group, setGroup] = useState<NonNullable<RecentQuery['group']>>('none')
+  const [sort, setSort] = useState<NonNullable<RecentQuery['sort']>>('newest')
+  const initial = group === 'none' ? 8 : 3
   const [collapsed, collapse] = useState(false)
   const [filters, showFilters] = useState(false)
   const [search, setSearch] = useState('')
   const [tool, setTool] = useState<ToolId>()
   const [period, setPeriod] = useState<ActivityPeriod>('all')
   const [limit, show] = useState(8)
+  const navigation = useMemo(() => ({ tool, period, limit, group, sort }), [tool, period, limit, group, sort])
   const load = useCallback(
     (refresh: boolean) => {
       // 同步线程切换、归档和重命名。流式消息正文不经侧栏传输。
       if (!window.desktop?.listRecentChats)
         return Promise.resolve({ rows: [], more: false, loading: false, unavailable: [] })
-      return window.desktop.listRecentChats({ search, tool, period, limit, refresh })
+      return window.desktop.listRecentChats({ search, ...navigation, refresh })
     },
-    [search, tool, period, limit, threads],
+    [search, navigation, threads],
   )
-  const { data, error, refresh } = useActivity(load)
+  const { data, error, refresh } = useActivity(load, !collapsed, search ? undefined : navigation)
   if (!window.desktop?.listRecentChats) return null
   const name = t('activity.recent')
   return (
@@ -62,13 +68,21 @@ export function RecentChats({ current, threads, onOpen, formatTime }: Props) {
               setSearch('')
               setTool(undefined)
               setPeriod('all')
-              show(8)
+              show(initial)
             }
           }}
         >
           <IconInline name="search" />
         </button>
-        <RefreshActivity refresh={refresh} busy={data?.loading} />
+        <button type="button" className="app-sidebar-section-action recent-arrange"
+          aria-label={t('activity.arrange')} title={t('activity.arrange')} data-mm-label={t('activity.arrange')}
+          aria-expanded={arrange && !collapsed} data-active={group !== 'none' || sort !== 'newest'}
+          onClick={() => { setArrange(!arrange || collapsed); collapse(false) }}>
+          <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" aria-hidden="true">
+            <path d="M4 13V3m-3 3 3-3 3 3m5-3v10m-3-3 3 3 3-3" />
+          </svg>
+        </button>
+        <RefreshActivity refresh={() => { collapse(false); refresh() }} busy={data?.loading} />
       </div>
       {!collapsed && (
         <>
@@ -84,7 +98,7 @@ export function RecentChats({ current, threads, onOpen, formatTime }: Props) {
                 data-mm-label={t('activity.search')}
                 onChange={(e) => {
                   setSearch(e.target.value)
-                  show(8)
+                  show(initial)
                 }}
               />
               <select
@@ -93,7 +107,7 @@ export function RecentChats({ current, threads, onOpen, formatTime }: Props) {
                 value={tool || ''}
                 onChange={(e) => {
                   setTool((e.target.value as ToolId) || undefined)
-                  show(8)
+                  show(initial)
                 }}
               >
                 <option value="">{t('activity.tools')}</option>
@@ -107,31 +121,56 @@ export function RecentChats({ current, threads, onOpen, formatTime }: Props) {
                 period={period}
                 change={(v) => {
                   setPeriod(v)
-                  show(8)
+                  show(initial)
                 }}
               />
             </div>
           )}
-          {data?.rows.map((item) => {
+          {arrange && (
+            <div className="recent-filters recent-options">
+              <label>{t('activity.group')}
+                <select value={group} data-mm-label={t('activity.group')} onChange={e => {
+                  setGroup(e.target.value as typeof group)
+                  show(e.target.value === 'none' ? 8 : 3)
+                }}>
+                  {['none', 'time', 'cli'].map(id => <option key={id} value={id}>{t('activity.groupBy.' + id)}</option>)}
+                </select>
+              </label>
+              <label>{t('activity.sort')}
+                <select value={sort} data-mm-label={t('activity.sort')} onChange={e => {
+                  setSort(e.target.value as typeof sort)
+                  show(initial)
+                }}>
+                  {['newest', 'oldest', 'cliAsc', 'cliDesc'].map(id => <option key={id} value={id}>{t('activity.order.' + id)}</option>)}
+                </select>
+              </label>
+            </div>
+          )}
+          {data?.rows.map((item, index) => {
+            const source = item.tool ? backendDisplayName(item.tool) : 'AgentOS'
+            const startsGroup = item.group && item.group !== data.rows[index - 1]?.group
+            const heading = item.group === item.tool || item.group === 'AgentOS' ? source : t('activity.' + item.group)
             const title = item.title || t('activity.untitled')
-            const info = [item.tool ? backendDisplayName(item.tool) : 'AgentOS', item.project]
+            const info = [source, item.project]
               .filter(Boolean)
               .join(' · ')
             return (
-              <button
-                type="button"
-                className="recent-row"
-                key={item.key}
-                data-testid="recent-chat"
-                data-mm-label={title}
-                aria-current={current === item.key ? 'page' : undefined}
-                title={[title, info, item.model, new Date(item.updatedAt).toLocaleString()].filter(Boolean).join('\n')}
-                onClick={() => onOpen(item)}
-              >
-                <span>{title}</span>
-                <time>{formatTime(item.updatedAt)}</time>
-                <small>{info}</small>
-              </button>
+              <Fragment key={item.key}>
+                {startsGroup && <h3 className="recent-group">{heading}</h3>}
+                <button
+                  type="button"
+                  className="recent-row"
+                  data-testid="recent-chat"
+                  data-mm-label={title}
+                  aria-current={current === item.key ? 'page' : undefined}
+                  title={[title, info, item.model, timestamp.format(item.updatedAt)].filter(Boolean).join('\n')}
+                  onClick={() => onOpen(item)}
+                >
+                  <span>{title}</span>
+                  <time>{formatTime(item.updatedAt)}</time>
+                  <small data-cli={item.tool}>{info}</small>
+                </button>
+              </Fragment>
             )
           })}
           {error ? <small role="alert">{t('activity.error')}</small> : <SourceNote state={data} />}
@@ -141,17 +180,17 @@ export function RecentChats({ current, threads, onOpen, formatTime }: Props) {
               type="button"
               className="app-sidebar-expand-section"
               data-mm-label={t('activity.more')}
-              onClick={() => show((n) => Math.min(100000, n + 30))}
+              onClick={() => show((n) => Math.min(100000, n + (group === 'none' ? 30 : 10)))}
             >
               {t('activity.more')}
             </button>
           )}
-          {limit > 8 && (
+          {limit > initial && (
             <button
               type="button"
               className="app-sidebar-expand-section"
               data-mm-label={t('activity.less')}
-              onClick={() => show(8)}
+              onClick={() => show(initial)}
             >
               {t('activity.less')}
             </button>
@@ -160,7 +199,7 @@ export function RecentChats({ current, threads, onOpen, formatTime }: Props) {
       )}
     </section>
   )
-}
+})
 
 export function RecentReader({ row, onClose }: { row: RecentChat; onClose?: () => void }) {
   const { t, locale } = useI18n()

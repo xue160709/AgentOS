@@ -2,6 +2,7 @@
 
 | Change ID | 标题 | 状态 | 路径 |
 |---|---|---|---|
+| `chg-20261224-recent-navigation` | 最近会话分组、排序和侧栏性能 | 已自检，待独立验收 | [任务](active/chg-20261224-recent-navigation/TODO.md) |
 | `chg-20261224-gemini-live` | 全局密钥与命令窗实时语音 | 已实现，待实拨 | [任务](active/chg-20261224-gemini-live/TODO.md) · [自检记录](active/chg-20261224-gemini-live/verification.md) |
 | `chg-20261224-mcp` | MCP 工具连接 P0 + P1 | 已实现并自检，待独立验收 | [体验与验证](active/chg-20261224-mcp/view.html) · [任务](active/chg-20261224-mcp/TODO.md) |
 | `chg-20261224-recent-usage` | 最近对话、Token 用量与思考强度 | 已归档（verified · revision 2 · 6/6） | [汇报页](archive/2026/chg-20261224-recent-usage/view.html) · [验收记录](archive/2026/chg-20261224-recent-usage/verification.md) |

@@ -1,3 +1,4 @@
+import { recentPage } from '../../src/recent-page'
 import { hash, replySignature } from './identity'
 import { join } from 'node:path'
 import { readFile, rename, writeFile } from 'node:fs/promises'
@@ -140,11 +141,13 @@ export class ActivityCatalog {
   }
 
   list(query: RecentQuery, threads: LocalThread[]): RecentPage {
-    const full = Boolean(query.search?.trim()) || (query.limit ?? 8) > 96
+    const full = Boolean(query.search?.trim()) || (query.limit ?? 8) > 96 ||
+      (query.group !== undefined && query.group !== 'none') || (query.sort !== undefined && query.sort !== 'newest')
     void this.scan(query.refresh, full)
     const { owners } = this.receipts()
     const linked = new Set(threads.map((t) => t.nativeKey).filter(Boolean))
-    const start = periodStart(query.period ?? 'all', Date.now())
+    const now = Date.now()
+    const start = periodStart(query.period ?? 'all', now)
     const term = (query.search ?? '').trim().toLowerCase()
     const limit = query.limit ?? 8
     const rows: RecentChat[] = []
@@ -168,10 +171,9 @@ export class ActivityCatalog {
       if (linked.has(nativeKey) || owners.has(nativeKey)) continue
       rows.push({ key, title: s.title, project: s.project, updatedAt: s.time, model: s.model, tool: s.tool })
     }
-    rows.sort((a, b) => b.updatedAt - a.updatedAt || a.key.localeCompare(b.key))
+    const page = recentPage(rows, query, limit, now)
     return {
-      rows: rows.slice(0, limit),
-      more: rows.length > limit,
+      ...page,
       loading: Boolean(this.scanning),
       unavailable: [...this.unavailable],
     }

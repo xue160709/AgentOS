@@ -14,7 +14,9 @@ export function recentQuery(raw: unknown): RecentQuery {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new Error('invalid recent query')
   const query = raw as RecentQuery
   if (
-    Object.keys(query).some((k) => !['search', 'tool', 'period', 'limit', 'refresh'].includes(k)) ||
+    Object.keys(query).some((k) => !['search', 'tool', 'period', 'limit', 'refresh', 'group', 'sort'].includes(k)) ||
+    (query.group !== undefined && !['none', 'time', 'cli'].includes(query.group)) ||
+    (query.sort !== undefined && !['newest', 'oldest', 'cliAsc', 'cliDesc'].includes(query.sort)) ||
     (query.search !== undefined && (typeof query.search !== 'string' || query.search.length > 160)) ||
     (query.tool !== undefined && !tools.includes(query.tool)) ||
     (query.period !== undefined && !periods.includes(query.period)) ||

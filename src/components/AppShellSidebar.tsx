@@ -457,19 +457,29 @@ export function AppShellSidebar({
 
   // --- Data prep: visible threads grouped & sorted per project / 数据准备：按项目分组并排序未归档线程 ---
 
-  const visibleThreads = threads.filter((thread) => !thread.archivedAt)
-  const threadsByProject = new Map<string, ThreadMetadata[]>()
-  for (const thread of visibleThreads) {
-    const list = threadsByProject.get(thread.projectId) ?? []
-    list.push(thread)
-    threadsByProject.set(thread.projectId, list)
-  }
-  for (const list of threadsByProject.values()) {
-    list.sort((a, b) => {
-      const pinDiff = (b.pinnedAt ?? 0) - (a.pinnedAt ?? 0)
-      return pinDiff || b.updatedAt - a.updatedAt
-    })
-  }
+  const openRecentRef = useRef(onOpenRecent)
+  useLayoutEffect(() => { openRecentRef.current = onOpenRecent }, [onOpenRecent])
+  const openRecent = useCallback((item: RecentChat) => {
+    if (item.threadId) onSelectThread(item.threadId)
+    else openRecentRef.current?.(item)
+  }, [onSelectThread])
+  const recentTime = useCallback((time: number) => formatThreadTime(time, locale, t), [locale, t])
+  const threadsByProject = useMemo(() => {
+    const visibleThreads = threads.filter((thread) => !thread.archivedAt)
+    const threadsByProject = new Map<string, ThreadMetadata[]>()
+    for (const thread of visibleThreads) {
+      const list = threadsByProject.get(thread.projectId) ?? []
+      list.push(thread)
+      threadsByProject.set(thread.projectId, list)
+    }
+    for (const list of threadsByProject.values()) {
+      list.sort((a, b) => {
+        const pinDiff = (b.pinnedAt ?? 0) - (a.pinnedAt ?? 0)
+        return pinDiff || b.updatedAt - a.updatedAt
+      })
+    }
+    return threadsByProject
+  }, [threads])
 
   // --- Context menu factories (project / skill / thread rows) / 右键菜单构造（项目、技能、线程）---
 
@@ -783,7 +793,7 @@ export function AppShellSidebar({
                   </SemanticButton>
                 </div>
                 <div className="app-project-list">
-                  {sortedProjects.map((project) => {
+                  {sortedProjects.map((project, projectIndex) => {
                     const projectThreads = threadsByProject.get(project.id) ?? []
                     const projectActive = activeProjectId === project.id
                     const projectExpanded = !collapsedProjectIdSet.has(project.id)
@@ -815,7 +825,7 @@ export function AppShellSidebar({
                         label={project.name}
                         aliases={[project.path]}
                         entity={{ type: 'project', id: project.id }}
-                        state={{ index: sortedProjects.findIndex((item) => item.id === project.id) + 1, active: projectActive, pathMissing: Boolean(project.pathMissing) }}
+                        state={{ index: projectIndex + 1, active: projectActive, pathMissing: Boolean(project.pathMissing) }}
                         indexBy="visible_order"
                         className={`app-project-group${projectActive ? ' is-active' : ''}${project.pinnedAt ? ' is-pinned' : ''}${draggingProjectId === project.id ? ' is-dragging' : ''}${projectDropPosition ? ` is-drop-${projectDropPosition}` : ''}`}
                       >
@@ -1068,7 +1078,7 @@ export function AppShellSidebar({
                               {projectThreads.length === 0 ? (
                                 <div className="app-thread-empty">{t('sidebar.noThreadHistory')}</div>
                               ) : null}
-                              {displayedThreads.map((thread) => {
+                              {displayedThreads.map((thread, threadIndex) => {
                                 const isThreadActive = !recent && activeThreadId === thread.id
                                 const isConfirming = confirmingArchiveThreadId === thread.id
                                 const isPinned = Boolean(thread.pinnedAt)
@@ -1088,7 +1098,7 @@ export function AppShellSidebar({
                                     label={thread.title}
                                     entity={{ type: 'thread', id: thread.id }}
                                     state={{
-                                      index: projectThreads.findIndex((item) => item.id === thread.id) + 1,
+                                      index: threadIndex + 1,
                                       active: isThreadActive,
                                       projectId: thread.projectId,
                                       archived: Boolean(thread.archivedAt),
@@ -1279,8 +1289,8 @@ export function AppShellSidebar({
                   <RecentChats
                     threads={threads}
                     current={recent?.key ?? (activeThreadId ? 'app:' + activeThreadId : undefined)}
-                    onOpen={item => item.threadId ? onSelectThread(item.threadId) : onOpenRecent?.(item)}
-                    formatTime={time => formatThreadTime(time, locale, t)}
+                    onOpen={openRecent}
+                    formatTime={recentTime}
                   />
                 </div>
               </>
@@ -1447,12 +1457,17 @@ export function AppShellSidebar({
 // --- Module helpers / 模块内工具 ---
 
 /** 侧栏线程相对时间（刚刚、分钟、小时、否则月日）/ Relative timestamp label for sidebar threads */
+const shortDates = {
+  zh: new Intl.DateTimeFormat('zh-CN', { month: 'numeric', day: 'numeric' }),
+  en: new Intl.DateTimeFormat('en-US', { month: 'numeric', day: 'numeric' }),
+}
+
 function formatThreadTime(timestamp: number, locale: AppLocale, t: (path: string, vars?: Record<string, string | number>) => string): string {
   const diff = Date.now() - timestamp
   if (diff < 60_000) return t('sidebar.justNow')
   if (diff < 3_600_000) return t('sidebar.minutesShort', { n: Math.max(1, Math.floor(diff / 60_000)) })
   if (diff < 86_400_000) return t('sidebar.hoursShort', { n: Math.floor(diff / 3_600_000) })
-  return new Intl.DateTimeFormat(locale === 'zh' ? 'zh-CN' : 'en-US', { month: 'numeric', day: 'numeric' }).format(timestamp)
+  return shortDates[locale].format(timestamp)
 }
 
 function stableSemanticId(value: string): string {

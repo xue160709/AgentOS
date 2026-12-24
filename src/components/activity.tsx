@@ -77,11 +77,12 @@ export function SourceNote({ state }: { state?: ActivityState }) {
 }
 
 // 轮次只在完成时通知一次。索引构建时短暂轮询，参数变化或卸载后废弃上一次结果。
-export function useActivity<T extends ActivityState>(load: (force: boolean) => Promise<T>) {
+export function useActivity<T extends ActivityState>(load: (force: boolean) => Promise<T>, enabled = true, interactiveQuery?: object) {
   const [data, setData] = useState<T>()
   const [error, setError] = useState(false)
   const [revision, notify] = useState(0)
   const forceRefresh = useRef(false)
+  const lastQuery = useRef<object | undefined>(undefined)
   useEffect(() => {
     const focus = () => notify((n) => n + 1)
     window.addEventListener('focus', focus)
@@ -89,6 +90,12 @@ export function useActivity<T extends ActivityState>(load: (force: boolean) => P
   }, [])
   useEffect(() => window.desktop?.onActivityChanged?.(() => notify((n) => n + 1)), [])
   useEffect(() => {
+    if (!enabled) {
+      lastQuery.current = undefined
+      return
+    }
+    // Only explicit navigation skips the normal debounce for background updates.
+    const delay = interactiveQuery && interactiveQuery !== lastQuery.current ? 35 : 150
     let ignore = false
     let timer: number
     setError(false)
@@ -103,15 +110,16 @@ export function useActivity<T extends ActivityState>(load: (force: boolean) => P
       }
     }
     timer = window.setTimeout(() => {
+      lastQuery.current = interactiveQuery
       const force = forceRefresh.current
       forceRefresh.current = false
       void read(force)
-    }, 150)
+    }, delay)
     return () => {
       ignore = true
       window.clearTimeout(timer)
     }
-  }, [load, revision])
+  }, [load, revision, enabled, interactiveQuery])
   return {
     data,
     error,
