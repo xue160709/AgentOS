@@ -796,6 +796,14 @@ if (isRuntimeDevelopmentWindowProfile()) {
 } else if (isProjectChatWindowProfile()) {
   contextBridge.exposeInMainWorld('projectChat', projectChatAdapter)
 } else {
+  contextBridge.exposeInMainWorld('sideTerminal', {
+    send: request => ipcRenderer.invoke('side:terminal', request),
+    listen(callback) {
+      const listener = (_event: IpcRendererEvent, event: import('../src/side-tools').TerminalEvent) => callback(event)
+      ipcRenderer.on('side:output', listener)
+      return () => { ipcRenderer.removeListener('side:output', listener) }
+    },
+  } satisfies NonNullable<Window['sideTerminal']>)
   contextBridge.exposeInMainWorld('desktop', desktopAdapter)
   contextBridge.exposeInMainWorld('claudeChat', claudeChatAdapter)
   contextBridge.exposeInMainWorld('projectChat', projectChatAdapter)

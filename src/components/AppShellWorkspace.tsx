@@ -212,7 +212,15 @@ export function AppShellWorkspace({
   const runtimeDevelopmentUi = runtimeDevelopmentStatus(t, runtimeDevelopment)
   const workbenchControls = workbenchToolbar(activeRuntime, runtimeDevelopment)
   const isSettingsChromeHidden = activeViewId === 'settings'
-  const [sidePanel, setSidePanel] = useState<SidePanelState>(() => ({ open: false, tab: 'files' }))
+  const [panels, updatePanels] = useState(new Map<string, SidePanelState>())
+  const sidePanel = panels.get(activeProject.id) ?? { open: false, tab: 'files' as const }
+  const setSidePanel = useCallback((next: SidePanelState | ((old: SidePanelState) => SidePanelState)) => {
+    updatePanels(prev => {
+      const old = prev.get(activeProject.id) ?? { open: false, tab: 'files' as const }
+      const value = typeof next === 'function' ? next(old) : next
+      return value === old ? prev : new Map(prev).set(activeProject.id, value)
+    })
+  }, [activeProject.id])
   const [filePreview, setFilePreview] = useState<ProjectFilePreviewOverlayState | null>(null)
   const [searchOpen, setSearchOpen] = useState(false)
   const [searchRequest, setSearchRequest] = useState<{ scope: AppSearchScope; query?: string; id: number }>({ scope: 'all', id: 0 })
@@ -299,7 +307,7 @@ export function AppShellWorkspace({
     }
   }, [activeViewId])
 
-  // --- Side panel: single-tab toggle (second click closes) / 侧栏：单标签切换（再点同按钮则关闭）---
+  // 固定工具入口再次点击时收起侧栏，保留项目内的标签。
 
   const toggleSidePanelTab = useCallback((tab: WorkspaceSidePanelTab) => {
     setSidePanel((prev) => {
@@ -308,7 +316,7 @@ export function AppShellWorkspace({
       }
       return { open: true, tab }
     })
-  }, [])
+  }, [setSidePanel])
 
   const openSearch = useCallback((scope: AppSearchScope, query?: string) => {
     // A new spoken query replaces an open search. Switching tabs manually
@@ -441,7 +449,7 @@ export function AppShellWorkspace({
     }
     window.addEventListener('agentos:open-side-panel', onOpenSidePanel)
     return () => window.removeEventListener('agentos:open-side-panel', onOpenSidePanel)
-  }, [])
+  }, [setSidePanel])
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -519,7 +527,7 @@ export function AppShellWorkspace({
         type: item.type,
       })
     },
-    [openProjectFilePreview],
+    [openProjectFilePreview, setSidePanel],
   )
 
   const openSearchMessageResult = useCallback(
@@ -571,12 +579,12 @@ export function AppShellWorkspace({
   const drafts = useRef(new Map<string,Fields>())
   const canDiscuss = !!(window.desktop?.collaborate && activeThread && !activeThread.purpose && !activeThread.archivedAt && !activeProject.pathMissing &&
     !isRuntimeActive && !recent && activeViewId==='home' && activeThread.projectId===activeProject.id)
-  const discussionTab = sidePanel.open && sidePanel.tab!=='files' ? sidePanel.tab : undefined
+  const discussionTab = sidePanel.open && (sidePanel.tab==='btw' || sidePanel.tab==='team') ? sidePanel.tab : undefined
   const clearPrefill = useCallback(()=>setPrefill(undefined),[])
   useEffect(()=>{
-    if (!canDiscuss) setSidePanel(v=>v.tab==='files'?v:{open:false,tab:'files'})
+    if (!canDiscuss) setSidePanel(v=>v.tab==='btw' || v.tab==='team'?{open:false,tab:'files'}:v)
     setPrefill(undefined)
-  },[canDiscuss,activeThread?.id])
+  },[canDiscuss,activeThread?.id,setSidePanel])
   const folderToolbarActive = sidePanel.open && sidePanel.tab === 'files'
   const activePreviewPath = filePreview?.status === 'ready' ? filePreview.file.path : filePreview?.path ?? null
   // --- Layout: title bar (hidden in settings), routed `<main>`, right drawer / 布局：标题栏（设置页隐藏）、路由主区、右侧抽屉 ---
@@ -765,11 +773,20 @@ export function AppShellWorkspace({
           setSidePanel({open:true,tab})
         }}/>}
         <AppWorkspaceSidePanel
+          project={activeProject} projects={projects}
           discussion={canDiscuss && activeThread && <CollaborationPanel key={activeThread.id} thread={activeThread}
             threads={threads} projects={projects} model={activeThreadModelPick} active={discussionTab}
             drafts={drafts.current} prefill={prefill} consumed={clearPrefill}
             insert={text=>chatRef.current?.insertComposerText(text)}
-            navigate={id=>{onSelectThread(id);if(discussionTab==='btw')setSidePanel({open:false,tab:'btw'})}}/>}
+            navigate={id => {
+              const target = threads.find(thread => thread.id === id)
+              if (discussionTab === 'team' && target) {
+                // Following a participant explicitly opens their conversation record.
+                updatePanels(prev => new Map(prev).set(target.projectId, { open: true, tab: 'team' }))
+              }
+              if (discussionTab === 'btw') setSidePanel({ open: false, tab: 'btw' })
+              onSelectThread(id)
+            }}/>}
           open={activeViewId !== 'weixin' && !recent && sidePanel.open}
           activeTab={sidePanel.tab}
           onActiveTabChange={(tab) => setSidePanel((prev) => ({ ...prev, open: true, tab }))}

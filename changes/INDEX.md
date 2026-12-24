@@ -2,6 +2,7 @@
 
 | Change ID | 标题 | 状态 | 路径 |
 |---|---|---|---|
+| `chg-20261225-side-tabs` | 右侧多标签工作区 | 已归档（verified · 5/5） | [桌面测试](../scripts/verify-side-tabs.cjs) |
 | `chg-20261224-weixin` | 微信聊天 | 开发自检通过，待真实账号联调 | [进度](active/chg-20261224-weixin/TODO.md) |
 | `chg-20261224-cli-discovery` | 多版本与下载恢复 | 已归档（verified · 5/5） | [界面](archive/2026/chg-20261224-cli-discovery/view.html) · [验收](archive/2026/chg-20261224-cli-discovery/verification.md) |
 | `chg-20261224-group-threads` | 群聊与子对话 | 已归档（verified · revision 1 · 9/9） | [使用说明](archive/2026/chg-20261224-group-threads/view.html) · [验收记录](archive/2026/chg-20261224-group-threads/verification.md) |

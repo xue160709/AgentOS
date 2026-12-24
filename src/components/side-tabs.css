@@ -1,0 +1,225 @@
+.app-file-panel.side-tabs {
+  --file-panel-width: clamp(360px, 40vw, 920px);
+  --muted: var(--color-token-text-secondary);
+  --wash: color-mix(in srgb, var(--color-token-foreground) 6%, transparent);
+  --line: var(--color-token-border);
+  background: var(--color-token-main-surface-primary);
+  transition: opacity 0.14s;
+}
+.side-tabs .app-file-panel-header {
+  padding: 6px 9px;
+  min-height: 42px;
+  gap: 4px;
+}
+.side-divider {
+  position: absolute;
+  z-index: 2;
+  inset: 0 auto 0 0;
+  width: 5px;
+  cursor: col-resize;
+  touch-action: none;
+}
+.side-divider:hover {
+  background: var(--line);
+}
+.side-strip,
+.side-tab,
+.side-tab button,
+.side-start button,
+.side-browser form,
+.side-browser button {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.side-strip {
+  overflow-x: auto;
+  scrollbar-width: none;
+  gap: 3px;
+  min-width: 0;
+}
+.side-tabs button:not(.btn) {
+  font: inherit;
+  color: inherit;
+  background: transparent;
+  border: 0;
+  cursor: pointer;
+}
+.side-tab {
+  flex: none;
+  border-radius: 7px;
+  color: var(--muted);
+  gap: 0;
+  font-size: 13px;
+}
+.side-tab:hover,
+.side-browser button:hover {
+  background: var(--wash);
+}
+.side-tab.current {
+  background: color-mix(in srgb, var(--color-token-foreground) 10%, transparent);
+  color: var(--color-token-text-primary);
+}
+.side-tab button {
+  padding: 0 10px;
+  height: 28px;
+  white-space: nowrap;
+}
+.side-tab button span:last-child {
+  overflow: hidden;
+  max-width: 134px;
+  text-overflow: ellipsis;
+}
+.side-tab button.side-remove {
+  padding: 0 6px;
+  margin-left: -5px;
+  opacity: 0.65;
+}
+.side-tab button.side-remove:hover {
+  opacity: 1;
+}
+.side-tabs svg {
+  display: block;
+  flex: none;
+  width: 16px;
+  height: 16px;
+}
+.side-tab .side-remove svg {
+  width: 13px;
+  height: 13px;
+}
+.side-tabs .files svg {
+  color: #e9a127;
+}
+.side-tabs :is(.terminal, .browser) svg:not(.side-remove svg),
+.side-start button > svg {
+  color: #558fec;
+}
+.side-tabs .side-start .files svg {
+  color: #e9a127;
+}
+.side-start {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  overflow: auto;
+  padding: 24px;
+  gap: 12px;
+  font-size: 14px;
+}
+.side-start:before,
+.side-start:after {
+  content: '';
+  margin: auto;
+}
+.side-tabs .side-start {
+  flex: 1;
+}
+.side-start > svg {
+  width: 44px;
+  height: 44px;
+  opacity: 0.18;
+  margin-bottom: 20px;
+}
+.side-tabs .side-start button {
+  text-align: left;
+  border: 1px solid var(--line);
+  background: var(--wash);
+  width: min(100%, 380px);
+  border-radius: 14px;
+  gap: 16px;
+  padding: 14px 22px;
+}
+.side-tabs .side-start button:hover {
+  background: color-mix(in srgb, var(--color-token-foreground) 10%, transparent);
+}
+.side-start button svg {
+  width: 19px;
+  height: 19px;
+}
+.side-start span {
+  min-width: 0;
+}
+.side-start small {
+  display: block;
+  color: var(--muted);
+  font-size: 12px;
+  margin-top: 3px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.side-terminal,
+.side-browser {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  font-size: 13px;
+}
+.side-terminal {
+  padding: 10px;
+  background: #171819;
+  color: #ebebed;
+}
+.side-terminal > div,
+.side-browser webview {
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+}
+.side-terminal p button {
+  margin-left: 12px;
+  text-decoration: underline;
+}
+.side-browser form {
+  padding: 7px 12px;
+  border-bottom: 1px solid var(--line);
+}
+.side-browser input {
+  flex: 1;
+  min-width: 0;
+  border: 1px solid transparent;
+  background: var(--wash);
+  color: inherit;
+  border-radius: 8px;
+  padding: 6px 10px;
+  font: inherit;
+}
+.side-browser button {
+  height: 26px;
+  width: 26px;
+  justify-content: center;
+  border-radius: 6px;
+}
+.side-browser button:disabled {
+  opacity: 0.4;
+}
+.side-browser p {
+  padding: 8px 16px;
+}
+.side-browser-empty {
+  margin: auto;
+  display: grid;
+  justify-items: center;
+  gap: 16px;
+  color: var(--muted);
+}
+.side-browser-empty svg {
+  width: 40px;
+  height: 40px;
+  opacity: 0.5;
+}
+@media (max-width: 980px) {
+  .app-workspace-content:has(.side-tabs) {
+    position: relative;
+  }
+  .app-file-panel.side-tabs {
+    position: absolute;
+    inset: 0 0 0 auto;
+    --file-panel-width: min(470px, 100%) !important;
+  }
+  .side-divider {
+    display: none;
+  }
+}

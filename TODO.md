@@ -10,6 +10,10 @@
 - 2026-07-05 模块验收快照：11 个 prd 模块、124 个验收场景中 115 ✅ / 0 ❌ / 9 ⚠️ / 0 ⬜（`desktop-shell-settings-release` 的真实托盘/macOS 语音权限人工项；`multimodal-voice-control` 的 live Provider、真实语音悬浮窗、helper 异常恢复、真实打开应用与默认浏览器打开人工项）。
 - 本节主线为 **omni-ui 多模态组件融合和语音命令窗口**。第一阶段可靠性修复见 [验收记录](changes/archive/2026/chg-20261217-voice-reliability/verification.md) 和 [540 句口语报告](changes/archive/2026/chg-20261217-voice-reliability/view.html)。这批增量检查与原模块的人工项分开计数。
 
+## 右侧多标签工作区
+
+- [x] 文件、浏览器、终端、BTW 与协作。独立验收 5/5。[桌面测试](scripts/verify-side-tabs.cjs)
+
 ## 模型与工具
 
 - [~] [微信聊天](changes/active/chg-20261224-weixin/TODO.md) 全局扫码、当前 CLI 对话、主动发文字与附件、任务通知、日报和单选答题已自检。6 项回归已修复，微信分支 691 项通过，待真实账号联调。

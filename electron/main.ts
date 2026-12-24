@@ -1,3 +1,4 @@
+import { bindSideTools } from './side-tools'
 import { chooseFiles, saveFile } from './weixin/dialogs'
 import { WeixinService } from './weixin/service'
 import { encryptedAccount } from './weixin/storage'
@@ -480,6 +481,7 @@ function createWindow() {
     title: APP_NAME,
     webPreferences: {
       preload: path.join(__dirname, 'preload.mjs'),
+      webviewTag: true,
       devTools: isDevRuntime,
     },
     ...(isMac
@@ -529,6 +531,10 @@ function createWindow() {
     onAgentOSDeepLink: enqueueAgentOSPreviewDeepLink,
   })
 
+  bindSideTools(win, id => {
+    const project = getChatWorkspaceStore().read()?.projects.find(p => p.id === id)
+    return project?.pathMissing ? undefined : project?.path
+  }, VITE_DEV_SERVER_URL ?? pathToFileURL(path.join(RENDERER_DIST, 'index.html')).href)
   attachExternalLinkHandlers(win.webContents)
 
   claudeChatEventMultiplexer = new ClaudeChatEventMultiplexer()

@@ -1,0 +1,102 @@
+import { useEffect, useRef, useState } from 'react'
+import { browserUrl } from '../side-tools'
+import { useI18n } from '../i18n/i18n'
+import { IconInline } from '../icon-inline'
+
+export function SideBrowser({ partition, title }: { partition: string; title: (text: string) => void }) {
+  const { locale } = useI18n()
+  const zh = locale === 'zh'
+  const [address, setAddress] = useState('')
+  const [src, setSrc] = useState('')
+  const [error, fail] = useState('')
+  const [history, setHistory] = useState({ back: false, forward: false })
+  const web = useRef<Electron.WebviewTag | null>(null)
+  const heading = useRef(title)
+  heading.current = title
+  const invalid = zh ? '请输入有效的 HTTP 或 HTTPS 地址' : 'Enter an HTTP or HTTPS URL'
+  const unavailable = zh ? '网页未能加载，请检查地址后重试' : 'Page unavailable. Check the URL and retry.'
+  useEffect(() => {
+    const view = web.current
+    if (!view) return
+    const navigate = () => {
+      setAddress(view.getURL())
+      setHistory({ back: view.canGoBack(), forward: view.canGoForward() })
+      if (view.getURL()) heading.current(view.getTitle() || new URL(view.getURL()).hostname)
+    }
+    const updateTitle = () => heading.current(view.getTitle() || view.getURL())
+    const failed = (e: Electron.DidFailLoadEvent) => {
+      if (e.isMainFrame && e.errorCode !== -3) fail(unavailable)
+    }
+    const reset = () => fail('')
+    view.addEventListener('did-start-loading', reset)
+    view.addEventListener('did-fail-load', failed)
+    view.addEventListener('did-navigate', navigate)
+    view.addEventListener('did-navigate-in-page', navigate)
+    view.addEventListener('page-title-updated', updateTitle)
+    return () => {
+      view.removeEventListener('did-start-loading', reset)
+      view.removeEventListener('did-fail-load', failed)
+      view.removeEventListener('did-navigate', navigate)
+      view.removeEventListener('did-navigate-in-page', navigate)
+      view.removeEventListener('page-title-updated', updateTitle)
+    }
+  }, [src, unavailable])
+  return (
+    <div className="side-browser">
+      <form
+        onSubmit={(event) => {
+          event.preventDefault()
+          const url = browserUrl(address)
+          if (!url || new URL(url).origin === location.origin) return fail(invalid)
+          fail('')
+          setAddress(url)
+          if (web.current) void web.current.loadURL(url).catch(() => fail(unavailable))
+          else setSrc(url)
+        }}
+      >
+        <button
+          type="button"
+          disabled={!history.back}
+          title={zh ? '后退' : 'Back'}
+          onClick={() => web.current?.goBack()}
+        >
+          ←
+        </button>
+        <button
+          type="button"
+          disabled={!history.forward}
+          title={zh ? '前进' : 'Forward'}
+          onClick={() => web.current?.goForward()}
+        >
+          →
+        </button>
+        <button type="button" disabled={!src} title={zh ? '刷新' : 'Reload'} onClick={() => web.current?.reload()}>
+          <IconInline name="refresh" />
+        </button>
+        <input
+          autoFocus
+          aria-label={zh ? '网址' : 'URL'}
+          placeholder={zh ? '输入网址，按回车访问' : 'Enter a URL'}
+          value={address}
+          onFocus={(e) => e.currentTarget.select()}
+          onChange={(e) => setAddress(e.target.value)}
+        />
+      </form>
+      {error && <p role="alert">{error}</p>}
+      {src ? (
+        <webview
+          ref={(el) => {
+            web.current = el as Electron.WebviewTag | null
+          }}
+          partition={partition}
+          src={src}
+        />
+      ) : (
+        <div className="side-browser-empty">
+          <IconInline name="globe" />
+          {zh ? '在上方输入网址或本地服务地址' : 'Enter a website or localhost address above'}
+        </div>
+      )}
+    </div>
+  )
+}

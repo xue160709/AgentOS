@@ -11,6 +11,7 @@
     }
   ],
   "asar": true,
+  "asarUnpack": ["node_modules/@lydell/node-pty-*/**/*"],
   "productName": "AgentOS",
   "copyright": "Copyright © 2026 xuezhirong",
   "publish": [

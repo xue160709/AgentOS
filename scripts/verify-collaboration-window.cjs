@@ -213,6 +213,7 @@ async function run() {
   nativeTheme.themeSource = 'light'
   await wait('!!' + q(by('open-btw')))
   await wait('!' + q('#btn-send') + '?.disabled || !!' + q('#chat-input'))
+  if (process.argv.includes("--side-tabs")) return require("./verify-side-tabs.cjs")({win, nativeTheme, js, wait, click, by, q, snap, fill, projects, out})
   if (process.argv.includes('--group'))
     return require('./verify-group-window.cjs')({
       win,

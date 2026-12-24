@@ -80,3 +80,7 @@
 ## 最近同步
 
 2026-12-24 同步跨工具最近主对话与只读回放。版本信息见 [sync.json](sync.json)，实测范围见[回放验收](../../changes/archive/2026/chg-20261224-recent-usage/verification.md)。
+
+## 右侧多标签工作区
+
+AppShellWorkspace 按项目 ID 保存右栏状态，AppWorkspaceSidePanel 持续挂载工具实例。SideBrowser 使用按项目隔离的临时 Electron webview 分区，限 HTTP(S)，禁用 Node、预加载、下载和弹窗。SideTerminal 用 xterm 显示真实 PTY。主窗口主框架通过受限 IPC 创建终端，主进程从项目记录解析工作目录，以本机用户身份运行。关闭标签释放会话，刷新主窗口或退出不恢复。BTW 草稿仍按线程 ID 管理。
