@@ -194,7 +194,7 @@ test('broker owns fork, archive, pin, model, review, and edit-resubmit mutations
   const fork = await harness.broker.forkThread({ projectId: 'project-1', threadId: source.id, messageId: 'user-1', routeGeneration: 1 })
   assert.equal(fork.ok, true)
   const forked = harness.state().threads.find((thread) => thread.id === fork.value.threadId)
-  assert.deepEqual(forked.creationSource, { kind: 'user' })
+  assert.deepEqual(forked.creationSource, { kind: 'user', parentThreadId: source.id })
   assert.equal(forked.chatState.items.length, 1)
   assert.equal(forked.chatState.sessionId, undefined)
   assert.equal(forked.chatState.tasks, undefined)

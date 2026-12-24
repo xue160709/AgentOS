@@ -220,6 +220,7 @@ export type ThreadRunStatus = 'running' | 'waiting' | 'asking'
 
 /** 会话中的一条用户或助手消息 / Transcript user or assistant message */
 export type ChatMessageItem = {
+  group?: import('../group-chat').GroupMessage
   type: 'message'
   id: string
   role: 'user' | 'assistant'
@@ -417,7 +418,7 @@ export type WorkspaceSidebarPrefs = {
 
 /** 工作区对话线程 / Workspace chat thread */
 export type ProjectThreadCreationSource =
-  | { kind: 'user' }
+  | ({ kind: 'user' } & import('../thread-family').ThreadLink)
   | { kind: 'app-command' }
   | { kind: 'website'; bindingId: string; receivedAt: number }
 

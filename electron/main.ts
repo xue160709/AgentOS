@@ -91,6 +91,7 @@ import { buildMcpExecutableEnv } from './claude-agent-runner/mcp'
 import { testWebSearchProviderSettings } from './claude-agent-runner/web-search'
 import { ClaudeAgentSettingsStore } from './claude-agent-settings'
 import { ChatWorkspaceStore } from './chat-workspace-store'
+import { validatedWorkspaceMirror } from './workspace-mirror-policy'
 import { migrateAttachmentThumbnails, shrinkAttachmentThumbnail } from './chat-attachment-thumbnail'
 import { ChatWorkspaceCoordinator } from './chat-workspace-coordinator'
 import { DesktopPreferencesStore } from './desktop-preferences-store'
@@ -768,6 +769,8 @@ function collaborationService() {
     workspace: () => chatWorkspaceStore?.current() ?? chatWorkspaceStore?.read() ?? null,
     valid: modelPick => !preflightChat({modelPick, text:'discussion'}),
     create: (source,seeds) => broker.createDiscussionThreads(source,seeds),
+    commitGroup: change => broker.commitGroup(change),
+    detach: id => broker.detachThread(id),
     turn: request => textTurn(runner.getRegistry(),r => activityService().record(r),request).finally(()=>{
       if (win && !win.isDestroyed()) win.webContents.send(DESKTOP_EVENT_CHANNELS.onActivityChanged)
     }),
@@ -2076,11 +2079,14 @@ if (gotSingleInstanceLock) {
       return testCliBackendAvailability(payload)
     })
     // 本机会话可能跨项目，禁止项目窗口、预览、语音、子框架或外部文档使用。
-    const requireActivity = (event: Electron.IpcMainInvokeEvent) => {
+    const requireMainDocument = (event: Electron.IpcMainInvokeEvent) => {
       const entry = new URL(VITE_DEV_SERVER_URL ?? pathToFileURL(path.join(RENDERER_DIST, 'index.html')).href)
       entry.hash = ''
       if (!isAuthorizedMainWindowInvoke(event) || event.senderFrame?.url.split('#')[0] !== entry.href)
         throw new Error('Activity access denied')
+    }
+    const requireActivity = (event: Electron.IpcMainInvokeEvent) => {
+      requireMainDocument(event)
       return activityService()
     }
     ipcMain.handle(DESKTOP_INVOKE_CHANNELS.collaborate, async (event,input:unknown)=>{
@@ -2092,12 +2098,15 @@ if (gotSingleInstanceLock) {
     ipcMain.handle(DESKTOP_INVOKE_CHANNELS.readRecentChat, (event,key)=>requireActivity(event).read(key))
     ipcMain.handle(DESKTOP_INVOKE_CHANNELS.getTokenOverview, (event,period,refresh)=>requireActivity(event).overview(period,refresh))
     ipcMain.handle(DESKTOP_INVOKE_CHANNELS.getThreadTokens, (event,id)=>requireActivity(event).thread(id))
-    ipcMain.handle(DESKTOP_INVOKE_CHANNELS.getChatWorkspace, () => {
+    ipcMain.handle(DESKTOP_INVOKE_CHANNELS.getChatWorkspace, (event) => {
+      requireMainDocument(event)
       return getChatWorkspaceStore().read()
     })
-    ipcMain.handle(DESKTOP_INVOKE_CHANNELS.saveChatWorkspace, (_event, state: unknown) => {
+    ipcMain.handle(DESKTOP_INVOKE_CHANNELS.saveChatWorkspace, (event, state: unknown) => {
+      requireMainDocument(event)
       return runChatWorkspaceOperation(async () => {
-        const saved = await getChatWorkspaceStore().save(state)
+        const checked = validatedWorkspaceMirror(state, getChatWorkspaceStore().read())
+        const saved = await getChatWorkspaceStore().save(checked)
         void taskHomePluginManager?.refreshFromWorkspace(saved)
         return saved
       })

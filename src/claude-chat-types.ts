@@ -109,6 +109,8 @@ export type ClaudeChatSubmitPayload = {
   handoffContext?: string
   /** 仅当恢复失败且没有输出时，由适配器在重建会话时使用。 */
   retryHandoffContext?: string
+  /** 仅主进程构造，供恢复既有会话时补入最近的公开群聊。 */
+  discussionDelta?: string
   /** 特殊提示词通道；普通聊天省略 / Special prompt channel; omitted for normal chat */
   promptMode?: 'home-plugin-customization' | 'home-plugin-card-customization' | 'home-plugin-task-run'
   /**

@@ -17,7 +17,7 @@ export type TextRequest = {
   locale?: 'zh' | 'en'
   preview?: (text: string) => void
 }
-export type TextReply = { text: string; tokens?: number }
+export type TextReply = { text: string; tokens?: number; reportedModel?: string }
 
 // 每次只给 CLI 文本和一次性空目录。逻辑追问由侧聊持有，不恢复或取消主线会话。
 export async function textTurn(
@@ -128,6 +128,12 @@ export async function textTurn(
     signal.throwIfAborted()
     if (failure || stop.signal.aborted || !answer)
       throw new Error(failure || (stop.signal.aborted ? 'timeout' : 'failed'))
-    return { text: answer.slice(0, 24000), tokens }
+    return {
+      text: answer.slice(0, 24000),
+      tokens,
+      ...(model !== pick.anthropicModel && /^[a-zA-Z0-9_+.:/-]{1,128}$/.test(model)
+        ? { reportedModel: model }
+        : {}),
+    }
   })
 }

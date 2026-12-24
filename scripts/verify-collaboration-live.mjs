@@ -1,5 +1,6 @@
 // Opt in only. Synthetic text, local CLI credentials, a fresh working directory per request.
 // Never send repository material, a real thread or the contents of a credential file as a prompt.
+import { groupHarness } from './group-harness.mjs'
 import { buildSync } from 'esbuild'
 import { createRequire } from 'node:module'
 import { randomUUID } from 'node:crypto'
@@ -13,9 +14,16 @@ const selection = process.argv.slice(3)
 if (
   process.argv[2] !== '--live' ||
   !selection.length ||
-  selection.some((id) => !ids.includes(id) && !['team', 'challenge'].includes(id))
+  selection.some(
+    (id) =>
+      !ids.includes(id) &&
+      !ids.some((cli) => id === 'group-' + cli) &&
+      !['team', 'challenge', 'group', 'group-all', 'group-pair'].includes(id),
+  )
 ) {
-  throw new Error('Use --live followed by CLI ids, team or challenge')
+  throw new Error(
+    'Use --live followed by CLI ids, team, challenge, group, group-all or group-pair, or group-<cli> for a single moderator',
+  )
 }
 const m = { exports: {} }
 const js = buildSync({
@@ -24,6 +32,9 @@ const js = buildSync({
       ...ids.map((id) => "export * from './electron/agent-backends/" + id + "/adapter'"),
       "export * from './electron/collaboration/turn'",
       "export * from './electron/collaboration/service'",
+      "export * from './electron/project-chat-broker'",
+      "export * from './src/chat-workspace-persistence'",
+      "export * from './src/group-intent'",
       "export * from './electron/activity/summary'",
     ].join('\n'),
     resolveDir: process.cwd(),
@@ -68,7 +79,7 @@ const picks = ids.map((id, i) => ({
   backendId: id,
   providerId: id,
   anthropicModel: [
-    'sonnet',
+    claudeConfig().model || 'sonnet',
     process.env.CHAT_TEST_CODEX_MODEL || 'gpt-5.6-luna',
     'deepseek-flash',
     process.env.CHAT_TEST_AGY_MODEL || 'gemini-4-neon-low',
@@ -228,3 +239,144 @@ if (selection.includes('team') || selection.includes('challenge')) {
   }
   service.close()
 }
+
+// Group chat: use a real broker with synthetic workspace data. The CLI adapters,
+// permissions, context selection, moderation, accounting and transport are production code.
+async function liveGroup(index, pair = false) {
+  const host = picks[index]
+  const opus = { ...picks[3], anthropicModel: 'claude-opus-5-5-high' }
+  const guests = pair ? [picks[3], opus] : picks.filter((p) => p !== host)
+  const first = receipts.length
+  const key = 'DEMO-' + randomUUID().slice(0, 6).toUpperCase()
+  const traces = []
+  const h = groupHarness(api, host, async (r) => {
+    assert.ok(!r.prompt.includes('DO-NOT-SHARE'))
+    const result = await turn(r)
+    traces.push({
+      cli: r.pick.backendId,
+      model: r.pick.anthropicModel,
+      reportedModel: result.reportedModel,
+      tokens: result.tokens,
+    })
+    return result
+  })
+  try {
+    h.lookup().chatState.items = [
+      {
+        type: 'message',
+        id: 'earlier',
+        role: 'user',
+        content: 'Our fictional event opens at 10:05 and starts 35 minutes later. Its ticket code is ' + key + '.',
+        status: 'done',
+      },
+      { type: 'tool', id: 'private', toolUseId: 'test', name: 'test', output: 'DO-NOT-SHARE', status: 'done' },
+    ]
+    const text = pair
+      ? '和 Neon、Opus 交流一下上面的活动。请分别核对开始时间和票码。每位成员都要引用完整的票码和开始时间，主持人总结时也要包含这两项。只需简短回答。'
+      : `Discuss with ${guests.map((g) => g.anthropicModel).join(', ')}. ` +
+        'Check the fictional event mentioned earlier. Assign different tasks for time, ticket and consistency. Every guest must include the exact ticket code and start time (HH:MM) from the shared messages. Include both in your conclusion. Be concise.'
+    const targets = api.groupIntent(text, [host, ...guests], [], host)?.targets
+    assert.deepEqual(targets, guests)
+    const request = h.group(targets, { text })
+    await h.send(request)
+    await h.idle('main', true)
+    const rows = h.items().filter((i) => i.group)
+    const last = rows.at(-1)
+    console.log(
+      JSON.stringify({
+        scenario: pair ? 'neon-opus' : 'group',
+        host: host.backendId,
+        steps: rows.map((i) => [i.group.kind, i.group.speaker?.anthropicModel, i.group.tokens]),
+        outcome: last.group.outcome,
+        sharedCode: last.content.includes(key),
+        time: last.content.includes('10:40'),
+        guestChecks: rows
+          .filter((r) => r.group.kind === 'answer')
+          .map((r) => ({
+            model: r.group.speaker.anthropicModel,
+            sharedCode: r.content.includes(key),
+            time: r.content.includes('10:40'),
+          })),
+      }),
+    )
+    assert.equal(last.group.outcome, 'done')
+    assert.equal(last.group.kind, 'summary')
+    assert.ok(last.content.includes(key) && last.content.includes('10:40'))
+    for (const guest of guests)
+      assert.ok(
+        rows.some(
+          (r) =>
+            r.group.kind === 'answer' &&
+            r.group.speaker.anthropicModel === guest.anthropicModel &&
+            r.content.includes(key) &&
+            r.content.includes('10:40'),
+        ),
+        guest.backendId + ' did not return the shared marker and time',
+      )
+    assert.equal(h.state().threads.length, 1)
+    h.restart()
+    const child = (await h.send({ kind: 'branch', id: randomUUID(), title: 'Follow-up', pick: guests[0] }))
+      .createdThread
+    assert.equal(h.lookup(child).creationSource.parentThreadId, 'main')
+    assert.ok(!h.lookup(child).chatState.sessionId)
+    const follow =
+      'Use the earlier public record to reply with the exact ticket code and corrected event start time HH:MM only.'
+    await h.send(h.group([host], { threadId: child, text: follow }))
+    await h.idle(child, true)
+    const answer = h.items(child).at(-1)
+    assert.equal(answer.group.outcome, 'done')
+    assert.ok(answer.content.includes(key) && answer.content.includes('10:40'))
+    assert.equal(h.items().length, rows.length + 2)
+    const { sessions, owners } = api.summarizeReceipts(receipts.slice(first))
+    const total = traces.reduce((a, t) => a + t.tokens, 0)
+    const billed = Array.from(sessions.values())
+      .flatMap((s) => s.daily)
+      .reduce((n, v) => n + v.counts.total, 0)
+    assert.equal(total, billed)
+    assert.equal(last.group.usage.tokens + answer.group.usage.tokens, total)
+    assert.equal(last.group.usage.calls + answer.group.usage.calls, traces.length)
+    assert.equal(owners.size, traces.length)
+    assert.equal(rows.reduce((a, r) => a + (r.group.tokens || 0), 0) + answer.group.tokens, total)
+    console.log(
+      JSON.stringify({
+        scenario: 'child-follow-up',
+        host: host.backendId,
+        restart: true,
+        answer: true,
+        sharedCode: answer.content.includes(key),
+        time: answer.content.includes('10:40'),
+        hidden: owners.size,
+        total,
+        traces,
+      }),
+    )
+  } finally {
+    h.close()
+  }
+}
+// A transient provider failure must not swallow the remaining hosts. Re-run only the affected
+// scenario using group-<cli>. Never retry a billed turn automatically.
+const problems = []
+for (const index of [1, 3, 2, 0]) {
+  if (
+    selection.includes('group-all') ||
+    selection.includes('group-' + ids[index]) ||
+    (index === 1 && selection.includes('group'))
+  ) {
+    try {
+      await liveGroup(index)
+    } catch (error) {
+      problems.push(error)
+      console.error('Failed host', ids[index], error.message)
+    }
+  }
+}
+if (selection.includes('group-pair')) {
+  try {
+    await liveGroup(1, true)
+  } catch (error) {
+    problems.push(error)
+    console.error('Failed Neon and Opus', error.message)
+  }
+}
+if (problems.length) throw new AggregateError(problems, 'Live checks failed')

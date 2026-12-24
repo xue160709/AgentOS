@@ -50,6 +50,8 @@ export const ANTIGRAVITY_CAPABILITIES: AgentBackendCapabilities = {
   cancel: true,
 }
 
+class UnavailableOption extends Error {}
+
 export class AntigravityBackendAdapter implements AgentBackendAdapter {
   readonly id = 'antigravity' as const
   readonly displayName = 'Antigravity'
@@ -121,9 +123,12 @@ export class AntigravityBackendAdapter implements AgentBackendAdapter {
 
     let resumeSessionId = context.sessionId?.trim() || undefined
     let retriedWithoutResume = false
+    let refreshedOptions = false
 
     while (true) {
-      const outcome = await this.executeSingleTurn(context, binary.executablePath, config, model, policy, resumeSessionId)
+      const outcome = await this.executeSingleTurn(context, binary.executablePath, config, model, policy, resumeSessionId, refreshedOptions)
+      // 临时 ACP 会话有时只返回部分选项。仅在发送任何正文前重取一次，绝不换模型或重发 prompt。
+      if(outcome.refreshOptions){refreshedOptions=true; continue}
       if (outcome.retryWithoutSession && resumeSessionId && !retriedWithoutResume) {
         resumeSessionId = undefined
         retriedWithoutResume = true
@@ -140,7 +145,8 @@ export class AntigravityBackendAdapter implements AgentBackendAdapter {
     model: string,
     policy: ReturnType<typeof resolveCliPermissionPolicy>,
     resumeSessionId?: string,
-  ): Promise<{ retryWithoutSession: boolean }> {
+    refreshedOptions=false,
+  ): Promise<{ retryWithoutSession: boolean;refreshOptions?:boolean }> {
     const args = context.textOnly ? textOnlyAgent(context.cwd) : ['acp', ...(config.extraArgs ?? [])]
     let didEmitOutput = false
     let accumulatedText = ''
@@ -375,7 +381,7 @@ export class AntigravityBackendAdapter implements AgentBackendAdapter {
           const config = options.find(item=>item.id===configId)
           if (config?.currentValue===value) return
           if (!config || !blocks(config.options).some(option=>option.value===value)) {
-            throw new Error('Antigravity 当前模型不支持所选模型或思考强度，请刷新模型列表。')
+            throw new UnavailableOption('Antigravity 当前模型不支持所选模型或思考强度，请刷新模型列表。')
           }
           const updated = asRecord(await client.request('session/set_config_option',
             {sessionId:activeSessionId,configId,value},{signal:context.abortSignal}))
@@ -461,6 +467,9 @@ export class AntigravityBackendAdapter implements AgentBackendAdapter {
     } catch (error) {
       if (context.abortSignal.aborted) {
         return { retryWithoutSession: false }
+      }
+      if(context.textOnly && !refreshedOptions && error instanceof UnavailableOption){
+        return {retryWithoutSession:false,refreshOptions:true}
       }
       if (resumeSessionId && !didEmitOutput && isCliSessionMissingError(error)) {
         return { retryWithoutSession: true }

@@ -3,6 +3,8 @@
  * Dual-write chat workspace state (localStorage + Electron) with normalization helpers.
  */
 
+import { publicGroup } from './group-chat'
+import { normalizeThreadLinks } from './thread-family'
 import { effortField } from './reasoning-effort'
 import type {
   ChatModelPick,
@@ -337,7 +339,7 @@ export function normalizeChatWorkspaceState(value: unknown): ChatWorkspaceState 
   }
   const projectIds = new Set(projects.map((project) => project.id))
   const scopedRuntimeDefinitions = runtimeDefinitions.filter((definition) => definition.owner.kind === 'workspace' || projectIds.has(definition.owner.projectId))
-  const threads = value.threads.flatMap((thread): WorkspaceThread[] => {
+  const threads = normalizeThreadLinks(value.threads.flatMap((thread): WorkspaceThread[] => {
     if (!isRecord(thread) || typeof thread.id !== 'string' || typeof thread.projectId !== 'string') return []
     if (!projectIds.has(thread.projectId)) return []
     return [
@@ -359,7 +361,7 @@ export function normalizeChatWorkspaceState(value: unknown): ChatWorkspaceState 
         chatState: normalizeStoredChatState(thread.chatState),
       },
     ]
-  })
+  }))
 
   const sidebarPrefs = normalizeSidebarPrefs(value, projectIds)
 
@@ -656,6 +658,7 @@ function normalizeTranscriptItem(value: unknown): ChatState['items'] {
         type: 'message',
         id: value.id,
         role: value.role,
+        ...(value.group ? {group:publicGroup(value.group)} : {}),
         blockId: typeof value.blockId === 'string' ? value.blockId : undefined,
         content: typeof value.content === 'string' ? value.content : '',
         status:
@@ -911,6 +914,13 @@ function normalizeThreadPurpose(value: unknown): WorkspaceThread['purpose'] {
 
 export function normalizeProjectThreadCreationSource(value: unknown): ProjectThreadCreationSource {
   if (!isRecord(value)) return { kind: 'user' }
+  if (value.kind === 'user') {
+    // 沿用已有的 creationSource JSON。老版本没有父级，不按标题或会话 ID 猜。
+    for (const key of ['parentThreadId','originThreadId'] as const) {
+      const id=value[key]
+      if (typeof id==='string' && id.trim() && id.length<=256) return {kind:'user',[key]:id.trim()}
+    }
+  }
   if (value.kind === 'app-command') return { kind: 'app-command' }
   if (
     value.kind === 'website' &&

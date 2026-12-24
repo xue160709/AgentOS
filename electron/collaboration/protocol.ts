@@ -18,9 +18,38 @@ const destination = z.union([
   z.object({ projectId: id, threadId: id }).strict(),
   z.object({ projectId: id, pick, title: z.string().trim().min(1).max(100) }).strict(),
 ])
+const budget = z.union([z.literal(50000), z.literal(120000), z.literal(250000)])
+const revisions = z.number().int().min(0).max(2)
+const picks = z.array(pick).min(1).max(3)
 const base = { threadId: id }
 const command = z.union([
   z.object({ kind: z.literal('inbox') }).strict(),
+  z
+    .object({
+      ...base,
+      kind: z.literal('group'),
+      id: key,
+      host: pick,
+      text,
+      members: picks,
+      targets: picks,
+      budget,
+      revisions,
+    })
+    .strict(),
+  z.object({ ...base, kind: z.enum(['stopGroup', 'leaveGroup']), round: key }).strict(),
+  z.object({ ...base, kind: z.literal('excludeGuest'), round: key, pick }).strict(),
+  z.object({ ...base, kind: z.enum(['detach', 'groupStatus']) }).strict(),
+  z
+    .object({
+      ...base,
+      kind: z.literal('branch'),
+      id: key,
+      title: z.string().trim().min(1).max(100),
+      pick,
+      brief: text.optional(),
+    })
+    .strict(),
   z.object({ ...base, kind: z.enum(['get', 'read', 'clear']) }).strict(),
   z.object({ ...base, kind: z.enum(['stop', 'promote']), id: key }).strict(),
   z.object({ ...base, kind: z.literal('btw'), id: key, question: text, quote: text.optional(), pick }).strict(),
@@ -33,8 +62,8 @@ const command = z.union([
       mode: z.enum(['mail', 'ask', 'team']),
       text,
       targets: z.array(destination).min(1).max(3),
-      budget: z.union([z.literal(50000), z.literal(120000), z.literal(250000)]),
-      revisions: z.number().int().min(0).max(2),
+      budget,
+      revisions,
     })
     .strict(),
 ])
@@ -69,7 +98,12 @@ export function reviewFrom(text: string, size: number) {
   const result = z
     .discriminatedUnion('action', [
       z
-        .object({ action: z.literal('ask'), member: z.number().int().min(1).max(size), question: short, reason: short })
+        .object({
+          action: z.literal('ask'),
+          member: z.number().int().min(1).max(size),
+          question: short,
+          reason: short,
+        })
         .strict(),
       z.object({ action: z.literal('finish'), summary: textField(), evidence: short }).strict(),
       z.object({ action: z.literal('human'), summary: textField(), question: short }).strict(),

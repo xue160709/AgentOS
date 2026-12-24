@@ -3,6 +3,7 @@
  * Chat surface coordinating composer, model/permission pickers, Agent IPC stream, and per-thread state.
  */
 
+import { GroupComposer, type GroupHandle } from '../collaboration/GroupComposer'
 import { agyVariant, availableEfforts, effortField, type ReasoningEffort } from '../../reasoning-effort'
 import {
   forwardRef,
@@ -80,6 +81,7 @@ import { writeClipboardText } from './clipboard'
 import { Composer } from './Composer'
 import { ComposerReferenceDialog } from './ComposerReferenceDialog'
 import { referenceMessages, type ReferenceDraft } from './composer-references'
+import { groupIntent } from '../../group-intent'
 import { buildComposerSuggestions, commandName, composerAction, getComposerTrigger, isComposerSuggestionAlreadyApplied, type ComposerAction } from './composer-suggestions'
 import { useComposerMentions } from './use-composer-mentions'
 import { formatBytes } from './format'
@@ -303,6 +305,8 @@ type ChatPageProps = {
   projectOrderIds: readonly string[]
   threadRunStates: Record<string, ThreadRunState>
   onStatusChange: (text: string) => void
+  allowGroup?:boolean
+  onMessageThread?:(target:ThreadMetadata)=>void
   onOpenAside?: (text: string) => boolean | void
   onNewThread: (projectId?: string, options?: CreateWorkspaceThreadOptions) => string | void
   onForkThread: (projectId: string, items: TranscriptItem[], title: string, model?: string, modelPick?: ChatModelPick) => void
@@ -387,6 +391,8 @@ export const ChatPage = forwardRef<ChatPageHandle, ChatPageProps>(function ChatP
     threadRunStates,
     onStatusChange,
     onNewThread,
+    allowGroup=false,
+    onMessageThread,
     onOpenAside,
     onForkThread,
     onCreateProject,
@@ -446,6 +452,7 @@ export const ChatPage = forwardRef<ChatPageHandle, ChatPageProps>(function ChatP
   const [catalogError, setCatalogError] = useState(false)
   const [submitError, setSubmitError] = useState('')
   const [submitting, setSubmitting] = useState(false)
+  const groupRef=useRef<GroupHandle>(null)
   const submittingRef = useRef(false)
   const [modelPickerOpen, setModelPickerOpen] = useState(false)
   const [modelMenuRows, setModelMenuRows] = useState<ChatModelMenuRow[]>([])
@@ -1193,10 +1200,18 @@ export const ChatPage = forwardRef<ChatPageHandle, ChatPageProps>(function ChatP
 
   // --- Composer autocomplete: slash commands, @mentions, debounced file search / 输入框联想：斜杠、@ 与防抖文件搜索 ---
 
-  const activeComposerTrigger = useMemo(
-    () => getComposerTrigger(inputValue, composerSelection.start, composerSelection.end),
-    [composerSelection.end, composerSelection.start, inputValue],
-  )
+  const activeComposerTrigger = useMemo(() => {
+    const trigger = getComposerTrigger(inputValue, composerSelection.start, composerSelection.end)
+    // 完整点名在回车时发送。文件、对话和不匹配的名称仍走原有补全。
+    if (
+      allowGroup &&
+      trigger?.kind === 'mention' &&
+      trigger.start === 0 &&
+      groupIntent(inputValue, modelMenuRows.map(modelPickFromRow), [], boundPick)
+    )
+      return null
+    return trigger
+  }, [composerSelection.end, composerSelection.start, inputValue, allowGroup, modelMenuRows, boundPick])
   const activeAutocompleteKey = activeComposerTrigger
     ? `${activeComposerTrigger.kind}:${activeComposerTrigger.start}:${activeComposerTrigger.query}`
     : ''
@@ -1327,6 +1342,7 @@ export const ChatPage = forwardRef<ChatPageHandle, ChatPageProps>(function ChatP
       if (projectChatEnabled) {
         setApplyingPick(true)
         try {
+          if(groupRef.current&&!await groupRef.current.stop())return false
           const result = await chatBridge?.setThreadModel({ threadId: activeThread.id, modelPick: pick })
           if (generation !== pickerGeneration.current) return false
           if (!result?.ok) setPickerError(result?.error.message ?? t('chat.errorGeneric'))
@@ -1628,7 +1644,10 @@ export const ChatPage = forwardRef<ChatPageHandle, ChatPageProps>(function ChatP
     const transcript = sr?.querySelector('.chat-transcript')
     if (!sr || !transcript || !hasMessages) return
 
+    let lastHeight=transcript.scrollHeight
     const ro = new ResizeObserver(() => {
+      const growth=Math.max(0,transcript.scrollHeight-lastHeight)
+      lastHeight=transcript.scrollHeight
       if (transcript.querySelector('.chat-message-edit')) {
         syncScrollButtonVisibility()
         return
@@ -1637,7 +1656,9 @@ export const ChatPage = forwardRef<ChatPageHandle, ChatPageProps>(function ChatP
         syncScrollButtonVisibility()
         return
       }
-      if (scrollIntentRef.current === 'force-bottom' || isNearBottom(sr)) {
+      // 群聊整段到达时以增长前的底部距离为准。用户往上翻过则保持阅读位置。
+      const followedGroup = growth>0 && transcript.querySelector('.group-speaker') && isNearBottom(sr,growth+56)
+      if (scrollIntentRef.current === 'force-bottom' || isNearBottom(sr) || followedGroup) {
         sr.scrollTo({ top: sr.scrollHeight, behavior: 'auto' })
         setShowScrollButton(false)
         return
@@ -2399,7 +2420,7 @@ export const ChatPage = forwardRef<ChatPageHandle, ChatPageProps>(function ChatP
     requestAnimationFrame(focusDraft)
   }
 
-  const runComposerAction = (action: ComposerAction, start: number, end: number) => {
+  const runComposerAction = async (action: ComposerAction, start: number, end: number) => {
     if (action === 'btw') {
       if (!onOpenAside) { setComposerHint(t('chat.asideUnavailable')); return false }
       const question = inputValueRef.current.slice(start, end).trim().replace(/^\/btw\b/i, '').trim()
@@ -2418,6 +2439,14 @@ export const ChatPage = forwardRef<ChatPageHandle, ChatPageProps>(function ChatP
       setComposerHint(t('chat.newWithAttachments'))
       setDismissedAutocompleteKey(activeAutocompleteKey)
       return false
+    }
+    if (action === 'new' && groupRef.current && activeThread) {
+      const draft = inputValueRef.current
+      const created = await groupRef.current.branch(() => {
+        if (inputValueRef.current === draft) replaceComposerToken(start, end, '')
+      })
+      if (created) rememberCommand('/new')
+      return created
     }
     rememberCommand('/' + action)
     replaceComposerToken(start, end, action === 'files' ? '@file:' : action === 'chats' ? '@chat:' : '')
@@ -2654,6 +2683,24 @@ export const ChatPage = forwardRef<ChatPageHandle, ChatPageProps>(function ChatP
     const text = inputValueRef.current
     if (homeComposerMode === 'data-card-draft' && !hasMessages && !activeThread) {
       return submitDataCardDraft(text)
+    }
+    if (groupRef.current && !submitBlockedReason && text.trim()) {
+      const origin = activeThreadIdRef.current
+      const project = brokerScopeIdRef.current
+      const routed = await groupRef.current.send(text, !!pendingAttachmentsRef.current.length)
+      if (routed !== 'normal') {
+        if (
+          routed === 'sent' &&
+          origin === activeThreadIdRef.current &&
+          project === brokerScopeIdRef.current &&
+          text === inputValueRef.current
+        ) {
+          clearComposerDraft()
+          scrollToBottom('auto')
+        }
+        return routed === 'sent'
+      }
+      if (origin !== activeThreadIdRef.current || project !== brokerScopeIdRef.current) return false
     }
     const accepted = await submitPrompt(text, getActiveSubmitTarget(), pendingAttachmentsRef.current)
     if (accepted) rememberCommand(text)
@@ -2928,6 +2975,7 @@ export const ChatPage = forwardRef<ChatPageHandle, ChatPageProps>(function ChatP
 
   // --- Composer subtree (props-only; layout lives in `Composer.tsx`) / Composer 子树（仅传参；布局在 Composer 组件内）---
 
+  const groupEnabled=allowGroup && projectChatEnabled && homeComposerMode==='normal'
   const composer = (
     <>
     {referenceDraft && <ComposerReferenceDialog draft={referenceDraft.draft}
@@ -2939,6 +2987,17 @@ export const ChatPage = forwardRef<ChatPageHandle, ChatPageProps>(function ChatP
       }}
     />}
     <Composer
+      groupControls={groupEnabled?<GroupComposer ref={groupRef} key={activeThread?.id??activeProject.id} text={inputValue}
+        thread={activeThread} threads={threads} messageThread={onMessageThread} host={boundPick??(currentRow?modelPickFromRow(currentRow):undefined)}
+        rows={modelMenuRows} settings={projectModelCatalog?.cliBackends} locked={pickerLocked||!!submitBlockedReason}
+        create={async()=>{
+          const result=await chatBridge?.createThread({title:t('thread.newThreadTitle')})
+          if(!result?.ok){setSubmitError(result?.error.message??t('chat.errorGeneric'));return}
+          return brokerScopeIdRef.current===activeProject.id?result.value.threadId:undefined
+        }}
+        navigate={onSelectThread} focus={focusDraft}/>:null}
+      onInvite={groupEnabled?()=>groupRef.current?.open('invite'):undefined}
+      onBranch={groupEnabled&&activeThread?()=>groupRef.current?.open('branch'):undefined}
       inputValue={inputValue}
       isRunning={isRunning}
       disabled={activeProject.pathMissing || Boolean(submitBlockedReason)}

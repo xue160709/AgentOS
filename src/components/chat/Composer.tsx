@@ -24,6 +24,7 @@ import type {
 } from '../../claude-chat-types'
 import type { SpeechRecognitionStatus } from '../../desktop-types'
 import { IconInline } from '../../icon-inline'
+import { useLabels } from '../collaboration/labels'
 import { useI18n } from '../../i18n/i18n'
 import { SemanticButton, semanticAliases, useSemanticNodeRef } from '../../multimodal/semantic-controls'
 import { ContextUsageView } from '../AppAgentStatusPopover'
@@ -40,6 +41,9 @@ type PopoverBox = {
 }
 
 type ComposerProps = {
+  groupControls?: React.ReactNode
+  onInvite?:()=>void
+  onBranch?:()=>void
   backend: string
   backendOptions: string[]
   switching: boolean
@@ -121,6 +125,7 @@ export function Composer({
   backend, switching, pickerLocked, permissionManaged, submitIssue, hint, searching, lookupPending, showSettings, showHandoff,
   onBackendChange,
   backendOptions, onConfigure, submitting, submitError, onReload, onRestoreFailed, retryWithAttachments,
+  groupControls,onInvite,onBranch,
   inputValue,
   isRunning,
   disabled = false,
@@ -312,6 +317,7 @@ export function Composer({
           onDropComposerFiles(event)
         }}
       >
+        {groupControls}
         {preview && <ComposerReferenceDialog preview={preview} onClose={() => setPreview(undefined)} />}
         {pendingAttachments.length > 0 ? (
           <div className="composer-attachments" aria-label={t('chat.attachmentsAria')}>
@@ -428,7 +434,7 @@ export function Composer({
         )}
         <div className="composer-footer">
           <div className="composer-actions">
-            <ComposerAddMenu disabled={isRunning || disabled || submitting}
+            <ComposerAddMenu onInvite={onInvite} onBranch={onBranch} disabled={isRunning || disabled || submitting}
               images={activeModelSupportsImages} onAttach={onAddComposerAttachments} onLookup={startLookup} />
             <div className="composer-model-picker" ref={modelPickerRef}>
               <button
@@ -944,13 +950,16 @@ function ComposerAttachmentPreview({
     </div>
   )
 }
-function ComposerAddMenu({ disabled, images, onAttach, onLookup }: {
+function ComposerAddMenu({ disabled, images, onAttach, onLookup,onInvite,onBranch }: {
+  onInvite?:()=>void
+  onBranch?:()=>void
   disabled: boolean
   images: boolean
   onAttach: () => void
   onLookup: (prefix: string) => void
 }) {
   const { t } = useI18n()
+  const labels=useLabels()
   const menuId = useId()
   const menu = useRef<HTMLDivElement>(null)
   const button = useRef<HTMLButtonElement>(null)
@@ -1004,6 +1013,10 @@ function ComposerAddMenu({ disabled, images, onAttach, onLookup }: {
         onClick={() => choose(onAttach)}>
         <IconInline name="paperclip" />{label}
       </SemanticButton>
+      {onInvite&&<button type="button" role="menuitem" data-mm-label={labels('groupChat')} data-testid="invite-models" onClick={()=>choose(onInvite)}>
+        <IconInline name="agent"/>{labels('groupChat')}</button>}
+      {onBranch&&<button type="button" role="menuitem" data-mm-label={labels('branch')} data-testid="branch-thread" onClick={()=>choose(onBranch)}>
+        <IconInline name="fork"/>{labels('branch')}</button>}
       {([['file', '@file:', 'mention_file'], ['message', '@chat:', 'mention_chat'], ['chip', '/', 'browseCommands']] as const)
         .map(([icon, prefix, key]) => <button type="button" role="menuitem" key={prefix}
           data-prefix={prefix} data-mm-label={t(`chat.${key}`)} onClick={() => choose(() => onLookup(prefix))}>

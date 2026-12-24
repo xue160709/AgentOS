@@ -698,6 +698,11 @@ export function AppShellWorkspace({
             threadRunStates={threadRunStates}
             onStatusChange={onStatusChange}
             onNewThread={onNewThread}
+            onMessageThread={canDiscuss&&activeThread?target=>{
+              setPrefill({threadId:activeThread.id,tab:'team',text:'',target:{threadId:target.id,projectId:target.projectId}})
+              setSidePanel({open:true,tab:'team'})
+            }:undefined}
+            allowGroup={canDiscuss || !!(!activeThread && window.desktop?.collaborate && !recent && !isRuntimeActive && activeViewId==='home' && !activeProject.pathMissing)}
             onOpenAside={canDiscuss && activeThread ? (text) => {
               if (text) {
                 const question = [drafts.current.get(activeThread.id)?.question, text].filter(Boolean).join('\n')

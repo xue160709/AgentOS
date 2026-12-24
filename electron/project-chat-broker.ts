@@ -6,6 +6,8 @@ import type {
 } from '../src/claude-chat-types'
 import { randomUUID } from 'node:crypto'
 import { attachmentMetadata } from '../src/chat-preflight'
+import { publicGroup, copiedGroup, groupDelta, type GroupChange } from '../src/group-chat'
+import { familyLink } from '../src/thread-family'
 import { buildHandoffContext } from '../src/chat-handoff'
 import { implicitBackendSwitch, resolveBackendId, sameModelPick, sameModelTarget } from '../src/model-pick'
 import {
@@ -184,28 +186,142 @@ export class ProjectChatBroker implements ClaudeChatEventSink {
     })
   }
 
+  /** 父对话只参与组织，不拥有子对话的会话、归档权或运行。 */
+  detachThread(threadId: string): Promise<void> {
+    return this.core.enqueue(async () => {
+      const state = this.options.store.read()
+      const thread = state?.threads.find((t) => t.id === threadId && !t.archivedAt && !t.purpose)
+      if (!state || !thread || !familyLink(thread.creationSource).parentThreadId) throw new Error('unavailable')
+      const saved = await this.saveMutation({
+        ...state,
+        threads: state.threads.map((t) =>
+          t === thread ? { ...t, creationSource: { kind: 'user' as const } } : t,
+        ),
+      })
+      this.broadcastSnapshot(saved, thread.projectId)
+    })
+  }
+
+  /** 与普通消息共用单写队列。队列内重查最后条目，防止迟到发言跨越插话、重提或模型切换。 */
+  commitGroup(change: GroupChange): Promise<void> {
+    return this.core.enqueue(async () => {
+      const state = this.options.store.read()
+      const thread = state?.threads.find((t) => t.id === change.threadId && !t.archivedAt && !t.purpose)
+      if (
+        !state ||
+        !thread ||
+        !state.projects.some((p) => p.id === thread.projectId && !p.pathMissing && p.path.trim())
+      )
+        throw new Error('unavailable')
+      if (this.hasActiveRun(thread.projectId, thread.id) || this.hasCurrentPrompt(thread.projectId, thread.id))
+        throw new Error('busy')
+      const chat = thread.chatState
+      const items = chat.items.slice()
+      const last = items[items.length - 1]
+      if (change.signal?.aborted || (last?.id ?? '') !== change.expectedTail) throw new Error('changed')
+      const now = this.now()
+      let title = thread.title
+      if (change.op === 'append') {
+        if (
+          (chat.modelPick && !sameModelPick(chat.modelPick, change.host)) ||
+          implicitBackendSwitch(chat, change.host) ||
+          this.options.preflight?.({ modelPick: change.host })
+        )
+          throw new Error('changed')
+        if (items.some((i) => i.id === change.message.id)) throw new Error('duplicate')
+        if (!items.length && (title === '新对话' || title === 'New thread'))
+          title = derivedThreadTitle(change.message.content) ?? title
+        items.push(change.message)
+      } else {
+        const i = items
+          .map((item) => (item.type === 'message' ? item.group?.round : undefined))
+          .lastIndexOf(change.round)
+        const item = items[i]
+        if (item?.type !== 'message' || !item.group) throw new Error('changed')
+        if (change.op === 'exclude' && !sameModelPick(chat.modelPick, change.host)) throw new Error('changed')
+        const patch =
+          change.op === 'end'
+            ? {
+                outcome: change.outcome,
+                usage: change.usage,
+                ...(change.failed.length ? { failed: change.failed } : {}),
+              }
+            : change.op === 'exclude'
+              ? { excluded: [...(item.group.excluded ?? []), change.pick] }
+              : { closed: true }
+        items[i] = { ...item, group: { ...item.group, ...patch } }
+      }
+      const next = {
+        ...thread,
+        title,
+        updatedAt: now,
+        chatState: {
+          ...chat,
+          ...(!chat.modelPick && change.op === 'append'
+            ? { model: change.host.anthropicModel, modelPick: change.host }
+            : {}),
+          items,
+        },
+      }
+      const saved = await this.saveMutation({
+        ...state,
+        threads: state.threads.map((t) => (t === thread ? next : t)),
+      })
+      this.broadcastSnapshot(saved, thread.projectId)
+    })
+  }
+
   // 仅主进程协作服务调用。目标一起落盘，绝不复制原生会话、工具调用或附件。
   createDiscussionThreads(sourceId: string, seeds: import('./collaboration/service').ThreadSeed[]): Promise<void> {
     return this.core.enqueue(async () => {
       const state = this.options.store.read()
-      if (!state?.threads.some(t => t.id === sourceId && !t.archivedAt && !t.purpose)) throw new Error('unavailable')
+      const source = state?.threads.find((t) => t.id === sourceId && !t.archivedAt && !t.purpose)
+      if (!state || !source) throw new Error('unavailable')
       const now = this.now()
       const created: WorkspaceThread[] = []
       for (const seed of seeds) {
-        const project = state.projects.find(p => p.id === seed.projectId)
-        if (!project || project.pathMissing || !project.path.trim() || this.options.preflight?.({ modelPick:seed.pick })) throw new Error('unavailable')
-        if (state.threads.some(t => t.id === seed.threadId)) throw new Error('duplicate')
+        const project = state.projects.find((p) => p.id === seed.projectId)
+        if (
+          !project ||
+          project.pathMissing ||
+          !project.path.trim() ||
+          this.options.preflight?.({ modelPick: seed.pick })
+        )
+          throw new Error('unavailable')
+        if (state.threads.some((t) => t.id === seed.threadId)) throw new Error('duplicate')
         created.push({
-          id:seed.threadId, projectId:project.id, title:seed.title, createdAt:now, updatedAt:now,
-          creationSource:{kind:'user'}, chatState:{ model:seed.pick.anthropicModel, modelPick:seed.pick,
-            items:seed.messages.map(m=>({type:'message',role:m.role,content:m.content,status:'done',
-              createdAt:now,completedAt:now,id:this.createId(m.role)})) },
+          id: seed.threadId,
+          projectId: project.id,
+          title: seed.title,
+          createdAt: now,
+          updatedAt: now,
+          creationSource:
+            project.id === source.projectId
+              ? { kind: 'user', parentThreadId: source.id }
+              : { kind: 'user', originThreadId: source.id },
+          chatState: {
+            model: seed.pick.anthropicModel,
+            modelPick: seed.pick,
+            items: seed.messages.map((m) => ({
+              type: 'message',
+              role: m.role,
+              content: m.content,
+              status: 'done',
+              ...(m.group && source.projectId === project.id ? { group: copiedGroup(m.group) } : {}),
+              createdAt: now,
+              completedAt: now,
+              id: this.createId(m.role),
+            })),
+          },
         })
       }
-      const ids = new Set(created.map(t=>t.projectId))
-      const saved = await this.saveMutation({...state,threads:[...created,...state.threads],
-        projects:state.projects.map(p=>ids.has(p.id)?{...p,updatedAt:now}:p)})
-      for (const id of ids) this.broadcastSnapshot(saved,id)
+      const ids = new Set(created.map((t) => t.projectId))
+      const saved = await this.saveMutation({
+        ...state,
+        threads: [...created, ...state.threads],
+        projects: state.projects.map((p) => (ids.has(p.id) ? { ...p, updatedAt: now } : p)),
+      })
+      for (const id of ids) this.broadcastSnapshot(saved, id)
     })
   }
 
@@ -338,7 +454,7 @@ export class ProjectChatBroker implements ClaudeChatEventSink {
         const submitted = await this.core.submit(projectRoute(input.projectId, input.threadId, routeGeneration, now), {
           text: input.text, attachments: runnerAttachments, threadId: input.threadId,
           modelPick: persistedThread.chatState.modelPick, handoffContext: effectiveHandoffContext,
-          ...(persistedThread.chatState.sessionId && history ? { retryHandoffContext: history } : {}),
+          ...(persistedThread.chatState.sessionId && history ? { retryHandoffContext: history, discussionDelta:groupDelta(thread.chatState.items) } : {}),
           sessionId: persistedThread.chatState.sessionId,
           ...(persistedThread.chatState.sessionBackendId ? { sessionBackendId: persistedThread.chatState.sessionBackendId } : {}),
           cwd: project.path, projectId: project.id,
@@ -367,7 +483,7 @@ export class ProjectChatBroker implements ClaudeChatEventSink {
       if (!thread) return this.fail('thread-not-found', 'Thread not found.')
       const index = thread.chatState.items.findIndex((item) => item.type === 'message' && item.id === input.messageId)
       if (index < 0) return this.fail('invalid-argument', 'Message was not found.')
-      const now = this.now(); const fork: WorkspaceThread = { id: this.createId('thread'), projectId: thread.projectId, title: thread.title, createdAt: now, updatedAt: now, creationSource: { kind: 'user' }, chatState: { model: thread.chatState.model, modelPick: thread.chatState.modelPick, items: structuredClone(thread.chatState.items.slice(0, index + 1)) } }
+      const now = this.now(); const fork: WorkspaceThread = { id: this.createId('thread'), projectId: thread.projectId, title: thread.title, createdAt: now, updatedAt: now, creationSource: thread.purpose || thread.archivedAt ? {kind:'user'} : {kind:'user',parentThreadId:thread.id}, chatState: { model: thread.chatState.model, modelPick: thread.chatState.modelPick, items: forkHistory(thread.chatState.items.slice(0, index + 1)) } }
       const saved = await this.saveMutation({ ...state, projects: state.projects.map((item) => item.id === thread.projectId ? { ...item, updatedAt: now } : item), threads: [fork, ...state.threads] }); this.broadcastSnapshot(saved, input.projectId)
       return { ok: true, value: { threadId: fork.id, workspaceRevision: saved.workspaceRevision } }
     })
@@ -594,6 +710,10 @@ function projectPromptSnapshot(prompt: ChatBrokerPrompt): ProjectChatOwnedPrompt
   return { projectId: prompt.scopeId, threadId: prompt.threadId, requestId: prompt.requestId, promptId: prompt.promptId, kind: prompt.kind, createdAt: prompt.createdAt, payload: prompt.payload, ownerWebContentsId: prompt.ownerWebContentsId }
 }
 
+function forkHistory(items:WorkspaceThread['chatState']['items']){
+  return structuredClone(items).map(item=>item.type==='message'&&item.group ? {...item,group:copiedGroup(item.group)} : item)
+}
+
 function derivedThreadTitle(text: string): string | null { const first = text.split(/\r?\n/).map((line) => line.trim()).find(Boolean); return first ? (first.length > 34 ? `${first.slice(0, 34)}...` : first) : null }
 
 function toRunnerAttachments(attachments?: ProjectChatAttachment[]): ClaudeChatSubmitPayload['attachments'] {
@@ -607,6 +727,7 @@ function projectThreadSnapshot(thread: WorkspaceThread): ProjectChatThreadSnapsh
     id: thread.id,
     projectId: thread.projectId,
     title: thread.title,
+    ...(thread.creationSource?.kind==='user' && (thread.creationSource.parentThreadId||thread.creationSource.originThreadId) ? {link:familyLink(thread.creationSource)} : {}),
     purpose: thread.purpose,
     homePluginSlug: thread.homePluginSlug,
     skillCommand: thread.skillCommand,
@@ -640,7 +761,7 @@ function projectStep(item: import('../src/components/types').AgentStep): import(
 export function projectChatTranscriptItem(item: WorkspaceThread['chatState']['items'][number], threadBackendId = 'claude-code'): ProjectChatTranscriptItem {
   switch (item.type) {
     case 'message':
-      return { type: 'message', id: item.id, role: item.role, content: item.content, status: item.status, createdAt: item.createdAt, startedAt: item.startedAt, completedAt: item.completedAt, durationMs: item.durationMs, attachments: item.attachments?.map((attachment) => ({ id: attachment.id, kind: attachment.kind, name: projectChatBasename(attachment.name) ?? 'Attachment', mimeType: attachment.mimeType, size: attachment.size, preview: attachment.preview, dataUrl: attachment.dataUrl })) }
+      return { type: 'message', ...(item.group?{group:publicGroup(item.group)}:{}), id: item.id, role: item.role, content: item.content, status: item.status, createdAt: item.createdAt, startedAt: item.startedAt, completedAt: item.completedAt, durationMs: item.durationMs, attachments: item.attachments?.map((attachment) => ({ id: attachment.id, kind: attachment.kind, name: projectChatBasename(attachment.name) ?? 'Attachment', mimeType: attachment.mimeType, size: attachment.size, preview: attachment.preview, dataUrl: attachment.dataUrl })) }
     case 'tool':
     case 'commentary':
     case 'thinking':

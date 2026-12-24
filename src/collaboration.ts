@@ -46,10 +46,16 @@ export type CollaborationView = {
   discussions: Discussion[]
   unread: string[]
   createdThread?: string
+  group?: import('./group-chat').GroupActivity
 }
-export type CollaborationNotice = { revision: number; unread?: string[] }
+export type CollaborationNotice = { revision: number; unread?: string[]; groupThreadId?: string }
 export type CollaborationCommand =
   | { kind: 'inbox' }
+  | import('./group-chat').GroupStart
+  | { kind: 'stopGroup' | 'leaveGroup'; threadId: string; round: string }
+  | { kind: 'excludeGuest'; threadId: string; round: string; pick: ChatModelPick }
+  | { kind: 'detach' | 'groupStatus'; threadId: string }
+  | { kind: 'branch'; threadId: string; id: string; pick: ChatModelPick; title: string; brief?: string }
   | ({ threadId: string } & (
       | { kind: 'get' | 'clear' | 'read' }
       | { kind: 'stop' | 'promote'; id: string }

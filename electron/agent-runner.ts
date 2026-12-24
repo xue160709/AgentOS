@@ -601,7 +601,7 @@ export class AgentRunner {
         modelPick: activeRequest.modelPick,
         sessionId: resumeSessionId,
         payload: activeRequest.payload,
-        prompt: resumeSessionId ? turnPrompt : freshPrompt,
+        prompt: resumeSessionId ? withHandoffContext(turnPrompt,activeRequest.payload.discussionDelta) : freshPrompt,
         freshPrompt,
         appendSystemPrompt,
         attachments,

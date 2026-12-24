@@ -4,6 +4,7 @@
  */
 
 import { Fragment, memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { GroupSpeaker } from '../collaboration/GroupSpeaker'
 import { IconInline } from '../../icon-inline'
 import { useI18n } from '../../i18n/i18n'
 import type {
@@ -590,6 +591,7 @@ const ChatMessage = memo(function ChatMessage({
   return (
     <article className={`chat-message chat-message--${item.role} chat-message--${item.status}`} data-transcript-item-id={item.id}>
       <div className="chat-message__stack">
+        {item.group?.speaker&&<GroupSpeaker group={item.group}/>}
         {durationLabel || showOutcome ? (
           <span className="chat-message__duration" title={durationLabel ? t('chat.responseDurationTitle') : undefined}>
             <span>{t(responseLabelKey(item.status))}</span>

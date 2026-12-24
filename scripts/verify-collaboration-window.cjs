@@ -37,6 +37,15 @@ const sessionId=randomUUID()
 const emit=o=>process.stdout.write(JSON.stringify(o)+'\n')
 const notify=(method,params)=>emit({jsonrpc:'2.0',method,params})
 function answer(text){
+ if(text.includes('You are the moderator.'))return '{"criteria":"核对刷新策略和异常处理。","tasks":["核对刷新次数","检查失败时的处理"]}'
+ if(text.includes('Moderate the discussion'))return '{"action":"finish","summary":"最多刷新一次，失败后请用户重新登录。","evidence":"登录已失效时，重复刷新会造成请求循环。"}'
+ if(text.includes('You are a guest')){
+   if(!text.includes('401'))return 'LOST THE SHARED CONTEXT'
+   if(text.includes('"goal":"@Neon'))return text.includes('请求循环')?'在重试请求中增加标记，避免循环。':'MISSING SUMMARY'
+   return text.includes('"task":"核对刷新次数"')?'同一请求只重试一次。并发请求应共用刷新结果。':'令牌失效时结束重试，保留当前页面并提示重新登录。'
+ }
+ if(text.includes('续聊分支'))return text.includes('401')?'分支已继承公开发言':'BRANCH LOST CONTEXT'
+ if(text.includes('只看主持'))return text.includes('请求循环')?'主持人已接续群聊':'HOST LOST CONTEXT'
  if (text.includes('Continue formal thread')&&!text.includes('privateContext')&&!text.includes('current question only'))return text.includes('Answer two')?'Resumed with context 10:40.':'Lost context'
  if (text.includes('coordinate a bounded discussion')) return '{"criteria":"Test the schedule","tasks":["clock","review"]}'
  if (text.includes('Evaluate the acceptance'))return '{"action":"finish","summary":"Ten forty","evidence":"35 minutes"}'
@@ -54,6 +63,7 @@ require('node:readline').createInterface({input:process.stdin}).on('line',line=>
  else if (method==='mcpServerStatus/list')result({data:[{name:'fixture',runtimeStatus:'disabled',tools:{}}]})
  else if (method==='session/new') result({sessionId})
  else if (method==='session/prompt'){
+  if(p.prompt[0].text.includes('"goal":"@Neon 等待'))return
   const text=answer(p.prompt[0].text)
   notify('session/update',{sessionId,update:{sessionUpdate:'agent_message_chunk',content:{type:'text',text}}})
   result({stopReason:'end_turn',usage:{totalTokens:40,inputTokens:31,outputTokens:9}})
@@ -78,7 +88,12 @@ require('node:readline').createInterface({input:process.stdin}).on('line',line=>
 `,
     { mode: 0o700 },
   )
-  backends[id] = { enabled: true, models: [model], defaultModel: model, executablePath }
+  backends[id] = {
+    enabled: true,
+    models: process.argv.includes('--group') && id === 'antigravity' ? [model, 'claude-opus-5-5-high'] : [model],
+    defaultModel: model,
+    executablePath,
+  }
 }
 write(join(profile, 'agent-backend-settings.json'), { version: 1, backends })
 const threads = ['Main task', 'Check the API', 'Review'].map((title, i) => {
@@ -104,6 +119,11 @@ const threads = ['Main task', 'Check the API', 'Review'].map((title, i) => {
     },
   }
 })
+if (process.argv.includes('--group')) {
+  // 两份旧数据互相指向。只修复关系，不允许丢失它们的消息。
+  threads[1].creationSource.parentThreadId = 't2'
+  threads[2].creationSource.parentThreadId = 't1'
+}
 write(join(profile, 'chat-workspace.json'), {
   activeProjectId: 'p0',
   activeThreadId: 't0',
@@ -184,13 +204,62 @@ async function run() {
   await import(pathToFileURL(join(root, 'dist-electron', 'main.js')).href)
   await wait(
     () =>
-      Boolean((win = BrowserWindow.getAllWindows().find((w) => w.webContents.getURL().includes('/dist/index.html')))),
+      Boolean(
+        (win = BrowserWindow.getAllWindows().find((w) => w.webContents.getURL().includes('/dist/index.html'))),
+      ),
     'production window',
   )
   win.setContentSize(1280, 845)
   nativeTheme.themeSource = 'light'
   await wait('!!' + q(by('open-btw')))
   await wait('!' + q('#btn-send') + '?.disabled || !!' + q('#chat-input'))
+  if (process.argv.includes('--group'))
+    return require('./verify-group-window.cjs')({
+      win,
+      nativeTheme,
+      js,
+      wait,
+      click,
+      by,
+      q,
+      snap,
+      fill,
+      pause,
+      read,
+      errors,
+      write,
+      out,
+      foreign: async (commands) => {
+        const other = new BrowserWindow({
+          show: false,
+          webPreferences: {
+            preload: join(root, 'dist-electron', 'preload.mjs'),
+            contextIsolation: true,
+            nodeIntegration: false,
+          },
+        })
+        try {
+          await other.loadURL('data:text/html,<title>Untrusted</title>')
+          for (const operation of ['getChatWorkspace()', 'saveChatWorkspace({projects:[],threads:[]})']) {
+            assert.ok(
+              await other.webContents.executeJavaScript(
+                '!window.desktop || window.desktop.' + operation + '.then(()=>false,()=>true)',
+              ),
+            )
+          }
+          for (const command of commands)
+            assert.ok(
+              await other.webContents.executeJavaScript(
+                '!window.desktop?.collaborate || window.desktop.collaborate(' +
+                  JSON.stringify(command) +
+                  ').then(()=>false,()=>true)',
+              ),
+            )
+        } finally {
+          other.destroy()
+        }
+      },
+    })
   await fill('#chat-input', 'MAIN-WAIT')
   await click('#btn-send')
   await wait(
@@ -216,14 +285,18 @@ async function run() {
   await click(by('btw-add'), 1)
   assert.equal(await js(q('#chat-input') + '.value'), 'Original draft\nAnswer two')
   assert.equal(
-    await js('window.projectChat.getSnapshot("p0").then(s=>s.value.runs.some(r=>r.threadId==="t0"&&!r.finishedAt))'),
+    await js(
+      'window.projectChat.getSnapshot("p0").then(s=>s.value.runs.some(r=>r.threadId==="t0"&&!r.finishedAt))',
+    ),
     true,
   )
   assert.equal((await js('window.desktop.listRecentChats({refresh:true})')).rows.length, 3)
   assert.equal((await js('window.desktop.getTokenOverview("all",true)')).total.total, 80)
   await snap('btw')
   writeFileSync(join(projects[0].path, 'release'), '1')
-  await wait('window.projectChat.getSnapshot("p0").then(s=>!s.value.runs.some(r=>r.threadId==="t0"&&!r.finishedAt))')
+  await wait(
+    'window.projectChat.getSnapshot("p0").then(s=>!s.value.runs.some(r=>r.threadId==="t0"&&!r.finishedAt))',
+  )
   await click(by('drawer-files'))
   await wait('!!' + q('.app-file-tree-pane'))
   await click(by('drawer-team'))
@@ -282,7 +355,9 @@ async function run() {
   const help = (await read(promoted.id)).discussions[0]
   assert.equal(help.calls, 3)
   assert.equal(help.lines.at(-1).text, 'The time is 10:40.')
-  const created = (await js('window.desktop.getChatWorkspace()')).threads.find((t) => t.id === help.peers[0].threadId)
+  const created = (await js('window.desktop.getChatWorkspace()')).threads.find(
+    (t) => t.id === help.peers[0].threadId,
+  )
   assert.equal(created.projectId, 'p1')
   assert.equal(created.title, 'Independent reviewer')
   assert.equal(created.chatState.modelPick.backendId, 'antigravity')

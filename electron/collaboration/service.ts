@@ -10,6 +10,8 @@ import type {
 } from '../../src/collaboration'
 import type { ChatWorkspaceState, ChatMessageItem } from '../../src/components/types'
 import { sameModelPick } from '../../src/model-pick'
+import { GroupRuntime } from './group-runtime'
+import { branchContext } from './group-context'
 import { parseCommand } from './protocol'
 import { discuss } from './discussion'
 import { DiscussionStore, type Saved } from './store'
@@ -20,12 +22,14 @@ export type ThreadSeed = {
   projectId: string
   title: string
   pick: ChatModelPick
-  messages: { role: 'user' | 'assistant'; content: string }[]
+  messages: { role: 'user' | 'assistant'; content: string; group?: import('../../src/group-chat').GroupMessage }[]
 }
 type Host = {
   dir: string
   workspace: () => ChatWorkspaceState | null
   valid: (pick: ChatModelPick) => boolean
+  commitGroup?: (change: import('../../src/group-chat').GroupChange) => Promise<void>
+  detach?: (threadId: string) => Promise<void>
   create: (source: string, seeds: ThreadSeed[]) => Promise<void>
   turn: (request: TextRequest) => Promise<TextReply>
   changed: (notice: CollaborationNotice) => void
@@ -71,15 +75,28 @@ export class Collaboration {
   private queue: Promise<unknown> = Promise.resolve()
   private closed = false
 
+  private readonly groups: GroupRuntime
   constructor(private host: Host) {
+    this.groups = new GroupRuntime({
+      current: (id) => this.thread(id),
+      valid: (p) => host.valid(p),
+      turn: (r) => host.turn(r),
+      locale: host.locale,
+      commit: (change) => requireValue(host.commitGroup)(change),
+      notice: (id) => this.update(false, id),
+    })
     this.store = new DiscussionStore(host.dir)
     this.saved = this.store.load()
   }
-  private update(durable = false) {
+  private update(durable = false, groupThreadId?: string) {
     if (this.closed) return
     if (durable) this.store.save(this.saved)
     this.revision++
-    this.host.changed({ revision: this.revision, unread: durable ? this.unread() : undefined })
+    this.host.changed({
+      revision: this.revision,
+      unread: durable ? this.unread() : undefined,
+      ...(groupThreadId ? { groupThreadId } : {}),
+    })
   }
   private thread(id: string) {
     const state = requireValue(this.host.workspace())
@@ -118,6 +135,7 @@ export class Collaboration {
       discussions: this.saved.discussions.filter((d) => belongs(d, id)),
       unread: this.unread(),
       createdThread,
+      group: this.groups.activity(id),
     }
   }
   // 只将变更串行化。模型执行不持有命令队列，停止、查看和主聊天可独立进行。
@@ -139,6 +157,50 @@ export class Collaboration {
       return this.view(id)
     }
     switch (c.kind) {
+      case 'groupStatus':
+        return {
+          revision: this.revision,
+          aside: { turns: [] },
+          discussions: [],
+          unread: [],
+          group: this.groups.activity(id),
+        }
+      case 'group':
+        await this.groups.start(c)
+        break
+      case 'stopGroup':
+        await this.groups.stop(id, c.round)
+        break
+      case 'leaveGroup':
+        await this.groups.leave(id, c.round)
+        break
+      case 'excludeGuest':
+        await this.groups.exclude(id, c.round, c.pick)
+        break
+      case 'detach':
+        await requireValue(this.host.detach)(id)
+        break
+      case 'branch': {
+        const child = 'thread-child-' + c.id
+        const existing = this.host.workspace()?.threads.find((t) => t.id === child)
+        if (existing) {
+          if (
+            existing.creationSource.kind !== 'user' ||
+            existing.creationSource.parentThreadId !== id ||
+            existing.archivedAt
+          )
+            throw new Error('duplicate')
+          return this.view(id, child)
+        }
+        if (!this.host.valid(c.pick)) throw new Error('unavailable')
+        // 子任务只继承可见文字，脱离父线程后独立续聊。不会复制权限或原生会话。
+        const messages = branchContext(this.thread(id).thread.chatState.items)
+        if (c.brief) messages.push({ role: 'user', content: c.brief })
+        await this.host.create(id, [
+          { threadId: child, projectId: source.projectId, pick: c.pick, title: c.title, messages },
+        ])
+        return this.view(id, child)
+      }
       case 'get':
         break
       case 'read':
@@ -181,7 +243,13 @@ export class Collaboration {
           { role: 'assistant' as const, content: t.answer! },
         ])
         await this.host.create(id, [
-          { threadId, projectId: source.projectId, pick: last.pick, title: done[0].question.slice(0, 76), messages },
+          {
+            threadId,
+            projectId: source.projectId,
+            pick: last.pick,
+            title: done[0].question.slice(0, 76),
+            messages,
+          },
         ])
         aside.promoted = threadId
         this.update()
@@ -305,7 +373,8 @@ export class Collaboration {
     if (c.mode !== 'mail') {
       for (const p of [source, ...peers]) {
         if (!p.pick || !this.host.valid(p.pick)) throw new Error('unavailable')
-        if (this.saved.discussions.some((d) => d.state === 'running' && belongs(d, p.threadId))) throw new Error('busy')
+        if (this.saved.discussions.some((d) => d.state === 'running' && belongs(d, p.threadId)))
+          throw new Error('busy')
       }
     }
     if (created.length) {
@@ -430,6 +499,7 @@ export class Collaboration {
   close() {
     if (this.closed) return
     this.closed = true
+    this.groups.close()
     for (const c of this.controllers.values()) c.abort()
     this.asides.clear()
     this.contexts.clear()

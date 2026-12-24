@@ -22,6 +22,7 @@ import type { RecentChat } from '../cli-activity'
 import { RecentChats } from './RecentChats'
 import type { AppUpdaterState } from '../desktop-types'
 import type { AppLocale } from '../i18n/i18n'
+import { orderedFamily } from '../thread-family'
 import { useUnreadThreads } from './collaboration/unread'
 import { useLabels } from './collaboration/labels'
 import { useI18n } from '../i18n/i18n'
@@ -485,7 +486,7 @@ export function AppShellSidebar({
         return pinDiff || b.updatedAt - a.updatedAt
       })
     }
-    return threadsByProject
+    return new Map([...threadsByProject].map(([id,rows])=>[id,orderedFamily(rows)]))
   }, [threads])
 
   // --- Context menu factories (project / skill / thread rows) / 右键菜单构造（项目、技能、线程）---
@@ -818,7 +819,7 @@ export function AppShellSidebar({
                         ? visibleSkills.slice(0, SIDEBAR_SECTION_PREVIEW_LIMIT)
                         : visibleSkills
                     const threadsListOverflow = projectThreads.length > SIDEBAR_SECTION_PREVIEW_LIMIT
-                    const threadsListFullyExpanded = expandedThreadListByProject[project.id] ?? false
+                    const threadsListFullyExpanded = expandedThreadListByProject[project.id] ?? projectThreads.slice(SIDEBAR_SECTION_PREVIEW_LIMIT).some(r=>r.thread.id===activeThreadId)
                     const displayedThreads =
                       threadsListOverflow && !threadsListFullyExpanded
                         ? projectThreads.slice(0, SIDEBAR_SECTION_PREVIEW_LIMIT)
@@ -1086,7 +1087,7 @@ export function AppShellSidebar({
                               {projectThreads.length === 0 ? (
                                 <div className="app-thread-empty">{t('sidebar.noThreadHistory')}</div>
                               ) : null}
-                              {displayedThreads.map((thread, threadIndex) => {
+                              {displayedThreads.map(({thread,depth}, threadIndex) => {
                                 const isThreadActive = !recent && activeThreadId === thread.id
                                 const isConfirming = confirmingArchiveThreadId === thread.id
                                 const isPinned = Boolean(thread.pinnedAt)
@@ -1113,6 +1114,7 @@ export function AppShellSidebar({
                                       running: isThreadRunning,
                                     }}
                                     indexBy="visible_order"
+                                    style={depth?{marginInlineStart:Math.min(depth,4)*12}:undefined}
                                     className={`app-thread-row${isThreadActive ? ' is-active' : ''}${isPinned ? ' is-pinned' : ''}${isThreadRunning ? ' is-running' : ''}${isConfirming ? ' is-confirming-archive' : ''}`}
                                     onContextMenu={(event) => openThreadMenu(event, thread)}
                                   >
@@ -1173,6 +1175,7 @@ export function AppShellSidebar({
                                         onSelectThread(thread.id)
                                       }}
                                     >
+                                      {depth>0&&<span className="family-branch" data-testid="child-thread" title={collaborationLabel('branch')} aria-hidden="true">↳</span>}
                                       <span className="app-thread-title">{thread.title}</span>
                                       {unreadThreads.has(thread.id) && (
                                         <span className="app-thread-completed-dot" data-testid="collaboration-unread"

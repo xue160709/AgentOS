@@ -116,7 +116,9 @@ export function CollaborationPanel({
       } while (valid && dirty)
     }
     void changed()
-    const off = window.desktop?.onCollaborationChanged?.(changed)
+    const off = window.desktop?.onCollaborationChanged?.((notice) => {
+      if (!notice.groupThreadId) void changed()
+    })
     return () => {
       valid = false
       off?.()
@@ -127,7 +129,7 @@ export function CollaborationPanel({
     const text = prefill.text.slice(0, 6000)
     if (active === 'btw') patch(prefill.asQuestion ? { question: text } : { quote: text })
     else {
-      patch({ goal: text })
+      patch(prefill.target ? { mode: 'mail', targets: [prefill.target] } : { goal: text })
       setForm(true)
     }
     hintAt(prefill.text.length > 6000 ? 'excerpt' : '')
