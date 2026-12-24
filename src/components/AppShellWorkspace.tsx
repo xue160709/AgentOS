@@ -47,6 +47,7 @@ import type { AgentModeSettingsResult, HomePluginRunItem } from '../desktop-type
 import { projectContent } from '../project-content'
 import { RuntimeWorkspace } from './RuntimeWorkspace'
 import type { ChatBrokerSnapshotSource } from './chat/broker-snapshot-source'
+import { WeixinPage } from './WeixinPage'
 import { useThreadChatSelector } from './chat/thread-chat-state-store'
 import type { RuntimeDevelopmentSnapshot } from '../runtime-development-contract'
 import { runtimeDevelopmentStatus } from './runtime-event-state'
@@ -261,7 +262,7 @@ export function AppShellWorkspace({
     activeThread?.purpose === 'task-run' ||
     activeThread?.purpose === 'skill-run'
   const showAgentModeToolbar = activeViewId === 'home' && !showConversationFlow
-  const showAgentStatusToolbar = activeViewId !== 'home' || showConversationFlow
+  const showAgentStatusToolbar = activeViewId !== 'weixin' && (activeViewId !== 'home' || showConversationFlow)
   const isRuntimeActive = Boolean(!recent && activeWorkspaceTab && activeRuntimeDefinition && activeViewId === 'home')
   const activeRuntimePreviewId = isRuntimeActive && activeWorkspaceTab && activeRuntime
     ? `preview-${activeWorkspaceTab.id}-${activeRuntime.generation}`
@@ -616,7 +617,7 @@ export function AppShellWorkspace({
               <IconInline name="message" />
               <span>{runtimeDevelopmentUi.actionLabel}</span>
             </button> : null}
-            {!recent && !isRuntimeActive ? <SemanticButton
+            {!recent && !isRuntimeActive && activeViewId !== 'weixin' ? <SemanticButton
               type="button"
               className={`btn btn-toolbar${folderToolbarActive ? ' is-active' : ''}`}
               id="btn-toggle-file-panel"
@@ -703,6 +704,7 @@ export function AppShellWorkspace({
             onRunProjectSkill={onRunProjectSkill}
             onStopProjectSkillRun={onStopProjectSkillRun}
           />
+          {activeViewId === 'weixin' && <WeixinPage />}
           {!isRuntimeActive ? <DocsPage hidden={activeViewId !== 'docs'} /> : null}
           {!isRuntimeActive && activeViewId === 'settings' ? (
             <Suspense fallback={null}>
@@ -724,7 +726,7 @@ export function AppShellWorkspace({
           ) : null}
         </main>
         <AppWorkspaceSidePanel
-          open={!recent && sidePanel.open}
+          open={activeViewId !== 'weixin' && !recent && sidePanel.open}
           activeTab={sidePanel.tab}
           onActiveTabChange={(tab) => setSidePanel((prev) => ({ ...prev, open: true, tab }))}
           onClose={() => setSidePanel((prev) => ({ ...prev, open: false }))}

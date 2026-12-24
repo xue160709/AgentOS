@@ -89,6 +89,7 @@ import { ProjectChatSnapshotController, WorkspaceSession, applyProjectChatSnapsh
 import { requestKeyFocus } from '../live/key-focus'
 import { AgentOsMultimodalRuntime } from '../multimodal/AgentOsMultimodal'
 import {
+  useThreadChatSelector,
   adoptWorkspaceChatStates,
   hydrateWorkspaceChatStates,
   threadChatStore,
@@ -637,6 +638,11 @@ export function AppShell() {
   const projectHomeModelPick = activeProject
     ? projectHomeDraftModelPicks[activeProject.id] ?? projectDefaultModelPick
     : undefined
+  const wxThreadPick = useThreadChatSelector(activeThread?.id, state => state.modelPick, sameModelPick)
+  const wxPick = wxThreadPick ?? projectHomeModelPick
+  useEffect(() => {
+    if (activeProject) void window.weixin?.invoke({ type: 'model', pick: wxPick }).catch(() => {})
+  }, [activeProject?.id, wxPick, activeViewId, settingsCategory])
   const projectHomeViewMode = activeProject ? chatWorkspace?.projectHomeViewModes[activeProject.id] ?? 'overview' : 'overview'
   const projectRuntimeMountId = useMemo(
     () => activeProject ? createId('project-mount') : '',
@@ -2697,7 +2703,7 @@ export function AppShell() {
         setActiveViewId(view)
       })
 
-      const nextHash = view === 'docs' ? 'docs' : ''
+      const nextHash = view === 'home' ? '' : view
       const currentHash = window.location.hash.replace(/^#\/?/, '')
       if (currentHash !== nextHash) {
         window.location.hash = nextHash
@@ -2710,7 +2716,7 @@ export function AppShell() {
 
   const isNavigationEntryValid = useCallback(
     (entry: AppNavigationEntry): boolean => {
-      if (entry.kind === 'settings') return true
+      if (entry.kind === 'settings' || entry.kind === 'weixin') return true
       const workspace = chatWorkspace
       if (!workspace) return false
       if (entry.kind === 'workspace-tab') {
@@ -2731,6 +2737,7 @@ export function AppShell() {
 
   const currentNavigationEntry = useMemo<AppNavigationEntry | null>(() => {
     if (!chatWorkspace) return null
+    if (activeViewId === 'weixin') return { kind: 'weixin' }
     if (activeViewId === 'settings') {
       return { kind: 'settings', category: settingsCategory }
     }
@@ -2770,6 +2777,7 @@ export function AppShell() {
 
   const applyNavigationEntry = useCallback(
     (entry: AppNavigationEntry) => {
+      if (entry.kind === 'weixin') { navigateAppView('weixin'); return }
       if (entry.kind === 'settings') {
         openSettingsCategory(entry.category)
         return
@@ -2807,6 +2815,7 @@ export function AppShell() {
     [
       activeWorkspaceTab?.id,
       goHome,
+      navigateAppView,
       openSettingsCategory,
       setActiveLocalAppPreviewVisible,
       updateChatWorkspace,
@@ -3334,7 +3343,7 @@ export function AppShell() {
   // --- Primary layout once a project exists: sidebar rail + workspace stack / 存在项目后的主布局：侧栏轨道 + 工作区堆叠 ---
   // 首页、对话和本地应用共用路由，但在语音上下文里是不同的操作范围。
   const homeScope = activeRuntimeDefinition ? 'runtime' : activeThread ? 'chat' : 'home'
-  const multimodalPageId =
+  const multimodalPageId = activeViewId === 'weixin' ? 'agentos.page.weixin' :
     activeViewId === 'settings'
       ? `agentos.page.settings.${settingsCategory}`
       : activeViewId === 'docs'
@@ -3345,13 +3354,13 @@ export function AppShell() {
     chat: t('nav.home'),
     runtime: t('localApp.section'),
   }
-  const multimodalPageTitle =
+  const multimodalPageTitle = activeViewId === 'weixin' ? t('wx.title') :
     activeViewId === 'settings'
       ? t(settingsWorkspaceTitleKey(settingsCategory))
       : activeViewId === 'docs'
         ? t(VIEW_HEADING_KEYS.docs)
         : homeTitle[homeScope]
-  const multimodalPageRoute =
+  const multimodalPageRoute = activeViewId === 'weixin' ? '#weixin' :
     activeViewId === 'settings'
       ? `#settings/${settingsCategory}`
       : activeViewId === 'docs'
@@ -3382,6 +3391,10 @@ export function AppShell() {
           <WorkspaceSaveErrorNotice error={workspaceSaveError} retrying={workspaceSaveRetrying} onRetry={() => void retryWorkspaceSave()} retryLabel={t('runtime.retryWorkspaceSave')} />
           <RuntimeDevelopmentConflictNotice conflict={runtimeDevelopmentConflict} onFocus={() => void focusRuntimeDevelopmentConflict()} />
           <AppShellSidebar
+            onOpenWeixin={() => {
+              void setActiveLocalAppPreviewVisible(false)
+              navigateAppView('weixin')
+            }}
             recent={recent}
             onOpenRecent={item => {
               void setActiveLocalAppPreviewVisible(false)

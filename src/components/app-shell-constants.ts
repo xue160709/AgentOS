@@ -37,6 +37,7 @@ const SETTINGS_SIDEBAR_NAV_BASE: {
 }[] = [
   { id: 'general', labelKey: 'settingsCategory.models', icon: 'settings' },
   { id: 'search', labelKey: 'settingsCategory.search', icon: 'search' },
+  { id: 'weixin', labelKey: 'wx.title', icon: 'weixin' },
   { id: 'mcp', labelKey: 'settingsCategory.mcp', icon: 'server' },
   { id: 'skills', labelKey: 'settingsCategory.general', icon: 'chip' },
   { id: 'agent', labelKey: 'settingsCategory.agentMode', icon: 'agent' },
@@ -66,10 +67,12 @@ export function isDeveloperSettingsEnabled(): boolean {
 export const VIEW_HEADING_KEYS: Record<Exclude<AppViewId, 'settings'>, string> = {
   home: 'shell.viewHome',
   docs: 'shell.viewDocs',
+  weixin: 'wx.title',
 }
 
 /** 设置分类对应的工作区标题键 / Workspace title key per settings category */
 export function settingsWorkspaceTitleKey(category: SettingsCategoryId): string {
+  if (category === 'weixin') return 'wx.title'
   if (category === 'skills') return 'shell.workspaceSettingsGeneral'
   if (category === 'search') return 'shell.workspaceSettingsSearch'
   if (category === 'mcp') return 'shell.workspaceSettingsMcp'
@@ -92,7 +95,7 @@ export const NAV_VIEW_IDS = ['home', 'docs'] as const
 /** 将任意 hash 头部规范为主视图 / Normalize hash head to primary AppViewId */
 export function normalizeViewId(value: string): AppViewId {
   const head = value.split('/')[0] ?? ''
-  return head === 'docs' || head === 'settings' ? head : 'home'
+  return head === 'weixin' || head === 'docs' || head === 'settings' ? head : 'home'
 }
 
 /** 读取当前 location hash 对应视图 / Read AppViewId from window.location.hash */
@@ -107,6 +110,7 @@ export function settingsCategoryFromLocation(): SettingsCategoryId {
   if (parts[0] !== 'settings') return DEFAULT_SETTINGS_CATEGORY
   const sub = parts[1]
   if (sub === 'search') return 'search'
+  if (sub === 'weixin') return 'weixin'
   if (sub === 'mcp') return 'mcp'
   if (sub === 'skills') return 'skills'
   if (sub === 'updates') return 'updates'

@@ -16,7 +16,7 @@ import type {
 } from '../claude-chat-types'
 
 /** 顶部主导航视图 / Primary shell view id */
-export type AppViewId = 'home' | 'docs' | 'settings'
+export type AppViewId = 'weixin' | 'home' | 'docs' | 'settings'
 
 /** Runtime directory trust state / Runtime 目录信任状态 */
 export type RuntimeTrustStatus = 'trusted' | 'revoked'
@@ -198,7 +198,7 @@ export type LocalAppPreviewStatus = PreviewStatus
 export type ProjectHomeViewMode = 'overview' | 'runtime'
 
 /** 设置页侧栏路由 `#settings/<id>` / Settings sidebar route fragment `#settings/<id>` */
-export type SettingsCategoryId = 'general' | 'search' | 'mcp' | 'skills' | 'updates' | 'agent' | 'website-bindings' | 'developer'
+export type SettingsCategoryId = 'weixin' | 'general' | 'search' | 'mcp' | 'skills' | 'updates' | 'agent' | 'website-bindings' | 'developer'
 
 /** Agent Mode 首页模态设置页签 / Agent Mode home modal settings panel id */
 export type AgentSettingsPanelId = 'project' | 'context' | 'mcp' | 'general' | 'card-order' | 'skills'

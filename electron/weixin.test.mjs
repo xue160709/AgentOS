@@ -1,0 +1,300 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { buildSync } from 'esbuild'
+import { setTimeout as delay } from 'node:timers/promises'
+
+const code = buildSync({ entryPoints: ['electron/weixin/service.ts'], platform:'node', bundle:true, format:'esm', write:false }).outputFiles[0].text
+const { WeixinService, incoming } = await import('data:text/javascript;base64,' + Buffer.from(code).toString('base64'))
+const pick = { providerId:'codex', backendId:'codex', anthropicModel:'test' }
+const account = () => ({owner:'me',token:'secret',baseUrl:'https://ilinkai.weixin.qq.com',cursor:'old',seen:[]})
+const msg = { from_user_id:'me',message_type:1,message_id:'1',context_token:'reply',item_list:[{type:1,text_item:{text:'hello'}}] }
+const json = value => new Response(JSON.stringify(value))
+const pending = signal => new Promise((_, reject) => signal.addEventListener('abort', () => reject(signal.reason), {once:true}))
+function fixture(t, fetch, saved, answer = async ()=>'answer', host = {}) {
+  t.mock.method(globalThis,'fetch',fetch)
+  const updates = []
+  const service = new WeixinService({
+    read:()=>saved, save:value=>{saved=value}, resolve:value=>value ?? pick,
+    change:state=>updates.push(state), answer, ...host,
+  })
+  t.after(()=>service.stop())
+  return { service, updates, saved:()=>saved, action:(type,fields={})=>service.handle({type,...fields}) }
+}
+async function until(condition) {
+  for(let i=0;i<100;i++) {
+    if(condition()) return
+    await delay(10)
+  }
+  assert.fail('state did not arrive')
+}
+
+test('both entry points share QR, PIN resumes login, credentials stay in main, logout removes them', async t=>{
+  let codes=0
+  const f=fixture(t,async(url,opts)=>{
+    if(url.includes('get_bot_qrcode')){codes++;return json({qrcode:'private',qrcode_img_content:'display'})}
+    if(url.includes('get_qrcode_status')) return json(url.includes('verify_code=123') ?
+      {status:'confirmed',ilink_user_id:'me',ilink_bot_id:'bot',bot_token:'secret'} : {status:'need_verifycode'})
+    return pending(opts.signal)
+  })
+  f.action('login'); f.action('login')
+  await until(()=>f.action('read').status==='pin')
+  assert.equal(codes,1)
+  assert.equal(f.action('read').qr,'display')
+  f.action('pin',{text:'123'})
+  await until(()=>f.action('read').status==='online')
+  assert.equal(f.saved().token,'secret')
+  assert.doesNotMatch(JSON.stringify(f.updates),/secret|private/)
+  f.action('logout')
+  assert.equal(f.saved(),undefined)
+  assert.equal(f.action('read').status,'idle')
+})
+
+test('restore cursor and reply once to the owner using the active model and context token',async t=>{
+  const calls=[],sent=[],cursors=[]
+  const f=fixture(t,async(url,opts)=>{
+    if(url.endsWith('getconfig'))return json({})
+    const body=JSON.parse(opts.body)
+    if(url.endsWith('sendmessage')){sent.push(body.msg);return json({ret:0})}
+    cursors.push(body.get_updates_buf)
+    if(cursors.length===1)return json({msgs:[msg,msg,{...msg,message_id:'2',from_user_id:'other'}],get_updates_buf:'next'})
+    return pending(opts.signal)
+  }, account(),async (model,prompt)=>{calls.push({model,prompt});return 'ok'})
+  f.action('model',{pick})
+  await until(()=>cursors.length===2)
+  assert.deepEqual(cursors,['old','next'])
+  assert.deepEqual(calls,[{model:pick,prompt:'User: hello'}])
+  assert.equal(sent.length,1)
+  assert.equal(sent[0].context_token,'reply')
+  assert.equal(sent[0].to_user_id,'me')
+  assert.equal(sent[0].item_list[0].text_item.text,'ok')
+  const next={...pick,anthropicModel:'other'}
+  f.action('model',{pick:next})
+  f.action('send',{text:'again'})
+  await until(()=>calls.length===2)
+  assert.deepEqual(calls[1],{model:next,prompt:'User: hello\nAssistant: ok\nUser: again'})
+  assert.equal(sent.length,1)
+})
+test('ignore group, other user, bot echo, missing context and replay',()=>{
+  for(const change of [{group_id:'g'},{from_user_id:'stranger'},{message_type:2},{context_token:''}])
+    assert.equal(incoming(account(),{...msg,...change}),'')
+  assert.equal(incoming({...account(),seen:['1']},msg),'')
+})
+test('session expiration removes credentials and offers a new QR',async t=>{
+  const f=fixture(t,async()=>json({errcode:-14}),account())
+  f.action('model',{pick})
+  await until(()=>f.action('read').status==='expired')
+  assert.equal(f.saved(),undefined)
+})
+test('logout discards late model output and prevents reply',async t=>{
+  let release,posts=0
+  const f=fixture(t,async url=>{
+    if(url.endsWith('sendmessage'))posts++
+    return json({msgs:[msg],get_updates_buf:'new'})
+  },account(),()=>new Promise(resolve=>{release=resolve}))
+  f.action('model',{pick})
+  await until(()=>release)
+  f.action('logout')
+  release('late')
+  await delay(20)
+  assert.equal(posts,0)
+  assert.equal(f.saved(),undefined)
+  assert.deepEqual(f.action('read').lines,[])
+})
+test('reject login redirect to unrelated domain', async t=>{
+  const f=fixture(t,async url=>json(url.includes('get_bot_qrcode')?{qrcode:'key',qrcode_img_content:'qr'}:
+    {status:'scaned_but_redirect',redirect_host:'weixin.qq.com.example.org'}))
+  f.action('login')
+  await until(()=>f.action('read').status==='error')
+  assert.equal(f.saved(),undefined)
+})
+
+test('only use saved owner context for explicit pushes, preserve unicode and keep pushes out of model', async t=>{
+  const sent=[],prompts=[]
+  const f=fixture(t,async(url,opts)=>{
+    if(url.endsWith('getupdates'))return pending(opts.signal)
+    sent.push(JSON.parse(opts.body).msg)
+    return json({ret:0})
+  }, {...account(),context:'ctx'},async(_,prompt)=>{prompts.push(prompt);return 'answer'})
+  f.action('model',{pick})
+  const text='a'.repeat(999)+'🚀https://example.org'
+  f.action('push',{text})
+  await until(()=>f.action('read').feedback==='sent')
+  assert.equal(sent.length,2)
+  assert.equal(sent[0].context_token,'ctx')
+  assert.equal(sent.map(m=>m.item_list[0].text_item.text).join(''),text)
+  f.action('send',{text:'private'})
+  await until(()=>prompts.length>0)
+  assert.deepEqual(prompts,['User: private'])
+})
+test('no context blocks file picker and outbound text',async t=>{
+  let opened=false
+  const f=fixture(t,async(_,opts)=>pending(opts.signal),account(),undefined,{choose:()=>{opened=true}})
+  f.action('login')
+  f.action('files')
+  assert.equal(f.action('read').feedback,'missing')
+  f.action('push',{text:'no'})
+  assert.equal(f.action('read').feedback,'missing')
+  assert.equal(opened,false)
+})
+test('image, GIF, video, office, archive and audio round trip through Tencent CDN format',async t=>{
+  const names=['photo.jpg','clip.gif','movie.mp4','slides.pptx','sheet.xlsx','notes.docx','a.pdf','a.zip','a.wav','a.mp3','a.csv','a.txt']
+  const files=names.map(name=>({name,bytes:Buffer.from(name)}))
+  const cdn=new Map(),sent=[],decoded=[],kinds=[]
+  let release
+  const f=fixture(t,async(url,opts)=>{
+    if(url.endsWith('getupdates')){
+      if(release)return pending(opts.signal)
+      return new Promise(resolve=>{release=resolve})
+    }
+    if(url.endsWith('getuploadurl')){
+      const body=JSON.parse(opts.body)
+      kinds.push(body.media_type)
+      assert.equal(body.to_user_id,'me')
+      return json({upload_param:'param'})
+    }
+    if(url.includes('/c2c/upload?')){
+      const id='id-'+cdn.size
+      cdn.set(id,Buffer.from(opts.body))
+      return new Response(null,{headers:{'x-encrypted-param':id}})
+    }
+    if(url.includes('/c2c/download?')){
+      return new Response(cdn.get(new URL(url).searchParams.get('encrypted_query_param')))
+    }
+    if(url.endsWith('sendmessage')){
+      sent.push(JSON.parse(opts.body).msg.item_list[0])
+      return json({ret:0})
+    }
+    throw Error('unexpected url')
+  },{...account(),context:'ctx'},undefined,{
+    choose:async()=>files,
+    saveFile:async(_,read)=>decoded.push(await read()),
+  })
+  f.action('login')
+  f.action('files')
+  await until(()=>!f.action('read').transfer)
+  assert.deepEqual(kinds,[1,1,2,...Array(9).fill(3)])
+  assert.deepEqual(sent.map(i=>i.type),[2,2,5,...Array(9).fill(4)])
+  assert.notDeepEqual(cdn.get('id-0'),files[0].bytes)
+  release(json({msgs:[{...msg,item_list:sent}]}))
+  await until(()=>f.action('read').lines.some(l=>l.files))
+  const list=f.action('read').lines.at(-1).files
+  assert.equal(list.length,names.length)
+  assert.doesNotMatch(JSON.stringify(f.updates),/aes_key|encrypt_query_param|secret/)
+  for(const file of list){
+    f.action('save',{id:file.id})
+    await until(()=>!f.action('read').transfer)
+  }
+  assert.deepEqual(decoded,files.map(f=>f.bytes))
+})
+test('voice transcript, quote, typing indicator and received attachment URL boundary', async t=>{
+  const events=[]
+  let requests=0
+  const f=fixture(t,async(url,opts)=>{
+    if(url.endsWith('getupdates')){
+      if(requests++)return pending(opts.signal)
+      return json({msgs:[{...msg,item_list:[{type:3,voice_item:{text:'hello',media:{full_url:'http://localhost/test'}}}]}]})
+    }
+    if(url.endsWith('getconfig'))return json({typing_ticket:'ticket'})
+    if(url.endsWith('sendtyping'))events.push(JSON.parse(opts.body).status)
+    if(url.startsWith('http://'))events.push('untrusted')
+    return json({})
+  },account(),async(_,text)=>{assert.equal(text,'User: hello');return 'Hi'},{
+    saveFile:async(_,read)=>read()
+  })
+  f.action('login')
+  await until(()=>events.length===2)
+  const file=f.action('read').lines[0].files[0]
+  f.action('save',{id:file.id})
+  await until(()=>!f.action('read').transfer)
+  assert.equal(f.action('read').feedback,'download')
+  assert.deepEqual(events,[1,2])
+  assert.equal(incoming(account(),{...msg,item_list:[{...msg.item_list[0],ref_msg:{title:'prior'}}]}),'[引用] prior\nhello')
+})
+test('notifications are opt-in, deduplicated and summarized once; single choice cannot approve tools',async t=>{
+  const sent=[],answers=[]
+  const f=fixture(t,async(url,opts)=>{
+    if(url.endsWith('getupdates'))return pending(opts.signal)
+    sent.push(JSON.parse(opts.body).msg.item_list[0].text_item.text)
+    return json({})
+  },{...account(),context:'ctx'},undefined,{respond:async a=>{answers.push(a);return true}})
+  f.action('login')
+  const service=f.service.notices
+  const p={projectId:'p',threadId:'t',requestId:'r',promptId:'q',createdAt:Date.now(),kind:'question',ownerWebContentsId:7,
+    payload:{kind:'question',permissionRequestId:'q',questions:[{question:'Color?',multiSelect:false,options:[{label:'Red'},{label:'Blue'}]}]}}
+  const event={snapshot:{projectId:'p',project:{name:'sample'},threads:[],runs:[{requestId:'r',phase:'succeeded',finishedAt:Date.now()}],
+    pendingPrompts:[p,{...p,promptId:'tool',kind:'permission'},{...p,promptId:'other',ownerWebContentsId:8}],routeGeneration:1}}
+  service.observe(event,7)
+  assert.equal(sent.length,0)
+  f.action('prefs',{prefs:{tasks:true,daily:true,time:'00:00',questions:true}})
+  service.observe(event,7);service.observe(event,7)
+  service.tick();service.tick()
+  await until(()=>sent.length===3)
+  assert.match(sent[0],/任务完成/)
+  assert.match(sent[2],/已完成 1 项/)
+  const code=sent[1].match(/选择 ([0-9a-f]{8})/)[1]
+  await service.respond('选择 '+code+' 2')
+  await service.respond('选择 '+code+' 1')
+  assert.equal(answers.length,1)
+  assert.equal(answers[0].response.updatedInput.answers['Color?'],'Blue')
+  f.action('logout')
+  assert.equal(f.service.notices,undefined)
+})
+test('a resolved or expired question cannot be answered from WeChat',async t=>{
+  const sent=[],answers=[]
+  const f=fixture(t,async(url,opts)=>{
+    if(url.endsWith('getupdates'))return pending(opts.signal)
+    sent.push(JSON.parse(opts.body).msg.item_list[0].text_item.text)
+    return json({})
+  },{...account(),context:'ctx',prefs:{questions:true}},undefined,{respond:async input=>{answers.push(input);return true}})
+  f.action('login')
+  const notices=f.service.notices
+  const p={projectId:'p',threadId:'t',requestId:'r',promptId:'q',createdAt:Date.now(),kind:'question',ownerWebContentsId:7,
+    payload:{kind:'question',permissionRequestId:'q',questions:[{question:'Color?',multiSelect:false,options:[{label:'Red'}]}]}}
+  const observe=pendingPrompts=>notices.observe({snapshot:{projectId:'p',project:{name:'sample'},runs:[],pendingPrompts,routeGeneration:1}},7)
+  observe([p])
+  await until(()=>sent.length===1)
+  observe([])
+  await notices.respond(sent[0].match(/选择 [a-f0-9]{8} 1/)[0])
+  observe([{...p,promptId:'q2'}])
+  await until(()=>sent.length===2)
+  notices.tick(new Date(Date.now()+601000))
+  await notices.respond(sent[1].match(/选择 [a-f0-9]{8} 1/)[0])
+  assert.equal(answers.length,0)
+})
+test('screenshot cancellation, upload size cap and send failure are visible without a false success',async t=>{
+  let choices=0
+  const f=fixture(t,async(url,opts)=>{
+    if(url.endsWith('getupdates'))return pending(opts.signal)
+    return json({ret:3})
+  },{...account(),context:'ctx'},undefined,{choose:async screen=>{
+    choices++
+    if(screen)return []
+    throw Error('size')
+  }})
+  f.action('login')
+  f.action('screenshot')
+  await until(()=>!f.action('read').transfer)
+  assert.equal(f.action('read').feedback,undefined)
+  f.action('files')
+  await until(()=>!f.action('read').transfer)
+  assert.equal(f.action('read').feedback,'size')
+  f.action('push',{text:'failed'})
+  await until(()=>!f.action('read').transfer)
+  assert.equal(f.action('read').feedback,'delivery')
+  assert.equal(f.action('read').lines.length,0)
+  assert.equal(choices,2)
+})
+
+test('dynamic WeChat labels resolve in Chinese and English', async () => {
+  const { readFile } = await import('node:fs/promises')
+  const labels = [
+    'idle','loading','waiting','scanned','pin','expired','error','online','reconnecting','storage','bound',
+    'sent','delivery','size','clipboard','saved','missing','download','failure','model',
+    'phone','desktop','assistant','outbound','notice',
+    ...['tasks','questions','daily'].flatMap(key => [key, key+'Hint']),
+  ]
+  for (const locale of ['zh','en']) {
+    const { wx } = JSON.parse(await readFile(new URL('../src/locales/'+locale+'.json', import.meta.url),'utf8'))
+    for (const key of labels) assert.ok(wx[key]?.trim(), locale+'.wx.'+key)
+  }
+})

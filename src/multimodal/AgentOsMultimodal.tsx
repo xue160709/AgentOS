@@ -397,6 +397,7 @@ function normalizeSettingsCategory(value: string | undefined): SettingsCategoryI
   if (
     value === 'general' ||
     value === 'search' ||
+    value === 'weixin' ||
     value === 'mcp' ||
     value === 'skills' ||
     value === 'updates' ||
@@ -427,10 +428,12 @@ function normalizeSearchScope(value: string | undefined): AppSearchScope {
 }
 
 function appViewLabel(t: TranslateFn, view: Exclude<AppViewId, 'settings'>): string {
+  if (view === 'weixin') return t('wx.title')
   return t(view === 'docs' ? 'multimodal.view.docs' : 'multimodal.view.home')
 }
 
 function settingsCategoryLabel(t: TranslateFn, category: SettingsCategoryId): string {
+  if (category === 'weixin') return t('wx.title')
   return t(`multimodal.settingsCategory.${category}`)
 }
 

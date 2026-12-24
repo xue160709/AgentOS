@@ -8,6 +8,7 @@ import { AgentModeSettingsPage } from './AgentModeSettingsPage'
 import { AppUpdateSettingsPage } from './AppUpdateSettingsPage'
 import { DeveloperSettingsPage } from './DeveloperSettingsPage'
 import { AgentBackendsSettingsPage } from './AgentBackendsSettingsPage'
+import { WeixinPage } from '../WeixinPage'
 import { GlobalMcpSettingsPage, GlobalWebSearchSettingsPage } from './ClaudeAgentSettingsPage'
 import { ProjectSkillsSettingsPage } from './ProjectSkillsSettingsPage'
 import { WebsiteBindingsSettingsPage } from './WebsiteBindingsSettingsPage'
@@ -44,6 +45,7 @@ export function SettingsPage({
     return null
   }
 
+  if (settingsCategory === 'weixin') return <WeixinPage settings />
   if (settingsCategory === 'skills') {
     return (
       <ProjectSkillsSettingsPage

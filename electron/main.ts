@@ -1,3 +1,8 @@
+import { chooseFiles, saveFile } from './weixin/dialogs'
+import { WeixinService } from './weixin/service'
+import { encryptedAccount } from './weixin/storage'
+import { resolveEffectiveModelPick as resolveWeixinModel } from '../src/model-pick'
+import { textTurn } from './collaboration/turn'
 /**
  * Electron 主进程入口：BrowserWindow、托盘、IPC 与 Claude Agent。
  * Electron main entry: window lifecycle, tray menu, IPC bridges, and Claude Agent runner.
@@ -237,6 +242,7 @@ let isQuitting = false
 let currentTrayLocale: TrayLocale = 'zh'
 let claudeAgentRunner: ClaudeAgentRunner | null = null
 let claudeChatEventMultiplexer: ClaudeChatEventMultiplexer | null = null
+let weixinChannel: WeixinService | undefined
 let projectChatBroker: ProjectChatBroker | null = null
 let projectChatCompositionDispose: (() => void) | null = null
 let runtimeDevelopmentCoordinator: RuntimeDevelopmentCoordinator | null = null
@@ -898,7 +904,11 @@ function installProjectChatProductionComposition(): void {
     runExclusive: (operation) => runChatWorkspaceOperation(async () => operation()),
     permissionMode: () => getDesktopPreferencesStore().read().chatPermissionMode ?? 'auto',
     promptOwnerCandidates: (input) => presence.ownerCandidates(input),
-    broadcast: (event) => { broadcaster(event); agentOSExternalTaskService?.observe(event) },
+    broadcast: (event) => {
+      broadcaster(event)
+      agentOSExternalTaskService?.observe(event)
+      if (!mainWindow.isDestroyed()) weixinChannel?.notices?.observe(event, mainWindow.webContents.id)
+    },
     runtimeEditCoordinator: runtimeEditCoordinator ?? undefined,
     runtimeEditEligible: (projectId) => readProjectRuntimeDefinition(projectId) !== null,
     onProjectRunStarting: (projectId, projectRoot) => projectRuntimePlacementTracker?.beforeRun(projectId, projectRoot),
@@ -1212,6 +1222,7 @@ async function removeIfExists(targetPath: string): Promise<void> {
 }
 
 function sendTaskHomePluginEvent(event: HomePluginTaskEvent): void {
+  weixinChannel?.notices?.task(event)
   if (!win || win.isDestroyed()) return
   win.webContents.send(DESKTOP_EVENT_CHANNELS.onHomePluginTaskEvent, event)
 }
@@ -1658,6 +1669,37 @@ if (gotSingleInstanceLock) {
     applyDockBranding()
     const userDataPath = app.getPath('userData')
     desktopPreferencesStore = new DesktopPreferencesStore(userDataPath)
+    const weixin = new WeixinService({
+      ...encryptedAccount(path.join(userDataPath, 'weixin.bin')),
+      choose: (screen, signal) => chooseFiles(win!, screen, signal),
+      saveFile: (name, read, signal) => saveFile(win!, name, read, signal),
+      async respond(input, signal) {
+        if (!projectChatBroker || !win || win.isDestroyed()) return false
+        const owner = win.webContents.id
+        const snapshot = await projectChatBroker.getSnapshot(input.projectId)
+        if (signal.aborted || !weixinChannel?.notices?.questionsEnabled || !snapshot.ok ||
+            !snapshot.value.pendingPrompts.some(p => p.ownerWebContentsId === owner &&
+          p.promptId === input.promptId && p.threadId === input.threadId && p.requestId === input.requestId &&
+          p.kind === 'question' && p.payload.kind === 'question' && p.createdAt + 600000 > Date.now())) return false
+        return (await projectChatBroker.answerPrompt(input, owner)).ok
+      },
+      change(state) {
+        if (win && !win.isDestroyed()) win.webContents.send('weixin:state', state)
+      },
+      resolve: pick => resolveWeixinModel(getClaudeAgentSettingsStore().getSnapshot().settings,
+        pick, withCliInstallationStatus(getAgentBackendSettingsStore().load({ forEditing: true }))),
+      async answer(pick, prompt, signal) {
+        const reply = await textTurn(getClaudeAgentRunner().getRegistry(), r => activityService().record(r),
+          { pick, prompt, signal, project: 'Weixin', locale: normalizeUiLocale(getDesktopPreferencesStore().read().locale) })
+        return reply.text
+      },
+    })
+    weixinChannel = weixin
+    app.once('before-quit', () => weixin.stop())
+    ipcMain.handle('weixin:action', (event, action) => {
+      if (!win || win.isDestroyed() || event.sender !== win.webContents || event.senderFrame !== win.webContents.mainFrame) throw Error('Denied')
+      return weixin.handle(action)
+    })
     claudeAgentSettingsStore = new ClaudeAgentSettingsStore(userDataPath, {
       safeStorage,
       allowEnvConfigSource: isDevRuntime,
