@@ -20,6 +20,7 @@
 @import './styles/chat-message.css';
 @import './styles/chat-tools.css';
 @import './styles/chat-timeline.css';
+@import './styles/activity.css';
 @import './styles/agent-prompt.css';
 @import './styles/responsive.css';
 @import './styles/runtime.css';

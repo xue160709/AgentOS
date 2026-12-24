@@ -324,7 +324,8 @@ test('Model-switching & cross-window sync regressions are fixed across renderer 
 
   // Keep an unavailable project or Skill binding instead of silently selecting a different account.
   assert.match(appShell, /const pick = result.settings.projectModelPick/)
-  assert.match(appShell, /!validateModelPick\(settings, selected.pick, cliSettings\)/)
+  assert.match(appShell, /if \(!snapshot \|\| !cliSettings\) throw/)
+  assert.match(appShell, /const modelPick = resolveEffectiveModelPick\(snapshot.settings, selected\?\.pick, cliSettings\)\s+if \(!modelPick\) throw new Error\(t\('chat.modelUnavailable'\)\)/)
   assert.match(appShell, /CLAUDE_AGENT_MODEL_CATALOG_CHANGED_EVENT/)
   assert.match(workspace, /CLAUDE_AGENT_MODEL_CATALOG_CHANGED_EVENT/)
   assert.match(projectHome, /buildAllModelPickRows\(snapshot.settings.providers, slots, .*cliSettings/)
@@ -335,8 +336,15 @@ test('Model-switching & cross-window sync regressions are fixed across renderer 
   assert.match(mainTs, /clearClaudeAgentSettingsData\(userDataPath\)[\s\S]{0,220}claude-agent-settings:catalog-changed/)
 
   // Scoped windows do not receive host CLI executablePath/extraArgs
-  assert.match(projectChatIpc, /function projectCliBackends/)
-  assert.match(runtimeChatIpc, /function projectCliBackends/)
+  for (const ipc of [projectChatIpc, runtimeChatIpc]) {
+    assert.match(ipc, /import \{ projectCliBackends \} from '\.\/chat-model-projection'/)
+    assert.match(ipc, /projectCliBackends\(raw\.cliBackends\)/)
+  }
+  const projection = read('electron/chat-model-projection.ts')
+  assert.match(projection, /function projectCliBackends/)
+  assert.match(projection, /executablePath: ''/)
+  assert.match(projection, /extraArgs: \[\]/)
+  assert.match(projection, /cleanEffortCatalog\(entry\.reasoningEfforts\)/)
 })
 
 test('AC-SAVE-008/009: unmount with an active write drains the final project snapshot', async () => {

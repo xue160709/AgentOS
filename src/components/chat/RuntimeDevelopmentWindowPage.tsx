@@ -123,11 +123,11 @@ export function RuntimeDevelopmentWindowPage() {
   const liveThreads = useMemo(() => threads.filter((thread) => !thread.archivedAt).sort((a, b) => b.updatedAt - a.updatedAt), [threads])
   const threadRunStates = useMemo(() => (snapshot ? runtimeChatRunStates(snapshot) : {}), [snapshot])
   useEffect(() => {
-    if (!snapshot) return
+    if (!snapshot || creatingNewThread) return
     const selected = liveThreads.some((thread) => thread.id === selectedThreadId)
     if (selected || liveThreads.length === 0) return
     const next = liveThreads[0].id; setSelectedThreadId(next); saveView({ selectedThreadId: next, draft })
-  }, [draft, liveThreads, saveView, selectedThreadId, snapshot])
+  }, [creatingNewThread, draft, liveThreads, saveView, selectedThreadId, snapshot])
   useEffect(() => { if (snapshot) void runtimeChatApi()?.reportPresenceSelection({ selectedThreadId }).catch(() => undefined) }, [selectedThreadId, snapshot])
 
   const onDraftChange = useCallback((next: string) => { setDraft(next); saveView({ selectedThreadId: selectedThreadIdRef.current, draft: next }) }, [saveView])

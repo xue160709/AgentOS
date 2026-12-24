@@ -9,13 +9,13 @@
 export type AgentBackendId = 'claude-code' | 'codex' | 'antigravity' | 'deepseek-harness' | (string & {})
 
 /** CLI 类 Agent 后端标识 / CLI-based Agent backend identifier */
-export type CliAgentBackendId = 'codex' | 'antigravity' | 'deepseek-harness'
+export type CliAgentBackendId = 'claude-code' | 'codex' | 'antigravity' | 'deepseek-harness'
 
 /** 默认 Agent 后端（存量数据省略 backendId 时的回退值） / Default backend id for legacy snapshots */
 export const DEFAULT_AGENT_BACKEND_ID: AgentBackendId = 'claude-code'
 
-/** 所有内置 CLI 后端标识 / Built-in CLI backend ids */
-export const CLI_AGENT_BACKEND_IDS: readonly CliAgentBackendId[] = ['codex', 'antigravity', 'deepseek-harness'] as const
+/** 本机 CLI 后端标识 / Local CLI backend ids */
+export const CLI_AGENT_BACKEND_IDS: readonly CliAgentBackendId[] = ['claude-code', 'codex', 'deepseek-harness', 'antigravity'] as const
 
 /** Agent 后端能力声明矩阵 / Capability matrix declared by each Agent backend */
 export type AgentBackendCapabilities = {
@@ -47,7 +47,7 @@ export type AgentBackendAvailability = {
 export type AgentBackendDescriptor = {
   id: AgentBackendId
   displayName: string
-  kind: 'sdk' | 'cli'
+  kind: 'cli'
   enabled: boolean
   capabilities: AgentBackendCapabilities
   availability?: AgentBackendAvailability
@@ -58,6 +58,8 @@ export type CliAgentBackendConfig = {
   enabled: boolean
   /** Only included in the settings IPC response. Never persisted or treated as a successful login. */
   installed?: boolean
+  /** 本机工具公布的模型档位。仅随目录读取返回，不采信界面写入值。 */
+  reasoningEfforts?: import('./reasoning-effort').EffortCatalog
   /** 留空则自动探测 PATH 与常见可执行目录 / Empty auto-detects from PATH and common bin dirs */
   executablePath: string
   defaultModel: string
@@ -116,8 +118,8 @@ export type ClaudeChatSubmitPayload = {
     todoEnabled: boolean
   }>
   /**
-   * 上次 Agent SDK 会话 ID（chatState 持久化）；主进程重启后可恢复同一会话；若已有活跃 session 则忽略。
-   * Last Agent SDK session id (persisted in chatState); resumes after main restart; ignored if session already active.
+   * 上次 本机工具会话 ID（chatState 持久化）；主进程重启后可恢复同一会话；若已有活跃 session 则忽略。
+   * Last CLI session id (persisted in chatState); resumes after main restart; ignored if session already active.
    */
   sessionId?: string
   /** 产生该 sessionId 的后端标识（缺省视为 'claude-code'），用于跨重启切后端时安全失效旧会话 / Backend id that owns sessionId */
@@ -247,7 +249,7 @@ export type AgentInstructionFile = {
   relativePath: string
   scope: AgentContextScope
   source: AgentContextSource
-  loadMode: 'sdk' | 'host'
+  loadMode: 'cli' | 'host'
 }
 
 /** 扫描成功的上下文目录快照 / Successful scanned agent context catalog */
@@ -446,6 +448,7 @@ export type ActiveChatPickPayload = {
 
 /** 线程或 Skill 绑定的实际模型选择 / Concrete provider + model pick for a thread or Skill */
 export type ChatModelPick = {
+  reasoningEffort?: import('./reasoning-effort').ReasoningEffort
   /** 后端引擎标识；省略视为 'claude-code' / Agent backend id; omitted defaults to 'claude-code' */
   backendId?: AgentBackendId
   providerId: string
@@ -513,6 +516,8 @@ export type ClaudeAgentStatusHealth = 'unconfigured' | 'idle' | 'running' | 'rea
 
 /** MCP 连接摘要 / Redacted MCP connection summary */
 export type ClaudeAgentStatusMcpServer = {
+  configSignature?: string
+  checkedAt?: string
   name: string
   status: string
   error?: string
@@ -770,7 +775,7 @@ export type ClaudeChatEvent = ClaudeChatEventBase & {
   threadId?: string
 }
 
-/** 聊天事件判别联合（SDK → UI）/ Discriminated union of SDK→UI chat events */
+/** 聊天事件判别联合（CLI → UI）/ Discriminated union of CLI→UI chat events */
 export type ClaudeChatEventBase =
   | {
       type: 'session_start'
@@ -913,7 +918,9 @@ export type ClaudeChatAPI = {
   setActiveChatPick(payload: ActiveChatPickPayload): Promise<ClaudeAgentSettingsSnapshot>
   listBackends?(): Promise<AgentBackendDescriptor[]>
   getBackendSettings?(): Promise<CliAgentBackendSettings>
-  saveBackendSettings?(settings: CliAgentBackendSettings): Promise<CliAgentBackendSettings>
+  saveBackendSettings?(settings: CliAgentBackendSettings, changes?: CliAgentBackendId[]): Promise<CliAgentBackendSettings>
+  manageTools?(command: import('./cli-tools').ToolCommand): Promise<import('./cli-tools').ToolsSnapshot>
+  onToolsChanged?(handler: (snapshot: import('./cli-tools').ToolsSnapshot) => void): () => void
   testBackend?(payload: CliAgentBackendTestPayload): Promise<CliAgentBackendTestResult>
   onEvent(handler: ClaudeChatEventHandler): () => void
 }

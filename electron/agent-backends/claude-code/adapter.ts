@@ -1,20 +1,10 @@
+import { canRememberMcpTool, mcpRisk } from '../../../src/mcp-connections'
+import { reportUsage } from '../../activity/usage'
 import { withClaudeModel } from '../model-transport'
-/**
- * Claude Code 后端适配器：封装 `@anthropic-ai/claude-agent-sdk` 的全部调用、Hooks、状态探测与文件回滚。
- * Claude Code Backend Adapter encapsulating all `@anthropic-ai/claude-agent-sdk` usage.
- */
-
-import {
-  query,
-  type AgentDefinition,
-  type CanUseTool,
-  type PermissionMode,
-  type PermissionResult,
-  type Query,
-  type RewindFilesResult,
-  type SDKControlGetContextUsageResponse,
-  type SDKMessage,
-} from '@anthropic-ai/claude-agent-sdk'
+import { ClaudeCliSession } from './session'
+import type { CliMessage, ContextUsage, Permission, PermissionOptions, RewindFilesResult } from './protocol'
+import { resolveConfiguredCliBinary } from '../cli-shared'
+import type { CliAgentBackendConfig } from '../../../src/claude-chat-types'
 import {
   DEFAULT_AGENT_BACKEND_ID,
   type AgentBackendAvailability,
@@ -27,17 +17,16 @@ import {
 } from '../../../src/claude-chat-types'
 import type { AgentModeProjectSettings, AgentWebSearchSettings } from '../../../src/desktop-types'
 import {
-  buildSdkEnv,
+  buildCliEnv,
   getConfigSignature,
   summarizeConfigForLog,
   summarizeErrorForLog,
-  summarizeSdkEnvForLog,
+  summarizeCliEnvForLog,
 } from '../../claude-agent-runner/config'
-import { resolveClaudeCodeExecutablePath } from '../../claude-agent-runner/executable'
 import { fileDiffFromPostToolUse } from '../../claude-agent-runner/file-diff'
-import { buildSdkPromptInput } from '../../claude-agent-runner/input'
+import { buildCliPromptInput } from '../../claude-agent-runner/input'
 import { buildMcpPermissionCopy, buildMcpRuntimeOptions, mergeMcpRuntimeOptions } from '../../claude-agent-runner/mcp'
-import { ClaudeSdkMessageRouter } from '../../claude-agent-runner/sdk-message-router'
+import { ClaudeCliMessageRouter } from '../../claude-agent-runner/cli-message-router'
 import { buildWebSearchRuntimeOptions, isAgentOsWebSearchServerName } from '../../claude-agent-runner/web-search'
 import { safeConsoleError, safeConsoleInfo, safeConsoleWarn } from '../../safe-console'
 import type {
@@ -48,8 +37,7 @@ import type {
   AgentBackendTurnContext,
 } from '../types'
 
-const READ_ONLY_AUTO_ALLOWED_TOOLS = ['Read', 'Glob', 'Grep', 'ListMcpResources', 'ReadMcpResource']
-const DEFAULT_AGENT_TOOLS = { type: 'preset', preset: 'claude_code' } as const
+const READ_ONLY_AUTO_ALLOWED_TOOLS = ['Read', 'Glob', 'Grep']
 const STATUS_QUERY_TIMEOUT_MS = 3_000
 const STATUS_PROBE_TIMEOUT_MS = 8_000
 
@@ -79,7 +67,7 @@ type ClaudeThreadCache = {
   tools?: string[]
   slashCommands?: string[]
   agents?: string[]
-  mcpServers?: { name: string; status: string; error?: string; toolCount?: number }[]
+  mcpServers?: { configSignature?:string; name: string; status: string; error?: string; toolCount?: number }[]
   plugins?: string[]
   contextUsage?: ClaudeAgentStatusContextUsage
   lastUsage?: AgentBackendStatusPatch['lastUsage']
@@ -87,7 +75,7 @@ type ClaudeThreadCache = {
   updatedAt?: number
 }
 
-type ActiveSdkTurn = {
+type ActiveCliTurn = {
   requestId: string
   assistantMessageId: string
   threadId: string
@@ -97,7 +85,7 @@ type ActiveSdkTurn = {
   didEmitThinking: boolean
   checkpointId?: string
   compactionItemId?: string
-  query?: Query
+  query?: ClaudeCliSession
   seenToolUseIds: Set<string>
   seenTaskInputToolUseIds: Set<string>
   toolNamesByUseId: Map<string, string>
@@ -107,6 +95,7 @@ type ActiveSdkTurn = {
 
 export type ClaudeCodeAdapterOptions = {
   appRoot: string
+  resolveTool: () => CliAgentBackendConfig
   resolveConfig: (modelPick?: ChatModelPick) => ClaudeAgentResolvedConfig
   resolveAgentModeSettings: (rootPath: string) => Promise<AgentModeProjectSettings>
   resolveWebSearchSettings: () => Promise<AgentWebSearchSettings>
@@ -115,29 +104,30 @@ export type ClaudeCodeAdapterOptions = {
 export class ClaudeCodeBackendAdapter implements AgentBackendAdapter {
   readonly id = DEFAULT_AGENT_BACKEND_ID
   readonly displayName = 'Claude Code'
-  readonly kind = 'sdk' as const
+  readonly kind = 'cli' as const
   readonly capabilities: AgentBackendCapabilities = { ...CLAUDE_CODE_CAPABILITIES }
 
   private readonly threadCaches = new Map<string, ClaudeThreadCache>()
-  private readonly activeTurns = new Map<string, ActiveSdkTurn>()
-  private readonly activeTurnByThread = new Map<string, ActiveSdkTurn>()
+  private readonly activeTurns = new Map<string, ActiveCliTurn>()
+  private readonly activeTurnByThread = new Map<string, ActiveCliTurn>()
   private readonly statusProbeByThread = new Map<string, Promise<void>>()
 
   constructor(private readonly options: ClaudeCodeAdapterOptions) {}
 
   isEnabled(): boolean {
-    return true
+    return this.options.resolveTool().enabled
+  }
+
+  private executable(): string {
+    if (!this.isEnabled()) throw new Error('Claude Code 已停用，请在「模型与工具」中启用。')
+    const binary = resolveConfiguredCliBinary('claude-code', this.options.resolveTool())
+    if (!binary.ok) throw new Error(binary.reason)
+    return binary.executablePath
   }
 
   async checkAvailability(): Promise<AgentBackendAvailability> {
-    const config = this.options.resolveConfig()
-    const executablePath = resolveClaudeCodeExecutablePath({ appRoot: this.options.appRoot })
-    const hasCredential = Boolean(config.native || config.apiKey || config.authToken)
-    return {
-      available: hasCredential,
-      executablePath,
-      reason: hasCredential ? undefined : '未配置 Claude API Key / Auth Token',
-    }
+    try { return { available: true, executablePath: this.executable() } }
+    catch (error) { return { available: false, reason: (error as Error).message } }
   }
 
   async resetThread(threadId: string): Promise<void> {
@@ -145,6 +135,11 @@ export class ClaudeCodeBackendAdapter implements AgentBackendAdapter {
   }
 
   async runTurn(context: AgentBackendTurnContext): Promise<void> {
+    const available = await this.checkAvailability()
+    if (!available.available) {
+      context.emit({ type: 'error', requestId: context.requestId, code: 'backend_disabled', message: available.reason! })
+      return
+    }
     const config = this.options.resolveConfig(context.modelPick)
     return withClaudeModel(config, scoped => this.runScopedTurn(context, scoped, getConfigSignature(config)))
   }
@@ -180,7 +175,7 @@ export class ClaudeCodeBackendAdapter implements AgentBackendAdapter {
       return
     }
 
-    const sdkEnv = buildSdkEnv(config)
+    const cliEnv = buildCliEnv(config)
     const webSearchSettings = await this.getWebSearchSettings()
     const mcpRuntime = mergeMcpRuntimeOptions(
       buildMcpRuntimeOptions(context.agentModeSettings, READ_ONLY_AUTO_ALLOWED_TOOLS, process.env),
@@ -195,9 +190,9 @@ export class ClaudeCodeBackendAdapter implements AgentBackendAdapter {
     }
     cache.configSignature = nextConfigSignature
 
-    const pathToClaudeCodeExecutable = resolveClaudeCodeExecutablePath({ appRoot: this.options.appRoot })
+    const executable = this.executable()
 
-    const activeTurn: ActiveSdkTurn = {
+    const activeTurn: ActiveCliTurn = {
       requestId: context.requestId,
       assistantMessageId: context.assistantMessageId,
       threadId: context.threadId,
@@ -212,7 +207,7 @@ export class ClaudeCodeBackendAdapter implements AgentBackendAdapter {
       streamBlocks: new Map(),
     }
 
-    const messageRouter = new ClaudeSdkMessageRouter(
+    const messageRouter = new ClaudeCliMessageRouter(
       (event) => {
         if (event.type === 'session_start') {
           context.emit({ ...event, backendId: this.id })
@@ -223,10 +218,10 @@ export class ClaudeCodeBackendAdapter implements AgentBackendAdapter {
       (tid) => this.getThreadCache(tid),
     )
 
-    const sdkAbortController = new AbortController()
+    const cliAbortController = new AbortController()
     const onParentAbort = () => {
       activeTurn.cancelled = true
-      sdkAbortController.abort()
+      cliAbortController.abort()
       try {
         activeTurn.query?.close()
       } catch {
@@ -246,9 +241,9 @@ export class ClaudeCodeBackendAdapter implements AgentBackendAdapter {
       let retriedWithoutResume = false
 
       while (true) {
-        let response: Query | undefined
+        let response: ClaudeCliSession | undefined
         try {
-          safeConsoleInfo('[ClaudeCodeBackendAdapter] starting SDK query', {
+          safeConsoleInfo('[ClaudeCodeBackendAdapter] starting CLI query', {
             requestId: context.requestId,
             threadId: context.threadId,
             cwd: context.cwd,
@@ -256,80 +251,39 @@ export class ClaudeCodeBackendAdapter implements AgentBackendAdapter {
             attachmentCount: attachments.length,
             imageAttachmentCount,
             resumeSessionIdPresent: Boolean(resumeSessionId),
-            claudeCodeExecutablePath: pathToClaudeCodeExecutable,
+            claudeCodeExecutablePath: executable,
             config: summarizeConfigForLog(config),
-            sdkEnv: summarizeSdkEnvForLog(sdkEnv),
+            cliEnv: summarizeCliEnvForLog(cliEnv),
             mcpServerCount: Object.keys(mcpRuntime.mcpServers ?? {}).length,
             mcpUnresolvedEnvCount: mcpRuntime.unresolvedEnv.length,
             toolAliasCount: Object.keys(mcpRuntime.toolAliases ?? {}).length,
           })
 
-          response = query({
-            prompt: buildSdkPromptInput(resumeSessionId ? context.prompt : context.freshPrompt ?? context.prompt, attachments),
-            options: {
-              abortController: sdkAbortController,
-              agents: context.agents as Record<string, AgentDefinition>,
-              allowDangerouslySkipPermissions:
-                context.effectivePermissionMode === 'bypassPermissions' ? true : undefined,
-              allowedTools: mcpRuntime.allowedTools,
-              canUseTool: (toolName, input, opts) => this.handleCanUseTool(context, activeTurn, toolName, input, opts),
-              cwd: context.cwd,
-              disallowedTools: mcpRuntime.disallowedTools,
-              enableFileCheckpointing: true,
-              env: sdkEnv,
-              extraArgs: { 'replay-user-messages': null },
-              forwardSubagentText: true,
-              hooks: {
-                PreToolUse: [
-                  {
-                    hooks: [async (input) => this.handlePreToolUseHook(context, input)],
-                  },
-                ],
-                PostToolUse: [
-                  {
-                    hooks: [async (input) => this.handlePostToolUseHook(context, activeTurn, input)],
-                  },
-                ],
-                PostToolUseFailure: [
-                  {
-                    hooks: [async (input) => this.handlePostToolUseFailureHook(context, input)],
-                  },
-                ],
-                PostCompact: [
-                  {
-                    hooks: [async (input) => this.handlePostCompactHook(context, activeTurn, input)],
-                  },
-                ],
-              },
-              includeHookEvents: false,
-              includePartialMessages: true,
-              mcpServers: mcpRuntime.mcpServers,
-              pathToClaudeCodeExecutable,
-              permissionMode: context.effectivePermissionMode as PermissionMode,
-              resume: resumeSessionId,
-              settingSources: [],
-              skills: 'all',
-              systemPrompt: context.appendSystemPrompt
-                ? { type: 'preset', preset: 'claude_code', append: context.appendSystemPrompt }
-                : undefined,
-              toolConfig: {
-                askUserQuestion: { previewFormat: 'markdown' },
-              },
-              toolAliases: mcpRuntime.toolAliases,
-              tools: DEFAULT_AGENT_TOOLS,
+          response = new ClaudeCliSession({
+            executable, cwd: context.cwd, signal: cliAbortController.signal, env: cliEnv,
+            reasoningEffort: context.modelPick?.reasoningEffort,
+            agents: context.agents, appendSystemPrompt: context.appendSystemPrompt,
+            mcp: mcpRuntime, permissionMode: context.effectivePermissionMode, resume: resumeSessionId,
+            approve: (name, input, opts) => this.handleCanUseTool(context, activeTurn, name, input, opts),
+            hooks: {
+              PreToolUse: input => this.handlePreToolUseHook(context, input),
+              PostToolUse: input => this.handlePostToolUseHook(context, activeTurn, input),
+              PostToolUseFailure: input => this.handlePostToolUseFailureHook(context, input),
+              PostCompact: input => this.handlePostCompactHook(context, activeTurn, input),
             },
           })
-
           activeTurn.query = response
-
-          for await (const message of response) {
-            if (activeTurn.cancelled || context.abortSignal.aborted) break
-            this.captureCheckpointFromSdkMessage(context, message, activeTurn)
-            messageRouter.handleSdkMessage(message, activeTurn)
-            if (shouldRefreshStatusFromSdkMessage(message)) {
-              await this.refreshQueryStatus(response, context.threadId)
+          await response.send(buildCliPromptInput(resumeSessionId ? context.prompt : context.freshPrompt ?? context.prompt, attachments), message => {
+            if (activeTurn.cancelled || context.abortSignal.aborted) return
+            if (message.type === 'result') {
+              for (const [model, usage] of Object.entries(message.modelUsage ?? {})) {
+                reportUsage(context.reportUsage, 'claude-code', usage, message.session_id, model, model, true)
+              }
             }
-          }
+            this.captureCheckpointFromCliMessage(context, message, activeTurn)
+            messageRouter.handleCliMessage(message, activeTurn)
+          })
+          await this.refreshQueryStatus(response, context.threadId)
           return
         } catch (error) {
           if (
@@ -356,7 +310,7 @@ export class ClaudeCodeBackendAdapter implements AgentBackendAdapter {
             if (isSessionMissing) {
               cache.sessionId = undefined
             }
-            safeConsoleError('[ClaudeCodeBackendAdapter] SDK query failed', {
+            safeConsoleError('[ClaudeCodeBackendAdapter] CLI query failed', {
               requestId: context.requestId,
               config: summarizeConfigForLog(config),
               error: summarizeErrorForLog(error),
@@ -364,7 +318,7 @@ export class ClaudeCodeBackendAdapter implements AgentBackendAdapter {
             context.emit({
               type: 'error',
               requestId: context.requestId,
-              code: isSessionMissing ? 'session_missing' : 'sdk_error',
+              code: isSessionMissing ? 'session_missing' : 'cli_error',
               message: error instanceof Error ? error.message : String(error),
             })
           }
@@ -372,7 +326,7 @@ export class ClaudeCodeBackendAdapter implements AgentBackendAdapter {
         } finally {
           activeTurn.query = undefined
           try {
-            response?.close()
+            await response?.close()
           } catch {
             // best-effort close
           }
@@ -388,6 +342,8 @@ export class ClaudeCodeBackendAdapter implements AgentBackendAdapter {
   }
 
   async getStatus(context: AgentBackendStatusContext): Promise<AgentBackendStatusPatch> {
+    const available = await this.checkAvailability()
+    if (!available.available) return { health: 'unconfigured', lastError: available.reason, route: 'cli' }
     const activeTurn = this.activeTurnByThread.get(context.threadId)
     if (activeTurn?.query) {
       await this.refreshQueryStatus(activeTurn.query, context.threadId)
@@ -448,6 +404,8 @@ export class ClaudeCodeBackendAdapter implements AgentBackendAdapter {
   }
 
   async rewindFiles(context: AgentBackendRewindContext): Promise<ClaudeFileRewindResult> {
+    const available = await this.checkAvailability()
+    if (!available.available) return { ok: false, changeSetId: context.payload.changeSetId, message: available.reason! }
     const checkpointId = context.payload.checkpointId.trim()
     const activeTurn = context.payload.requestId ? this.activeTurns.get(context.payload.requestId) : undefined
     if (activeTurn?.query) {
@@ -463,7 +421,7 @@ export class ClaudeCodeBackendAdapter implements AgentBackendAdapter {
       return {
         ok: false,
         changeSetId: context.payload.changeSetId,
-        message: '缺少 Claude 凭据，无法恢复 SDK 会话执行回滚。',
+        message: '缺少 Claude 凭据，无法恢复 CLI 会话执行回滚。',
       }
     }
 
@@ -473,51 +431,17 @@ export class ClaudeCodeBackendAdapter implements AgentBackendAdapter {
   private async rewindScoped(context: AgentBackendRewindContext, config: ClaudeAgentResolvedConfig, checkpointId: string): Promise<ClaudeFileRewindResult> {
     const abortController = new AbortController()
     const timeout = setTimeout(() => abortController.abort(), 30_000)
-    const pathToClaudeCodeExecutable = resolveClaudeCodeExecutablePath({ appRoot: this.options.appRoot })
-    const sdkEnv = buildSdkEnv(config)
-    const agentModeSettings = await this.options.resolveAgentModeSettings(context.cwd).catch(() => undefined)
-    const webSearchSettings = await this.getWebSearchSettings()
-    const mcpRuntime = mergeMcpRuntimeOptions(
-      buildMcpRuntimeOptions(agentModeSettings, READ_ONLY_AUTO_ALLOWED_TOOLS, process.env),
-      buildWebSearchRuntimeOptions(webSearchSettings, process.env),
-    )
-
-    let response: Query | undefined
+    let response: ClaudeCliSession | undefined
     try {
-      response = query({
-        prompt: '',
-        options: {
-          abortController,
-          cwd: context.cwd,
-          enableFileCheckpointing: true,
-          allowedTools: mcpRuntime.allowedTools,
-          disallowedTools: mcpRuntime.disallowedTools,
-          env: sdkEnv,
-          extraArgs: { 'replay-user-messages': null },
-          mcpServers: mcpRuntime.mcpServers,
-          pathToClaudeCodeExecutable,
-          permissionMode: 'default',
-          resume: context.sessionId,
-          settingSources: [],
-          toolAliases: mcpRuntime.toolAliases,
-          tools: DEFAULT_AGENT_TOOLS,
-        },
-      })
-
-      for await (const _message of response) {
-        return toClaudeFileRewindResult(await response.rewindFiles(checkpointId), context.payload.changeSetId)
-      }
-
-      return {
-        ok: false,
-        changeSetId: context.payload.changeSetId,
-        message: 'Claude 会话未返回可用于回滚的连接。',
-      }
+      // 只发送控制帧，撤销不应产生模型请求或重跑工具。
+      response = new ClaudeCliSession({ executable: this.executable(), cwd: context.cwd,
+        env: buildCliEnv(config), signal: abortController.signal, resume: context.sessionId })
+      return toClaudeFileRewindResult(await response.rewindFiles(checkpointId), context.payload.changeSetId)
     } catch (error) {
       return toFailedRewindResult(error, context.payload.changeSetId)
     } finally {
       clearTimeout(timeout)
-      response?.close()
+      await response?.close()
     }
   }
 
@@ -534,36 +458,12 @@ export class ClaudeCodeBackendAdapter implements AgentBackendAdapter {
     const abortController = new AbortController()
     const timeout = setTimeout(() => abortController.abort(), STATUS_PROBE_TIMEOUT_MS)
     const cwd = context.cwd || cache?.cwd || this.options.appRoot
-    const sdkEnv = buildSdkEnv(config)
-    const agentModeSettings = await this.options.resolveAgentModeSettings(cwd).catch(() => undefined)
-    const webSearchSettings = await this.getWebSearchSettings()
-    const mcpRuntime = mergeMcpRuntimeOptions(
-      buildMcpRuntimeOptions(agentModeSettings, READ_ONLY_AUTO_ALLOWED_TOOLS, process.env),
-      buildWebSearchRuntimeOptions(webSearchSettings, process.env),
-    )
-
-    const response = query({
-      prompt: holdStatusProbeOpen(abortController.signal),
-      options: {
-        abortController,
-        allowedTools: mcpRuntime.allowedTools,
-        cwd,
-        disallowedTools: mcpRuntime.disallowedTools,
-        env: sdkEnv,
-        extraArgs: { 'replay-user-messages': null },
-        mcpServers: mcpRuntime.mcpServers,
-        pathToClaudeCodeExecutable: resolveClaudeCodeExecutablePath({ appRoot: this.options.appRoot }),
-        permissionMode: 'default',
-        resume: sessionId,
-        settingSources: [],
-        skills: 'all',
-        toolAliases: mcpRuntime.toolAliases,
-        tools: DEFAULT_AGENT_TOOLS,
-      },
-    })
-
+    const cliEnv = buildCliEnv(config)
+    // 只读取会话用量。后台恢复会话不能启动本地 MCP，也不能把临时进程的状态写作实际调用状态。
+    const response = new ClaudeCliSession({ executable: this.executable(), cwd,
+      env: cliEnv, signal: abortController.signal, resume: sessionId })
     try {
-      await this.refreshQueryStatus(response, context.threadId, STATUS_PROBE_TIMEOUT_MS)
+      await this.refreshQueryStatus(response, context.threadId, STATUS_PROBE_TIMEOUT_MS, false)
     } catch (error) {
       safeConsoleWarn('[ClaudeCodeBackendAdapter] status probe failed', {
         threadId: context.threadId,
@@ -572,27 +472,28 @@ export class ClaudeCodeBackendAdapter implements AgentBackendAdapter {
     } finally {
       clearTimeout(timeout)
       abortController.abort()
-      response.close()
+      await response.close()
     }
   }
 
-  private async refreshQueryStatus(response: Query, threadId: string, timeoutMs = STATUS_QUERY_TIMEOUT_MS): Promise<void> {
+  private async refreshQueryStatus(response: ClaudeCliSession, threadId: string, timeoutMs = STATUS_QUERY_TIMEOUT_MS, includeMcp = true): Promise<void> {
     const cache = this.getThreadCache(threadId)
-    const initialization = await settledWithin(response.initializationResult(), timeoutMs)
+    const initialization = await settledWithin(response.ready, timeoutMs)
     if (initialization.status === 'fulfilled') {
-      cache.slashCommands = mergeUnique(cache.slashCommands, ...initialization.value.commands.map((c) => c.name))
-      cache.agents = mergeUnique(cache.agents, ...initialization.value.agents.map((a) => a.name))
+      cache.slashCommands = mergeUnique(cache.slashCommands, ...(initialization.value.commands ?? []).map((c) => c.name))
+      cache.agents = mergeUnique(cache.agents, ...(initialization.value.agents ?? []).map((a) => a.name))
     }
 
     const [mcpServers, contextUsage] = await Promise.all([
-      settledWithin(response.mcpServerStatus(), timeoutMs),
+      includeMcp ? settledWithin(response.mcpServerStatus(), timeoutMs) : undefined,
       settledWithin(response.getContextUsage(), timeoutMs),
     ])
-    if (mcpServers.status === 'fulfilled') {
+    if (mcpServers?.status === 'fulfilled') {
       cache.mcpServers = mcpServers.value
         .filter((server) => !isAgentOsWebSearchServerName(server.name))
         .map((server) => ({
           name: server.name,
+          configSignature:server.configSignature,
           status: server.status,
           error: redactSensitiveStatusText(server.error),
           toolCount: server.tools?.length,
@@ -600,12 +501,12 @@ export class ClaudeCodeBackendAdapter implements AgentBackendAdapter {
       const mcpToolNames = mcpServers.value.flatMap((server) => server.tools?.map((tool) => tool.name) ?? [])
       if (mcpToolNames.length > 0) cache.tools = mergeUnique(cache.tools, ...mcpToolNames)
     }
-    if (contextUsage.status === 'fulfilled') {
-      cache.contextUsage = statusContextUsageFromSdk(contextUsage.value)
+    if (contextUsage.status === 'fulfilled' && Array.isArray(contextUsage.value?.categories)) {
+      cache.contextUsage = statusContextUsageFromCli(contextUsage.value)
       const toolNames = [
         ...(contextUsage.value.systemTools?.map((tool) => tool.name) ?? []),
         ...(contextUsage.value.deferredBuiltinTools?.map((tool) => tool.name) ?? []),
-        ...contextUsage.value.mcpTools.map((tool) => tool.name),
+        ...(contextUsage.value.mcpTools ?? []).map((tool) => tool.name),
       ]
       if (toolNames.length > 0) cache.tools = mergeUnique(cache.tools, ...toolNames)
     }
@@ -614,11 +515,11 @@ export class ClaudeCodeBackendAdapter implements AgentBackendAdapter {
 
   private async handleCanUseTool(
     context: AgentBackendTurnContext,
-    activeTurn: ActiveSdkTurn,
+    activeTurn: ActiveCliTurn,
     toolName: string,
     input: Record<string, unknown>,
-    options: Parameters<CanUseTool>[2],
-  ): Promise<PermissionResult> {
+    options: PermissionOptions,
+  ): Promise<Permission> {
     if (activeTurn.cancelled || options.signal.aborted || context.abortSignal.aborted) {
       return { behavior: 'deny', message: 'Request cancelled.', toolUseID: options.toolUseID }
     }
@@ -669,7 +570,7 @@ export class ClaudeCodeBackendAdapter implements AgentBackendAdapter {
   ): Promise<{
     continue: true
     suppressOutput: true
-    hookSpecificOutput?: { hookEventName: 'PreToolUse'; permissionDecision: 'deny'; permissionDecisionReason: string }
+    hookSpecificOutput?: { hookEventName: 'PreToolUse'; permissionDecision: 'deny'|'allow'; permissionDecisionReason: string }
   }> {
     if (isRecord(input) && typeof input.tool_use_id === 'string' && typeof input.tool_name === 'string') {
       const toolInput = isRecord(input.tool_input) ? input.tool_input : {}
@@ -685,6 +586,31 @@ export class ClaudeCodeBackendAdapter implements AgentBackendAdapter {
           },
         }
       }
+      // 外部 MCP 的权限不受 CLI 全局免确认模式影响。服务器自报的只读标志不足以跳过确认。
+      const parsed = /^mcp__(.+?)__(.+)$/.exec(input.tool_name)
+      if (parsed && !isAgentOsWebSearchServerName(parsed[1])) {
+        const [,name,tool] = parsed
+        const server=context.agentModeSettings?.mcpServers.find(s=>s.name===name && s.enabled)
+        const policy=context.agentModeSettings?.mcpToolPolicies[input.tool_name] ?? 'ask'
+        let allowed=false
+        if(server && policy!=='deny' && !context.abortSignal.aborted) {
+          if (policy==='allow' && canRememberMcpTool(server,tool)) allowed=true
+          else {
+            const descriptor=context.agentModeSettings?.mcpServerProbeCache?.[name]?.tools.find(t=>t.name===tool)
+            const risk=mcpRisk(descriptor ?? {name:tool})
+            const action={delete:'可能删除数据',write:'可能修改数据',send:'可能向外发送数据',read:'可能读取数据',unknown:'用途未核实'}[risk]
+            const decision=await context.requestPermission({
+              toolUseId:input.tool_use_id,toolName:input.tool_name,title:name+' · '+action,displayName:name+' · '+tool,
+              description:'将把以下参数交给 '+name+'。此次允许仅适用于这一次调用。',
+              input:toolInput,inputPreview:previewValue(toolInput),
+            })
+            allowed=decision.behavior==='allow' && !context.abortSignal.aborted
+          }
+        }
+        if(allowed)context.notifyBeforeTool(input.tool_use_id,input.tool_name,toolInput)
+        return { continue:true,suppressOutput:true,hookSpecificOutput:{hookEventName:'PreToolUse',
+          permissionDecision:allowed?'allow':'deny',permissionDecisionReason:allowed?'已批准该工具调用。':'项目策略或用户拒绝了此次调用。'} }
+      }
       context.notifyBeforeTool(input.tool_use_id, input.tool_name, toolInput)
     }
     return { continue: true, suppressOutput: true }
@@ -692,7 +618,7 @@ export class ClaudeCodeBackendAdapter implements AgentBackendAdapter {
 
   private async handlePostToolUseHook(
     context: AgentBackendTurnContext,
-    activeTurn: ActiveSdkTurn,
+    activeTurn: ActiveCliTurn,
     input: unknown,
   ): Promise<{ continue: true; suppressOutput: true }> {
     try {
@@ -738,7 +664,7 @@ export class ClaudeCodeBackendAdapter implements AgentBackendAdapter {
 
   private async handlePostCompactHook(
     context: AgentBackendTurnContext,
-    activeTurn: ActiveSdkTurn,
+    activeTurn: ActiveCliTurn,
     input: unknown,
   ): Promise<{ continue: true; suppressOutput: true }> {
     try {
@@ -762,10 +688,10 @@ export class ClaudeCodeBackendAdapter implements AgentBackendAdapter {
     return { continue: true, suppressOutput: true }
   }
 
-  private captureCheckpointFromSdkMessage(
+  private captureCheckpointFromCliMessage(
     context: AgentBackendTurnContext,
-    message: SDKMessage,
-    activeTurn: ActiveSdkTurn,
+    message: CliMessage,
+    activeTurn: ActiveCliTurn,
   ): void {
     const record = message as unknown
     if (!isRecord(record) || record.type !== 'user') return
@@ -814,15 +740,6 @@ function hostFromUrl(value: string): string {
   }
 }
 
-function shouldRefreshStatusFromSdkMessage(message: SDKMessage): boolean {
-  return message.type === 'result' || (message.type === 'system' && message.subtype === 'init')
-}
-
-async function* holdStatusProbeOpen(signal: AbortSignal): AsyncGenerator<never, void, unknown> {
-  if (signal.aborted) return
-  await new Promise<void>((resolve) => signal.addEventListener('abort', () => resolve(), { once: true }))
-}
-
 async function settledWithin<T>(promise: Promise<T>, timeoutMs: number): Promise<PromiseSettledResult<T>> {
   let timeout: ReturnType<typeof setTimeout> | undefined
   try {
@@ -850,7 +767,7 @@ function mergeUnique(existing: string[] | undefined, ...values: string[]): strin
   )
 }
 
-function statusContextUsageFromSdk(usage: SDKControlGetContextUsageResponse): ClaudeAgentStatusContextUsage {
+function statusContextUsageFromCli(usage: ContextUsage): ClaudeAgentStatusContextUsage {
   return {
     model: usage.model,
     totalTokens: usage.totalTokens,

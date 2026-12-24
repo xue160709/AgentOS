@@ -1,8 +1,20 @@
 /**
- * Project-level MCP config adapters for Claude Agent SDK runtime options.
+ * Project-level MCP config adapters for Claude Code CLI runtime options.
  */
 
-import type { McpServerConfig, McpServerToolPolicy } from '@anthropic-ai/claude-agent-sdk'
+export type McpServerToolPolicy = { name: string; permission_policy: 'always_allow' | 'always_ask' | 'always_deny' }
+export type LocalTool = {
+  name: string
+  description: string
+  inputSchema: Record<string, unknown>
+  handler: (input: Record<string, unknown>) => Promise<unknown>
+}
+export type McpServerConfig =
+  | { type: 'stdio'; cwd?: string; command: string; args: string[]; env?: Record<string, string>; alwaysLoad?: boolean }
+  | { type: 'http' | 'sse'; url: string; headers?: Record<string, string>; tools?: McpServerToolPolicy[]; alwaysLoad?: boolean }
+  | { type: 'local'; name: string; tools: LocalTool[] }
+
+import { createHash } from 'node:crypto'
 import { existsSync, readdirSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -16,6 +28,8 @@ export type McpRuntimeOptions = {
   disallowedTools?: string[]
   toolAliases?: Record<string, string>
   configSignature: string
+  versions?: Record<string,string | undefined>
+  authFailures?: string[]
   unresolvedEnv: McpEnvReference[]
 }
 
@@ -41,14 +55,16 @@ export function buildMcpRuntimeOptions(
   for (const server of settings?.mcpServers ?? []) {
     if (!server.enabled) continue
     const name = normalizeMcpServerName(server.name)
-    if (!name) continue
+    if (!name || name === 'agentos-web' || name==='__proto__') continue
 
     if (server.transport === 'stdio') {
       const command = resolveMcpTemplate(server.command, executableEnv, unresolvedEnv, name, 'command').trim()
       if (!command) continue
+      const cwd = resolveMcpTemplate(server.cwd ?? '',executableEnv,unresolvedEnv,name,'cwd').trim()
       const resolvedEnv = withExecutablePathEnv(resolveMcpRecord(server.env, executableEnv, unresolvedEnv, name, 'env'), executableEnv)
       mcpServers[name] = {
         type: 'stdio',
+        ...(cwd ? {cwd:expandHomePath(cwd,executableEnv)} : {}),
         command: resolveMcpExecutableCommand(command, executableEnv),
         args: server.args.map((arg, index) => resolveMcpTemplate(arg, executableEnv, unresolvedEnv, name, `args[${index}]`)),
         env: Object.keys(resolvedEnv).length > 0 ? resolvedEnv : undefined,
@@ -73,12 +89,12 @@ export function buildMcpRuntimeOptions(
   const allowedTools = uniqueStrings([
     ...baseAllowedTools,
     ...Object.entries(settings?.mcpToolPolicies ?? {})
-      .filter(([, policy]) => policy === 'allow')
+      .filter(([key, policy]) => policy === 'allow' && /^mcp__[\w.-]+__[\w.-]+$/.test(key))
       .map(([toolName]) => toolName),
   ])
   const disallowedTools = uniqueStrings(
     Object.entries(settings?.mcpToolPolicies ?? {})
-      .filter(([, policy]) => policy === 'deny')
+      .filter(([key, policy]) => policy === 'deny' && /^mcp__[\w.-]+__[\w.-]+$/.test(key))
       .map(([toolName]) => toolName),
   )
 
@@ -86,10 +102,12 @@ export function buildMcpRuntimeOptions(
     mcpServers: Object.keys(mcpServers).length > 0 ? mcpServers : undefined,
     allowedTools,
     disallowedTools: disallowedTools.length > 0 ? disallowedTools : undefined,
-    configSignature: JSON.stringify({
+    versions:Object.fromEntries((settings?.mcpServers??[]).map(s=>[s.name,s.configSignature])),
+    authFailures: (settings?.mcpServers??[]).filter(s=>s.authFailed).map(s=>s.name),
+    configSignature: createHash('sha256').update(JSON.stringify({
       servers: settings?.mcpServers ?? [],
       policies: settings?.mcpToolPolicies ?? {},
-    }),
+    })).digest('hex'),
     unresolvedEnv,
   }
 }
@@ -110,6 +128,8 @@ export function mergeMcpRuntimeOptions(...runtimes: McpRuntimeOptions[]): McpRun
     allowedTools: uniqueStrings(runtimes.flatMap((runtime) => runtime.allowedTools)),
     disallowedTools: uniqueStrings(runtimes.flatMap((runtime) => runtime.disallowedTools ?? [])),
     toolAliases: Object.keys(toolAliases).length > 0 ? toolAliases : undefined,
+    versions:Object.assign({},...runtimes.map(r=>r.versions)),
+    authFailures:runtimes.flatMap(r=>r.authFailures??[]),
     configSignature: JSON.stringify(runtimes.map((runtime) => runtime.configSignature)),
     unresolvedEnv,
   }

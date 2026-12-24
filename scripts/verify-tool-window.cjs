@@ -1,0 +1,223 @@
+// Production renderer and preload, real CliToolManager, simulated vendor transport and executables.
+const assert = require('node:assert/strict')
+const { setTimeout: delay } = require('node:timers/promises')
+const ids = ['claude-code', 'codex', 'deepseek-harness', 'antigravity']
+exports.fixture = ({ profile, load, backends, catalogChanged, emit }) => {
+  const { CliToolManager } = load('electron/cli-tools/manager.ts')
+  const installed = {},
+    versions = {},
+    opened = [],
+    logins = [],
+    installs = []
+  const state = { hold: false, fail: false, offline: false }
+  const sync = () => {
+    for (const id of ids) backends.backends[id].installed = Boolean(installed[id])
+  }
+  sync()
+  const store = {
+    load: () => structuredClone(backends),
+    save: (next) => {
+      Object.assign(backends, next)
+      sync()
+      return backends
+    },
+  }
+  const manager = new CliToolManager({
+    data: profile,
+    emit,
+    catalogChanged,
+    store,
+    open: async (url) => {
+      opened.push(url)
+    },
+    runtime: {
+      locate(id, custom) {
+        const found = installed[id]
+        return found && (!custom || custom === found.path)
+          ? { id, identity: found.path, ...found }
+          : { id, origin: 'missing' }
+      },
+      async login({ id }) {
+        logins.push(id)
+      },
+      async localVersion(path) {
+        return Object.values(installed).find((entry) => entry.path === path).version
+      },
+      async getRelease(id) {
+        if (state.offline) throw new Error('fixture-no-real-key')
+        return { version: versions[id] || '2.0.0' }
+      },
+      async installRelease({ installation, release, signal, commit, progress }) {
+        const { id } = installation
+        installs.push(id)
+        progress('downloading', 37)
+        while (state.hold) await delay(20, null, { signal })
+        if (state.fail) throw new Error('fixture-no-real-key')
+        const path =
+          installed[id]?.path ||
+          '/Users/sample/.local/bin/' +
+            { 'claude-code': 'claude', codex: 'codex', 'deepseek-harness': 'dsh', antigravity: 'agy' }[id]
+        const old = installed[id]
+        progress('installing')
+        await delay(70, null, { signal })
+        progress('verifying')
+        installed[id] = { origin: 'managed', path, version: release.version }
+        try {
+          await commit(path)
+          sync()
+        } catch (error) {
+          installed[id] = old
+          throw error
+        }
+      },
+    },
+  })
+  return { state, installed, versions, opened, logins, installs, manager, backends, sync }
+}
+
+exports.verify = async ({ main, js, body, count, click, capture, until, wait, pass, toolFixture: f }) => {
+  const run = (source) => js(main, source)
+  const go = (hash) => run('location.hash=' + JSON.stringify(hash))
+  const find = (sel) => until(() => count(main, sel), sel)
+  const press = (sel) => click(main, sel)
+  const see = (text) => until(async () => (await body(main)).includes(text), text)
+  const snap = async (label) => {
+    await run('document.querySelector(".model-tools")?.scrollIntoView({block:"nearest"})')
+    await wait(190)
+    await capture(main, 'tools-' + label)
+  }
+  const row = (id) => '#model-tool-' + id
+  const toggle = (id) => row(id) + ' input[role=switch]'
+  const install = (id) => '[data-testid=install-' + id + ']'
+  const update = (id) => '[data-testid=update-' + id + ']'
+  const confirm = '[data-testid=tool-confirm]'
+  const cc = 'claude-code'
+  const details = row(cc) + ' .model-tool-more'
+  const cs = (id) => 'document.querySelector(' + JSON.stringify(toggle(id)) + ')'
+  const ready = async (id) => {
+    await find(toggle(id))
+    await until(() => run(cs(id) + '.checked && !' + cs(id) + '.disabled'), 'enabled ' + id)
+  }
+  await see('原工具或模型不可用')
+  assert.ok((await body(main)).includes('日报'))
+  await snap('01-history')
+  await go('settings/general')
+  await find(install(cc))
+  assert.equal(await count(main, '.model-tools .model-tool'), 4)
+  assert.equal(await count(main, '.model-tools [role=switch]'), 0)
+  await snap('02-empty')
+  await press('.settings-provider-row .model-tool-link')
+  await find('#panel-claude-code')
+  await press(details)
+  for (const id of ids) await find(install(id))
+  await press(install(cc))
+  await find(confirm)
+  assert.ok(await run('document.querySelector("dialog[open]").contains(document.activeElement)'))
+  await snap('03-confirm')
+  await press('dialog[open] .btn-ghost')
+  assert.equal(f.installs.length, 0)
+  f.state.fail = true
+  await press(install(cc))
+  await press(confirm)
+  await find(row(cc) + ' [role=alert]')
+  assert.ok(!(await body(main)).includes('fixture-no-real-key'))
+  await snap('04-retry')
+  f.state.fail = false
+  f.state.hold = true
+  await press(install(cc))
+  await press(confirm)
+  await see('37%')
+  await press(row(cc) + ' .model-tool-heading .btn-ghost')
+  await see('已取消')
+  assert.equal(f.installed[cc], undefined)
+  await press(install(cc))
+  await press(confirm)
+  await see('37%')
+  await go('')
+  await find('textarea.chat-input')
+  await go('settings/general')
+  await see('37%')
+  await snap('05-progress')
+  f.state.hold = false
+  await ready(cc)
+  await see('登录 Claude Code')
+  await snap('06-ready')
+  await press(row(cc) + ' .model-tool-panel .btn-secondary')
+  await see('登录成功')
+  assert.deepEqual(f.logins, [cc])
+  await press(details)
+  await go('')
+  await find('#composer-model-trigger')
+  await until(async () => !(await body(main)).includes('原工具或模型不可用'), 'recover selection')
+  pass('AC-CLI-001/002/006 historical view, missing tools, cancel, retry, navigate, login and recover')
+  await go('settings/general')
+  await ready(cc)
+  f.installed.codex = { origin: 'manual', version: '1.2.3', path: '/Users/sample/dev/codex' }
+  f.versions[cc] = '2.1.0'
+  f.sync()
+  await press('[data-testid=tools-check]:not(:disabled)')
+  await find(update('codex'))
+  await find(update(cc))
+  await snap('07-available')
+  await press(update('codex'))
+  await until(() => f.opened.length === 1, 'vendor instructions')
+  assert.ok(f.opened[0].startsWith('https://developers.openai.com/'))
+  assert.ok(!f.installs.includes('codex'))
+  await press(update(cc))
+  await see('2.0.0 → 2.1.0')
+  f.state.hold = true
+  await press(confirm)
+  await see('37%')
+  await press(toggle('codex'))
+  await until(() => f.backends.backends.codex.enabled, 'independent changes')
+  f.state.hold = false
+  await see('更新完成')
+  assert.ok(f.backends.backends.codex.enabled)
+  assert.equal(f.installed[cc].version, '2.1.0')
+  await press(details)
+  await see('/Users/sample/.local/bin/claude')
+  await press(row(cc) + ' details summary')
+  await snap('08-advanced')
+  await press(details)
+  f.state.offline = true
+  await press('[data-testid=tools-check]:not(:disabled)')
+  await find(row(cc) + ' [role=alert]')
+  assert.ok(!(await body(main)).includes('fixture-no-real-key'))
+  await ready(cc)
+  f.state.offline = false
+  await press('[data-testid=tools-check]:not(:disabled)')
+  await until(async () => !(await count(main, '.model-tools [role=alert]')), 'online retry')
+  pass('AC-CLI-003/004/005 scoped update, manual origin, concurrent preferences, network recovery')
+  for (const id of ['deepseek-harness', 'antigravity']) {
+    await press(install(id))
+    if (id === 'deepseek-harness') await see('Node.js')
+    await press(confirm)
+    await ready(id)
+    await find(row(id) + ' .model-tool-panel')
+    if (id === 'antigravity')
+      assert.ok(!(await run('document.querySelector("#panel-antigravity").innerText')).includes('使用我的模型'))
+    await press(row(id) + ' .model-tool-more')
+  }
+  await snap('09-installed')
+  main.setContentSize(700, 670)
+  await wait(260)
+  await snap('10-narrow')
+  const { nativeTheme } = require('electron')
+  nativeTheme.themeSource = 'dark'
+  await until(() => run('matchMedia("(prefers-color-scheme:dark)").matches'), 'system dark appearance')
+  await snap('10-dark')
+  nativeTheme.themeSource = 'system'
+  assert.ok(
+    await run('[...document.querySelectorAll(".model-tool-heading")].every(el=>el.scrollWidth<=el.clientWidth+1)'),
+  )
+  for (const id of ids) await press(toggle(id))
+  await until(() => ids.every((id) => !f.backends.backends[id].enabled), 'disabled all')
+  await go('')
+  await see('原工具或模型不可用')
+  await go('settings/general')
+  await find(toggle(cc))
+  assert.equal(await count(main, '.model-tools [role=switch]:checked'), 0)
+  assert.equal(await count(main, '.model-tools .model-tool-panel'), 0)
+  await snap('11-disabled')
+  pass('AC-CLI-001/006 four installed tools, narrow window, disabled state persists, no hidden fallback')
+}

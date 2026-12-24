@@ -23,11 +23,11 @@ export default defineConfig({
     electron({
       main: {
         // 等价于 `build.lib.entry` / Shortcut for `build.lib.entry`.
-        entry: 'electron/main.ts',
+        entry: { main: 'electron/main.ts', 'activity-worker': 'electron/activity/worker.ts' },
         vite: {
           build: {
             rollupOptions: {
-              external: ['@anthropic-ai/claude-agent-sdk', 'electron-updater'],
+              external: ['electron-updater'],
             },
           },
         },

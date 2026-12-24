@@ -46,7 +46,12 @@ export function outputText(value: unknown): string {
 }
 
 type Patch = Omit<SubagentEvent, 'type' | 'requestId' | 'agentKey'>
-export type TimelineContext = { requestId: string; assistantMessageId: string; emit: (event: ClaudeChatEvent) => void }
+export type TimelineContext = {
+  requestId: string
+  assistantMessageId: string
+  emit: (event: ClaudeChatEvent) => void
+  reportUsage?: (sample: import('../activity/usage').Sample) => void
+}
 
 // 每轮分配本地序号，避免向渲染进程暴露可复用的子会话 ID。只接收已建立归属的子流。
 export class Timeline {

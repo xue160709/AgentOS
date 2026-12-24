@@ -1,18 +1,17 @@
 /**
- * 将渲染进程提交的附件规范化为 SDK 用户消息。
- * Normalize renderer attachments into SDK user prompt payloads.
+ * 将渲染进程提交的附件规范化为 CLI 用户消息。
+ * Normalize renderer attachments into CLI user prompt payloads.
  */
 
 import os from 'node:os'
 import path from 'node:path'
-import type { SDKUserMessage } from '@anthropic-ai/claude-agent-sdk'
 import type { ClaudeChatAttachment } from '../../src/claude-chat-types'
 import { isRecord } from './value-formatters'
 
 const SUPPORTED_IMAGE_MIME_TYPES = new Set(['image/jpeg', 'image/png', 'image/gif', 'image/webp'])
 
 type SupportedImageMimeType = 'image/jpeg' | 'image/png' | 'image/gif' | 'image/webp'
-type SDKUserMessageContent = Exclude<SDKUserMessage['message']['content'], string>
+type CliUserContent = ({ type: 'text'; text: string } | { type: 'image'; source: { type: 'base64'; media_type: SupportedImageMimeType; data: string } })[]
 
 /** 过滤并规范化 IPC 传来的附件数组 / Sanitize attachment array from IPC */
 export function normalizeSubmitAttachments(value: unknown): ClaudeChatAttachment[] {
@@ -55,15 +54,9 @@ export function normalizeSubmitAttachments(value: unknown): ClaudeChatAttachment
   return attachments
 }
 
-/** 文本或多模态附件转成 SDK prompt（字符串或异步迭代）/ Build SDK prompt string or async user message stream */
-export function buildSdkPromptInput(prompt: string, attachments: ClaudeChatAttachment[]): string | AsyncIterable<SDKUserMessage> {
-  if (attachments.length === 0) return prompt
-  const content = buildSdkUserContent(prompt, attachments)
-  return singleUserMessage(content)
-}
-
-function buildSdkUserContent(prompt: string, attachments: ClaudeChatAttachment[]): SDKUserMessageContent {
-  const content: SDKUserMessageContent = []
+export function buildCliPromptInput(prompt: string, attachments: ClaudeChatAttachment[]): string | CliUserContent {
+  if (!attachments.length) return prompt
+  const content: CliUserContent = []
   const trimmedPrompt = prompt.trim()
   if (trimmedPrompt) {
     content.push({ type: 'text', text: trimmedPrompt })
@@ -98,17 +91,6 @@ function buildSdkUserContent(prompt: string, attachments: ClaudeChatAttachment[]
     content.push({ type: 'text', text: '请阅读这些附件。' })
   }
   return content
-}
-
-async function* singleUserMessage(content: SDKUserMessageContent): AsyncGenerator<SDKUserMessage> {
-  yield {
-    type: 'user',
-    message: {
-      role: 'user',
-      content,
-    },
-    parent_tool_use_id: null,
-  }
 }
 
 function formatTextAttachmentForPrompt(attachment: ClaudeChatAttachment): string {

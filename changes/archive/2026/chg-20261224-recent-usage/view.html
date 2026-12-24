@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="change-status" content="verified">
+<meta name="change-revision" content="2">
+<meta name="change-stage" content="完成">
+<title>最近对话、Token 用量与思考强度 · 验收</title>
+<style>
+*{box-sizing:border-box}body{max-width:950px;margin:0 auto;padding:5vh clamp(16px,4vw,42px);font:16px/1.65 system-ui,sans-serif;color:#192f36;background:#f4f6f5}header,section,footer{padding:20px 0;border-bottom:1px solid #ccd9d6}header p,footer,small,figcaption{font-size:14px;color:#47655f}h1{font-size:clamp(25px,4vw,37px);line-height:1.36;letter-spacing:-.03em}h2{font-size:20px;margin:0 0 12px}p{margin:8px 0}a{color:#006456;text-underline-offset:3px}strong{color:#046154}figure{margin:18px 0}img{width:100%;display:block;background:white;border-radius:10px;border:1px solid #d4dedb}figcaption{margin-top:5px}.scroll{overflow:auto}table{width:100%;min-width:500px;border-collapse:collapse;font-variant-numeric:tabular-nums}th,td{text-align:right;border-bottom:1px solid #dae3e0;padding:9px}th:first-child,td:first-child{text-align:left}tfoot{background:#e4efeb;font-weight:650}li{margin-bottom:10px}
+</style>
+</head>
+<body>
+<header><p>AgentOS · 2026 年 12 月 24 日 · 修订 2 · 独立验收 6 / 6 通过</p>
+<h1>最近对话、Token 用量与思考强度</h1>
+<p>四个 CLI 均完成真实主子任务。切换强度后，第二轮沿用原会话。</p></header>
+<section><h2>需要你决定什么</h2><p>无需追加决定。两个入口沿用现有侧栏和全局设置。当前改动保留在本地工作区。</p></section>
+<section><h2>在哪里使用</h2>
+<ul><li><strong>项目列表下方 → 最近</strong>　只列主对话。工作区对话可以继续，外部工具的本地记录只读。进入聊天后可展开子代理的工具和回复。</li>
+<li><strong>全局设置 → 模型与工具</strong>　首页展示总量和四个工具的用量。切换时间范围可查看模型、项目和每天的明细。</li>
+<li><strong>聊天输入区 → 思考强度</strong>　主窗口和 Runtime 都按模型能力显示档位。仅改强度可继续对话，恢复默认后由工具决定。</li></ul>
+<figure><a href="../../../../test-results/recent-usage/native/settings.png"><img alt="全局设置首页中四个工具的 Token 用量" src="../../../../test-results/recent-usage/native/settings.png"></a><figcaption>生产构建使用隔离的实测样本显示用量。点击可查看原图。</figcaption></figure>
+<p><a href="../../../../test-results/recent-usage/native/antigravity.png">聊天里的子代理</a> · <a href="../../../../test-results/recent-usage/legacy/codex.png">旧对话回放</a> · <a href="../../../../test-results/recent-usage/effort/runtime-codex.png">Runtime 中的强度选择</a></p></section>
+<section><h2>四个 CLI 的实跑结果</h2>
+<p>以下为选定的 8 轮成功样本。第一轮包含一个原生子代理，第二轮为原会话的新增用量。三种回放方式得到相同结果。</p>
+<div class="scroll"><table><thead><tr><th>工具</th><th>低档首轮</th><th>高档续聊</th><th>累计 Token</th></tr></thead>
+<tbody><tr><td>Claude Code</td><td>57,969</td><td>13,718</td><td>71,687</td></tr>
+<tr><td>Codex</td><td>177,523</td><td>34,384</td><td>211,907</td></tr>
+<tr><td>DeepSeek Harness</td><td>64,441</td><td>13,331</td><td>77,772</td></tr>
+<tr><td>Antigravity</td><td>94,476</td><td>19,578</td><td>114,054</td></tr></tbody>
+<tfoot><tr><td>合计</td><td>394,409</td><td>81,011</td><td>475,420</td></tr></tfoot></table></div></section>
+<section><h2>统计口径与限制</h2>
+<p>只汇总本机保留的记录和运行收据。工具未提供的字段显示「—」，部分可知的数值标「≥」。已包含在总量中的子任务、缓存或推理消耗不会再次加总。</p>
+<p>Claude Code 使用本机配置的 GLM-5.3 兼容账号。实测核对参数传递、会话与回执，无法据此推出服务内部推理量或账单金额。</p></section>
+<footer><a href="verification.md">逐项实测与限制</a> · <a href="ExampleMapping.md">验收场景</a> · <a href="../../../../test-results/recent-usage/summary.md">记录与截图</a></footer>
+</body></html>

@@ -1,3 +1,5 @@
+import { effortField, isEffort } from '../src/reasoning-effort'
+import { projectCliBackends } from './chat-model-projection'
 import { publicModels } from '../src/shared-models'
 /** Injectable Runtime Chat IPC seam. R3-02 deliberately does not register it in main.ts. */
 import type { ChatModelPick } from '../src/claude-chat-types'
@@ -234,32 +236,17 @@ function saveViewStateInput(raw: unknown): SaveRuntimeDevelopmentWindowViewState
 function presenceInput(raw: unknown): ReportRuntimeChatPresenceInput | null { return exactOptional(raw, [], ['selectedThreadId']) && (raw.selectedThreadId === undefined || typeof raw.selectedThreadId === 'string') ? { selectedThreadId: raw.selectedThreadId as string | undefined } : null }
 
 function chatModelPick(raw: unknown): ChatModelPick | null {
-  if (!exactOptional(raw, ['providerId', 'anthropicModel'], ['backendId']) || !string(raw.providerId) || !string(raw.anthropicModel)) return null
+  if (!exactOptional(raw, ['providerId', 'anthropicModel'], ['backendId','reasoningEffort']) || !string(raw.providerId) || !string(raw.anthropicModel)) return null
+  if (raw.reasoningEffort !== undefined && !isEffort(raw.reasoningEffort)) return null
+  const effort = effortField(raw.reasoningEffort)
   if (raw.backendId !== undefined) {
     if (!string(raw.backendId)) return null
-    return raw.backendId !== 'claude-code' ? { backendId: raw.backendId, providerId: raw.providerId, anthropicModel: raw.anthropicModel } : { providerId: raw.providerId, anthropicModel: raw.anthropicModel }
+    return raw.backendId !== 'claude-code' ? { backendId: raw.backendId, providerId: raw.providerId, anthropicModel: raw.anthropicModel, ...effort } : { providerId: raw.providerId, anthropicModel: raw.anthropicModel, ...effort }
   }
-  return { providerId: raw.providerId, anthropicModel: raw.anthropicModel }
+  return { providerId: raw.providerId, anthropicModel: raw.anthropicModel, ...effort }
 }
 function chatAttachments(raw: unknown): ProjectChatAttachment[] | null { if (!Array.isArray(raw) || raw.length > 8) return null; const items = raw.map(chatAttachment); return items.some((item) => item === null) ? null : items as ProjectChatAttachment[] }
 function chatAttachment(raw: unknown): ProjectChatAttachment | null { if (!record(raw) || !string(raw.id) || (raw.kind !== 'text' && raw.kind !== 'image') || !string(raw.name) || !string(raw.mimeType) || typeof raw.size !== 'number' || !Number.isFinite(raw.size) || raw.size < 0) return null; const allowed = raw.kind === 'text' ? ['id', 'kind', 'name', 'mimeType', 'size', 'text', 'preview'] : ['id', 'kind', 'name', 'mimeType', 'size', 'base64', 'preview', 'dataUrl']; if (Object.keys(raw).some((key) => !allowed.includes(key))) return null; return raw as ProjectChatAttachment }
-
-function projectCliBackends(raw: unknown): ProjectChatModelCatalog['cliBackends'] | undefined {
-  if (!record(raw) || !record(raw.backends)) return undefined
-  const out: Record<string, { enabled: boolean; executablePath: string; defaultModel: string; models: string[]; extraArgs: string[] }> = {}
-  for (const id of ['codex', 'antigravity', 'deepseek-harness'] as const) {
-    const entry = raw.backends[id]
-    if (!record(entry)) continue
-    out[id] = {
-      enabled: entry.enabled === true,
-      executablePath: '',
-      defaultModel: typeof entry.defaultModel === 'string' ? entry.defaultModel : '',
-      models: Array.isArray(entry.models) ? entry.models.filter((m): m is string => typeof m === 'string') : [],
-      extraArgs: [],
-    }
-  }
-  return { version: 1, backends: out as NonNullable<ProjectChatModelCatalog['cliBackends']>['backends'] }
-}
 
 function projectModelCatalog(raw: unknown): ProjectChatResult<ProjectChatModelCatalog> {
   // 空的活动覆盖项和模型档位均是有效配置；只有标识字段要求非空。

@@ -90,7 +90,7 @@ try {
   const {DeepSeekHarnessBackendAdapter}=load('electron/agent-backends/deepseek-harness/adapter.ts')
   const config=()=>({enabled:true,executablePath:'',defaultModel:'other',models:['other'],profile:'sdk'})
   const adapters=[
-    new ClaudeCodeBackendAdapter({appRoot:root,resolveConfig:p=>store.resolve(p),resolveAgentModeSettings:async()=>undefined,
+    new ClaudeCodeBackendAdapter({appRoot:root,resolveTool:config,resolveConfig:p=>store.resolve(p),resolveAgentModeSettings:async()=>undefined,
       resolveWebSearchSettings:async()=>({mode:'off'})}),
     new CodexBackendAdapter(config,p=>store.resolveCli(p)),
     new DeepSeekHarnessBackendAdapter(config,p=>store.resolveCli(p)),

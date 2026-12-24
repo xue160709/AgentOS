@@ -1,0 +1,13 @@
+{
+  "change":"chg-20261224-claude-current",
+  "revision":1,
+  "attempt":3,
+  "verify_commit":"fbb9eeb823188e7ae994c6e6f0a0d2ff081620a8",
+  "result":"BLOCKED",
+  "archive_allowed":false,
+  "reason":"Coordinator stopped this attempt after the voice error static privacy gate failed.",
+  "new":{"acceptance_pending":3,"design_pending":3},
+  "regression":{"acceptance_pending":9,"design_pending":4},
+  "executed":["baseline.log","versions.log"],
+  "report":"report.md"
+}

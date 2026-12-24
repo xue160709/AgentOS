@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="change-status" content="verified"><meta name="change-revision" content="1"><meta name="change-stage" content="完成">
+<title>模型与工具 · AgentOS</title>
+<style>
+:root{color-scheme:light dark;--bg:#faf9f6;--fg:#252723;--muted:#626962;--line:#d9dbd2;--tint:#e4eee6;--green:#225d44;--paper:#fff}
+@media(prefers-color-scheme:dark){:root{--bg:#191c1a;--fg:#f1f1eb;--muted:#b9c1b9;--line:#404840;--green:#a5d3ae;--tint:#233a2e;--paper:#202421}}
+*{box-sizing:border-box}body{background:var(--bg);color:var(--fg);margin:0;font:16px/1.68 -apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif}
+main{max-width:1030px;margin:auto;padding:34px clamp(18px,5vw,54px) 56px}
+header,footer,.notice,.nav{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+header,footer{justify-content:space-between;color:var(--muted);font-size:13px}header b{letter-spacing:.08em;color:var(--fg)}a{color:var(--green);text-underline-offset:.26em}
+header{padding-bottom:18px;border-bottom:1px solid var(--line)}h1,h2,h3,p{margin:0}h1{font-size:clamp(34px,6vw,58px);line-height:1.14;letter-spacing:-.035em;margin:36px 0 14px}
+.lead{font-size:clamp(17px,2.3vw,21px);max-width:36em}
+h2{font-size:clamp(21px,3vw,26px);line-height:1.4;letter-spacing:-.02em;margin-bottom:12px}h3{font-size:17px;margin-bottom:5px}section{margin:38px 0}
+.notice{border-radius:12px;background:var(--tint);color:var(--green);padding:14px 20px;font-size:15px;margin:24px 0 32px}.notice h2{font-size:15px;margin:0}
+.steps{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}.steps div{border-top:2px solid var(--line);padding:14px 5px 0 0}
+.steps b{color:var(--green);font-size:13px;display:block;font-variant-numeric:tabular-nums;margin-bottom:8px}
+.steps p,figcaption,dd,.note{color:var(--muted);font-size:15px}.note{font-size:13px;margin-top:9px}
+.nav{gap:7px}button{font:inherit;font-size:14px;cursor:pointer;border:1px solid var(--line);color:var(--fg);background:var(--paper);border-radius:9px;padding:7px 12px}
+button:hover{border-color:var(--green)}button[aria-pressed=true]{color:var(--bg);background:var(--fg);border-color:var(--fg)}
+:focus-visible{outline:3px solid var(--green);outline-offset:3px}
+figure{margin:15px 0 0}figcaption{margin:0 0 13px}
+figure a{display:block;border-radius:14px;overflow:hidden;border:1px solid var(--line);box-shadow:0 6px 24px #141e1520}
+img{display:block;width:100%;height:auto}dl{margin:0}dl div{display:grid;grid-template-columns:11em 1fr;column-gap:18px;padding:14px 0;border-top:1px solid var(--line)}dt{font-weight:600}dd{margin:0}
+footer{border-top:1px solid var(--line);padding-top:20px}footer nav{display:flex;flex-wrap:wrap;gap:18px}
+@media(max-width:640px){main{padding-top:20px}.steps,dl div{grid-template-columns:1fr}.notice{display:block}.steps b{display:inline;margin-right:8px}.steps h3{display:inline}.steps p,dd{margin-top:5px}.steps{gap:17px}button{padding:6px 10px}.nav{gap:6px}section{margin:28px 0}}
+@media print{.nav{display:none}figure a{box-shadow:none}section,figure{break-inside:avoid}}
+</style></head><body><main>
+<header><b>AgentOS　/　全局设置</b><span>2026.12.24　·　独立正式验收通过</span></header>
+<h1>模型与工具</h1>
+<p class="lead">第一次使用，选一个工具装好就能开始配置。以后在同一页看版本、更新工具和管理自己的模型。</p>
+<section class="notice"><h2>需要你决定什么</h2><p>本次没有待定事项。9 项场景与 4 项设计约束均已通过。</p></section>
+<section><h2>找到适合自己的入口</h2><div class="steps">
+<div><b>01</b><h3>还没安装</h3><p>在「AI 工具」点「安装」。从官方渠道下载，验证通过后自动启用。</p></div>
+<div><b>02</b><h3>电脑上已经有了</h3><p>打开开关，继续用原有登录。需要确认程序路径时，点工具旁的「⋯」。</p></div>
+<div><b>03</b><h3>手里有 API Key</h3><p>在「我的模型」添加一次账号，查看每个型号能用在哪些工具上。</p></div>
+</div></section>
+<section><h2>在真实窗口里看操作</h2>
+<div role="group" aria-label="选择界面状态" class="nav"><button type="button" aria-pressed="true" aria-controls="scene-0">版本与更新</button>
+<button type="button" aria-pressed="false" aria-controls="scene-1">首次使用</button>
+<button type="button" aria-pressed="false" aria-controls="scene-2">确认安装</button>
+<button type="button" aria-pressed="false" aria-controls="scene-3">下载中</button>
+<button type="button" aria-pressed="false" aria-controls="scene-4">安装完成</button>
+<button type="button" aria-pressed="false" aria-controls="scene-5">遇到问题</button>
+<button type="button" aria-pressed="false" aria-controls="scene-6">找回会话</button>
+<button type="button" aria-pressed="false" aria-controls="scene-7">深色模式</button></div>
+<div aria-live="polite"><figure id="scene-0">
+<figcaption>直接显示版本和下一步。能安全更新的程序显示「更新」，其他安装显示「查看更新方式」。</figcaption><a href="preview/tools-07-available.png" title="打开原图"><img width="1100" height="720" alt="版本与更新。直接显示版本和下一步。能安全更新的程序显示「更新」，其他安装显示「查看更新方式」。" src="preview/tools-07-available.png"></a>
+</figure>
+<figure id="scene-1" hidden>
+<figcaption>没有工具时可以先添加账号，也可以直接安装一个工具。未安装的工具没有开关。</figcaption><a href="preview/tools-02-empty.png" title="打开原图"><img width="1100" height="720" alt="首次使用。没有工具时可以先添加账号，也可以直接安装一个工具。未安装的工具没有开关。" src="preview/tools-02-empty.png"></a>
+</figure>
+<figure id="scene-2" hidden>
+<figcaption>安装前会说明下载来源、安装位置和启用方式。用户自行决定使用哪个付费账号。</figcaption><a href="preview/tools-03-confirm.png" title="打开原图"><img width="1100" height="720" alt="确认安装。安装前会说明下载来源、安装位置和启用方式。用户自行决定使用哪个付费账号。" src="preview/tools-03-confirm.png"></a>
+</figure>
+<figure id="scene-3" hidden>
+<figcaption>行内显示下载进度。退出设置再回来，仍能查看这次操作。</figcaption><a href="preview/tools-05-progress.png" title="打开原图"><img width="1100" height="720" alt="下载中。行内显示下载进度。退出设置再回来，仍能查看这次操作。" src="preview/tools-05-progress.png"></a>
+</figure>
+<figure id="scene-4" hidden>
+<figcaption>安装后验证程序并启用，提示登录或使用兼容模型。路径和官方帮助收在「⋯」里。</figcaption><a href="preview/tools-06-ready.png" title="打开原图"><img width="1100" height="720" alt="安装完成。安装后验证程序并启用，提示登录或使用兼容模型。路径和官方帮助收在「⋯」里。" src="preview/tools-06-ready.png"></a>
+</figure>
+<figure id="scene-5" hidden>
+<figcaption>下载或校验失败会显示原因和恢复入口，可以重试。</figcaption><a href="preview/tools-04-retry.png" title="打开原图"><img width="1100" height="720" alt="遇到问题。下载或校验失败会显示原因和恢复入口，可以重试。" src="preview/tools-04-retry.png"></a>
+</figure>
+<figure id="scene-6" hidden>
+<figcaption>历史和原选择都保留。用户可以恢复工具或改选，应用不会自动换到另一个账号。</figcaption><a href="preview/tools-01-history.png" title="打开原图"><img width="1100" height="720" alt="找回会话。历史和原选择都保留。用户可以恢复工具或改选，应用不会自动换到另一个账号。" src="preview/tools-01-history.png"></a>
+</figure>
+<figure id="scene-7" hidden>
+<figcaption>不同主题沿用同一组操作。切换开关后自动保存。</figcaption><a href="preview/tools-10-dark.png" title="打开原图"><img width="1100" height="720" alt="深色模式。不同主题沿用同一组操作。切换开关后自动保存。" src="preview/tools-10-dark.png"></a>
+</figure></div>
+<p class="note">点击截图可看原图。图片来自正式验收的 Electron 窗口，账号、版本提示和安装进度使用测试数据。</p></section>
+<section><h2>工具、账号和对话分别保留</h2><dl>
+<div><dt>四个工具都在本机执行</dt><dd>Claude Code、Codex、DeepSeek Harness、Antigravity 统一管理。应用已移除 Claude Code SDK，也不携带 Claude 程序。可只启用一个，也可以全部关闭。</dd></div>
+<div><dt>由你选择付费账号</dt><dd>前三个工具可以选用兼容的个人模型。Antigravity 沿用它自己的登录和模型。工具失效时，旧对话仍可阅读。</dd></div>
+<div><dt>由你决定何时更新</dt><dd>每天检查版本，也能手动检查。确认更新后，AgentOS 等当前任务和审批结束再执行。来源不明的安装会提供原渠道更新指引。</dd></div>
+</dl></section>
+<section><h2>验证范围</h2><dl>
+<div><dt>647 项回归通过</dt><dd>已检查 macOS Apple 芯片上的应用包、键盘操作、窄窗口、中英文和深浅主题。真实 CLI 连接本机模拟服务完成多轮对话。</dd></div>
+<div><dt>兼容旧版 Claude Code</dt><dd>初验发现 2.1.39 无法启动普通聊天。修正后，2.1.39 和 2.1.314 均通过。旧版无法直接查询上下文时以「≈」提示估算，子代理内容以工具能返回的为限。</dd></div>
+<div><dt>实机边界</dt><dd>四个官方包均已在临时目录下载并核对版本。未修改用户现有安装，未做真实账号授权、付费推理、Homebrew 实机升级、发行签名或 Windows、Linux 真机测试。</dd></div>
+</dl></section>
+<footer><span>第 1 版　·　d3aeb63</span><nav><a href="product.md">需求</a><a href="ExampleMapping.md">验收场景</a><a href="verification.md">完整验收记录</a></nav></footer>
+</main>
+<script>
+const buttons=Array.from(document.querySelectorAll('button'))
+function select(i){
+  buttons.forEach((button,index)=>{
+    button.setAttribute('aria-pressed',String(i===index))
+    document.getElementById(button.getAttribute('aria-controls')).hidden=i!==index
+  })
+}
+buttons.forEach((b,i)=>{
+  b.addEventListener('click',()=>select(i))
+  b.addEventListener('keydown',e=>{
+    if(e.key!=='ArrowLeft'&&e.key!=='ArrowRight')return
+    e.preventDefault()
+    const index=(i+(e.key==='ArrowRight'?1:-1)+buttons.length)%buttons.length
+    buttons[index].focus()
+    select(index)
+  })
+})
+</script></body></html>

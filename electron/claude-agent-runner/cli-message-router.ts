@@ -1,9 +1,9 @@
 /**
- * 将 Claude Agent SDK 消息路由为 `ClaudeChatEvent` 流。
- * Map Claude Agent SDK messages into renderer-facing `ClaudeChatEvent`s.
+ * 将 Claude Agent CLI 消息路由为 `ClaudeChatEvent` 流。
+ * Map Claude Agent CLI messages into renderer-facing `ClaudeChatEvent`s.
  */
 
-import type { SDKMessage } from '@anthropic-ai/claude-agent-sdk'
+import type { CliMessage } from '../agent-backends/claude-code/protocol'
 import type { ClaudeAgentStatusUsage, ClaudeChatEvent, ClaudeTaskSnapshot, ClaudeTaskStatus } from '../../src/claude-chat-types'
 import { Timeline, blocks, fields, outputText, preview, stringOf } from '../agent-backends/timeline'
 import { fileDiffFromPostToolUse } from './file-diff'
@@ -50,14 +50,14 @@ type ActiveRequest = {
   streamBlocks: Map<number, StreamBlockState>
 }
 
-/** SDK → UI 事件适配层 / Adapter translating SDK stream into UI events */
-export class ClaudeSdkMessageRouter {
+/** CLI → UI 事件适配层 / Adapter translating CLI stream into UI events */
+export class ClaudeCliMessageRouter {
   constructor(
     private readonly emit: (event: ClaudeChatEvent) => void,
     private readonly getThreadRuntimeState: (threadId: string) => ThreadRuntimeState,
   ) {}
 
-  private readonly children = new Map<string, { router: ClaudeSdkMessageRouter; request: ActiveRequest }>()
+  private readonly children = new Map<string, { router: ClaudeCliMessageRouter; request: ActiveRequest }>()
   private readonly tasks = new Map<string, string>()
   private timeline?: Timeline
   private owner?: string
@@ -67,7 +67,7 @@ export class ClaudeSdkMessageRouter {
   private readonly thinkingByBlock = new Map<string, { id: string; text: string }>()
   private readonly textByMessage = new Map<string, string>()
 
-  handleSdkMessage(message: SDKMessage, activeRequest: ActiveRequest): void {
+  handleCliMessage(message: CliMessage, activeRequest: ActiveRequest): void {
     const record = fields(message)
     this.timeline ??= new Timeline({ ...activeRequest, emit: this.emit })
     const parent = stringOf(record.parent_tool_use_id)
@@ -78,7 +78,7 @@ export class ClaudeSdkMessageRouter {
           title: preview(record.task_description || record.subagent_type), status: 'running',
         })
         // 子消息的 index、流式去重、任务清单与父消息互不共享；编辑记录仍由宿主统一收集。
-        const router = new ClaudeSdkMessageRouter(event => {
+        const router = new ClaudeCliMessageRouter(event => {
           if (event.type === 'file_diff') this.emit(event)
           if (event.type === 'assistant_delta' || event.type === 'thinking_start' || event.type === 'thinking_delta' ||
               event.type === 'thinking_done' || event.type === 'tool_start' || event.type === 'tool_update' || event.type === 'tool_done') {
@@ -111,7 +111,7 @@ export class ClaudeSdkMessageRouter {
     this.dispatch(message, activeRequest)
   }
 
-  private dispatch(message: SDKMessage, activeRequest: ActiveRequest): void {
+  private dispatch(message: CliMessage, activeRequest: ActiveRequest): void {
     if (message.type === 'system') {
       this.handleSystemMessage(message, activeRequest)
       return
@@ -132,7 +132,7 @@ export class ClaudeSdkMessageRouter {
       return
     }
 
-    if (this.handleStandaloneSdkMessage(message, activeRequest)) {
+    if (this.handleStandaloneCliMessage(message, activeRequest)) {
       return
     }
 
@@ -140,11 +140,11 @@ export class ClaudeSdkMessageRouter {
       const threadState = this.getThreadRuntimeState(activeRequest.threadId)
       threadState.sessionId = message.session_id
       threadState.lastUsage = statusUsageFromResult(message)
-      threadState.lastError = message.is_error ? ('errors' in message ? message.errors.join('\n') : '') : undefined
+      threadState.lastError = message.is_error ? (message.errors?.join('\n') || message.result) : undefined
       threadState.updatedAt = Date.now()
-      const result = 'result' in message ? message.result : message.errors.join('\n')
+      const result = message.result || message.errors?.join('\n') || ''
       if (message.is_error) {
-        this.emit({ type: 'error', requestId: activeRequest.requestId, code: 'sdk_error',
+        this.emit({ type: 'error', requestId: activeRequest.requestId, code: 'cli_error',
           message: result || 'Claude Code 未完成本轮请求。' })
         return
       }
@@ -169,7 +169,7 @@ export class ClaudeSdkMessageRouter {
     }
   }
 
-  private handleSystemMessage(message: Extract<SDKMessage, { type: 'system' }>, activeRequest: ActiveRequest): void {
+  private handleSystemMessage(message: Extract<CliMessage, { type: 'system' }>, activeRequest: ActiveRequest): void {
     if (message.subtype === 'init') {
       const threadState = this.getThreadRuntimeState(activeRequest.threadId)
       threadState.sessionId = message.session_id
@@ -268,7 +268,7 @@ export class ClaudeSdkMessageRouter {
   }
 
   private emitContextCompactionFromStatus(
-    message: Extract<SDKMessage, { type: 'system' }>,
+    message: Extract<CliMessage, { type: 'system' }>,
     activeRequest: ActiveRequest,
   ): boolean {
     const record = message as unknown
@@ -288,7 +288,7 @@ export class ClaudeSdkMessageRouter {
   }
 
   private emitContextCompactionFromBoundary(
-    message: Extract<SDKMessage, { type: 'system' }>,
+    message: Extract<CliMessage, { type: 'system' }>,
     activeRequest: ActiveRequest,
   ): boolean {
     const record = message as unknown
@@ -317,7 +317,7 @@ export class ClaudeSdkMessageRouter {
     return next
   }
 
-  private handleStreamEvent(message: Extract<SDKMessage, { type: 'stream_event' }>, activeRequest: ActiveRequest): void {
+  private handleStreamEvent(message: Extract<CliMessage, { type: 'stream_event' }>, activeRequest: ActiveRequest): void {
     const event = message.event
     const eventRecord = event as unknown
 
@@ -395,7 +395,7 @@ export class ClaudeSdkMessageRouter {
     }
   }
 
-  private handleAssistantMessage(message: Extract<SDKMessage, { type: 'assistant' }>, activeRequest: ActiveRequest): void {
+  private handleAssistantMessage(message: Extract<CliMessage, { type: 'assistant' }>, activeRequest: ActiveRequest): void {
     const content = message.message.content
     const id = stringOf(message.message.id) || this.streamingId || 'message-' + ++this.messageSequence
     const streamed = id === this.streamingId
@@ -413,7 +413,7 @@ export class ClaudeSdkMessageRouter {
     this.textByMessage.set(id, previous + delta)
   }
 
-  private handleUserMessage(message: Extract<SDKMessage, { type: 'user' }>, activeRequest: ActiveRequest): void {
+  private handleUserMessage(message: Extract<CliMessage, { type: 'user' }>, activeRequest: ActiveRequest): void {
     const content = message.message.content
     if (!Array.isArray(content)) return
 
@@ -730,7 +730,7 @@ export class ClaudeSdkMessageRouter {
   }
 
   private emitFileDiffFromToolResult(
-    message: Extract<SDKMessage, { type: 'user' }>,
+    message: Extract<CliMessage, { type: 'user' }>,
     toolUseId: string,
     activeRequest: ActiveRequest,
   ): void {
@@ -756,7 +756,7 @@ export class ClaudeSdkMessageRouter {
     })
   }
 
-  private handleStandaloneSdkMessage(message: SDKMessage, activeRequest: ActiveRequest): boolean {
+  private handleStandaloneCliMessage(message: CliMessage, activeRequest: ActiveRequest): boolean {
     const record = message as unknown
     if (!isRecord(record) || typeof record.type !== 'string') return false
 
@@ -860,12 +860,12 @@ export class ClaudeSdkMessageRouter {
 
 }
 
-function statusUsageFromResult(message: Extract<SDKMessage, { type: 'result' }>): ClaudeAgentStatusUsage {
+function statusUsageFromResult(message: Extract<CliMessage, { type: 'result' }>): ClaudeAgentStatusUsage {
   return {
     costUsd: message.total_cost_usd,
     durationMs: message.duration_ms,
     numTurns: message.num_turns,
-    models: Object.entries(message.modelUsage).map(([model, usage]) => ({
+    models: Object.entries(message.modelUsage ?? {}).map(([model, usage]) => ({
       model,
       inputTokens: usage.inputTokens,
       outputTokens: usage.outputTokens,
@@ -997,7 +997,7 @@ function unwrapTaskResult(value: unknown): unknown {
   return value
 }
 
-function toolUseResultFromMessage(message: Extract<SDKMessage, { type: 'user' }>): unknown {
+function toolUseResultFromMessage(message: Extract<CliMessage, { type: 'user' }>): unknown {
   const record = message as unknown
   if (!isRecord(record)) return undefined
   return record.toolUseResult ?? record.tool_use_result
@@ -1011,27 +1011,27 @@ type ActivityDescriptor = {
   preview?: string
 }
 
-function activityFromSystemMessage(message: Extract<SDKMessage, { type: 'system' }>): ActivityDescriptor | undefined {
+function activityFromSystemMessage(message: Extract<CliMessage, { type: 'system' }>): ActivityDescriptor | undefined {
   const record = message as unknown
   if (!isRecord(record) || typeof record.subtype !== 'string') return undefined
 
   if (record.subtype === 'status') {
     const status = typeof record.status === 'string' ? record.status : null
     if (status === 'requesting') {
-      return { key: 'sdk-status', title: '请求模型', status: 'running', detail: formatPermissionMode(record.permissionMode) }
+      return { key: 'cli-status', title: '请求模型', status: 'running', detail: formatPermissionMode(record.permissionMode) }
     }
     if (status === 'compacting') {
-      return { key: 'sdk-compact', title: '压缩上下文', status: 'running', detail: formatCompactResult(record) }
+      return { key: 'cli-compact', title: '压缩上下文', status: 'running', detail: formatCompactResult(record) }
     }
     if (typeof record.compact_result === 'string' || typeof record.compact_error === 'string') {
       return {
-        key: 'sdk-compact',
+        key: 'cli-compact',
         title: '压缩上下文',
         status: record.compact_result === 'failed' ? 'error' : 'done',
         detail: formatCompactResult(record),
       }
     }
-    return { key: 'sdk-status', title: 'Agent 空闲', status: 'done', detail: formatCompactResult(record) }
+    return { key: 'cli-status', title: 'Agent 空闲', status: 'done', detail: formatCompactResult(record) }
   }
 
   if (record.subtype === 'session_state_changed') {
@@ -1049,7 +1049,7 @@ function activityFromSystemMessage(message: Extract<SDKMessage, { type: 'system'
     const pre = typeof metadata.pre_tokens === 'number' ? `${metadata.pre_tokens} tokens` : ''
     const post = typeof metadata.post_tokens === 'number' ? `-> ${metadata.post_tokens}` : ''
     const trigger = metadata.trigger === 'auto' ? '自动' : metadata.trigger === 'manual' ? '手动' : 'unknown'
-    return { key: 'sdk-compact', title: '压缩上下文', status: 'done', detail: joinDetails([trigger, pre, post]) }
+    return { key: 'cli-compact', title: '压缩上下文', status: 'done', detail: joinDetails([trigger, pre, post]) }
   }
 
   if (record.subtype === 'api_retry') {

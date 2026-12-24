@@ -1,6 +1,8 @@
+import { cliUsage } from './cli-tools/usage'
 import { attachmentIssue, isCompactCommand } from '../src/chat-preflight'
 import type { ChatModelPick, ClaudeAgentSettings, CliAgentBackendSettings } from '../src/claude-chat-types'
 import type { ProjectChatAttachment } from '../src/project-chat-contract'
+import { availableEfforts } from '../src/reasoning-effort'
 import { backendDisplayName, isCliBackendId, resolveBackendId, supportsImagesForPick, validateModelPick } from '../src/model-pick'
 import { resolveConfiguredCliBinary } from './agent-backends/cli-shared'
 
@@ -11,11 +13,18 @@ export type ChatPreflight = (input: Selection) => string | undefined
 export function validateChatSelection(input: Selection, settings: ClaudeAgentSettings, backends: CliAgentBackendSettings): string | undefined {
   const { modelPick: pick, attachments, text } = input
   const id = resolveBackendId(pick?.backendId)
+  if (cliUsage.locked(id)) return backendDisplayName(id) + ' 正在安装或更新，请稍后重试。'
+  if (isCliBackendId(id) && (!backends.backends[id]?.enabled || backends.backends[id].installed === false)) {
+    return backendDisplayName(id) + ' 未安装或已停用，请在「模型与工具」中安装或启用，或改选其他工具。'
+  }
+  if (pick?.reasoningEffort !== undefined && !availableEfforts(pick,backends).includes(pick.reasoningEffort)) {
+    return '当前模型不支持此思考强度，请切换到默认档或重新选择。'
+  }
   if (pick && !validateModelPick(settings, pick, backends)) {
     return `${backendDisplayName(id)} · ${pick.anthropicModel} 已停用或移除，请恢复设置或重新选择模型。`
   }
   if (isCliBackendId(id) && text !== undefined) {
-    if (isCompactCommand(text)) return `${backendDisplayName(id)} 不支持 /compact。`
+    if (id !== 'claude-code' && isCompactCommand(text)) return `${backendDisplayName(id)} 不支持 /compact。`
     const binary = resolveConfiguredCliBinary(id, backends.backends[id])
     if (!binary.ok) return binary.reason
   }
@@ -40,7 +49,7 @@ export function createDshCheck(
     if (!config.enabled) return 'DeepSeek Harness 已停用，请检查后端设置。'
     // 个人模型只在实际启动时用本次 SDK 配置握手，不探测或缓存原生账号。
     if (pick.providerId !== id) return
-    const key = JSON.stringify([config, pick.anthropicModel])
+    const key = JSON.stringify([config, pick.anthropicModel, cliUsage.generation(id)])
     if (last?.key === key && last.expires > Date.now()) return
     const result = await probe({backendId: id, executablePath: config.executablePath, profile: config.profile,
       provider: config.provider, model: pick.anthropicModel})

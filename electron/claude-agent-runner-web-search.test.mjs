@@ -42,30 +42,8 @@ function loadWebSearchRuntimeModule() {
     fileName: modulePath,
   })
   const module = { exports: {} }
-  const schema = {
-    min() { return this },
-    max() { return this },
-    int() { return this },
-    optional() { return this },
-    describe() { return this },
-  }
   const localRequire = (specifier) => {
     if (specifier === './web-search-provider') return loadWebSearchProviderModule()
-    if (specifier === '@anthropic-ai/claude-agent-sdk') {
-      return {
-        createSdkMcpServer: (config) => ({ type: 'sdk', name: config.name, instance: config }),
-        tool: (name, description, toolSchema, handler, options) => ({ name, description, toolSchema, handler, options }),
-      }
-    }
-    if (specifier === 'zod/v4') {
-      return {
-        z: {
-          string: () => schema,
-          number: () => schema,
-          array: () => schema,
-        },
-      }
-    }
     return require(specifier)
   }
   Function('exports', 'module', 'require', outputText)(module.exports, module, localRequire)
@@ -77,14 +55,14 @@ test('web search request normalization accepts Claude-style snake case fields', 
 
   assert.deepEqual(
     normalizeWebSearchRequest({
-      query: '  latest claude agent sdk  ',
+      query: '  latest claude code cli  ',
       max_results: 20,
       allowed_domains: ['https://docs.anthropic.com/en/docs', 'WWW.example.com/path'],
       blocked_domains: ['spam.example.com'],
       freshness: 'week',
     }),
     {
-      query: 'latest claude agent sdk',
+      query: 'latest claude code cli',
       maxResults: 10,
       allowedDomains: ['docs.anthropic.com', 'example.com'],
       blockedDomains: ['spam.example.com'],
@@ -248,7 +226,7 @@ test('web search provider executes Tavily through POST and returns normalized re
     assert.equal(init.method, 'POST')
     assert.equal(init.headers.Authorization, 'Bearer tavily-secret')
     const payload = JSON.parse(init.body)
-    assert.equal(payload.query, 'claude agent sdk')
+    assert.equal(payload.query, 'claude code cli')
     assert.equal(payload.max_results, 3)
     assert.equal(payload.time_range, 'week')
     assert.deepEqual(payload.include_domains, ['example.com'])
@@ -257,7 +235,7 @@ test('web search provider executes Tavily through POST and returns normalized re
       json: async () => ({
         results: [
           {
-            title: 'Claude Agent SDK',
+            title: 'Claude Code CLI',
             url: 'https://example.com/sdk',
             content: 'SDK overview',
             published_date: '2026-06-01',
@@ -270,7 +248,7 @@ test('web search provider executes Tavily through POST and returns normalized re
   try {
     const response = await searchWeb(
       normalizeWebSearchRequest({
-        query: 'claude agent sdk',
+        query: 'claude code cli',
         max_results: 3,
         allowed_domains: ['example.com'],
         freshness: 'week',
@@ -281,7 +259,7 @@ test('web search provider executes Tavily through POST and returns normalized re
     assert.equal(response.provider.id, 'tavily')
     assert.deepEqual(response.results, [
       {
-        title: 'Claude Agent SDK',
+        title: 'Claude Code CLI',
         url: 'https://example.com/sdk',
         snippet: 'SDK overview',
         source: 'example.com',
@@ -351,7 +329,7 @@ test('web search provider maps HTTP quota errors and does not leak credentials',
     await assert.rejects(
       () =>
         searchWeb(
-          normalizeWebSearchRequest({ query: 'claude agent sdk', max_results: 1 }),
+          normalizeWebSearchRequest({ query: 'claude code cli', max_results: 1 }),
           { AGENTOS_WEB_SEARCH_PROVIDER: 'tavily', TAVILY_API_KEY: 'tvly-secret-value' },
         ),
       (error) => {
@@ -385,7 +363,7 @@ test('web search provider aggregates API key pool failures without leaking crede
     await assert.rejects(
       () =>
         searchWeb(
-          normalizeWebSearchRequest({ query: 'claude agent sdk', max_results: 1 }),
+          normalizeWebSearchRequest({ query: 'claude code cli', max_results: 1 }),
           { AGENTOS_WEB_SEARCH_PROVIDER: 'tavily', TAVILY_API_KEYS: JSON.stringify(['tvly-secret-one', 'tvly-secret-two']) },
         ),
       (error) => {
@@ -573,8 +551,8 @@ test('web search runtime tool errors include recovery hints', async () => {
       },
       {},
     )
-    const tool = runtime.mcpServers[AGENTOS_WEB_SEARCH_SERVER_NAME].instance.tools[0]
-    const result = await tool.handler({ query: 'claude agent sdk', max_results: 1 })
+    const tool = runtime.mcpServers[AGENTOS_WEB_SEARCH_SERVER_NAME].tools[0]
+    const result = await tool.handler({ query: 'claude code cli', max_results: 1 })
 
     assert.equal(result.isError, true)
     assert.match(result.content[0].text, /AgentOS web_search failed \(quota\)/)

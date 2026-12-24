@@ -68,7 +68,7 @@ test('AC-OMNI-004: only exposed pairs and typed user parameters are accepted', (
 
 test('AC-OMNI-005: a named pointer must be unambiguous after spoken-word normalization', async () => {
   const { namedThreadCommand } = await importTranspiledTsProject(root, 'src/multimodal/voice-selection.ts', [
-    'src/multimodal/voice-routing.ts', 'src/multimodal/voice-targets.ts', 'src/model-pick.ts', 'src/shared-models.ts', 'src/claude-chat-types.ts',
+    'src/multimodal/voice-routing.ts', 'src/multimodal/voice-targets.ts', 'src/model-pick.ts', 'src/reasoning-effort.ts', 'src/shared-models.ts', 'src/claude-chat-types.ts',
   ])
   const { normalizeVoiceCommand } = await importTranspiledTsProject(root, 'src/multimodal/voice-routing.ts')
   const named = (text, titles = ['周报', '早会']) => namedThreadCommand(normalizeVoiceCommand(text), {
@@ -141,7 +141,7 @@ test('AC-OMNI-008: pending, uncertain and failed execution never look successful
 
 test('AC-OMNI3-006: only visible confirmation fields are allowed, and the actual bound target is verified privately', async (ctx) => {
   const { previewCommand } = await importTranspiledTsProject(root, 'src/multimodal/voice-preview.ts', [
-    'src/multimodal/actions.ts', 'src/multimodal/voice-targets.ts', 'src/model-pick.ts', 'src/shared-models.ts', 'src/claude-chat-types.ts',
+    'src/multimodal/actions.ts', 'src/multimodal/voice-targets.ts', 'src/model-pick.ts', 'src/reasoning-effort.ts', 'src/shared-models.ts', 'src/claude-chat-types.ts',
   ])
   const project = { id: 'private-project', name: '项目甲', path: '/private/fixture' }
   const threads = ['private-first', 'private-second'].map(id => ({ id, projectId: project.id, title: '周报' }))

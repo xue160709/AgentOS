@@ -211,6 +211,15 @@ export type AgentMcpServerTransport = 'stdio' | 'http' | 'sse'
 
 /** Agent Mode 项目级 MCP 服务配置（脱敏、可持久化）/ Persisted project-level MCP server config */
 export type AgentMcpServerConfig = {
+  /** Main-owned ID survives renames. Missing projectPaths means all projects (legacy default). */
+  id?: string
+  projectPaths?: string[]
+  projectOverrides?: Record<string, boolean>
+  configSignature?: string
+  credentialVersion?: string
+  signedIn?: boolean
+  authFailed?: boolean
+  requiresLogin?: boolean
   name: string
   enabled: boolean
   transport: AgentMcpServerTransport
@@ -235,7 +244,10 @@ export type AgentMcpToolDescriptor = {
   }
 }
 
+export type McpIssue = 'auth' | 'env' | 'command' | 'directory' | 'timeout' | 'cancelled' | 'address' | 'network' | 'protocol' | 'storage'
+
 export type AgentMcpServerProbeSnapshot = {
+  issue?: McpIssue
   serverName: string
   status: AgentMcpServerProbeStatus
   checkedAt: string

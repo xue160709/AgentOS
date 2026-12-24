@@ -1,6 +1,6 @@
 /**
  * Isolated Electron check. Only compiled renderer/preload bundles are loaded.
- * No system mic, network, global shortcuts, user projects or provider accounts.
+ * No system mic, global shortcuts, user projects or provider accounts.
  */
 const { app, BrowserWindow, ipcMain, session } = require('electron')
 const assert = require('node:assert/strict')
@@ -12,7 +12,9 @@ const { createRequire } = require('node:module')
 
 const root = path.resolve(__dirname, '..')
 const websiteChecks = process.argv.includes('--website-bindings')
-const modelChecks = process.argv.includes('--shared-models')
+const toolChecks = process.argv.includes('--cli-tools')
+let toolFixture
+const modelChecks = toolChecks || process.argv.includes('--shared-models')
 const sdkChecks = process.argv.includes('--sdk')
 const dev = sdkChecks || process.argv.includes('--dev-fixture')
 const sequenceChecks = process.argv.includes('--sequence')
@@ -79,7 +81,7 @@ async function capture(win, name) {
   await wait(100)
   const image = await win.webContents.capturePage()
   assert.ok(!image.isEmpty())
-  fs.writeFileSync(path.join(out, name + '.png'), image.toPNG())
+  fs.writeFileSync(path.join(out, name + '.png'), (toolChecks ? image.resize({width:win.getContentSize()[0]}) : image).toPNG())
 }
 
 const fixtures = [
@@ -346,8 +348,17 @@ function handlers() {
   ipcMain.handle('agent-backend-settings:get', () => backends)
   if (modelChecks) {
     for (const [id, config] of Object.entries(backends.backends)) config.installed = id !== 'antigravity'
-    ipcMain.handle('agent-backend-settings:save', (_, next) => {
-      backends=next
+    if (toolChecks) {
+      toolFixture=require('./verify-tool-window.cjs').fixture({
+        profile,load,backends,
+        catalogChanged:()=>main.webContents.send('claude-agent-settings:catalog-changed'),
+        emit:s=>main.webContents.send('agent-tools:changed',s),
+      })
+      ipcMain.handle('agent-tools:manage', (event,cmd)=>toolFixture.manager.command(event.sender === main.webContents,cmd))
+    } else ipcMain.handle('agent-tools:manage',()=>({sequence:0,tools:{}}))
+    ipcMain.handle('agent-backend-settings:save', (_, next, changes) => {
+      for (const id of changes ?? Object.keys(backends.backends)) backends.backends[id]=next.backends[id]
+      toolFixture?.sync()
       main.webContents.send('claude-agent-settings:catalog-changed')
       return backends
     })
@@ -812,7 +823,9 @@ async function run() {
   if (modelChecks) {
     await main.loadFile(path.join(renderer, 'index.html'))
     await until(()=>count(main,'textarea.chat-input'),'chat page')
-    await require('./verify-model-window.cjs')({main,js,value,count,body,click,setValue,capture,until,wait,settings,pass,workspace,agentSettings})
+    const verify=toolChecks ? require('./verify-tool-window.cjs').verify : require('./verify-model-window.cjs')
+    await verify({main,js,value,count,body,click,setValue,capture,until,wait,settings,pass,workspace,agentSettings,toolFixture})
+    await toolFixture?.manager.dispose()
     assert.deepEqual(failures, [])
     return
   }

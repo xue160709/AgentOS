@@ -45,7 +45,8 @@ export const OMNI_MANUAL_READINESS_SCENARIOS = [
     sourceChecks: [
       { file: 'electron/main.ts', pattern: /\[omni-intent\] start/ },
       { file: 'electron/main.ts', pattern: /\[omni-intent\] done/ },
-      { file: 'electron/main.ts', pattern: /allowedTools:\s*\[\]/ },
+      { file: 'electron/main.ts', pattern: /intentOnly: true/ },
+      { file: 'electron/agent-backends/claude-code/session.ts', pattern: /'--tools', '', '--disable-slash-commands'/ },
       { file: 'src/multimodal/AgentOsMultimodal.tsx', pattern: /useAiBridge\(bridgeOptions\)/ },
       { file: 'src/multimodal/voice-session.ts', pattern: /resolveOmniIntent/ },
       { file: 'src/multimodal/voice-session.ts', pattern: /turn\.propose\(/ },

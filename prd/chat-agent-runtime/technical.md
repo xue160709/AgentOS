@@ -75,16 +75,37 @@ Revision 2 已将 renderer-local Chat 写入路径迁移为 Main-owned `ProjectC
 | `electron/claude-agent-runner/mcp.ts` | 项目级 MCP server、tool policy、环境变量模板和 runtime options 合成。 |
 | `electron/claude-agent-runner/web-search.ts` | 按全局搜索设置生成 native 或 AgentOS Provider WebSearch runtime options，并提供 Provider 连接测试入口。 |
 | `electron/claude-agent-runner/web-search-provider.ts` | DuckDuckGo HTML Search、Brave Search、Tavily Provider registry、请求归一化、结果格式化和 Provider 错误分类。 |
-| `electron/claude-agent-runner/*` | SDK 消息路由、输入归一化、配置、diff、事件合并等子模块。 |
-| `electron/claude-sdk-message-router.test.mjs`、`electron/chat-run.test.mjs`、`electron/claude-agent-runner-mcp.test.mjs`、`electron/claude-agent-runner-web-search.test.mjs` | 运行时关键测试。 |
+| `electron/claude-agent-runner/*` | 本机 CLI 消息路由、输入归一化、配置、diff、事件合并等子模块。 |
+| `electron/claude-cli-message-router.test.mjs`、`electron/chat-run.test.mjs`、`electron/claude-agent-runner-mcp.test.mjs`、`electron/claude-agent-runner-web-search.test.mjs` | 运行时关键测试。 |
+
+## 思考强度的传递
+
+`ChatModelPick.reasoningEffort` 是可选项。`src/reasoning-effort.ts` 按后端、型号和实际目录限制选项。`electron/chat-model-projection.ts` 向项目和 Runtime 窗口传递相同的公开能力，保留密钥、启动参数和程序路径在主进程。比较模型目标时忽略强度，比较持久化选择时保留强度。仅变更档位不会创建新会话。
+
+| 工具 | 适配器如何传递 |
+| --- | --- |
+| Claude Code | 显式选择时传 CLI 的 `--effort`，Haiku 隐藏选项。兼容服务只开放基础档位 |
+| Codex | 优先使用本机模型目录，按轮写入 `turn/start.effort` |
+| DeepSeek Harness | 原生 DeepSeek 型号使用 `initialize.reasoningEffort`，可选关闭、低、高和最高 |
+| Antigravity | 从变体区分模型系列和档位。ACP 先选模型，再提交 `session/set_config_option` 的 `thought_level` 并检查返回。未覆盖时沿用原变体 |
+
+`electron/reasoning-effort.test.mjs` 和两个聊天 broker 回归覆盖支持范围、默认行为、续聊和重载。[四工具运行记录](../../changes/archive/2026/chg-20261224-recent-usage/verification.md)
+
+## Claude Code 本机会话
+
+[会话适配器](../../electron/agent-backends/claude-code/session.ts) 只启动经本机路径解析的 Claude Code，使用双向 stream-json。权限请求、用户问答、状态查询、取消和文件回滚都通过当前进程关联。项目 MCP 配置用受限临时文件传入，应用内 MCP 通过协议桥接，结束时清理。服务商密钥留在主进程的个人模型转发层。自带模型沿用本机登录。
+
+聊天、连接测试和无工具意图解析使用统一的必需启动参数，包含 `--forward-subagent-text`。握手成功后才写入用户正文。程序拒绝参数时结束启动并返回固定更新提示，不切换程序或去掉参数重试。子代理内容按[消息协议](../../electron/agent-backends/claude-code/protocol.ts)归属。上下文用量来自 `get_context_usage` 的实际查询结果。
 
 ## 执行过程和子代理的归属
+
+子代理属于主对话的某一轮。回放优先使用已保存的执行过程，原生记录按父会话与委派线索补充。旧工作区线程只有在原生标识、主回复条数和逐条摘要均匹配时才补回缺失的子任务。补充结果只用于展示。[最近对话的读取](../workspace-session/technical.md)与[用量统计](../model-settings/technical.md)共用归属关系。
 
 四个适配器在单次请求内识别消息、思考、工具调用和子任务。共享逻辑位于 `electron/agent-backends/timeline.ts`。子会话以本轮本地编号关联，事件可带父编号和一条增量步骤。页面不需要用可复用的子会话标识查询后台。
 
 | 来源 | 分段和结果 | 子任务来源 |
 | --- | --- | --- |
-| Claude Code SDK | 消息与内容块共同定位思考。核对流式分片与完整快照，按工具调用编号取结果 | Agent 或 Task 调用和 parent_tool_use_id 决定子流归属 |
+| Claude Code CLI | 消息与内容块共同定位思考。核对流式分片与完整快照，按工具调用编号取结果 | Agent 或 Task 调用和 parent_tool_use_id 决定子流归属 |
 | Codex app-server | 每个线程分别处理 item、文本增量、摘要、命令输出和完成快照。没有文字时只记录状态与耗时 | 父子线程关系、协作工具与子线程消息。仅有协作摘要时带独立标记 |
 | DeepSeek Harness | session.event 按会话和序列号去重。按消息块保留 reasoning 和 text，工具输入及结果按会话与调用编号匹配 | subagent.started、子会话事件、目录信息与 subagent.finished |
 | agy ACP | 分开处理思考分片、消息、工具发起与更新。invoke_subagent 成功只确认派发 | 仅跟随本轮对应的本机 CLI 记录，缺少可靠匹配时保留任务并标明未收到回复 |
@@ -135,7 +156,7 @@ const { threadId } = await sendAgentCommand(fullPrompt, {
 ```text
 Composer → ChatPage → ProjectChatBroker / RuntimeChatBroker
   → 复核模型、权限和附件，确定会话归属
-  → AgentRunner → Claude Code SDK 或 Codex、Antigravity、DeepSeek Harness 的 stdio 适配器
+  → AgentRunner → Claude Code CLI 或 Codex、Antigravity、DeepSeek Harness 的 stdio 适配器
   → Broker 快照 → 对话时间线、审批弹窗与运行列表
 ```
 
@@ -158,7 +179,7 @@ sendAgentCommand(fullPrompt)
 
 ## 测试与验收
 
-- 自动测试：`electron/chat-run.test.mjs`、`electron/claude-sdk-message-router.test.mjs`、`electron/claude-agent-runner-executable.test.mjs`、`electron/claude-agent-runner-mcp.test.mjs`、`electron/claude-agent-runner-web-search.test.mjs`。
+- 自动测试：`electron/chat-run.test.mjs`、`electron/claude-cli-message-router.test.mjs`、`electron/claude-agent-runner-executable.test.mjs`、`electron/claude-agent-runner-mcp.test.mjs`、`electron/claude-agent-runner-web-search.test.mjs`。
 - 指令通道测试：`electron/agent-command-channel.test.mjs`、`electron/workspace-session.test.mjs`。
 - 关键覆盖：流式文本、result-only、cancel、orphan event、thinking/tool/activity/task/prompt、context compaction、file diff、并发提交阻止。
 - WebSearch 覆盖：native 模式不注册 `agentos-web`；AgentOS 模式注册内部 MCP、alias `WebSearch`、禁用内置 `WebSearch`；Tavily POST 请求、DuckDuckGo 结果归一化、provider 状态、域名过滤、HTTP 错误分类、Brave/Tavily API Key 池顺序轮询、Provider Test 的 env-resolved/env-missing 分支。

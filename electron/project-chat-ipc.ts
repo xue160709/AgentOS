@@ -1,3 +1,5 @@
+import { effortField, isEffort } from '../src/reasoning-effort'
+import { projectCliBackends } from './chat-model-projection'
 import { publicModels } from '../src/shared-models'
 /**
  * Disabled, injectable Project Chat IPC seam. This module deliberately does
@@ -724,23 +726,6 @@ function threadStatusInput(raw: unknown): GetProjectChatThreadStatusInput | null
   return projectId && threadId ? { projectId, threadId } : null
 }
 
-function projectCliBackends(raw: unknown): ProjectChatModelCatalog['cliBackends'] | undefined {
-  if (!isRecord(raw) || !isRecord(raw.backends)) return undefined
-  const out: Record<string, { enabled: boolean; executablePath: string; defaultModel: string; models: string[]; extraArgs: string[] }> = {}
-  for (const id of ['codex', 'antigravity', 'deepseek-harness'] as const) {
-    const entry = raw.backends[id]
-    if (!isRecord(entry)) continue
-    out[id] = {
-      enabled: entry.enabled === true,
-      executablePath: '',
-      defaultModel: typeof entry.defaultModel === 'string' ? entry.defaultModel : '',
-      models: Array.isArray(entry.models) ? entry.models.filter((m): m is string => typeof m === 'string') : [],
-      extraArgs: [],
-    }
-  }
-  return { version: 1, backends: out as NonNullable<ProjectChatModelCatalog['cliBackends']>['backends'] }
-}
-
 function projectModelCatalog(raw: unknown): ProjectChatResult<ProjectChatModelCatalog> | null {
   if (!isRecord(raw) || !isString(raw.activeProviderId) || !isString(raw.activeAnthropicModel) || !Array.isArray(raw.providers)) return null
   const providers = raw.providers.map(projectModelProvider)
@@ -920,13 +905,14 @@ function chatModelPick(raw: unknown): ChatModelPick | null {
   if (!isRecord(raw)) return null
   const providerId = validString(raw.providerId)
   const anthropicModel = validString(raw.anthropicModel)
-  if (!providerId || !anthropicModel) return null
+  if (!providerId || !anthropicModel || (raw.reasoningEffort !== undefined && !isEffort(raw.reasoningEffort))) return null
+  const effort = effortField(raw.reasoningEffort)
   if (raw.backendId !== undefined) {
     const backendId = validString(raw.backendId)
     if (!backendId) return null
-    return backendId !== 'claude-code' ? { backendId, providerId, anthropicModel } : { providerId, anthropicModel }
+    return backendId !== 'claude-code' ? { backendId, providerId, anthropicModel, ...effort } : { providerId, anthropicModel, ...effort }
   }
-  return { providerId, anthropicModel }
+  return { providerId, anthropicModel, ...effort }
 }
 
 function permissionResponse(raw: unknown): ClaudePermissionResponsePayload | null {

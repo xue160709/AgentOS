@@ -1,5 +1,5 @@
 /**
- * 通用 CLI Agent 后端配置面板（Codex / Antigravity / DeepSeek Harness 复用）。
+ * 通用 CLI Agent 后端配置面板（四种本机工具复用）。
  * Reusable CLI backend configuration panel with path detection, availability test, and auto-save.
  */
 
@@ -29,21 +29,19 @@ type CliBackendSettingsPanelProps = {
   onFlush: () => void
 }
 
-const BACKEND_HINTS: Record<CliAgentBackendId, { binary: string; protocol: string; installHint: string }> = {
+const BACKEND_HINTS: Record<CliAgentBackendId, { binary: string; protocol: string }> = {
+  'claude-code': { binary: 'claude', protocol: 'Claude Code (stream-json)'},
   codex: {
     binary: 'codex',
     protocol: 'codex app-server (JSON-RPC 2.0 over stdio)',
-    installHint: 'npm i -g @openai/codex',
   },
   antigravity: {
     binary: 'agy',
     protocol: 'agy acp (ACP JSON-RPC 2.0 over stdio)',
-    installHint: 'settings.cli.installAntigravity',
   },
   'deepseek-harness': {
     binary: 'dsh',
     protocol: 'dsh --profile sdk (JSON-RPC 2.0 over stdio)',
-    installHint: 'settings.cli.installDeepseek',
   },
 }
 
@@ -106,6 +104,11 @@ export function CliBackendSettingsPanel({
         const discovered = result.discoveredModels
         onChangeImmediate((prev) => {
           if (!isCurrent() || current !== prev) return prev
+          // 老版本首次探测时修正已下线的出厂列表。用户增删过模型或选过其他默认值时完整保留。
+          if (targetBackendId === 'antigravity' && prev.defaultModel === 'gemini-3-pro' &&
+            prev.models.join(',') === 'gemini-3-pro,gemini-3-flash' && !discovered.includes(prev.defaultModel)) {
+            return { ...prev, models: discovered, defaultModel: discovered[0] }
+          }
           const merged = Array.from(new Set([...prev.models, ...discovered]))
           return {
             ...prev,
@@ -204,7 +207,7 @@ export function CliBackendSettingsPanel({
           </button>
         </div>
         <div style={{ fontSize: 12, opacity: 0.68 }}>
-          {t('settings.cli.install')} {backendId === 'codex' ? hint.installHint : t(hint.installHint)}
+          {t('settings.tools.pathHint')}
         </div>
       </div>
 
@@ -254,6 +257,7 @@ export function CliBackendSettingsPanel({
         </div>
       ) : null}
 
+      {backendId !== 'claude-code' && <>
       <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
         <label style={{ fontSize: 13, fontWeight: 500 }}>{t('settings.cli.model')}</label>
         <select data-mm-label={t('settings.cli.model')}
@@ -330,6 +334,7 @@ export function CliBackendSettingsPanel({
           </button>
         </div>
       </div>
+      </>}
     </div>
   )
 }

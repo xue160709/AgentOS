@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import path from 'node:path'
 import { buildHandoffContext } from '../src/chat-handoff'
-import { implicitBackendSwitch, resolveBackendId } from '../src/model-pick'
+import { implicitBackendSwitch, resolveBackendId, sameModelPick, sameModelTarget } from '../src/model-pick'
 import type { ClaudeChatEvent, ClaudePermissionMode } from '../src/claude-chat-types'
 import {
   normalizeProjectChatRelativePath,
@@ -189,7 +189,7 @@ export class RuntimeChatBroker {
       if (implicitBackendSwitch(thread.chatState, input.modelPick)) return this.fail('invalid-argument', '请先在原 Claude 线程中确认新的后端和模型。')
       const issue = this.options.preflight?.({ modelPick: input.modelPick ?? thread.chatState.modelPick, text: input.text })
       if (issue) return this.fail('invalid-argument', issue)
-      if (this.options.preflight && input.modelPick && thread.chatState.modelPick && !sameModel(input.modelPick, thread.chatState.modelPick)) return this.fail('invalid-argument', '请先确认线程模型。')
+      if (this.options.preflight && input.modelPick && thread.chatState.modelPick && !sameModelPick(input.modelPick, thread.chatState.modelPick)) return this.fail('invalid-argument', '请先确认线程模型。')
       const index = thread.chatState.items.findIndex((item) => item.type === 'message' && item.role === 'user' && item.id === input.messageId)
       const text = input.text.trim(); if (index < 0 || !text) return this.fail('invalid-argument', 'User message is invalid.')
       try { await this.options.core.resetThread(thread.id) } catch { return this.fail('internal-error', 'Unable to reset the thread.') }
@@ -215,9 +215,10 @@ export class RuntimeChatBroker {
       if (this.busy(authority.runtimeScopeId, thread.id)) return this.fail('thread-busy', 'Thread already has an active run.')
       const issue = this.options.preflight?.({ modelPick: input.modelPick })
       if (issue) return this.fail('invalid-argument', issue)
-      if (sameModel(thread.chatState.modelPick, input.modelPick)) return { ok: true, value: undefined }
-      try { await this.options.core.resetThread(thread.id) } catch { return this.fail('internal-error', 'Unable to reset the thread.') }
-      const now = this.now(); await this.options.store.save({ ...state, runtimeDevelopmentThreads: state.runtimeDevelopmentThreads.map((candidate) => candidate.id === thread.id ? { ...candidate, updatedAt: now, chatState: { ...candidate.chatState, model: input.modelPick.anthropicModel, modelPick: input.modelPick, sessionId: undefined, sessionBackendId: undefined } } : candidate) }, state.runtimeThreadRevision)
+      if (sameModelPick(thread.chatState.modelPick, input.modelPick)) return { ok: true, value: undefined }
+      const switchModel = !sameModelTarget(thread.chatState.modelPick, input.modelPick)
+      if (switchModel) try { await this.options.core.resetThread(thread.id) } catch { return this.fail('internal-error', 'Unable to reset the thread.') }
+      const now = this.now(); await this.options.store.save({ ...state, runtimeDevelopmentThreads: state.runtimeDevelopmentThreads.map((candidate) => candidate.id === thread.id ? { ...candidate, updatedAt: now, chatState: { ...candidate.chatState, model: input.modelPick.anthropicModel, modelPick: input.modelPick, ...(switchModel ? {sessionId: undefined, sessionBackendId: undefined} : {}) } } : candidate) }, state.runtimeThreadRevision)
       this.broadcastSnapshot(authority.runtimeScopeId); return { ok: true, value: undefined }
     })
   }
@@ -286,16 +287,16 @@ export class RuntimeChatBroker {
     const issue = (stored && this.options.preflight?.({ modelPick: stored })) ??
       this.options.preflight?.({ ...input, modelPick: input.modelPick ?? stored })
     if (issue) return this.fail('invalid-argument', issue)
-    if (this.options.preflight && stored && input.modelPick && !sameModel(stored, input.modelPick)) {
+    if (this.options.preflight && stored && input.modelPick && !sameModelPick(stored, input.modelPick)) {
       return this.fail('invalid-argument', '线程模型已变更，请核对后重新发送。')
     }
-    const modelChanged = input.modelPick !== undefined && !sameModel(thread.chatState.modelPick, input.modelPick)
+    const modelChanged = input.modelPick !== undefined && !sameModelPick(thread.chatState.modelPick, input.modelPick)
     const effectiveModelPick = modelChanged ? input.modelPick : thread.chatState.modelPick
     const backendChanged =
       Boolean(thread.chatState.sessionId) &&
       Boolean(effectiveModelPick) &&
       resolveBackendId(thread.chatState.sessionBackendId) !== resolveBackendId(effectiveModelPick?.backendId)
-    const clearSession = modelChanged || backendChanged
+    const clearSession = backendChanged || (modelChanged && !sameModelTarget(thread.chatState.modelPick, input.modelPick))
     if (clearSession) { try { await this.options.core.resetThread(thread.id) } catch { return this.fail('internal-error', 'Unable to reset the thread.') } }
     const now = this.now(); const attachments = input.attachments?.map((item) => ({ ...item, path: '' }))
     const message = { type: 'message' as const, id: this.createId('user'), role: 'user' as const, content: input.text, status: 'done' as const, createdAt: now, completedAt: now, attachments }
@@ -418,5 +419,4 @@ function runtimePromptSnapshot(prompt: ChatBrokerPrompt): RuntimeChatOwnedPrompt
   return { runtimeScopeId: prompt.scopeId as RuntimeScopeId, threadId: prompt.threadId, requestId: prompt.requestId, promptId: prompt.promptId, kind: prompt.kind, createdAt: prompt.createdAt, payload: prompt.payload, ownerWebContentsId: prompt.ownerWebContentsId }
 }
 
-function sameModel(left: { backendId?: string; providerId: string; anthropicModel: string } | undefined, right: { backendId?: string; providerId: string; anthropicModel: string } | undefined): boolean { return (left?.backendId ?? 'claude-code') === (right?.backendId ?? 'claude-code') && left?.providerId === right?.providerId && left?.anthropicModel === right?.anthropicModel }
 function derivedTitle(text: string): string | null { const first = text.split(/\r?\n/).map((line) => line.trim()).find(Boolean); return first ? (first.length > 34 ? `${first.slice(0, 34)}...` : first) : null }

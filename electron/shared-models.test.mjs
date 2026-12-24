@@ -17,7 +17,7 @@ function load(entry) {
 const picks = load('../src/model-pick.ts')
 const { ClaudeAgentSettingsStore } = load('claude-agent-settings.ts')
 const { validateChatSelection } = load('chat-preflight.ts')
-const cli = { backends: Object.fromEntries(['codex','deepseek-harness','antigravity'].map(id =>
+const cli = { backends: Object.fromEntries(['claude-code','codex','deepseek-harness','antigravity'].map(id =>
   [id,{enabled:true, models:['same'],defaultModel:'same'}])) }
 const slots = { primary:'Main', sonnet:'Sonnet', opus:'Opus', haiku:'Haiku' }
 const account = { id:'work', name:'Work', model:'same', baseUrl:'https://example.invalid/anthropic', authMode:'authToken',
@@ -334,7 +334,7 @@ test('AC-KEY-007: closing an active relay cancels the associated upstream reques
   await Promise.all([last,rejected])
 })
 
-test('AC-KEY-007: SDK, CLI launch arguments and DSH patch exclude upstream credentials and temporary resources close on throw', async () => {
+test('AC-KEY-007: CLI launch arguments and DSH patch exclude upstream credentials and temporary resources close on throw', async () => {
   const secret = 'private-synthetic-account-key'
   const endpoint='https://example.invalid/secret/'
   let patch

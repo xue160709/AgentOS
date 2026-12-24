@@ -3,11 +3,12 @@ import type { StdioJsonRpcClient } from './stdio-jsonrpc'
 
 // 检测与对话使用相同的协议协商，不用版本号推断账号或访问权限。
 export async function initializeCli(client: StdioJsonRpcClient, id: CliAgentBackendId, cwd: string,
-  options: { model?: string; provider?: string; signal?: AbortSignal; timeoutMs?: number } = {}) {
+  options: { reasoningEffort?: import('../../src/reasoning-effort').ReasoningEffort; model?: string; provider?: string; signal?: AbortSignal; timeoutMs?: number } = {}) {
   const clientInfo = { name: 'agentos', version: '0.1.0' }
   const params = id === 'codex' ? { clientInfo, capabilities: { experimentalApi: true } }
     : id === 'antigravity' ? { protocolVersion: 1, clientInfo, clientCapabilities: {} }
-      : { cwd, model: options.model, provider: options.provider?.trim() || 'deepseek-official', approvalRequests: true }
+      : { cwd, model: options.model, provider: options.provider?.trim() || 'deepseek-official', approvalRequests: true,
+        ...(options.reasoningEffort ? {reasoningEffort: options.reasoningEffort} : {}) }
   const reply = await client.request<{serverInfo?: {name?: string}; protocolVersion?: number; userAgent?: string}>(
     'initialize', params, { signal: options.signal, timeoutMs: options.timeoutMs },
   )

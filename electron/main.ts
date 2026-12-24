@@ -24,7 +24,13 @@ import { spawn } from 'node:child_process'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import fs from 'node:fs/promises'
 import path from 'node:path'
-import { query, type SDKMessage } from '@anthropic-ai/claude-agent-sdk'
+import { ActivityService, workspaceRows } from './activity/service'
+import { reportUsage, type Receipt, type Sample } from './activity/usage'
+import { CliToolManager } from './cli-tools/manager'
+import { CLI_AGENT_BACKEND_IDS, type CliAgentBackendId } from '../src/claude-chat-types'
+import { cliUsage } from './cli-tools/usage'
+import { ClaudeCliSession, ClaudeCodeVersionError, closeClaudeSessions } from './agent-backends/claude-code/session'
+import { resolveConfiguredCliBinary } from './agent-backends/cli-shared'
 import zh from '../src/locales/zh.json'
 import en from '../src/locales/en.json'
 import { DESKTOP_EVENT_CHANNELS, DESKTOP_INVOKE_CHANNELS } from '../src/desktop-seam'
@@ -100,8 +106,7 @@ import { VoiceCommandGate } from './voice-command-gate'
 import { bindSpeechOwner, hideSpeechWindow } from './speech-window'
 import { MacSpeechRecognitionService } from './speech-recognition'
 import { formatProjectPathError, resolveProjectPath, validateProjectPaths } from './project-path'
-import { buildSdkEnv } from './claude-agent-runner/config'
-import { resolveClaudeCodeExecutablePath } from './claude-agent-runner/executable'
+import { buildCliEnv } from './claude-agent-runner/config'
 import {
   configureProjectContentEvents,
   disposeProjectFileWatchers,
@@ -236,6 +241,7 @@ let runtimeDevelopmentThreadStore: RuntimeDevelopmentThreadStore | null = null
 let runtimeDevelopmentWindowManager: RuntimeDevelopmentWindowManager | null = null
 let runtimeDevelopmentBroker: RuntimeChatBroker | null = null
 let claudeAgentSettingsStore: ClaudeAgentSettingsStore | null = null
+let cliTools: CliToolManager | undefined
 let agentBackendSettingsStore: AgentBackendSettingsStore | null = null
 let agentModeSettingsStore: AgentModeSettingsStore | null = null
 let chatWorkspaceStore: ChatWorkspaceStore | null = null
@@ -528,6 +534,8 @@ function createWindow() {
       new DeepSeekHarnessBackendAdapter(() => getAgentBackendSettingsStore().getBackendConfig('deepseek-harness'),
         pick => getClaudeAgentSettingsStore().resolveCli(pick)),
     ],
+    () => getAgentBackendSettingsStore().getBackendConfig('claude-code'),
+    recordActivity,
   )
 
   taskHomePluginManager = new TaskHomePluginManager({
@@ -680,7 +688,7 @@ function getClaudeAgentRunner() {
 
 const prepareChat = createDshCheck(() => getAgentBackendSettingsStore().load(), testCliBackendAvailability)
 const preflightChat: ChatPreflight = (input) => validateChatSelection(
-  input, getClaudeAgentSettingsStore().getSnapshot().settings, getAgentBackendSettingsStore().load(),
+  input, getClaudeAgentSettingsStore().getSnapshot().settings, withCliInstallationStatus(getAgentBackendSettingsStore().load({forEditing:true})),
 )
 
 function getClaudeAgentSettingsStore() {
@@ -730,6 +738,20 @@ async function runAttachmentThumbnailMigration(): Promise<void> {
     // A failed migration must never block startup; it retries next launch.
     console.warn('[attachments] thumbnail migration failed', error)
   }
+}
+
+let activity: ActivityService | undefined
+function activityService() {
+  return activity ??= new ActivityService(app.getPath('userData'), app.getPath('home'), path.join(__dirname,'activity-worker.js'),
+    target => workspaceRows(chatWorkspaceStore?.current() ?? chatWorkspaceStore?.read() ?? null,
+      (runtimeDevelopmentThreadStore?.current() ?? runtimeDevelopmentThreadStore?.read())?.runtimeDevelopmentThreads ?? [], target))
+}
+
+function recordActivity(receipt: Receipt) {
+  try {
+    activityService().record(receipt)
+    if (win && !win.isDestroyed()) win.webContents.send(DESKTOP_EVENT_CHANNELS.onActivityChanged)
+  } catch { safeConsoleWarn('[activity] recording unavailable') }
 }
 
 function getChatWorkspaceStore() {
@@ -926,7 +948,7 @@ function installProjectChatProductionComposition(): void {
   const readProjectDefault = (rootPath: string) => getAgentModeSettingsStore().getProjectModelPick(rootPath)
   const scopedRead = createProjectChatScopedReadCollaborator({
     readProjectDefault,
-    workspace, settings: getClaudeAgentSettingsStore(), backendSettings: getAgentBackendSettingsStore(), getBackendCapabilities, runner, discoverAgentContext, searchProjectFiles: async (rootPath, query) => searchProjectFiles(rootPath, query),
+    workspace, settings: getClaudeAgentSettingsStore(), backendSettings: { load: () => withCliInstallationStatus(getAgentBackendSettingsStore().load()) }, getBackendCapabilities, runner, discoverAgentContext, searchProjectFiles: async (rootPath, query) => searchProjectFiles(rootPath, query),
     pickAttachments: async (allowImages) => { const result = await dialog.showOpenDialog(mainWindow, { properties: ['openFile', 'multiSelections'] }); return result.canceled ? { attachments: [], skipped: [] } : readChatAttachments(result.filePaths, allowImages) },
     readAttachments: readChatAttachments, realpath: (input) => fs.realpath(input),
   })
@@ -1053,7 +1075,7 @@ function installProjectChatProductionComposition(): void {
   })
   const runtimeScopedRead = createRuntimeChatScopedReadCollaborator({
     readProjectDefault,
-    runtimeWorkspace: runtimeStore, resolveScope: resolveRuntimeChatScope, settings: getClaudeAgentSettingsStore(), backendSettings: getAgentBackendSettingsStore(), getBackendCapabilities, runner,
+    runtimeWorkspace: runtimeStore, resolveScope: resolveRuntimeChatScope, settings: getClaudeAgentSettingsStore(), backendSettings: { load: () => withCliInstallationStatus(getAgentBackendSettingsStore().load()) }, getBackendCapabilities, runner,
     discoverAgentContext, searchProjectFiles: async (rootPath, query) => searchProjectFiles(rootPath, query),
     pickAttachments: async (allowImages) => { const result = await dialog.showOpenDialog(mainWindow, { properties: ['openFile', 'multiSelections'] }); return result.canceled ? { attachments: [], skipped: [] } : readChatAttachments(result.filePaths, allowImages) },
     readAttachments: readChatAttachments, realpath: (input) => fs.realpath(input),
@@ -1113,8 +1135,18 @@ function taskHomeRunPort() {
   if (!runner) return null
   return {
     async ensureThread() {},
-    async submit(input: { text: string; threadId: string; promptMode: 'home-plugin-task-run'; agentModeSettingsOverride: { enabled: true; todoEnabled: boolean } }) { return runner.submit({ text: input.text, threadId: input.threadId, promptMode: input.promptMode, agentModeSettingsOverride: input.agentModeSettingsOverride }) },
+    async submit(input: { text: string; threadId: string; promptMode: 'home-plugin-task-run'; agentModeSettingsOverride: { enabled: true; todoEnabled: boolean } }) {
+      const issue = preflightChat({text: input.text})
+      if (issue) throw new Error(issue)
+      return runner.submit({ text: input.text, threadId: input.threadId, promptMode: input.promptMode, agentModeSettingsOverride: input.agentModeSettingsOverride }) },
     async cancel(input: { requestId: string }) { await runner.cancel(input.requestId) },
+  }
+}
+
+function notifyToolCatalogChanged() {
+  claudeAgentRunner?.invalidateBackendAvailabilityCache()
+  for (const target of BrowserWindow.getAllWindows()) {
+    if (!target.isDestroyed()) target.webContents.send('claude-agent-settings:catalog-changed')
   }
 }
 
@@ -1540,6 +1572,7 @@ async function prepareForAppQuit(): Promise<void> {
       Promise.all([
         localAppPreviewManager?.closeAll() ?? Promise.resolve(),
         runtimeDevelopmentRuntimeBridge?.releaseProspectiveLeases() ?? Promise.resolve(),
+        cliTools?.dispose(), disposeAllStdioJsonRpcClients(), closeClaudeSessions(), claudeAgentRunner?.dispose(),
         localAppRuntimeManager?.stopAll('app-quit') ?? Promise.resolve(),
       ]),
       new Promise<void>((resolve) => setTimeout(resolve, 5_000)),
@@ -1599,8 +1632,6 @@ if (gotSingleInstanceLock) {
   app.on('before-quit', (event) => {
     agentOSExternalTaskService?.dispose()
     void agentOSPairingService?.cancelAll()
-    void disposeAllStdioJsonRpcClients()
-    void claudeAgentRunner?.dispose()
     if (localAppQuitCleanup) return
     event.preventDefault()
     void prepareForAppQuit().finally(() => app.quit())
@@ -1618,6 +1649,14 @@ if (gotSingleInstanceLock) {
       allowEnvConfigSource: isDevRuntime,
     })
     agentBackendSettingsStore = new AgentBackendSettingsStore(userDataPath)
+    cliTools = new CliToolManager({
+      store: agentBackendSettingsStore, data:userDataPath, catalogChanged:notifyToolCatalogChanged,
+      open: url => shell.openExternal(url),
+      emit: snapshot => {
+        if (win && !win.isDestroyed()) win.webContents.send('agent-tools:changed',snapshot)
+      },
+    })
+    cliTools.start()
     agentModeSettingsStore = new AgentModeSettingsStore(userDataPath)
     chatWorkspaceStore = new ChatWorkspaceStore(userDataPath)
     chatWorkspaceCoordinator = new ChatWorkspaceCoordinator()
@@ -1936,14 +1975,25 @@ if (gotSingleInstanceLock) {
       if (!isAuthorizedMainWindowInvoke(event)) throw new Error('无效的设置请求。')
       return withCliInstallationStatus(getAgentBackendSettingsStore().load({ forEditing: true }))
     })
-    ipcMain.handle('agent-backend-settings:save', (event, settings: CliAgentBackendSettings) => {
+    ipcMain.handle('agent-tools:manage', (event, command: unknown) => {
+      return cliTools!.command(isAuthorizedMainWindowInvoke(event), command)
+    })
+    ipcMain.handle('agent-backend-settings:save', (event, settings: CliAgentBackendSettings, changes?: CliAgentBackendId[]) => {
       if (!isAuthorizedMainWindowInvoke(event)) throw new Error('无效的设置请求。')
       return runClaudeSettingsOperation(async () => {
-        const saved = getAgentBackendSettingsStore().save(settings)
-        getClaudeAgentRunner().invalidateBackendAvailabilityCache()
-        for (const win of BrowserWindow.getAllWindows()) {
-          if (!win.isDestroyed()) win.webContents.send('claude-agent-settings:catalog-changed')
+        const store = getAgentBackendSettingsStore()
+        const merged = store.load({forEditing:true})
+        const paths: CliAgentBackendId[] = []
+        // 按行合并。慢速安装结束时，不用另一行尚未提交的整页快照覆盖新路径。
+        for (const id of changes ?? CLI_AGENT_BACKEND_IDS) {
+          if (!CLI_AGENT_BACKEND_IDS.includes(id) || cliUsage.locked(id)) throw new Error('请等待工具更新完成。')
+          const row = settings.backends[id]
+          if (row.executablePath !== merged.backends[id].executablePath) paths.push(id)
+          merged.backends[id] = row
         }
+        const saved = store.save(merged)
+        notifyToolCatalogChanged()
+        for (const id of paths) void cliTools?.command(true,{action:'inspect',id})
         return withCliInstallationStatus(saved)
       })
     })
@@ -1951,6 +2001,18 @@ if (gotSingleInstanceLock) {
       if (!isAuthorizedMainWindowInvoke(event)) throw new Error('无效的设置请求。')
       return testCliBackendAvailability(payload)
     })
+    // 本机会话可能跨项目，禁止项目窗口、预览、语音、子框架或外部文档使用。
+    const requireActivity = (event: Electron.IpcMainInvokeEvent) => {
+      const entry = new URL(VITE_DEV_SERVER_URL ?? pathToFileURL(path.join(RENDERER_DIST, 'index.html')).href)
+      entry.hash = ''
+      if (!isAuthorizedMainWindowInvoke(event) || event.senderFrame?.url.split('#')[0] !== entry.href)
+        throw new Error('Activity access denied')
+      return activityService()
+    }
+    ipcMain.handle(DESKTOP_INVOKE_CHANNELS.listRecentChats, (event,query)=>requireActivity(event).list(query))
+    ipcMain.handle(DESKTOP_INVOKE_CHANNELS.readRecentChat, (event,key)=>requireActivity(event).read(key))
+    ipcMain.handle(DESKTOP_INVOKE_CHANNELS.getTokenOverview, (event,period,refresh)=>requireActivity(event).overview(period,refresh))
+    ipcMain.handle(DESKTOP_INVOKE_CHANNELS.getThreadTokens, (event,id)=>requireActivity(event).thread(id))
     ipcMain.handle(DESKTOP_INVOKE_CHANNELS.getChatWorkspace, () => {
       return getChatWorkspaceStore().read()
     })
@@ -3113,7 +3175,15 @@ async function resolveOmniIntent(utterance: string, prompt: string, abortControl
   if (!normalizedUtterance || !normalizedPrompt || normalizedUtterance.length > 8192 || normalizedPrompt.length > 65_536) {
     return { ok: false, code: 'intent_failed' as const, message: '缺少可解析的命令内容。' }
   }
-  if (!config.apiKey && !config.authToken) {
+  const tool = getAgentBackendSettingsStore().getBackendConfig('claude-code')
+  const binary = resolveConfiguredCliBinary('claude-code', tool)
+  if (!tool.enabled || !binary.ok) {
+    return { ok: false, code: 'provider_unconfigured' as const, message: '智能语音指令需要 Claude Code，请在「模型与工具」中安装并启用。' }
+  }
+  if (cliUsage.locked('claude-code')) {
+    return { ok: false, code: 'intent_failed' as const, message: 'Claude Code 正在更新，请稍后再试。' }
+  }
+  if (!config.apiKey && !config.authToken && !config.native) {
     safeConsoleInfo('[omni-intent] provider unavailable', {
       provider: config.configSource,
       model: config.model,
@@ -3133,53 +3203,26 @@ async function resolveOmniIntent(utterance: string, prompt: string, abortControl
   })
 
   try {
-    const content = await withClaudeModel(config, async scoped => {
-      const response = query({
-        prompt: [
-          'Return only one JSON object for the OmniUI resolver. Do not explain.',
-          normalizedPrompt,
-        ].join('\n\n'),
-        options: {
-          abortController,
-          allowedTools: [],
-          cwd: process.env.APP_ROOT,
-          disallowedTools: [
-            'Agent',
-            'Bash',
-            'Edit',
-            'Glob',
-            'Grep',
-            'MultiEdit',
-            'NotebookEdit',
-            'Read',
-            'TodoWrite',
-            'WebFetch',
-            'WebSearch',
-            'Write',
-          ],
-          env: buildSdkEnv(scoped),
-          extraArgs: { 'replay-user-messages': null },
-          maxTurns: 1,
-          mcpServers: {},
-          pathToClaudeCodeExecutable: resolveClaudeCodeExecutablePath({ appRoot: process.env.APP_ROOT }),
-          permissionMode: 'default',
-          settingSources: [],
-          skills: [],
-          systemPrompt:
-            'You are a side-effect-free intent resolver. You must not request tools. Return JSON only.',
-          tools: [],
-        },
-      })
-
-      let content = ''
-      for await (const message of response) {
-        content += readSdkMessageText(message)
-        if (message.type === 'result' && message.subtype === 'success' && !content.trim()) {
-          content += message.result
-        }
-      }
-      return content
-    })
+    const content = await cliUsage.use('claude-code', () => withClaudeModel(config, async scoped => {
+      const session = new ClaudeCliSession({ executable: binary.executablePath, cwd: app.getPath('home'),
+        env: buildCliEnv(scoped), signal: abortController.signal, intentOnly: true })
+      let result = ''
+      try {
+        await session.send('Return only one JSON object for the OmniUI resolver. Do not explain.\n\n' + normalizedPrompt, message => {
+          if (message.type === 'result') {
+            // 意图识别不保存对话，仍需记录调用产生的实际用量。
+            const samples: Sample[] = []
+            const id = randomUUID()
+            for (const [model,usage] of Object.entries(message.modelUsage ?? {}))
+              reportUsage(sample=>samples.push(sample),'claude-code',usage,id,model,model)
+            recordActivity({tool:'claude-code',threadId:'',requestId:id,assistantId:'',session:id,resumed:false,
+              model:config.model,project:'',time:Date.now(),samples})
+            if (!message.is_error) result = message.result ?? ''
+          }
+        })
+        return result
+      } finally { await session.close() }
+    }))
     const trimmed = content.trim()
     safeConsoleInfo('[omni-intent] done', {
       provider: config.configSource,
@@ -3192,7 +3235,8 @@ async function resolveOmniIntent(utterance: string, prompt: string, abortControl
     return trimmed
       ? { ok: true as const, content: trimmed }
       : { ok: false as const, code: 'intent_failed' as const, message: '模型未返回可解析的意图。' }
-  } catch {
+  } catch (error) {
+    if (error instanceof ClaudeCodeVersionError) return { ok: false, code: 'intent_failed' as const, message: ClaudeCodeVersionError.hint }
     safeConsoleWarn('[omni-intent] fail', {
       provider: config.configSource,
       model: config.model,
@@ -3342,19 +3386,6 @@ function isVoiceCommandExecutionStatus(value: unknown): value is VoiceCommandExe
     value === 'needs_confirmation' ||
     value === 'needs_clarification'
   )
-}
-
-function readSdkMessageText(message: SDKMessage): string {
-  if (message.type !== 'assistant') return ''
-  const content = message.message.content
-  if (typeof content === 'string') return content
-  if (!Array.isArray(content)) return ''
-  return content
-    .map((block) => {
-      if (isRecord(block) && block.type === 'text' && typeof block.text === 'string') return block.text
-      return ''
-    })
-    .join('')
 }
 
 function hashForLog(value: string): string {

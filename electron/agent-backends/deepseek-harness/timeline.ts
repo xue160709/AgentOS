@@ -1,3 +1,4 @@
+import { reportUsage } from '../../activity/usage'
 import { Timeline, blocks, fields, outputText, preview, stringOf, type Fields } from '../timeline'
 import type { AgentBackendTurnContext } from '../types'
 
@@ -54,6 +55,10 @@ export class DeepSeekTimeline {
     if (typeof event.seq === 'number') {
       if (this.seen.has(key)) return
       this.seen.add(key)
+    }
+    if (typeof event.seq === 'number' && data.usage) {
+      reportUsage(this.context.reportUsage, 'deepseek-harness', data.usage, session, String(event.seq),
+        stringOf(fields(message.source).model) || this.context.modelPick?.anthropicModel || '')
     }
     if (event.type === 'subagent/catalog') {
       const id = stringOf(data.childId)

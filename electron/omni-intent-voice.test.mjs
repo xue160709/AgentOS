@@ -64,7 +64,7 @@ function createTranslator(catalog) {
   }
 }
 
-test('Omni intent resolver runs Claude SDK in side-effect-free mode', () => {
+test('Omni intent resolver runs Claude CLI in side-effect-free mode', () => {
   const main = read('electron/main.ts')
   const start = main.indexOf('async function resolveOmniIntent')
   const end = main.indexOf('function openMacApplication')
@@ -72,16 +72,16 @@ test('Omni intent resolver runs Claude SDK in side-effect-free mode', () => {
   assert.notEqual(end, -1)
   const source = main.slice(start, end)
 
-  assert.match(source, /query\(\{/)
-  assert.match(source, /allowedTools:\s*\[\]/)
-  assert.match(source, /tools:\s*\[\]/)
-  assert.match(source, /mcpServers:\s*\{\}/)
-  assert.match(source, /settingSources:\s*\[\]/)
-  assert.match(source, /skills:\s*\[\]/)
-  assert.match(source, /maxTurns:\s*1/)
+  const cli = read('electron/agent-backends/claude-code/session.ts')
+  assert.match(source, /new ClaudeCliSession/)
+  assert.match(source, /!tool.enabled \|\| !binary.ok/)
+  assert.match(source, /intentOnly: true/)
+  assert.match(cli, /'--tools', '', '--disable-slash-commands', '--max-turns', '1'/)
+  assert.match(cli, /'--setting-sources', '', '--strict-mcp-config'/)
+  assert.match(cli, /'--no-session-persistence'/)
   assert.match(source, /abortController/)
-  assert.match(source, /withClaudeModel\(config, async scoped =>[\s\S]*buildSdkEnv\(scoped\)/)
-  assert.doesNotMatch(source, /summarizeSdkEnvForLog|error\.message|error\.stack|redactSecret/)
+  assert.match(source, /withClaudeModel\(config, async scoped =>[\s\S]*buildCliEnv\(scoped\)/)
+  assert.doesNotMatch(source, /summarizeCliEnvForLog|error\.message|error\.stack|redactSecret/)
   assert.doesNotMatch(source, /safeConsole(?:Info|Warn|Error)\([\s\S]{0,240}(?:apiKey|authToken)/)
 })
 

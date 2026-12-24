@@ -214,6 +214,23 @@ const desktopAdapter = {
   removeProjectContextEntry(rootPath: string, relativePath: string) {
     return ipcRenderer.invoke(DESKTOP_INVOKE_CHANNELS.removeProjectContextEntry, rootPath, relativePath) as Promise<ProjectContextResult>
   },
+  listRecentChats(query) {
+    return ipcRenderer.invoke(DESKTOP_INVOKE_CHANNELS.listRecentChats, query)
+  },
+  readRecentChat(key) {
+    return ipcRenderer.invoke(DESKTOP_INVOKE_CHANNELS.readRecentChat, key)
+  },
+  getTokenOverview(period, refresh) {
+    return ipcRenderer.invoke(DESKTOP_INVOKE_CHANNELS.getTokenOverview, period, refresh)
+  },
+  getThreadTokens(threadId) {
+    return ipcRenderer.invoke(DESKTOP_INVOKE_CHANNELS.getThreadTokens, threadId)
+  },
+  onActivityChanged(callback) {
+    const handler = () => callback()
+    ipcRenderer.on(DESKTOP_EVENT_CHANNELS.onActivityChanged, handler)
+    return () => { ipcRenderer.removeListener(DESKTOP_EVENT_CHANNELS.onActivityChanged, handler) }
+  },
   getChatWorkspace() {
     return ipcRenderer.invoke(DESKTOP_INVOKE_CHANNELS.getChatWorkspace)
   },
@@ -570,8 +587,16 @@ const claudeChatAdapter: ClaudeChatAPI = {
   getBackendSettings() {
     return ipcRenderer.invoke('agent-backend-settings:get')
   },
-  saveBackendSettings(settings: CliAgentBackendSettings) {
-    return ipcRenderer.invoke('agent-backend-settings:save', settings)
+  saveBackendSettings(settings: CliAgentBackendSettings, changes?: import('../src/claude-chat-types').CliAgentBackendId[]) {
+    return ipcRenderer.invoke('agent-backend-settings:save', settings, changes)
+  },
+  manageTools(command: import('../src/cli-tools').ToolCommand) {
+    return ipcRenderer.invoke('agent-tools:manage', command)
+  },
+  onToolsChanged(handler: (snapshot: import('../src/cli-tools').ToolsSnapshot) => void) {
+    const listener = (_event: IpcRendererEvent, snapshot: import('../src/cli-tools').ToolsSnapshot) => handler(snapshot)
+    ipcRenderer.on('agent-tools:changed', listener)
+    return () => ipcRenderer.off('agent-tools:changed', listener)
   },
   testBackend(payload: CliAgentBackendTestPayload) {
     return ipcRenderer.invoke('agent-backend-settings:test', payload)

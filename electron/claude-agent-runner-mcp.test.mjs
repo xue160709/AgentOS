@@ -26,7 +26,7 @@ function loadMcpModule() {
   return module.exports
 }
 
-test('MCP runtime options convert project settings into Claude SDK query options', () => {
+test('MCP runtime options convert project settings into Claude CLI query options', () => {
   const { buildMcpRuntimeOptions } = loadMcpModule()
 
   const runtime = buildMcpRuntimeOptions(
@@ -150,7 +150,7 @@ test('MCP runtime options merge servers, policies, aliases, and signatures', () 
       unresolvedEnv: [{ serverName: 'github', field: 'env.TOKEN', variable: 'TOKEN' }],
     },
     {
-      mcpServers: { 'agentos-web': { type: 'sdk', name: 'agentos-web', instance: {} } },
+      mcpServers: { 'agentos-web': { type: 'local', name: 'agentos-web', tools: [] } },
       allowedTools: ['mcp__agentos-web__web_search'],
       disallowedTools: ['WebSearch'],
       toolAliases: { WebSearch: 'mcp__agentos-web__web_search' },

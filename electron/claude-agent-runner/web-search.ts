@@ -3,9 +3,7 @@
  * AgentOS-owned web search providers.
  */
 
-import type { McpServerConfig } from '@anthropic-ai/claude-agent-sdk'
-import { createSdkMcpServer, tool } from '@anthropic-ai/claude-agent-sdk'
-import { z } from 'zod/v4'
+import type { McpServerConfig, LocalTool } from './mcp'
 import type {
   AgentWebSearchCredentialStatus,
   AgentWebSearchProviderErrorKind,
@@ -36,11 +34,14 @@ export type WebSearchRuntimeOptions = {
 }
 
 const WEB_SEARCH_TOOL_SCHEMA = {
-  query: z.string().min(1).describe('Search query. Use concise keywords for current or external web information.'),
-  max_results: z.number().int().min(1).max(10).optional().describe('Maximum number of results to return. Defaults to 5.'),
-  allowed_domains: z.array(z.string().min(1)).optional().describe('Optional domains to restrict results to.'),
-  blocked_domains: z.array(z.string().min(1)).optional().describe('Optional domains to exclude from results.'),
-  freshness: z.string().optional().describe('Optional freshness hint such as day, week, month, year, pd, pw, pm, or py.'),
+  type: 'object', required: ['query'],
+  properties: {
+    query: { type: 'string', minLength: 1, description: 'Search query' },
+    max_results: { type: 'integer', minimum: 1, maximum: 10 },
+    allowed_domains: { type: 'array', items: { type: 'string' } },
+    blocked_domains: { type: 'array', items: { type: 'string' } },
+    freshness: { type: 'string', description: 'day, week, month, year, pd, pw, pm or py' },
+  },
 }
 
 export function buildWebSearchRuntimeOptions(settings: AgentWebSearchSettings | undefined, env: WebSearchEnv): WebSearchRuntimeOptions {
@@ -57,11 +58,11 @@ export function buildWebSearchRuntimeOptions(settings: AgentWebSearchSettings | 
   }
 
   const webSearchEnv = buildProviderEnv(normalizedSettings, env)
-  const webSearchTool = tool(
-    AGENTOS_WEB_SEARCH_TOOL_NAME,
-    'Search the web through AgentOS web search providers and return ranked results with URLs and snippets.',
-    WEB_SEARCH_TOOL_SCHEMA,
-    async (args) => {
+  const webSearchTool: LocalTool = {
+    name: AGENTOS_WEB_SEARCH_TOOL_NAME,
+    description: 'Search the web through AgentOS and return ranked results with URLs and snippets.',
+    inputSchema: WEB_SEARCH_TOOL_SCHEMA,
+    handler: async (args) => {
       try {
         const request = normalizeWebSearchRequest(args)
         const response = await searchWeb(request, webSearchEnv)
@@ -77,16 +78,9 @@ export function buildWebSearchRuntimeOptions(settings: AgentWebSearchSettings | 
         }
       }
     },
-    { alwaysLoad: true },
-  )
-
+  }
   const status = resolveWebSearchProviderStatus(webSearchEnv)
-  const server = createSdkMcpServer({
-    name: AGENTOS_WEB_SEARCH_SERVER_NAME,
-    version: '0.1.0',
-    tools: [webSearchTool],
-    alwaysLoad: true,
-  })
+  const server: McpServerConfig = { type: 'local', name: AGENTOS_WEB_SEARCH_SERVER_NAME, tools: [webSearchTool] }
 
   return {
     mcpServers: {

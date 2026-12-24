@@ -1,0 +1,312 @@
+/* 项目和最近在同一滚动区，长列表不挤压侧栏底部的全局设置。 */
+.app-project-list > .app-project-group,
+.recent-chats {
+  flex-shrink: 0;
+}
+.recent-chats {
+  min-width: 0;
+  padding-bottom: 8px;
+}
+.recent-chats .recent-title {
+  display: flex;
+  align-items: center;
+  flex: 1;
+  gap: 5px;
+  border: 0;
+  background: none;
+  cursor: pointer;
+}
+.recent-title svg {
+  width: 13px;
+  height: 13px;
+}
+.recent-title[aria-expanded='true'] svg {
+  transform: rotate(90deg);
+}
+.recent-chats .app-sidebar-section-action svg,
+.usage-options svg {
+  width: 15px;
+  height: 15px;
+}
+.recent-chats button:disabled,
+.usage-options button:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+.recent-row {
+  display: grid;
+  width: 100%;
+  min-width: 0;
+  gap: 2px 8px;
+  align-items: baseline;
+  grid-template-columns: minmax(0, 1fr) auto;
+  text-align: left;
+  background: transparent;
+  color: var(--color-token-text-primary);
+  border: 0;
+  border-radius: var(--radius-md);
+  padding: 7px 9px;
+  cursor: pointer;
+  font: inherit;
+  font-size: var(--text-sm);
+  line-height: 1.4;
+}
+.recent-row:hover {
+  background: var(--color-token-list-hover-background);
+}
+.recent-row[aria-current='page'] {
+  background: var(--color-token-list-active-selection-background);
+}
+.recent-chats :focus-visible,
+.usage-section :focus-visible {
+  outline: 2px solid var(--color-token-focus-border);
+  outline-offset: -2px;
+}
+.recent-row span,
+.recent-row small,
+.usage-rank li span:first-child {
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
+.recent-row small {
+  grid-column: 1 / -1;
+}
+.recent-row time,
+.recent-chats small,
+.recent-reader small,
+.usage-section small,
+.token-number,
+.chat-token-total,
+.recent-meta,
+.recent-readonly {
+  line-height: 1.5;
+  font-size: var(--text-xs);
+  color: var(--color-token-text-secondary);
+}
+.recent-chats > small {
+  display: block;
+  padding: 6px 9px;
+}
+.recent-filters {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 5px;
+  margin: 6px 6px 8px;
+}
+.recent-filters input {
+  grid-column: 1 / -1;
+}
+.recent-filters :is(input, select),
+.usage-options select {
+  background: var(--color-token-main-surface-primary);
+  color: var(--color-token-text-primary);
+  border: 1px solid var(--color-token-border);
+  border-radius: var(--radius-md);
+  font: inherit;
+  font-size: var(--text-xs);
+  min-width: 0;
+  padding: 5px 6px;
+}
+.recent-plain {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+.recent-reader .chat-scroll-region {
+  grid-column: 1;
+  grid-row: 1;
+}
+.recent-readonly {
+  grid-column: 1;
+  grid-row: 2;
+  text-align: center;
+  padding: 12px;
+  border-top: 1px solid var(--color-token-border-light);
+}
+.recent-meta {
+  display: flex;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  overflow-wrap: anywhere;
+}
+.token-number {
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+  user-select: text;
+}
+.chat-message__stack > .token-number {
+  display: block;
+  margin-top: 4px;
+}
+.chat-token-total {
+  align-self: flex-end;
+}
+
+/* 延用全局设置的面板宽度、边框和文字层级。 */
+.usage-section {
+  max-width: min(50rem, 100%);
+  margin: 0 0 24px;
+  font-variant-numeric: tabular-nums;
+  container-type: inline-size;
+  --meter: var(--color-token-text-primary);
+}
+.usage-options,
+.usage-top,
+.usage-share,
+.usage-trend small,
+.usage-rank li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.usage-surface {
+  border: 1px solid var(--color-token-border);
+  background: var(--settings-row-surface);
+  color: var(--color-token-text-primary);
+  border-radius: var(--radius-lg);
+  padding: 16px 18px 0;
+  font-size: var(--text-sm);
+  user-select: text;
+}
+.usage-top strong {
+  display: block;
+  font-size: 26px;
+  font-weight: 550;
+  letter-spacing: -0.025em;
+  line-height: 1.4;
+}
+.usage-trend {
+  min-width: 0;
+  width: 43%;
+}
+.usage-trend > div {
+  display: flex;
+  align-items: flex-end;
+  gap: 3px;
+  height: 36px;
+}
+.usage-trend > div span {
+  flex: 1;
+  background: color-mix(in oklab, var(--meter) 48%, transparent);
+  border-radius: 3px 3px 1px 1px;
+}
+.usage-trend > div span:last-child,
+.usage-trend > div span:hover {
+  background: var(--meter);
+}
+.usage-trend small {
+  margin-top: 4px;
+}
+.usage-tools {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px 22px;
+  margin: 16px 0;
+}
+.usage-tools > div > span {
+  display: block;
+  margin: 3px 0 4px;
+  font-size: 15px;
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+.usage-share {
+  min-height: 18px;
+}
+.usage-share i {
+  flex: 1;
+  border-radius: 3px;
+  background: var(--color-token-border-light);
+  height: 4px;
+}
+.usage-share b {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--meter);
+  opacity: 0.74;
+}
+.usage-detail {
+  border-top: 1px solid var(--color-token-border-light);
+}
+.usage-detail summary {
+  padding: 11px 0;
+  cursor: pointer;
+  color: var(--color-token-text-secondary);
+  font-size: var(--text-xs);
+}
+.usage-detail summary:hover {
+  color: var(--color-token-text-primary);
+}
+.usage-table {
+  overflow-x: auto;
+}
+.usage-table table {
+  width: 100%;
+  border-collapse: collapse;
+}
+.usage-table td,
+.usage-table th {
+  text-align: right;
+  font-size: var(--text-xs);
+  white-space: nowrap;
+  padding: 7px 0 7px 12px;
+}
+.usage-table th {
+  font-weight: 500;
+  color: var(--color-token-text-secondary);
+}
+.usage-table th:first-child {
+  text-align: left;
+  padding-left: 0;
+}
+.usage-rank {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0 24px;
+}
+.usage-rank h4 {
+  margin: 15px 0 5px;
+  font-size: var(--text-xs);
+  font-weight: var(--font-weight-medium);
+}
+.usage-rank ol {
+  padding: 0;
+  margin: 0;
+}
+.usage-rank li {
+  padding: 4px 0;
+  font-size: var(--text-xs);
+}
+.usage-detail p {
+  font-size: var(--text-xs);
+  color: var(--color-token-text-secondary);
+  line-height: 1.6;
+}
+.usage-foot small {
+  display: block;
+  padding-top: 6px;
+}
+@container (max-width: 610px) {
+  .usage-tools {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .usage-rank {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+@container (max-width: 440px) {
+  .usage-top {
+    align-items: stretch;
+    flex-direction: column;
+  }
+  .usage-trend {
+    width: 100%;
+  }
+  .usage-top strong {
+    font-size: 21px;
+  }
+}

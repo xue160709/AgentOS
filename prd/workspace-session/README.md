@@ -14,6 +14,12 @@
 - Workspace Session 统一处理即时 renderer durable snapshot、防抖主进程保存和关闭前 flush，React 壳层不再掌握双写顺序。
 - 工作区状态持有 `workspaceRevision`，用于跨 adapter 恢复时判断新旧。
 
+## 找回最近对话
+
+在左侧栏项目列表下方展开「最近」，可按标题、项目或模型搜索，按工具和时间筛选，加载更早的记录。工作区已有线程直接打开，可继续聊天。仅存在于本机 CLI 的记录只读。子代理的任务和回复在主对话中展开，侧栏不单独列出。归档、专用 Runtime 线程与已关联的原生副本不重复出现。
+
+[界面状态](design.md) · [四工具回放验收](../../changes/archive/2026/chg-20261224-recent-usage/verification.md)
+
 ## 用户流程
 
 ```text

@@ -3,6 +3,7 @@
  * Multi-provider Claude Agent credentials UI backed by `claudeChat.getSettings`.
  */
 
+import { TokenUsageSection } from './TokenUsageSection'
 import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode } from 'react'
 import { MultimodalGroup, useInteractionObjects, type InteractionObject } from '@xue160709/omni-ui-react'
 import type {
@@ -183,7 +184,11 @@ type EditableProviderField = Exclude<keyof ClaudeAgentModelProvider, 'id'>
 // --- Settings page / 模型设置页面 ---
 
 /** `#settings/general` Claude Agent UI / Claude credentials UI route */
-export function ClaudeAgentSettingsPage({cliSettings,children}: {cliSettings?: CliAgentBackendSettings; children?: ReactNode}) {
+export function ClaudeAgentSettingsPage({cliSettings,children,onFindTool}: {
+  cliSettings?: CliAgentBackendSettings
+  onFindTool: (id: keyof CliAgentBackendSettings['backends']) => void
+  children: (providers: ClaudeAgentModelProvider[], add: () => void) => ReactNode
+}) {
   const { t, locale } = useI18n()
   const [configSource, setConfigSource] = useState<ClaudeAgentConfigSource>('settings')
   const [providers, setProviders] = useState<ClaudeAgentModelProvider[]>(() => [createModelProvider()])
@@ -647,6 +652,7 @@ export function ClaudeAgentSettingsPage({cliSettings,children}: {cliSettings?: C
         />
       </header>
 
+      <TokenUsageSection />
       <form
         className="settings-stack"
         id="claude-settings-form"
@@ -687,11 +693,17 @@ export function ClaudeAgentSettingsPage({cliSettings,children}: {cliSettings?: C
                 <IconInline name="key" /><span>{t('settings.models.empty')}</span>
               </div>}
               {providers.filter(visibleAccount).map((provider) => {
+                const tools = provider.sharedModels ? supportedTools(provider.sharedModels) : ['claude-code' as const]
+                const needsTool = tools.length > 0 && cliSettings && !tools.some(id =>
+                  cliSettings.backends[id]?.enabled && cliSettings.backends[id]?.installed !== false)
+                const target = tools.find(id => cliSettings?.backends[id]?.installed) ?? tools[0]
                 if (provider.sharedModels) return <div key={provider.id} role="listitem" className="model-account-row settings-provider-accordion">
                   <div className="model-account-description">
                     <strong>{provider.name}</strong>
                     <span>{provider.sharedModels.map(m=>m.id).join(' · ')}</span>
-                    <small>{t('settings.models.availableFor')} {supportedTools(provider.sharedModels).map(backendDisplayName).join(' · ')}</small>
+                    <small>{t('settings.models.availableFor')} {tools.map(backendDisplayName).join(' · ')}</small>
+                    {needsTool && <button type="button" className="model-tool-link" data-mm-label={t('settings.tools.choose')}
+                      onClick={()=>onFindTool(target)}>{t(cliSettings.backends[target]?.installed ? 'settings.tools.enableCompatible' : 'settings.tools.choose')}</button>}
                   </div>
                   <div className="model-account-actions">
                     <button className="btn btn-ghost btn-compact" type="button" data-mm-label={t('settings.models.editNamed',{name:provider.name})} aria-label={t('settings.models.editNamed',{name:provider.name})}
@@ -805,6 +817,8 @@ export function ClaudeAgentSettingsPage({cliSettings,children}: {cliSettings?: C
                           <span className="model-hint">{t('settings.models.availableFor')} Claude Code</span>
                         </span>
                       </SemanticButton>
+                      {needsTool && <button type="button" className="model-tool-link" data-mm-label={t('settings.tools.choose')}
+                        onClick={()=>onFindTool(target)}>{t(cliSettings.backends[target]?.installed ? 'settings.tools.enableCompatible' : 'settings.tools.choose')}</button>}
                     </div>
                     {isExpanded ? (
                       <div
@@ -1135,7 +1149,7 @@ export function ClaudeAgentSettingsPage({cliSettings,children}: {cliSettings?: C
           </div>
         ) : null}
       </form>
-      {children}
+      {children(providers.filter(visibleAccount),openAddProviderDialog)}
       {!saveDisabled && addProviderDialogOpen ? (
         <dialog
           ref={addProviderDialogRef}

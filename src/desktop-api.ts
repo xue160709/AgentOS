@@ -161,7 +161,8 @@ export type RuntimeBuildResult =
   | { ok: true; runtime: RuntimeSnapshot }
   | { ok: false; message: string; code?: string; runtime?: RuntimeSnapshot; conflict?: RuntimeRootConflictInfo }
 
-export type DesktopAPI = {
+export type DesktopAPI = import('./cli-activity').ActivityAPI & {
+  onActivityChanged?: (callback: () => void) => () => void
   platform: NodeJS.Platform
   isDevRuntime?: boolean
   windowEffects?: {

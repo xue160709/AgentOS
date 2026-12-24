@@ -13,10 +13,10 @@ AgentOS 是面向本地项目与长期任务的 Electron 桌面 Agent 工作台�
 | 模块 | 状态 | 产品文档 | 技术文档 |
 | --- | --- | --- | --- |
 | 产品总览 | 已实现，正式验收通过 | `agentos/README.md` | `agentos/technical.md` |
-| 工作区与会话 | 已实现，正式验收通过 | `workspace-session/README.md` | `workspace-session/technical.md` |
-| 聊天与 Agent 运行时 | 三种窗口共用四个后端，支持分段思考、工具结果和子代理详情 | [使用说明](chat-agent-runtime/README.md) · [交互](chat-agent-runtime/design.md) | [技术实现](chat-agent-runtime/technical.md) |
+| 工作区与会话 | 左侧栏项目下方汇集工作区与本机四工具的最近主对话 | [使用说明](workspace-session/README.md) · [交互](workspace-session/design.md) | [技术实现](workspace-session/technical.md) |
+| 聊天与 Agent 运行时 | 三种窗口共用四个后端，按模型选择思考强度，在聊天中查看工具结果、用量与子代理详情 | [使用说明](chat-agent-runtime/README.md) · [交互](chat-agent-runtime/design.md) | [技术实现](chat-agent-runtime/technical.md) |
 | 本地文件上下文 | 已实现，正式验收通过 | `file-context/README.md` | `file-context/technical.md` |
-| 模型与账号 | Claude Code、Codex 和 DeepSeek Harness 共用兼容的个人模型，保留工具自带模型 | [使用说明](model-settings/README.md) · [交互](model-settings/design.md) | [技术实现](model-settings/technical.md) |
+| 模型与工具 | 设置首页查看总用量与分工具明细，管理四个本机工具的安装、版本与启停。Claude Code、Codex 和 DeepSeek Harness 支持兼容的个人模型，Antigravity 沿用自带模型 | [使用说明](model-settings/README.md) · [交互](model-settings/design.md) | [技术实现](model-settings/technical.md) |
 | 持久化 | 已实现，正式验收通过 | `persistence/README.md` | `persistence/technical.md` |
 | Agent Mode | 已实现，正式验收通过 | `agent-mode/README.md` | `agent-mode/technical.md` |
 | Home Plugin 数据卡片 | 已实现，正式验收通过 | `home-plugin/README.md` | `home-plugin/technical.md` |

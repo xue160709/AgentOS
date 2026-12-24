@@ -18,6 +18,14 @@
 
 - [x] Claude Code、Codex 和 DeepSeek Harness 共用个人模型，保留工具自带来源。独立复验 7/7 通过。[界面与用法](changes/archive/2026/chg-20261224-shared-models/view.html) · [验收记录](changes/archive/2026/chg-20261224-shared-models/verification.md)
 
+## 模型与工具
+
+- [x] 项目列表下方的最近主对话、聊天内子代理与全局设置首页 Token 用量，以及四个 CLI 的思考强度选择与执行。[6 项验收与四工具实测](changes/archive/2026/chg-20261224-recent-usage/verification.md)
+
+- [x] **当前交付** 仅使用支持完整运行参数的本机 Claude Code。缺少必需能力时引导更新，无参数降级或用量估算。新增 3/3 与四工具回归 9/9 独立通过，验收版本 `ef8ec28`。[界面与用法](changes/archive/2026/chg-20261224-claude-current/view.html) · [最终验收](changes/archive/2026/chg-20261224-claude-current/verification.md)
+
+- [x] 首轮交付已统一四个工具的检测、安装、启停与更新。已移除 Claude Code SDK，Claude 仅通过本机程序运行。独立正式复验 9/9，设计约束 4/4，验收版本 `d3aeb63`。[界面与用法](changes/archive/2026/chg-20261224-cli-tools/view.html) · [验收记录](changes/archive/2026/chg-20261224-cli-tools/verification.md)
+
 ## §2 多模态开发任务
 
 - [x] AgentOS 已接入 OmniUI SDK 0.3.0。录音开始时绑定界面，换页或重排后不沿用旧目标。确认复核模型、技能及服务配置，旧回执不覆盖新操作。独立正式复验 10 项通过，540 句无新增退化。[升级说明](changes/archive/2026/chg-20261222-omni-sdk-030/view.html) · [验收记录](changes/archive/2026/chg-20261222-omni-sdk-030/verification.md)

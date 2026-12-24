@@ -81,7 +81,7 @@ function makeMockAdapter(id, options = {}) {
   return {
     id,
     displayName: options.displayName ?? id,
-    kind: options.kind ?? (id === 'claude-code' ? 'sdk' : 'cli'),
+    kind: options.kind ?? 'cli',
     capabilities: {
       streaming: true,
       thinking: true,
@@ -414,4 +414,26 @@ test('AC-BACKEND-015 & AC-BACKEND-017: unsupported rewind returns explicit error
   state = foldChatRunEvent(state, { type: 'error', requestId: 'r1', code: 'session_missing', message: 'expired' })
   assert.equal(state.sessionId, undefined)
   assert.equal(state.sessionBackendId, undefined)
+})
+
+test('AC-CLI-006/007 a disabled Claude blocks legacy and managed work, leaves an independent Codex available',async()=>{
+  const events=[]
+  const registry=new AgentBackendRegistry()
+  const claude=makeMockAdapter('claude-code',{enabled:false})
+  const codex=makeMockAdapter('codex',{enabled:true})
+  registry.register(claude)
+  registry.register(codex)
+  const runner=new AgentRunner({registry,cwd:process.cwd(),eventSink:{publish:e=>events.push(e)},
+    resolveAgentModeSettings:async()=>({enabled:false,todoEnabled:false,user:'',identity:'',mcpServers:[]}),
+    resolveUiLocale:()=> 'zh',
+  })
+  const payload={threadId:'t-disabled',sessionId:'old',text:'preserve history'}
+  runner.submit(payload)
+  assert.equal(events.at(-1)?.code,'backend_disabled')
+  assert.throws(()=>runner.submit({...payload,promptMode:'home-plugin-task-run'}),/停用/)
+  assert.equal(claude.calls.length+codex.calls.length,0)
+  runner.submit({...payload,modelPick:{backendId:'codex',providerId:'codex',anthropicModel:'gpt-5'}})
+  await new Promise(resolve=>setTimeout(resolve,35))
+  assert.equal(claude.calls.length,0)
+  assert.equal(codex.calls.length,1)
 })

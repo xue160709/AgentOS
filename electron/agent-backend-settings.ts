@@ -1,9 +1,13 @@
 /**
  * CLI Agent 后端配置持久化与可用性探测服务。
  * Independent persistence (`userData/agent-backend-settings.json`) and availability probe
- * for CLI agent backends (codex, antigravity, deepseek-harness).
+ * for the four local CLI tools.
  */
 
+import os from 'node:os'
+import { cleanEffortCatalog, type EffortCatalog } from '../src/reasoning-effort'
+import { cliUsage } from './cli-tools/usage'
+import { ClaudeCliSession, ClaudeCodeVersionError } from './agent-backends/claude-code/session'
 import { initializeCli } from './agent-backends/cli-handshake'
 import { StdioJsonRpcClient } from './agent-backends/stdio-jsonrpc'
 import { execFile } from 'node:child_process'
@@ -19,13 +23,14 @@ import {
   type CliAgentBackendTestResult,
 } from '../src/claude-chat-types'
 import { collectCliBackendModels } from '../src/model-pick'
-import { buildCliExecutableEnv, resolveCliExecutablePath } from './agent-backends/cli-env'
+import { cliInvocation, buildCliExecutableEnv, resolveCliExecutablePath } from './agent-backends/cli-env'
 
 const execFileAsync = promisify(execFile)
 
 export const AGENT_BACKEND_SETTINGS_FILENAME = 'agent-backend-settings.json'
 
 export const CLI_BACKEND_BINARY_NAMES: Record<CliAgentBackendId, string> = {
+  'claude-code': 'claude',
   codex: 'codex',
   antigravity: 'agy',
   'deepseek-harness': 'dsh',
@@ -35,6 +40,8 @@ export function createDefaultCliAgentBackendSettings(): CliAgentBackendSettings 
   return {
     version: 1,
     backends: {
+      // 沿用旧用户的启用偏好。没有本机程序时安装态独立拦截。
+      'claude-code': { enabled: true, executablePath: '', defaultModel: 'sonnet', models: ['sonnet', 'opus', 'haiku'] },
       codex: {
         enabled: false,
         executablePath: '',
@@ -45,8 +52,8 @@ export function createDefaultCliAgentBackendSettings(): CliAgentBackendSettings 
       antigravity: {
         enabled: false,
         executablePath: '',
-        defaultModel: 'gemini-3-pro',
-        models: ['gemini-3-pro', 'gemini-3-flash'],
+        defaultModel: 'gemini-4-neon-high',
+        models: ['gemini-4-neon-high', 'gemini-4-carbon-medium'],
         extraArgs: [],
       },
       'deepseek-harness': {
@@ -61,12 +68,36 @@ export function createDefaultCliAgentBackendSettings(): CliAgentBackendSettings 
   }
 }
 
+let effortCache: { file: string; mtime: number; value: EffortCatalog } | undefined
+
+// 读取 Codex 已缓存的模型能力，无需启动工具或联网。只投影配置中模型的公开档位。
+function codexEfforts(config: CliAgentBackendConfig) {
+  const file = path.join(process.env.CODEX_HOME || path.join(os.homedir(),'.codex'),'models_cache.json')
+  try {
+    const stat = fs.lstatSync(file)
+    if (!stat.isFile() || stat.size > 12 * 1024 * 1024) return
+    if (!effortCache || effortCache.file !== file || effortCache.mtime !== stat.mtimeMs) {
+      const { models } = JSON.parse(fs.readFileSync(file,'utf8'))
+      if (!Array.isArray(models)) return
+      const rows = models.filter(m=>typeof m?.slug === 'string' && Array.isArray(m.supported_reasoning_levels))
+        .map(m=>[m.slug,m.supported_reasoning_levels.map((item:{effort?:string})=>item?.effort)])
+      effortCache = {file,mtime:stat.mtimeMs,value:cleanEffortCatalog(Object.fromEntries(rows)) ?? {}}
+    }
+    const catalog = effortCache.value
+    return Object.fromEntries([config.defaultModel,...config.models].filter(m=>Object.hasOwn(catalog,m)).map(m=>[m,catalog[m]]))
+  } catch { return undefined }
+}
+
 /** 只查找现有文件，不启动工具或探测登录。持久化时 normalize 会去掉安装信息。 */
 export function withCliInstallationStatus(settings: CliAgentBackendSettings): CliAgentBackendSettings {
   const result = cloneSettings(settings)
   for (const id of CLI_AGENT_BACKEND_IDS) {
     const config = result.backends[id]
     config.installed = resolveCliExecutablePath(CLI_BACKEND_BINARY_NAMES[id], config.executablePath).found
+    if (config.installed && id === 'codex') {
+      const catalog = codexEfforts(config)
+      if (catalog && Object.keys(catalog).length) config.reasoningEfforts = catalog
+    }
   }
   return result
 }
@@ -170,26 +201,7 @@ export class AgentBackendSettingsStore {
 }
 
 function cloneSettings(settings: CliAgentBackendSettings): CliAgentBackendSettings {
-  return {
-    version: 1,
-    backends: {
-      codex: {
-        ...settings.backends.codex,
-        models: [...settings.backends.codex.models],
-        extraArgs: [...(settings.backends.codex.extraArgs ?? [])],
-      },
-      antigravity: {
-        ...settings.backends.antigravity,
-        models: [...settings.backends.antigravity.models],
-        extraArgs: [...(settings.backends.antigravity.extraArgs ?? [])],
-      },
-      'deepseek-harness': {
-        ...settings.backends['deepseek-harness'],
-        models: [...settings.backends['deepseek-harness'].models],
-        extraArgs: [...(settings.backends['deepseek-harness'].extraArgs ?? [])],
-      },
-    },
-  }
+  return structuredClone(settings)
 }
 
 /**
@@ -199,9 +211,13 @@ export async function testCliBackendAvailability(
   payload: CliAgentBackendTestPayload,
   options: { timeoutMs?: number; env?: Record<string, string | undefined> } = {},
 ): Promise<CliAgentBackendTestResult> {
+  return cliUsage.use(payload.backendId, () => probeTool(payload, options))
+}
+
+async function probeTool(payload: CliAgentBackendTestPayload, options: {timeoutMs?: number; env?: Record<string, string | undefined>}): Promise<CliAgentBackendTestResult> {
   const { backendId } = payload
   const binaryName = CLI_BACKEND_BINARY_NAMES[backendId]
-  if (!binaryName) {
+  if (!CLI_AGENT_BACKEND_IDS.includes(backendId) || !binaryName) {
     return {
       backendId,
       available: false,
@@ -228,13 +244,15 @@ export async function testCliBackendAvailability(
 
   let version: string | undefined
   try {
-    const { stdout, stderr } = await execFileAsync(resolved.path, ['--version'], {
+    const launch = cliInvocation(resolved.path,['--version'])
+    const { stdout, stderr } = await execFileAsync(launch.command, launch.args, {
       timeout: timeoutMs,
       env,
       windowsHide: true,
     })
     const combined = `${stdout || ''}\n${stderr || ''}`.trim()
-    version = combined.split(/\r?\n/).map((l) => l.trim()).find(Boolean)
+    // CLI 的原始输出可能包含配置或登录信息，界面仅接收版本号。
+    version = combined.match(/^(?:(?:cli|codex-cli|codex|claude|dsh|agy|antigravity)\s+)?v?\d+\.\d+(?:\.\d+)?(?:-[\w.-]+)?(?=$|\s)/im)?.[0]
   } catch (error) {
     const err = error as NodeJS.ErrnoException & { killed?: boolean; signal?: string }
     if (err.killed || err.signal === 'SIGTERM') {
@@ -249,10 +267,27 @@ export async function testCliBackendAvailability(
       backendId,
       available: false,
       executablePath: resolved.path,
-      reason: `${binaryName} 启动失败：${err.message || String(error)}`,
+      reason: '工具启动失败，请检查安装位置和权限。',
     }
   }
 
+  if (backendId === 'claude-code') {
+    const controller = new AbortController()
+    const timeout = setTimeout(() => controller.abort(), timeoutMs)
+    const client = new ClaudeCliSession({ executable: resolved.path, cwd: process.cwd(), env,
+      signal: controller.signal, intentOnly: true })
+    try {
+      const info = await client.ready
+      if (!Array.isArray(info?.commands)) throw new Error('No CLI handshake')
+      return { backendId, available: true, handshake: 'passed', version, executablePath: resolved.path }
+    } catch (error) {
+      const reason = error instanceof ClaudeCodeVersionError ? ClaudeCodeVersionError.hint : 'Claude Code 连接失败，请检查路径和版本。'
+      return { backendId, available: false, handshake: 'failed', version, executablePath: resolved.path, reason }
+    } finally {
+      clearTimeout(timeout)
+      await client.close()
+    }
+  }
   const args = backendId === 'codex' ? ['app-server'] : backendId === 'antigravity' ? ['acp'] : ['--profile', payload.profile?.trim() || 'sdk']
   const client = new StdioJsonRpcClient({ command: resolved.path, args, env })
   try {
@@ -262,7 +297,7 @@ export async function testCliBackendAvailability(
     })
   } catch (error) {
     return { backendId, version, executablePath: resolved.path, available: false, handshake: 'failed',
-      reason: '协议握手失败，请检查路径和配置后重试。' + (error instanceof Error ? error.message : String(error)).split('\n')[0].slice(0, 240) }
+      reason: '协议握手失败，请检查路径和配置后重试。' }
   } finally {
     await client.close()
   }
@@ -297,7 +332,7 @@ async function probeAntigravityModels(
   const seen = new Set<string>()
   for (const rawLine of stdout.split(/\r?\n/)) {
     const line = rawLine.trim()
-    if (!line || line.startsWith('#') || /^available\b/i.test(line) || /^model\s+/i.test(line)) continue
+    if (!line || line.startsWith('#') || /^fetching\s/i.test(line) || /^available\b/i.test(line) || /^model\s+/i.test(line)) continue
     // 兼容表格/列表格式：取首列疑似模型 ID 的 token
     const token = line.replace(/^[-*•]\s*/, '').split(/\s+/)[0]?.trim()
     if (token && /^[a-z0-9][a-z0-9._:/-]{1,80}$/i.test(token) && !seen.has(token)) {

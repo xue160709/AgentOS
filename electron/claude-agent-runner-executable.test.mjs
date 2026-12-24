@@ -1,61 +1,31 @@
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { createRequire } from 'node:module'
-import { dirname, resolve } from 'node:path'
 import test from 'node:test'
-import { fileURLToPath } from 'node:url'
+import { buildSync } from 'esbuild'
 
-const require = createRequire(import.meta.url)
-const ts = require('typescript')
+const result = buildSync({entryPoints:['electron/agent-backends/claude-code/adapter.ts'],platform:'node',format:'cjs',bundle:true,write:false,packages:'external'})
+const mod = {exports:{}}
+Function('exports','module','require',result.outputFiles[0].text)(mod.exports,mod,createRequire(import.meta.url))
+const { ClaudeCodeBackendAdapter } = mod.exports
 
-function loadExecutableModule() {
-  const modulePath = resolve(dirname(fileURLToPath(import.meta.url)), 'claude-agent-runner/executable.ts')
-  const source = readFileSync(modulePath, 'utf8')
-  const { outputText } = ts.transpileModule(source, {
-    compilerOptions: {
-      module: ts.ModuleKind.CommonJS,
-      target: ts.ScriptTarget.ES2020,
-    },
-    fileName: modulePath,
+for (const enabled of [true,false]) {
+  test('AC-CLI-007 Claude ' + (enabled ? 'missing custom path' : 'disabled') + ' never launches or resolves credentials',async t=>{
+    const dir=mkdtempSync(join(tmpdir(),'agentos-claude-'))
+    t.after(()=>rmSync(dir,{recursive:true,force:true}))
+    const path=join(dir,'claude')
+    if(!enabled) writeFileSync(path,'#!/bin/sh\nexit 1',{mode:0o700})
+    const adapter=new ClaudeCodeBackendAdapter({
+      appRoot:dir, resolveTool:()=>({enabled,executablePath:path}), resolveConfig:()=>assert.fail('credential access'),
+    })
+    assert.equal(adapter.kind,'cli')
+    assert.equal((await adapter.checkAvailability()).available,false)
+    const events=[]
+    await adapter.runTurn({emit:e=>events.push(e)})
+    assert.equal(events[0].code,'backend_disabled')
+    assert.equal((await adapter.getStatus({refresh:true})).health,'unconfigured')
+    assert.equal((await adapter.rewindFiles({payload:{}})).ok,false)
   })
-  const module = { exports: {} }
-  Function('exports', 'module', 'require', outputText)(module.exports, module, require)
-  return module.exports
 }
-
-test('resolves packaged Claude binary from app.asar.unpacked', () => {
-  const { resolveClaudeCodeExecutablePath } = loadExecutableModule()
-  const resourcesPath = '/Applications/AgentOS.app/Contents/Resources'
-  const expected = `${resourcesPath}/app.asar.unpacked/node_modules/@anthropic-ai/claude-agent-sdk-darwin-arm64/claude`
-  const seen = []
-
-  const resolved = resolveClaudeCodeExecutablePath({
-    appRoot: `${resourcesPath}/app.asar`,
-    resourcesPath,
-    platform: 'darwin',
-    arch: 'arm64',
-    exists: (filePath) => {
-      seen.push(filePath)
-      return filePath === expected
-    },
-  })
-
-  assert.equal(resolved, expected)
-  assert.ok(!seen.some((filePath) => filePath.includes('/app.asar/node_modules/')))
-})
-
-test('resolves development Claude binary from app root node_modules', () => {
-  const { resolveClaudeCodeExecutablePath } = loadExecutableModule()
-  const appRoot = '/workspace/agentos'
-  const expected = `${appRoot}/node_modules/@anthropic-ai/claude-agent-sdk-win32-x64/claude.exe`
-
-  const resolved = resolveClaudeCodeExecutablePath({
-    appRoot,
-    resourcesPath: undefined,
-    platform: 'win32',
-    arch: 'x64',
-    exists: (filePath) => filePath === expected,
-  })
-
-  assert.equal(resolved, expected)
-})

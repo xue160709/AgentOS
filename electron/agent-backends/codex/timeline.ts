@@ -1,3 +1,4 @@
+import { reportUsage } from '../../activity/usage'
 import { Timeline, type Fields, blocks, fields, outputText, preview, stringOf } from '../timeline'
 import type { AgentBackendTurnContext } from '../types'
 
@@ -88,6 +89,11 @@ export class CodexTimeline {
       return false
     }
     if (agent && !this.timeline.has(agent)) return false
+    if (method === 'thread/tokenUsage/updated') {
+      reportUsage(this.context.reportUsage, 'codex', fields(rec.tokenUsage).total, threadId || root,
+        'total', this.context.modelPick?.anthropicModel ?? '', true)
+      return false
+    }
     const stream = this.stream(agent)
     const item = fields(rec.item)
     const type = stringOf(item.type)

@@ -1,0 +1,317 @@
+import { readFileSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { gt, valid } from 'semver'
+import {
+  CLI_AGENT_BACKEND_IDS,
+  type CliAgentBackendId as Id,
+  type CliAgentBackendSettings,
+} from '../../src/claude-chat-types'
+import type { ToolCommand, ToolProblem, ToolState, ToolsSnapshot } from '../../src/cli-tools'
+import { getRelease, sites, ToolError } from './releases'
+import { installRelease, localVersion, locate, login } from './installation'
+import { cliUsage } from './usage'
+
+const DAY = 24 * 60 * 60 * 1000
+type Store = {
+  load(options?: { forEditing: boolean }): CliAgentBackendSettings
+  save(settings: CliAgentBackendSettings): CliAgentBackendSettings
+}
+type Options = {
+  store: Store
+  data: string
+  emit(snapshot: ToolsSnapshot): void
+  catalogChanged(): void
+  open(url: string): Promise<void>
+  runtime?: Partial<typeof defaults>
+}
+const defaults = { getRelease, installRelease, localVersion, locate, login, now: Date.now }
+type VersionCache = Partial<Record<Id, { at: number; origin: string; latest: string }>>
+
+const actions = ['inspect', 'check', 'install', 'update', 'cancel', 'login', 'website', 'releaseNotes', 'node']
+export function allowedCommand(value: unknown): value is ToolCommand {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false
+  const { action, id } = value as ToolCommand
+  return (
+    Object.keys(value).every((k) => k === 'action' || k === 'id') &&
+    actions.includes(action) &&
+    (id === undefined ? action === 'inspect' || action === 'check' : CLI_AGENT_BACKEND_IDS.includes(id))
+  )
+}
+
+function problem(error: unknown): ToolProblem {
+  if (error instanceof ToolError) return error.problem
+  if (error instanceof Error && ['EACCES', 'EROFS', 'EPERM'].includes((error as NodeJS.ErrnoException).code ?? ''))
+    return 'permission'
+  return 'failed'
+}
+
+/** 任务与订阅解耦，关闭设置不会终止安装。每个工具独占自己的变更，版本缓存只存展示数据。 */
+export class CliToolManager {
+  private readonly runtime
+  private readonly cachePath: string
+  private cache: VersionCache = {}
+  private readonly states: ToolsSnapshot['tools'] = {}
+  private readonly jobs = new Map<Id, { controller: AbortController; done: Promise<void> }>()
+  private readonly inspected = new Map<Id, string | undefined>()
+  private readonly inspectAgain = new Set<Id>()
+  private readonly attemptedAt = new Map<Id, number>()
+  private readonly noticeTimers = new Map<Id, ReturnType<typeof setTimeout>>()
+  private sequence = 0
+  private timer?: ReturnType<typeof setInterval>
+  private disposed = false
+
+  constructor(private readonly options: Options) {
+    this.runtime = { ...defaults, ...options.runtime }
+    this.cachePath = join(options.data, 'cli-release-checks.json')
+    try {
+      const parsed = JSON.parse(readFileSync(this.cachePath, 'utf8'))
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) this.cache = parsed
+    } catch {
+      /* 缓存可以随时重建 */
+    }
+  }
+
+  start() {
+    const tick = () => {
+      for (const id of CLI_AGENT_BACKEND_IDS) {
+        const info = this.cache[id]
+        if ((!info || !this.fresh(info.at)) && !this.fresh(this.attemptedAt.get(id) ?? NaN))
+          this.begin(id, 'daily')
+      }
+    }
+    tick()
+    this.timer = setInterval(tick, 3600000)
+    this.timer.unref()
+  }
+  async dispose() {
+    this.disposed = true
+    clearInterval(this.timer)
+    for (const timer of this.noticeTimers.values()) clearTimeout(timer)
+    for (const job of this.jobs.values()) job.controller.abort()
+    await this.settled()
+  }
+  async settled() {
+    while (this.jobs.size) await Promise.all([...this.jobs.values()].map((job) => job.done))
+  }
+  private fresh(at: number) {
+    const age = this.runtime.now() - at
+    return Number.isFinite(at) && age >= 0 && age < DAY
+  }
+  private snapshot(): ToolsSnapshot {
+    return { sequence: this.sequence, tools: structuredClone(this.states) }
+  }
+  private publish(state: ToolState) {
+    const { id, notice } = state
+    if (!this.disposed && this.states[id]?.notice !== notice) {
+      clearTimeout(this.noticeTimers.get(id))
+      this.noticeTimers.delete(id)
+      if (notice) {
+        const timer = setTimeout(() => {
+          const current = this.states[id]
+          if (current?.notice === notice) this.publish({ ...current, notice: undefined })
+        }, 6500)
+        timer.unref()
+        this.noticeTimers.set(id, timer)
+      }
+    }
+    this.states[state.id] = state
+    this.sequence++
+    if (!this.disposed) this.options.emit(this.snapshot())
+  }
+
+  async command(authorized: boolean, value: unknown) {
+    if (!authorized || !allowedCommand(value) || this.disposed) throw new Error('无效的工具管理请求。')
+    const { action, id } = value
+    if (id && (action === 'website' || action === 'releaseNotes' || action === 'node')) {
+      await this.options.open(
+        action === 'node' ? 'https://nodejs.org/en/download' : sites[id][action === 'website' ? 0 : 1],
+      )
+    } else if (action === 'cancel' && id) {
+      const state = this.states[id]
+      if (state?.origin !== 'brew' || state.phase !== 'installing') this.jobs.get(id)?.controller.abort()
+    } else {
+      for (const target of id ? [id] : CLI_AGENT_BACKEND_IDS) this.begin(target, action)
+    }
+    return this.snapshot()
+  }
+
+  private begin(id: Id, action: ToolCommand['action'] | 'daily') {
+    if (this.disposed) return
+    if (this.jobs.has(id)) {
+      // 检查期间可能刚保存了新路径，结束后用最新配置补查一次。
+      if (action === 'inspect' && this.states[id]?.phase === 'checking' && !this.states[id]?.operation)
+        this.inspectAgain.add(id)
+      return
+    }
+    const controller = new AbortController()
+    const previous = this.states[id]
+    const done = Promise.resolve()
+      .then(() => this.perform(id, action, controller.signal, previous))
+      .catch((error) => {
+        const state = this.states[id] ?? { id, origin: 'missing' as const }
+        const stopped = controller.signal.aborted && !(state.origin === 'brew' && state.phase === 'installing')
+        this.publish({
+          ...state,
+          phase: 'idle',
+          percent: undefined,
+          operation: undefined,
+          problem: stopped ? undefined : problem(error),
+          notice: stopped ? 'cancelled' : undefined,
+        })
+      })
+      .finally(() => {
+        this.jobs.delete(id)
+        if (this.inspectAgain.delete(id)) this.begin(id, 'inspect')
+      })
+    this.jobs.set(id, { controller, done })
+  }
+
+  private async perform(
+    id: Id,
+    action: ToolCommand['action'] | 'daily',
+    signal: AbortSignal,
+    previous?: ToolState,
+  ) {
+    const { store } = this.options
+    const read = () => store.load({ forEditing: true }).backends[id]
+    const initial = read()
+    const current = () => {
+      const config = read()
+      if (config.executablePath !== initial.executablePath) throw new ToolError('changed')
+      return this.runtime.locate(id, config.executablePath)
+    }
+    const found = current()
+    const { origin, path } = found
+    const same = previous && previous.path === path && previous.origin === origin
+    const state: ToolState = {
+      id,
+      path,
+      origin,
+      phase: 'idle',
+      ...(same
+        ? {
+            version: previous.version,
+            latest: previous.latest,
+            updateAvailable: previous.updateAvailable,
+            notice: action === 'inspect' ? previous.notice : undefined,
+          }
+        : {}),
+    }
+    const set = (patch: Partial<ToolState>) => {
+      Object.assign(state, patch)
+      this.publish({ ...state })
+    }
+    const version = async () => {
+      if (!path) return
+      try {
+        return await this.runtime.localVersion(path, signal)
+      } catch {
+        throw new ToolError('version')
+      }
+    }
+    const remember = (latest: string, channel = origin) => {
+      this.cache[id] = { at: this.runtime.now(), latest, origin: channel }
+      try {
+        writeFileSync(this.cachePath, JSON.stringify(this.cache), { mode: 0o600 })
+      } catch {
+        /* 不阻塞使用 */
+      }
+    }
+
+    if (action === 'check' || action === 'inspect' || action === 'daily') {
+      this.inspected.delete(id)
+      if (!path) {
+        set({ phase: 'idle' })
+        if (previous?.path) this.options.catalogChanged()
+        return
+      }
+      set({ phase: 'checking', problem: undefined, updateAvailable: undefined, latest: undefined })
+      const installed = await cliUsage.use(id, version)
+      if (!installed || current().identity !== found.identity) throw new ToolError('changed')
+      set({ version: installed })
+      if (previous && !same) this.options.catalogChanged()
+      const cached = this.cache[id]
+      this.attemptedAt.set(id, this.runtime.now())
+      const fresh = cached?.origin === origin && this.fresh(cached.at) && valid(cached.latest) === cached.latest
+      const latest =
+        action !== 'check' && fresh ? cached.latest : (await this.runtime.getRelease(id, origin, signal)).version
+      signal.throwIfAborted()
+      if (current().identity !== found.identity) throw new ToolError('changed')
+      if (action === 'check' || !fresh) remember(latest)
+      this.inspected.set(id, found.identity)
+      set({ phase: 'idle', latest, updateAvailable: gt(latest, installed) })
+      return
+    }
+    if (action === 'login') {
+      if (!path || !initial.enabled) throw new ToolError('changed')
+      set({ phase: 'signingIn', operation: 'login' })
+      await cliUsage.use(id, () => this.runtime.login(found, signal))
+      set({ phase: 'idle', operation: undefined, notice: 'signedIn' })
+      this.options.catalogChanged()
+      return
+    }
+    if (action !== 'install' && action !== 'update') return
+    if (
+      (action === 'install' && (path || (initial.executablePath && this.runtime.locate(id, '').path))) ||
+      (action === 'update' &&
+        (!path || !same || !previous?.updateAvailable || this.inspected.get(id) !== found.identity))
+    ) {
+      set({ phase: 'idle' })
+      this.options.catalogChanged()
+      throw new ToolError('changed')
+    }
+    if (origin === 'manual') throw new ToolError('unsupported')
+    set({ phase: 'checking', operation: action })
+    await cliUsage.exclusive(
+      id,
+      signal,
+      () => set({ phase: 'waiting' }),
+      async () => {
+        signal.throwIfAborted()
+        if (current().identity !== found.identity) throw new ToolError('changed')
+        const release = await this.runtime.getRelease(id, origin, signal)
+        if (
+          action === 'update' &&
+          (release.version !== previous?.latest || (await version()) !== previous.version)
+        ) {
+          throw new ToolError('changed')
+        }
+        set({ phase: 'downloading' })
+        await this.runtime.installRelease({
+          installation: found,
+          release,
+          signal,
+          current,
+          progress: (phase, percent) => set({ phase, percent }),
+          commit: async (dest) => {
+            signal.throwIfAborted()
+            // 最后一次读取和写入无 await，其他行刚保存的改动不会被旧快照覆盖。
+            const settings = store.load({ forEditing: true })
+            const config = settings.backends[id]
+            if (initial.executablePath !== config.executablePath) throw new ToolError('changed')
+            if (action === 'install') {
+              config.enabled = true
+              config.executablePath = dest
+              store.save(settings)
+            }
+          },
+        })
+        const next = this.runtime.locate(id, read().executablePath)
+        this.inspected.set(id, next.identity)
+        remember(release.version, next.origin)
+        set({
+          phase: 'idle',
+          operation: undefined,
+          percent: undefined,
+          origin: next.origin,
+          path: next.path,
+          version: release.version,
+          latest: release.version,
+          updateAvailable: false,
+          notice: action === 'install' ? 'installed' : 'updated',
+        })
+      },
+    )
+    this.options.catalogChanged()
+  }
+}

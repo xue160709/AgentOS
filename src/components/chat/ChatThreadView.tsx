@@ -3,7 +3,9 @@
  * Active conversation layout wiring transcript viewport and composer slot.
  */
 
-import { memo, type ReactNode, type RefObject } from 'react'
+import { TokenNumber } from '../activity'
+import type { ThreadActivity } from '../../cli-activity'
+import { memo, useState, useEffect, useMemo, type ReactNode, type RefObject } from 'react'
 import { IconInline } from '../../icon-inline'
 import { useI18n } from '../../i18n/i18n'
 import type { ChatFileDiffItem, ThreadRunState } from '../types'
@@ -96,5 +98,52 @@ const ThreadTranscript = memo(function ThreadTranscript({
   ...rest
 }: { threadId: string | undefined } & Omit<Parameters<typeof Transcript>[0], 'items'>) {
   const chatState = useThreadChatState(threadId)
-  return <Transcript key={threadId} items={chatState.items} {...rest} />
+  const { t } = useI18n()
+  const [usage, setUsage] = useState<{ id: string; value: ThreadActivity }>()
+  const running = rest.isRunning
+  const session = chatState.sessionId
+  useEffect(() => {
+    const read = window.desktop?.getThreadTokens
+    if (!threadId || !read || running) return
+    let disposed = false
+    const refresh = () => {
+      read(threadId)
+        .then((value) => {
+          if (!disposed) setUsage({ id: threadId, value })
+        })
+        .catch(() => {
+          /* 统计不可用时仍可正常阅读和发送 */
+        })
+    }
+    refresh()
+    const unsubscribe = window.desktop?.onActivityChanged?.(refresh)
+    return () => {
+      disposed = true
+      unsubscribe?.()
+    }
+  }, [threadId, session, running])
+  const summary = usage?.id === threadId ? usage?.value : undefined
+  const items = useMemo(() => {
+    const agents = summary?.agents
+    if (!agents) return chatState.items
+    const present = new Set(
+      chatState.items.flatMap((i) => (i.type === 'subagent' ? [i.requestId || i.id.split(':')[1]] : [])),
+    )
+    return chatState.items.flatMap((item) => {
+      const recovered = item.type === 'message' && item.role === 'assistant' && agents[item.id]
+      return recovered && recovered[0]?.requestId && !present.has(recovered[0].requestId)
+        ? [...recovered, item]
+        : [item]
+    })
+  }, [chatState.items, summary?.agents])
+  return (
+    <>
+      {summary?.total && (
+        <div className="chat-token-total">
+          {t('activity.total')} <TokenNumber value={summary.total} />
+        </div>
+      )}
+      <Transcript key={threadId} items={items} {...rest} tokens={summary?.messages} />
+    </>
+  )
 })

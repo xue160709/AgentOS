@@ -1,3 +1,6 @@
+import { agyVariant } from '../../../src/reasoning-effort'
+import { blocks, stringOf } from '../timeline'
+import { reportUsage } from '../../activity/usage'
 /**
  * Antigravity CLI 后端适配器：基于 `agy acp`（ACP JSON-RPC 2.0 over stdio）。
  * Antigravity Backend Adapter driving `agy acp` over bidirectional stdio ACP JSON-RPC 2.0.
@@ -263,6 +266,7 @@ export class AntigravityBackendAdapter implements AgentBackendAdapter {
     try {
       await initializeCli(client, this.id, context.cwd, { signal: context.abortSignal })
 
+      let sessionOptions: unknown
       if (resumeSessionId) {
         const loaded = asRecord(
           await client.request(
@@ -275,6 +279,7 @@ export class AntigravityBackendAdapter implements AgentBackendAdapter {
             { signal: context.abortSignal },
           ),
         )
+        sessionOptions = loaded.configOptions
         activeSessionId = readString(loaded, 'sessionId') || resumeSessionId
       } else {
         const created = asRecord(
@@ -289,15 +294,40 @@ export class AntigravityBackendAdapter implements AgentBackendAdapter {
             { signal: context.abortSignal },
           ),
         )
+        sessionOptions = created.configOptions
         activeSessionId = readString(created, 'sessionId') || `agy-${context.requestId}`
       }
 
+      // agy 的 --effort 仅适用于交互 CLI。ACP 中先确定模型，再按该模型返回的选项设置强度。
+      const variant = agyVariant(model)
+      const effort = context.modelPick?.reasoningEffort
+      let effectiveModel = model
+      if (effort || (variant.effort && Array.isArray(sessionOptions))) {
+        let options = blocks(sessionOptions)
+        const setOption = async (configId: string, value: string) => {
+          const config = options.find(item=>item.id===configId)
+          if (config?.currentValue===value) return
+          if (!config || !blocks(config.options).some(option=>option.value===value)) {
+            throw new Error('Antigravity 当前模型不支持所选模型或思考强度，请刷新模型列表。')
+          }
+          const updated = asRecord(await client.request('session/set_config_option',
+            {sessionId:activeSessionId,configId,value},{signal:context.abortSignal}))
+          options=blocks(updated.configOptions)
+          if (!options.some(item=>item.id===configId && item.currentValue===value)) {
+            throw new Error('Antigravity 未确认模型或思考强度的变更。')
+          }
+        }
+        if (variant.family) await setOption('model',variant.family)
+        await setOption('thought_level',effort || variant.effort!)
+        const family = stringOf(options.find(item=>item.id==='model')?.currentValue) || variant.family
+        effectiveModel = family + '-' + (effort || variant.effort)
+      }
       context.emit({
         type: 'session_start',
         requestId: context.requestId,
         sessionId: activeSessionId,
         backendId: this.id,
-        model: model || 'antigravity',
+        model: effectiveModel || 'antigravity',
         cwd: context.cwd,
         tools: [],
         skills: [],
@@ -325,13 +355,17 @@ export class AntigravityBackendAdapter implements AgentBackendAdapter {
           {
             sessionId: activeSessionId,
             prompt: [{ type: 'text', text: finalPrompt }],
-            ...(model ? { model } : {}),
+            ...(effectiveModel ? { model: effectiveModel } : {}),
           },
           { signal: context.abortSignal, timeoutMs: 0 },
         ),
       )
 
       accepting = false
+      const meta = asRecord(promptResp._meta)
+      const vendor = asRecord(meta.antigravity)
+      reportUsage(context.reportUsage, this.id, vendor.turnUsage ?? meta.turnUsage ?? promptResp.usage,
+        activeSessionId, requestId, effectiveModel)
       await subagents.finish()
       closeThought()
       if (promptResp.stopReason === 'cancelled') throw new Error('Antigravity 已中断本轮，请检查后重试。')

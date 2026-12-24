@@ -119,7 +119,7 @@ export async function discoverAgentContext(
 
 // --- Runtime assembly / 运行时拼装 ---
 
-/** 将目录扫描结果转成 SDK 可用的 definitions 与追加 system prompt / Turn catalog into SDK defs + optional system append */
+/** 将目录扫描结果转成 本机工具可用的 definitions 与追加 system prompt / Turn catalog into CLI defs + optional system append */
 export async function buildRuntimeContext(
   rootPath: string,
   agentModeSettings?: AgentModeProjectSettings,
@@ -744,7 +744,7 @@ async function pushInstructionFile(
     relativePath: formatContextRelativePath(filePath, sourceRoot),
     scope: sourceRoot.scope,
     source: sourceRoot.source,
-    loadMode: sourceRoot.source === 'claude' && candidate.toLowerCase().includes('claude') ? 'sdk' : 'host',
+    loadMode: sourceRoot.source === 'claude' && candidate.toLowerCase().includes('claude') ? 'cli' : 'host',
   })
 }
 

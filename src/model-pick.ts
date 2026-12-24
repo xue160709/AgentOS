@@ -1,3 +1,4 @@
+import { effortField } from './reasoning-effort'
 import { CLAUDE_ALIASES, CLAUDE_NATIVE, TOOL_DEFAULT, claudeModels, protocolForTool } from './shared-models'
 /**
  * Shared helpers for concrete backend/provider/model picks used by composer, threads, and Skill settings.
@@ -28,6 +29,7 @@ export type ModelPickMenuRow = {
 }
 
 const CLI_BACKEND_DISPLAY_NAMES: Record<CliAgentBackendId, string> = {
+  'claude-code': 'Claude Code',
   codex: 'Codex',
   antigravity: 'Antigravity',
   'deepseek-harness': 'DeepSeek Harness',
@@ -40,6 +42,12 @@ export function resolveBackendId(backendId?: string | null): AgentBackendId {
 
 export function isCliBackendId(backendId: AgentBackendId): backendId is CliAgentBackendId {
   return (CLI_AGENT_BACKEND_IDS as readonly string[]).includes(backendId)
+}
+
+// 老目录缺少 Claude 条目时沿用原选择；主进程始终以实际路径复核。
+export function toolReady(settings: CliAgentBackendSettings | undefined, id: CliAgentBackendId): boolean {
+  const config = settings?.backends?.[id]
+  return config ? config.enabled && config.installed !== false : id === 'claude-code'
 }
 
 export function backendDisplayName(backendId?: AgentBackendId): string {
@@ -103,7 +111,7 @@ export function buildCliBackendModelPickRows(
   const rows: ModelPickMenuRow[] = []
   for (const backendId of CLI_AGENT_BACKEND_IDS) {
     const config = cliSettings.backends[backendId]
-    if (!config?.enabled) continue
+    if (backendId === 'claude-code' || !config || !toolReady(cliSettings, backendId)) continue
     const candidateModels = collectCliBackendModels(config.defaultModel, config.models)
     if (candidateModels.length === 0) continue
     const label = backendDisplayName(backendId)
@@ -138,11 +146,11 @@ export function buildAllModelPickRows(
   capabilitiesByBackend?: Partial<Record<AgentBackendId, AgentBackendCapabilities>>,
 ): ModelPickMenuRow[] {
   const rows = [
-    ...buildModelPickRows(providers, slots, fallbackLabel),
+    ...(toolReady(cliSettings, 'claude-code') ? buildModelPickRows(providers, slots, fallbackLabel) : []),
     ...buildCliBackendModelPickRows(cliSettings, fallbackLabel, capabilitiesByBackend),
   ]
-  // 内置 Claude 使用 SDK 的本地登录，不向其传入任何个人账号。
-  for (const model of CLAUDE_ALIASES) {
+  // 自带模型使用本机 Claude 的登录。
+  for (const model of toolReady(cliSettings, 'claude-code') ? CLAUDE_ALIASES : []) {
     rows.push({
       pickKey: modelPickKey({ providerId: CLAUDE_NATIVE, anthropicModel: model }),
       backendId: 'claude-code', backendLabel: 'Claude Code', providerId: CLAUDE_NATIVE,
@@ -151,7 +159,7 @@ export function buildAllModelPickRows(
     })
   }
   for (const backendId of ['codex', 'deepseek-harness'] as const) {
-    if (!cliSettings?.backends[backendId]?.enabled) continue
+    if (!toolReady(cliSettings, backendId)) continue
     const label = backendDisplayName(backendId)
     for (const provider of providers) {
       if (!providerHasCredential(provider)) continue
@@ -194,6 +202,11 @@ export function implicitBackendSwitch(
 }
 
 export function sameModelPick(a: ChatModelPick | undefined, b: ChatModelPick | undefined): boolean {
+  return sameModelTarget(a,b) && a?.reasoningEffort === b?.reasoningEffort
+}
+
+// 仅调整思考强度不切换账号、模型或原生会话。
+export function sameModelTarget(a: ChatModelPick | undefined, b: ChatModelPick | undefined): boolean {
   if (!a && !b) return true
   if (!a || !b) return false
   return (
@@ -211,9 +224,9 @@ export function normalizeModelPick(value: unknown): ChatModelPick | undefined {
   const anthropicModel = typeof record.anthropicModel === 'string' ? record.anthropicModel.trim() : ''
   if (!providerId || !anthropicModel) return undefined
   if (rawBackendId && rawBackendId !== DEFAULT_AGENT_BACKEND_ID) {
-    return { backendId: rawBackendId, providerId, anthropicModel }
+    return { backendId: rawBackendId, providerId, anthropicModel, ...effortField(record.reasoningEffort) }
   }
-  return { providerId, anthropicModel }
+  return { providerId, anthropicModel, ...effortField(record.reasoningEffort) }
 }
 
 export function resolveEffectiveModelPick(
@@ -234,7 +247,7 @@ export function validateModelPick(
   if (backendId !== DEFAULT_AGENT_BACKEND_ID) {
     if (!isCliBackendId(backendId)) return undefined
     const config = cliSettings?.backends?.[backendId]
-    if (!config?.enabled) return undefined
+    if (!config || !toolReady(cliSettings, backendId)) return undefined
     const model = pick.anthropicModel.trim()
     if (pick.providerId !== backendId) {
       const provider = settings.providers.find(p => p.id === pick.providerId)
@@ -244,22 +257,27 @@ export function validateModelPick(
     return {
       backendId,
       providerId: pick.providerId.trim() || backendId,
+      ...effortField(pick.reasoningEffort),
       anthropicModel: model,
     }
   }
+  if (!toolReady(cliSettings, 'claude-code')) return undefined
   if (pick.providerId === CLAUDE_NATIVE) return CLAUDE_ALIASES.includes(pick.anthropicModel) ? pick : undefined
   const provider = settings.providers.find((item) => item.id === pick.providerId)
   if (!provider || !providerHasCredential(provider) || !providerAcceptsAnthropicId(provider, pick.anthropicModel)) {
     return undefined
   }
-  return { providerId: provider.id, anthropicModel: pick.anthropicModel.trim() }
+  return { providerId: provider.id, anthropicModel: pick.anthropicModel.trim(), ...effortField(pick.reasoningEffort) }
 }
 
 export function defaultModelPickForSettings(
   settings: ClaudeAgentSettings,
   cliSettings?: CliAgentBackendSettings,
 ): ChatModelPick | undefined {
-  const personal = settings.activeProviderId === TOOL_DEFAULT ? [] : settings.providers
+  const claudeReady = toolReady(cliSettings, 'claude-code')
+  if (!claudeReady && settings.activeProviderId && settings.activeProviderId !== TOOL_DEFAULT &&
+      settings.providers.some(p => p.id === settings.activeProviderId && firstModelForProvider(p))) return undefined
+  const personal = !claudeReady || settings.activeProviderId === TOOL_DEFAULT ? [] : settings.providers
   const activeProvider = personal.find(item => item.id === settings.activeProviderId) ?? personal[0]
   const activeModel = settings.activeAnthropicModel.trim()
   if (activeProvider && providerHasCredential(activeProvider)) {
@@ -280,7 +298,7 @@ export function defaultModelPickForSettings(
   if (cliSettings?.backends) {
     for (const backendId of CLI_AGENT_BACKEND_IDS) {
       const config = cliSettings.backends[backendId]
-      if (!config?.enabled) continue
+      if (backendId === 'claude-code' || !config || !toolReady(cliSettings, backendId)) continue
       const models = collectCliBackendModels(config.defaultModel, config.models)
       if (models.length > 0) {
         return {
@@ -292,7 +310,7 @@ export function defaultModelPickForSettings(
     }
   }
 
-  return {providerId: CLAUDE_NATIVE, anthropicModel: CLAUDE_ALIASES[0]}
+  return claudeReady ? {providerId: CLAUDE_NATIVE, anthropicModel: CLAUDE_ALIASES[0]} : undefined
 }
 
 /** 新增、删号或取消型号时只保留原先的明确选择，不能将另一把密钥设为默认。 */

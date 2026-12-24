@@ -122,6 +122,8 @@ export function resolveCliExecutablePath(
       : [binaryName]
 
   for (const dir of dirs) {
+    if (!(platform === 'win32' ? path.win32.isAbsolute(dir) : path.isAbsolute(dir))) continue
+    if (/[/\\]app\.asar(?:\.unpacked)?[/\\]/i.test(dir)) continue
     for (const candidate of candidates) {
       const fullPath = path.join(dir, candidate)
       if (isExecutableFile(fullPath, platform)) {
@@ -131,4 +133,34 @@ export function resolveCliExecutablePath(
   }
 
   return { found: false, source: 'missing' }
+}
+
+/** npm 在 Windows 创建的 .cmd 不能传给无 shell 的 spawn。只解析已知包的固定入口。 */
+export function cliInvocation(command: string, args: string[]) {
+  const win = process.platform === 'win32'
+  let actual = command
+  if (win && command.toLowerCase().endsWith('.cmd')) {
+    const entry: Record<string,string> = {
+      'codex.cmd':'@openai/codex/bin/codex.js',
+      'dsh.cmd':'@deepseek-ai/dsh/lib/bin.js',
+      'claude.cmd':'@anthropic-ai/claude-code/bin/claude.exe',
+    }
+    const script = entry[path.basename(command).toLowerCase()]
+    if (script) actual = path.join(path.dirname(command),'node_modules',script)
+  }
+  if (!win && path.basename(actual) !== 'dsh') return {command:actual,args}
+  if (!path.isAbsolute(actual) || !fs.existsSync(actual)) return {command:actual,args}
+  const real = fs.realpathSync(actual)
+  const suffix = path.join('node_modules','@deepseek-ai','dsh','lib','bin.js')
+  if (real.endsWith(path.sep + suffix)) {
+    const prefix = path.resolve(real.slice(0,-suffix.length),win ? '.' : '..')
+    const runtime = path.join(prefix,'runtime',win ? 'node.exe' : 'bin/node')
+    if (isExecutableFile(runtime)) return {command: runtime,args:[real,...args]}
+  }
+  if (win && actual.endsWith('.js')) {
+    const node = resolveCliExecutablePath('node')
+    if (!node.path) throw new Error('请先安装 Node.js。')
+    return {command: node.path, args:[real,...args]}
+  }
+  return {command:actual,args}
 }

@@ -58,9 +58,9 @@ export function ModelAccountForm({initial, editing, accounts, cli, onBack, onClo
     const enabled = selected.find(item => item.id === m.id)
     return !enabled || m.protocols.some(protocol => !enabled.protocols.includes(protocol))
   })
-  const tools = supportedTools(selected).filter(id => id !== 'claude-code')
-  const disabledTools = tools.filter(id => cli && !cli.backends[id].enabled && cli.backends[id].installed !== false)
-  const missingTools = tools.filter(id => cli?.backends[id].installed === false)
+  const tools = supportedTools(selected)
+  const disabledTools = tools.filter(id => cli?.backends[id] && !cli.backends[id].enabled && cli.backends[id].installed !== false)
+  const missingTools = tools.filter(id => cli?.backends[id]?.installed === false)
   const name = draft.name.trim()
   const duplicate = accounts.some(a => a.id !== draft.id && a.name.trim().toLowerCase() === name.toLowerCase())
   const patch = (changes: Partial<Provider>) => {

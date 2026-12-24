@@ -82,3 +82,23 @@ test('Runtime window state and presence derive scope from capability and reject 
   assert.deepEqual(h.broker.calls.at(-1), ['presence', 7, 'workspace:w1', { selectedThreadId: 't1' }])
   assert.equal((await h.router.saveWindowViewState(event(7), { patch: { runtimeScopeId: 'workspace:forged', draft: 'x' } })).error.code, 'invalid-argument')
 })
+
+test('AC-REC-6 Runtime catalog exposes the configured model efforts and accepts only supported parameter names', async () => {
+  const h = makeHarness()
+  const pick = { backendId: 'codex', providerId: 'codex', anthropicModel: 'gpt-5.6-luna', reasoningEffort: 'max' }
+  h.scopedRead.getModelCatalog = async () => ({
+    activeProviderId: '', activeAnthropicModel: '', providers: [], projectDefaultModelPick: pick,
+    cliBackends: { backends: { codex: {
+      enabled: true, installed: true, executablePath: '/secret', defaultModel: pick.anthropicModel,
+      models: [pick.anthropicModel], extraArgs: ['secret'], apiKey: 'secret',
+      reasoningEfforts: { [pick.anthropicModel]: ['high', 'max', 'invalid', 'high'], other: ['low'] },
+    } } },
+  })
+  const result = await h.router.getModelCatalog(event(7))
+  assert.equal(result.ok, true)
+  assert.deepEqual(result.value.projectDefaultModelPick, pick)
+  assert.deepEqual(result.value.cliBackends.backends.codex.reasoningEfforts, { 'gpt-5.6-luna': ['high','max'] })
+  assert.equal(JSON.stringify(result).includes('secret'), false)
+  assert.equal((await h.router.setThreadModel(event(7), {threadId:'t1',modelPick:pick})).ok, true)
+  assert.equal((await h.router.setThreadModel(event(7), {threadId:'t1',modelPick:{...pick,reasoningEffort:'invalid'}})).ok, false)
+})

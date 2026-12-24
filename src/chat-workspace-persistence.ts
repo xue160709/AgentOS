@@ -3,6 +3,7 @@
  * Dual-write chat workspace state (localStorage + Electron) with normalization helpers.
  */
 
+import { effortField } from './reasoning-effort'
 import type {
   ChatModelPick,
   ClaudeFileChangeSetStatus,
@@ -622,8 +623,8 @@ function normalizeStoredModelPick(value: unknown): ChatModelPick | undefined {
   const anthropicModel = typeof value.anthropicModel === 'string' ? value.anthropicModel.trim() : ''
   if (!providerId || !anthropicModel) return undefined
   return rawBackendId && rawBackendId !== 'claude-code'
-    ? { backendId: rawBackendId, providerId, anthropicModel }
-    : { providerId, anthropicModel }
+    ? { backendId: rawBackendId, providerId, anthropicModel, ...effortField(value.reasoningEffort) }
+    : { providerId, anthropicModel, ...effortField(value.reasoningEffort) }
 }
 
 function normalizeTranscriptItem(value: unknown): ChatState['items'] {
@@ -788,7 +789,7 @@ function normalizeLegacyContextCompactionActivity(value: Record<string, unknown>
 function isLegacyContextCompactionActivity(value: Record<string, unknown>): boolean {
   const title = typeof value.title === 'string' ? value.title.trim() : ''
   const id = typeof value.id === 'string' ? value.id : ''
-  return id.includes('sdk-compact') || title === '压缩上下文' || title.toLowerCase() === 'compact context'
+  return id.includes('cli-compact') || id.includes('sdk-compact') || title === '压缩上下文' || title.toLowerCase() === 'compact context'
 }
 
 // --- Module helpers / 模块内工具 ---

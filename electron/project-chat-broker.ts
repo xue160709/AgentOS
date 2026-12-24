@@ -6,7 +6,7 @@ import type {
 } from '../src/claude-chat-types'
 import { randomUUID } from 'node:crypto'
 import { buildHandoffContext } from '../src/chat-handoff'
-import { implicitBackendSwitch, resolveBackendId } from '../src/model-pick'
+import { implicitBackendSwitch, resolveBackendId, sameModelPick, sameModelTarget } from '../src/model-pick'
 import {
   projectChatError,
   normalizeProjectChatRelativePath,
@@ -211,6 +211,8 @@ export class ProjectChatBroker implements ClaudeChatEventSink {
       if (!thread || thread.archivedAt || thread.purpose !== 'task-run' || thread.homePluginSlug !== input.homePluginSlug) return this.fail('thread-not-found', 'Thread not found.')
       if (project.pathMissing || !project.path.trim()) return this.fail('project-path-missing', 'Project path is missing.')
       if (!input.text.trim()) return this.fail('invalid-argument', 'Run text is required.')
+      const unavailable = this.options.preflight?.({ modelPick: thread.chatState.modelPick, text: input.text })
+      if (unavailable) return this.fail('invalid-argument', unavailable)
       if (this.hasActiveRun(input.projectId, input.threadId)) return this.fail('thread-busy', 'Thread already has an active run.')
       const now = this.now(); const pendingRequestId = this.createId('pending-run'); const routeGeneration = this.routeGenerationOf(input.projectId)
       const userMessage = { type: 'message' as const, id: this.createId('user'), role: 'user' as const, content: input.text, status: 'done' as const, createdAt: now, completedAt: now }
@@ -272,7 +274,7 @@ export class ProjectChatBroker implements ClaudeChatEventSink {
         Boolean(thread.chatState.sessionId) &&
         Boolean(effectiveModelPick) &&
         resolveBackendId(thread.chatState.sessionBackendId) !== resolveBackendId(effectiveModelPick?.backendId)
-      const clearSession = modelChanged || backendChanged
+      const clearSession = backendChanged || (modelChanged && !sameModelTarget(thread.chatState.modelPick, input.modelPick))
       if (clearSession) {
         try { await this.core.resetThread(thread.id) } catch { return this.fail('internal-error', 'Unable to reset the thread.') }
       }
@@ -395,8 +397,9 @@ export class ProjectChatBroker implements ClaudeChatEventSink {
     const issue = this.options.preflight?.({ modelPick: input.modelPick })
     if (issue) return this.fail('invalid-argument', issue)
     if (sameModelPick(thread.chatState.modelPick, input.modelPick)) return { ok: true, value: undefined }
-    try { await this.core.resetThread(thread.id) } catch { return this.fail('internal-error', 'Unable to reset the thread.') }
-    const now = this.now(); const saved = await this.saveMutation({ ...state, threads: state.threads.map((item) => item.id === thread.id ? { ...item, updatedAt: now, chatState: { ...item.chatState, model: input.modelPick.anthropicModel, modelPick: input.modelPick, sessionId: undefined, sessionBackendId: undefined } } : item) }); this.broadcastSnapshot(saved, input.projectId); return { ok: true, value: undefined }
+    const switchModel = !sameModelTarget(thread.chatState.modelPick, input.modelPick)
+    if (switchModel) try { await this.core.resetThread(thread.id) } catch { return this.fail('internal-error', 'Unable to reset the thread.') }
+    const now = this.now(); const saved = await this.saveMutation({ ...state, threads: state.threads.map((item) => item.id === thread.id ? { ...item, updatedAt: now, chatState: { ...item.chatState, model: input.modelPick.anthropicModel, modelPick: input.modelPick, ...(switchModel ? {sessionId: undefined, sessionBackendId: undefined} : {}) } } : item) }); this.broadcastSnapshot(saved, input.projectId); return { ok: true, value: undefined }
   }) }
 
   markFileDiffReviewed(input: MarkProjectFileDiffReviewedInput): Promise<ProjectChatResult<void>> { return this.core.enqueue(async () => {
@@ -565,7 +568,6 @@ function projectPromptSnapshot(prompt: ChatBrokerPrompt): ProjectChatOwnedPrompt
   return { projectId: prompt.scopeId, threadId: prompt.threadId, requestId: prompt.requestId, promptId: prompt.promptId, kind: prompt.kind, createdAt: prompt.createdAt, payload: prompt.payload, ownerWebContentsId: prompt.ownerWebContentsId }
 }
 
-function sameModelPick(left: { backendId?: string; providerId: string; anthropicModel: string } | undefined, right: { backendId?: string; providerId: string; anthropicModel: string } | undefined): boolean { return (left?.backendId ?? 'claude-code') === (right?.backendId ?? 'claude-code') && left?.providerId === right?.providerId && left?.anthropicModel === right?.anthropicModel }
 function derivedThreadTitle(text: string): string | null { const first = text.split(/\r?\n/).map((line) => line.trim()).find(Boolean); return first ? (first.length > 34 ? `${first.slice(0, 34)}...` : first) : null }
 
 function toRunnerAttachments(attachments?: ProjectChatAttachment[]): ClaudeChatSubmitPayload['attachments'] {
@@ -589,7 +591,7 @@ function projectThreadSnapshot(thread: WorkspaceThread): ProjectChatThreadSnapsh
     archivedAt: thread.archivedAt,
     chatState: {
       model: thread.chatState.model,
-      modelPick: thread.chatState.modelPick ? { ...(thread.chatState.modelPick.backendId ? { backendId: thread.chatState.modelPick.backendId } : {}), providerId: thread.chatState.modelPick.providerId, anthropicModel: thread.chatState.modelPick.anthropicModel } : undefined,
+      modelPick: thread.chatState.modelPick ? { ...(thread.chatState.modelPick.backendId ? { backendId: thread.chatState.modelPick.backendId } : {}), providerId: thread.chatState.modelPick.providerId, anthropicModel: thread.chatState.modelPick.anthropicModel, ...(thread.chatState.modelPick.reasoningEffort ? {reasoningEffort:thread.chatState.modelPick.reasoningEffort} : {}) } : undefined,
       tasks: tasks ? {
         updatedAt: tasks.updatedAt,
         items: tasks.items.map((item) => ({ id: item.id, toolUseId: item.toolUseId, subject: item.subject, description: item.description, activeForm: item.activeForm, status: item.status, owner: item.owner, blocks: item.blocks ? [...item.blocks] : undefined, blockedBy: item.blockedBy ? [...item.blockedBy] : undefined, createdAt: item.createdAt, updatedAt: item.updatedAt, order: item.order })),

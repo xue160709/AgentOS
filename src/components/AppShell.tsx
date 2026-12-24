@@ -56,7 +56,7 @@ import {
   normalizePresetCatalog,
   type ProviderPreset,
 } from '../model-provider-presets'
-import { providerHasCredential, resolveEffectiveModelPick, sameModelPick, validateModelPick } from '../model-pick'
+import { providerHasCredential, resolveEffectiveModelPick, sameModelPick } from '../model-pick'
 import { agentCommandChannel, createProjectChatAgentCommandRuntime } from '../agent-command-channel'
 import type {
   AppViewId,
@@ -77,6 +77,7 @@ import type {
   RuntimeDefinition,
   RuntimeEvent,
 } from './types'
+import type { RecentChat } from '../cli-activity'
 import { AppShellSidebar } from './AppShellSidebar'
 import { AppShellWorkspace } from './AppShellWorkspace'
 import { type ChatPageHandle } from './chat/ChatPage'
@@ -342,6 +343,7 @@ export function AppShell() {
   // --- Shell state / 壳层状态 ---
 
   const { t, locale } = useI18n()
+  const [recent, setRecent] = useState<RecentChat>()
   const [activeViewId, setActiveViewId] = useState<AppViewId>(() => viewFromLocation())
   const [settingsCategory, setSettingsCategory] = useState<SettingsCategoryId>(() => settingsCategoryFromLocation())
   const [navigationHistory, setNavigationHistory] = useState<AppNavigationHistoryState>(() => createAppNavigationHistory())
@@ -1412,10 +1414,12 @@ export function AppShell() {
   // --- Routing helper: strip hash to return to main workspace chrome / 路由辅助：清空 hash 回到主工作区框架 ---
 
   const goHome = useCallback(() => {
+    setRecent(undefined)
     window.location.hash = ''
   }, [])
 
   const handleWorkspaceCleared = useCallback(() => {
+    setRecent(undefined)
     workspaceSession.clear()
     adoptAuthoritativeSnapshot(createDefaultChatWorkspaceState())
     setProjectSkillStates({})
@@ -1678,17 +1682,12 @@ export function AppShell() {
         { source: 'project-default', pick: projectModelPick },
         { source: 'active-thread', pick: activeThread?.projectId === projectId ? threadChatStore.read(activeThread.id).modelPick : undefined },
       ]
-      if (!snapshot) {
-        const selected = firstDefinedModelPickCandidate(candidates)
-        return { modelPick: selected?.pick, consumedProjectDraft: selected?.source === 'project-draft' }
-      }
-      const settings = snapshot.settings
+      if (!snapshot || !cliSettings) throw new Error(t('chat.errorGeneric'))
       const selected = firstDefinedModelPickCandidate(candidates)
-      if (selected?.pick && !validateModelPick(settings, selected.pick, cliSettings)) {
-        throw new Error(t('chat.modelUnavailable'))
-      }
+      const modelPick = resolveEffectiveModelPick(snapshot.settings, selected?.pick, cliSettings)
+      if (!modelPick) throw new Error(t('chat.modelUnavailable'))
       return {
-        modelPick: resolveEffectiveModelPick(settings, selected?.pick, cliSettings),
+        modelPick,
         consumedProjectDraft: selected?.source === 'project-draft',
       }
     },
@@ -2604,6 +2603,7 @@ export function AppShell() {
   }, [])
 
   const selectProjectSkill = useCallback((projectId: string, skill: Omit<SelectedProjectSkill, 'projectId'>) => {
+    setRecent(undefined)
     setSelectedProjectSkill({ ...skill, projectId })
   }, [])
 
@@ -2668,6 +2668,7 @@ export function AppShell() {
     (category: SettingsCategoryId) => {
       void setActiveLocalAppPreviewVisible(false)
       flushSync(() => {
+        setRecent(undefined)
         setActiveViewId('settings')
         setSettingsCategory(category)
       })
@@ -2684,6 +2685,7 @@ export function AppShell() {
   const navigateAppView = useCallback(
     (view: Exclude<AppViewId, 'settings'>) => {
       flushSync(() => {
+        setRecent(undefined)
         setActiveViewId(view)
       })
 
@@ -2815,13 +2817,17 @@ export function AppShell() {
     [applyNavigationEntry, isNavigationEntryValid, navigationHistory],
   )
 
-  const goBack = useCallback(() => navigateHistory('back'), [navigateHistory])
+  const goBack = useCallback(() => {
+    if (recent) setRecent(undefined)
+    else navigateHistory('back')
+  }, [navigateHistory, recent])
   const goForward = useCallback(() => navigateHistory('forward'), [navigateHistory])
 
   // --- `hashchange` → settings view / hash 变化映射到设置视图 ---
 
   useEffect(() => {
     const onHash = () => {
+      if (viewFromLocation() !== 'home') setRecent(undefined)
       setActiveViewId(viewFromLocation())
       setSettingsCategory(settingsCategoryFromLocation())
     }
@@ -3354,6 +3360,13 @@ export function AppShell() {
           <WorkspaceSaveErrorNotice error={workspaceSaveError} retrying={workspaceSaveRetrying} onRetry={() => void retryWorkspaceSave()} retryLabel={t('runtime.retryWorkspaceSave')} />
           <RuntimeDevelopmentConflictNotice conflict={runtimeDevelopmentConflict} onFocus={() => void focusRuntimeDevelopmentConflict()} />
           <AppShellSidebar
+            recent={recent}
+            onOpenRecent={item => {
+              void setActiveLocalAppPreviewVisible(false)
+              setSelectedProjectSkill(null)
+              navigateAppView('home')
+              setRecent(item)
+            }}
             activeViewId={activeViewId}
             settingsCategory={settingsCategory}
             projects={chatWorkspace.projects}
@@ -3369,8 +3382,8 @@ export function AppShell() {
             projectSkillStates={projectSkillStates}
             selectedProjectSkill={selectedProjectSkill}
             hiddenSkillPathsByProject={hiddenSkillPathsByProject}
-            canBack={canBack}
-            canForward={canForward}
+            canBack={Boolean(recent) || canBack}
+            canForward={!recent && canForward}
             onGoBack={goBack}
             onGoForward={goForward}
             onCreateProject={createProject}
@@ -3414,7 +3427,9 @@ export function AppShell() {
             onSplitterPointerDown={handleSidebarPointerDown}
           />
           <AppShellWorkspace
-            workspaceTitle={workspaceTitle}
+            recent={recent}
+            onCloseRecent={() => setRecent(undefined)}
+            workspaceTitle={recent ? recent.title || t('activity.untitled') : workspaceTitle}
             headerStatus={headerStatus}
             activeViewId={activeViewId}
             settingsCategory={settingsCategory}

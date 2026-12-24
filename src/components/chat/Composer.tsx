@@ -3,6 +3,7 @@
  * Composer chrome managing textarea attachments plus portal pickers.
  */
 
+import { agyVariant, isEffort, type ReasoningEffort } from '../../reasoning-effort'
 import { CLI_AGENT_BACKEND_IDS, DEFAULT_AGENT_BACKEND_ID } from '../../claude-chat-types'
 import { backendDisplayName, isNativeRow } from '../../model-pick'
 import { createPortal } from 'react-dom'
@@ -63,6 +64,10 @@ type ComposerProps = {
   permissionModeRows: PermissionModeRow[]
   permissionModeOpen: boolean
   permissionModePopoverBox: PopoverBox | null
+  effortOptions?: ReasoningEffort[]
+  effort?: ReasoningEffort
+  defaultEffort?: ReasoningEffort
+  onEffortChange?: (effort?: ReasoningEffort) => void
   modelPickerOpen: boolean
   modelMenuRows: ChatModelMenuRow[]
   modelMenuSelectionKey: string
@@ -121,6 +126,10 @@ export function Composer({
   permissionModeRows,
   permissionModeOpen,
   permissionModePopoverBox,
+  effortOptions = [],
+  effort,
+  defaultEffort,
+  onEffortChange,
   modelPickerOpen,
   modelMenuRows,
   modelMenuSelectionKey,
@@ -459,7 +468,7 @@ export function Composer({
                                   onClick={() => onPickChatMenuRow(row)}
                                 >
                                   <span className="composer-model-option__label">
-                                    <span>{row.headline}</span>
+                                    <span>{backend === 'antigravity' ? agyVariant(row.anthropicModelId).family : row.headline}</span>
                                     {row.supportsImages ? (
                                       <span
                                         className="composer-model-option__capability"
@@ -490,6 +499,23 @@ export function Composer({
                   )
                 : null}
             </div>
+            {(effortOptions.length > 0 || (effort && !switching)) && <label
+              className="composer-model-button composer-backend composer-effort"
+              title={t('effort.help')}>
+              <span>{t('effort.short')} · {t(`effort.${effort || defaultEffort || 'default'}`)}</span>
+              <IconInline name="chevron" />
+              <select data-testid="composer-effort" data-mm-label={t('effort.label')} aria-label={t('effort.label')}
+                disabled={pickerLocked || disabled || switching || !onEffortChange} value={effort ?? ''}
+                onChange={event => {
+                  const next = event.currentTarget.value
+                  if (!next) onEffortChange?.()
+                  else if (isEffort(next)) onEffortChange?.(next)
+                }}>
+                <option value="">{t('effort.default')}{defaultEffort ? ' · ' + t(`effort.${defaultEffort}`) : ''}</option>
+                {effort && !effortOptions.includes(effort) && <option disabled value={effort}>{t('effort.unavailable')}</option>}
+                {effortOptions.map(level=><option key={level} value={level}>{t(`effort.${level}`)}</option>)}
+              </select>
+            </label>}
             <div className="composer-mode-picker" ref={permissionModePickerRef}>
               <button
                 ref={permissionModeButtonRef}

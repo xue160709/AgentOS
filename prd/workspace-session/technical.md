@@ -35,6 +35,13 @@
   -> electron/chat-workspace-store.ts 落盘
 ```
 
+## 本机对话读取
+
+- `src/components/RecentChats.tsx` 使用受限的 `listRecentChats` 和 `readRecentChat`。主窗口只提交受校验的筛选条件与不透明标识。专用窗口不能读取全机历史，文件读取限制在批准的本机目录。
+- `electron/activity/service.ts` 的 `workspaceRows` 关联工作区与原生会话，保留隐藏线程的占位以避免原生副本重新进入列表。检索不传聊天正文。查询某条旧线程时才核对主回复摘要。
+- `electron/activity/worker.ts` 和 `catalog.ts` 在工作线程中分批检索。来源适配器识别 Claude Code 的子目录、Codex 的父子边、DSH 的委派层级和 agy 的父会话。原生记录与收据均按工具和会话归属去重。
+- `transcript.ts` 将只读记录转换为现有聊天组件使用的结构。已关联且原有子任务缺失时，按原生会话和有序回复摘要校验后补回展示。读取过程不改写工作区快照或下一轮提示。
+
 ## 日志与调试
 
 - 工作区保存失败应观察 `saveChatWorkspace` IPC 和 `ChatWorkspaceStore.save`。
@@ -60,7 +67,4 @@
 
 ## 最近同步
 
-- commit：`27851a1fcbd8e8a85b0892d8a5d30db5a17acc5f`
-- 日期：`2026-06-24`
-- 变化摘要：同步全量 `project-verify` 与交互流程复查结果；Workspace Session 即时 renderer durable save、防抖主进程保存和 `workspaceRevision` 已完成正式验收状态同步。
-- 待确认：全页面点击式工作区 E2E 截图和产品 backlog 优先级仍可补充。
+2026-12-24 同步跨工具最近主对话与只读回放。版本信息见 [sync.json](sync.json)，实测范围见[回放验收](../../changes/archive/2026/chg-20261224-recent-usage/verification.md)。

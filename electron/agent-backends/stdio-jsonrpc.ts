@@ -5,7 +5,7 @@
  */
 
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
-import { buildCliExecutableEnv, type EnvRecord } from './cli-env'
+import { cliInvocation, buildCliExecutableEnv, type EnvRecord } from './cli-env'
 
 export type JsonRpcId = string | number
 
@@ -114,7 +114,8 @@ export class StdioJsonRpcClient {
     })
 
     const env = buildCliExecutableEnv(options.env ?? process.env)
-    this.child = spawn(options.command, options.args, {
+    const launch = cliInvocation(options.command, options.args)
+    this.child = spawn(launch.command, launch.args, {
       cwd: options.cwd,
       env: env as NodeJS.ProcessEnv,
       stdio: ['pipe', 'pipe', 'pipe'],

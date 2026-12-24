@@ -52,10 +52,9 @@ function loadRunnerModule() {
     cache.set(absPath, mod)
     const dir = resolve(absPath, '..')
     const localRequire = (specifier) => {
-      if (specifier === '@anthropic-ai/claude-agent-sdk') return { query: () => undefined }
       if (specifier.endsWith('/event-coalescer') || specifier === './claude-agent-runner/event-coalescer') return { ClaudeChatEventCoalescer: Coalescer }
-      if (specifier.endsWith('/sdk-message-router') || specifier === './claude-agent-runner/sdk-message-router') return { ClaudeSdkMessageRouter: Router }
-      if (specifier.endsWith('/input') || specifier === './claude-agent-runner/input') return { normalizeSubmitAttachments: () => [], resolveWorkspaceCwd: (cwd, fallback) => cwd ?? fallback, buildSdkPromptInput: (p) => p }
+      if (specifier.endsWith('/cli-message-router') || specifier === './claude-agent-runner/cli-message-router') return { ClaudeCliMessageRouter: Router }
+      if (specifier.endsWith('/input') || specifier === './claude-agent-runner/input') return { normalizeSubmitAttachments: () => [], resolveWorkspaceCwd: (cwd, fallback) => cwd ?? fallback, buildCliPromptInput: (p) => p }
       if (specifier.endsWith('/chat-broker-core') || specifier === './chat-broker-core') return { runtimeMutationTargetAllowed: async () => true }
       if (specifier.endsWith('/safe-console') || specifier === './safe-console') return { safeConsoleError() {}, safeConsoleInfo() {}, safeConsoleWarn() {} }
       if (specifier.includes('/claude-agent-runner/') || specifier.endsWith('/agent-context') || specifier.endsWith('/home-plugin-customization-prompt')) return {}
@@ -240,12 +239,12 @@ test('Chat Run interface materializes result-only replies and clears a missing s
   const error = applyEvent(harness, state, {
     type: 'error',
     requestId: 'request-error',
-    code: 'sdk_error',
+    code: 'cli_error',
     message: 'No conversation found with session ID session-result',
   })
   state = error.state
 
-  assert.deepEqual(error.transition.terminal, { kind: 'error', code: 'sdk_error' })
+  assert.deepEqual(error.transition.terminal, { kind: 'error', code: 'cli_error' })
   assert.equal(state.sessionId, undefined)
   assert.equal(state.items[1].id, 'assistant-request-error')
   assert.equal(state.items[1].status, 'error')
@@ -313,7 +312,7 @@ test('Chat Run interface ignores unsafe orphan events without thread ownership',
     {
       type: 'error',
       requestId: 'request-orphan',
-      code: 'sdk_error',
+      code: 'cli_error',
       message: 'Late failure',
     },
     { activeThreadId: 'thread-2' },

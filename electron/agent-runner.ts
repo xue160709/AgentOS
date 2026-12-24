@@ -4,6 +4,9 @@
  * permission queue, Runtime mutation fence, cross-backend session invalidation, and status snapshots.
  */
 
+import { collapseSamples, type Receipt, type Sample } from './activity/usage'
+import { isCliBackendId } from '../src/model-pick'
+import { cliUsage } from './cli-tools/usage'
 import { randomUUID } from 'node:crypto'
 import * as path from 'node:path'
 import {
@@ -101,9 +104,10 @@ export type AgentRunnerOptions = {
   eventSink: ClaudeChatEventSink
   cwd: string
   registry: AgentBackendRegistry
-  resolveAgentModeSettings: (rootPath: string) => Promise<AgentModeProjectSettings>
+  resolveAgentModeSettings: (rootPath: string, backendId?:string) => Promise<AgentModeProjectSettings>
   resolveUiLocale: () => AppUiLocale
   observeEvent?: (event: ClaudeChatEvent) => void
+  recordUsage?: (receipt: Receipt) => void
 }
 
 export class AgentRunner {
@@ -169,7 +173,9 @@ export class AgentRunner {
     const adapter = this.options.registry.resolve(targetBackendId)
 
     // AC-BACKEND-005: 禁用或未注册后端时阻断提交，绝不静默回退到 claude-code
-    if (!adapter || !adapter.isEnabled()) {
+    if (!adapter || !adapter.isEnabled() || cliUsage.locked(targetBackendId)) {
+      // 任务仅在接单后注册 waiter，同步拒绝必须直接返回给任务管理器。
+      if (payload.promptMode === 'home-plugin-task-run') throw new Error('任务所需工具已停用或正在更新。')
       const displayName = adapter?.displayName ?? targetBackendId
       this.emit({
         type: 'error',
@@ -262,7 +268,7 @@ export class AgentRunner {
     this.activeRequests.set(requestId, activeRequest)
     this.activeRequestIdsByThread.set(threadId, requestId)
 
-    activeRequest.donePromise = this.run(text, attachments, activeRequest, adapter, previousRequest?.donePromise)
+    activeRequest.donePromise = cliUsage.use(adapter.id, () => this.run(text, attachments, activeRequest, adapter, previousRequest?.donePromise))
     return { requestId }
   }
 
@@ -310,19 +316,18 @@ export class AgentRunner {
     const targetBackendId = resolveBackendId(
       payload?.modelPick?.backendId ?? threadState.sessionBackendId ?? threadState.lastBackendId,
     )
-    const adapter = this.options.registry.resolve(targetBackendId) ?? this.options.registry.resolve(DEFAULT_AGENT_BACKEND_ID)
+    const adapter = this.options.registry.resolve(targetBackendId)
 
     await this.refreshHostContextStatus(threadId, payload?.cwd, payload?.refresh)
     const resolvedCwd = resolveWorkspaceCwd(payload?.cwd ?? threadState.cwd, this.options.cwd)
     const patch: AgentBackendStatusPatch = adapter?.getStatus
-      ? await adapter
-          .getStatus({
+      ? await cliUsage.use(adapter.id, () => adapter.getStatus!({
             threadId,
             sessionId: threadState.sessionId || payload?.sessionId?.trim() || undefined,
             cwd: resolvedCwd,
             modelPick: payload?.modelPick,
             refresh: payload?.refresh,
-          })
+          }))
           .catch((error): AgentBackendStatusPatch => ({
             health: 'error',
             lastError: error instanceof Error ? error.message : String(error),
@@ -425,7 +430,7 @@ export class AgentRunner {
     const adapter = this.options.registry.resolve(targetBackendId)
 
     // AC-BACKEND-015 / DI-BE-05: 能力守卫 + 跨后端切换后拒绝回滚
-    if (!adapter || !adapter.capabilities.fileRewind || !adapter.rewindFiles) {
+    if (!adapter || !adapter.isEnabled() || !adapter.capabilities.fileRewind || !adapter.rewindFiles) {
       const displayName = adapter?.displayName ?? targetBackendId
       const result: ClaudeFileRewindResult = {
         ok: false,
@@ -464,13 +469,13 @@ export class AgentRunner {
 
     const cwd = resolveWorkspaceCwd(payload.cwd ?? threadState.cwd, this.options.cwd)
     try {
-      const result = await adapter.rewindFiles({
+      const result = await cliUsage.use(adapter.id, () => adapter.rewindFiles!({
         payload,
         threadId,
-        sessionId: threadState.sessionId,
+        sessionId: threadState.sessionId!,
         cwd,
         modelPick: payload.modelPick,
-      })
+      }))
       this.emitFileRewindResult(requestId, threadId, result)
       return result
     } catch (error) {
@@ -508,6 +513,8 @@ export class AgentRunner {
     adapter: AgentBackendAdapter,
     previousRunPromise?: Promise<void>,
   ): Promise<void> {
+    const samples: Sample[] = []
+    let session = '', model = activeRequest.modelPick?.anthropicModel ?? '', resumed = ''
     try {
       // AC-BACKEND-007: 同线程重新提交前等待旧请求/子进程完全退出，防止会话锁竞争
       if (previousRunPromise) {
@@ -524,7 +531,7 @@ export class AgentRunner {
       threadState.updatedAt = Date.now()
 
       const agentModeSettings = {
-        ...(await this.options.resolveAgentModeSettings(activeRequest.cwd)),
+        ...(await this.options.resolveAgentModeSettings(activeRequest.cwd, adapter.id)),
         ...(activeRequest.agentModeSettingsOverride ?? {}),
       }
       const runtimeContext = await buildRuntimeContext(activeRequest.cwd, agentModeSettings, this.options.resolveUiLocale())
@@ -563,6 +570,7 @@ export class AgentRunner {
       const resumeSessionId =
         threadState.sessionBackendId === adapter.id ? threadState.sessionId?.trim() || undefined : undefined
 
+      resumed = resumeSessionId ?? ''
       await adapter.runTurn({
         requestId: activeRequest.requestId,
         assistantMessageId: activeRequest.assistantMessageId,
@@ -582,7 +590,12 @@ export class AgentRunner {
         agentModeSettings,
         uiLocale: this.options.resolveUiLocale(),
         abortSignal: activeRequest.abortController.signal,
-        emit: (event) => this.handleAdapterEvent(activeRequest, adapter, event),
+        reportUsage: sample => samples.push(sample),
+        emit: event => {
+          if (event.type === 'session_start' || event.type === 'result') session = event.sessionId || session
+          if (event.type === 'session_start') model = event.model || model
+          this.handleAdapterEvent(activeRequest, adapter, event)
+        },
         requestPermission: (request) => this.enqueuePermissionRequest(activeRequest, request),
         requestUserQuestion: (request) => this.enqueueUserQuestion(activeRequest, request),
         checkRuntimeMutation: async (toolName, input) => {
@@ -633,6 +646,17 @@ export class AgentRunner {
         })
       }
     } finally {
+      // 仅保存归属和数字。即使取消或失败也可能已产生消耗；记账不能阻止请求收尾。
+      if (this.options.recordUsage && (session || samples.length) && isCliBackendId(adapter.id)) {
+        try {
+          this.options.recordUsage({
+            tool: adapter.id, threadId: activeRequest.threadId, requestId: activeRequest.requestId,
+            assistantId: activeRequest.assistantMessageId, session: session || samples[0].session,
+            resumed: Boolean(resumed && resumed === session), model, project: path.basename(activeRequest.cwd),
+            time: Date.now(), samples: collapseSamples(samples),
+          })
+        } catch { safeConsoleWarn('[activity] usage record failed') }
+      }
       this.finish(activeRequest)
     }
   }

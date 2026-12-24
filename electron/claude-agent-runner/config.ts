@@ -1,6 +1,7 @@
+import { buildCliExecutableEnv } from '../agent-backends/cli-env'
 /**
- * Claude Agent SDK 环境变量拼装与日志脱敏工具。
- * Build SDK env vars from resolved config and redact secrets for logs.
+ * Claude Agent CLI 环境变量拼装与日志脱敏工具。
+ * Build CLI env vars from resolved config and redact secrets for logs.
  */
 
 import { createHash } from 'node:crypto'
@@ -21,11 +22,12 @@ export function getConfigSignature(config: ClaudeAgentResolvedConfig): string {
   ])).digest('hex')
 }
 
-/** 合并进程环境与 Anthropic 相关变量供子进程使用 / Merge process.env with Anthropic vars for child SDK */
-export function buildSdkEnv(config: ClaudeAgentResolvedConfig): Record<string, string | undefined> {
+/** 合并进程环境与 Anthropic 相关变量供子进程使用 / Merge process.env with Anthropic vars for child CLI */
+export function buildCliEnv(config: ClaudeAgentResolvedConfig): Record<string, string | undefined> {
   const env: Record<string, string | undefined> = {
-    ...process.env,
-    CLAUDE_AGENT_SDK_CLIENT_APP: 'codex-ui-template/0.0.0',
+    ...buildCliExecutableEnv(),
+    // 本机 Claude CLI 在非交互模式中也以这个环境变量开启文件历史。
+    CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1',
     CLAUDE_CODE_ENABLE_SDK_FILE_CHECKPOINTING: '1',
   }
 
@@ -65,8 +67,8 @@ export function summarizeConfigForLog(config: ClaudeAgentResolvedConfig): Record
   }
 }
 
-/** SDK 子进程环境快照（脱敏）/ Redacted snapshot of env passed to SDK */
-export function summarizeSdkEnvForLog(env: Record<string, string | undefined>): Record<string, unknown> {
+/** CLI 子进程环境快照（脱敏）/ Redacted snapshot of env passed to CLI */
+export function summarizeCliEnvForLog(env: Record<string, string | undefined>): Record<string, unknown> {
   return {
     ANTHROPIC_MODEL: env.ANTHROPIC_MODEL,
     ANTHROPIC_DEFAULT_HAIKU_MODEL: env.ANTHROPIC_DEFAULT_HAIKU_MODEL,

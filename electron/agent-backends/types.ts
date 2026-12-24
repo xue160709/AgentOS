@@ -80,6 +80,8 @@ export type AgentBackendTurnContext = {
   agentModeSettings?: AgentModeProjectSettings
   uiLocale: AppUiLocale
   abortSignal: AbortSignal
+  /** 主进程私有，计量不随聊天事件广播，避免多窗口重复计数。 */
+  reportUsage?: (sample: import('../activity/usage').Sample) => void
   /** 向宿主发射统一事件流（自动注入 threadId 并经 EventCoalescer 节流） */
   emit: (event: ClaudeChatEvent) => void
   /** 触发宿主统一权限挂起队列（支持允许/拒绝/取消） */
@@ -142,7 +144,7 @@ export type AgentBackendRewindContext = {
 export interface AgentBackendAdapter {
   readonly id: AgentBackendId
   readonly displayName: string
-  readonly kind: 'sdk' | 'cli'
+  readonly kind: 'cli'
   readonly capabilities: AgentBackendCapabilities
 
   isEnabled(): boolean

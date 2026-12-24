@@ -2,6 +2,9 @@
 
 | Change ID | 标题 | 状态 | 路径 |
 |---|---|---|---|
+| `chg-20261224-recent-usage` | 最近对话、Token 用量与思考强度 | 已归档（verified · revision 2 · 6/6） | [汇报页](archive/2026/chg-20261224-recent-usage/view.html) · [验收记录](archive/2026/chg-20261224-recent-usage/verification.md) |
+| `chg-20261224-claude-current` | 四工具最终回归 · Claude Code 仅用当前协议 | 已归档（verified · revision 1 · 新增 3/3 · 回归 9/9） | [界面与用法](archive/2026/chg-20261224-claude-current/view.html) · [最终验收](archive/2026/chg-20261224-claude-current/verification.md) |
+| `chg-20261224-cli-tools` | 四个本机 CLI 统一管理 | 已归档（verified · revision 1 · 9/9） | [界面与用法](archive/2026/chg-20261224-cli-tools/view.html) · [验收记录](archive/2026/chg-20261224-cli-tools/verification.md) |
 | `chg-20261224-chat-timeline` | 四后端聊天执行过程和子代理 | 已归档（verified · revision 1 · 6/6） | [四端截图](archive/2026/chg-20261224-chat-timeline/view.html) · [验收记录](archive/2026/chg-20261224-chat-timeline/verification.md) |
 | `chg-20261224-shared-models` | 三工具共享个人模型 | 已归档（verified · revision 1 · 7/7） | [界面与用法](archive/2026/chg-20261224-shared-models/view.html) · [验收记录](archive/2026/chg-20261224-shared-models/verification.md) |
 | `chg-20261222-omni-sdk-030` | AgentOS 接入 OmniUI SDK 0.3.0 | 已归档（verified · revision 1 · 10/10） | [汇报页](archive/2026/chg-20261222-omni-sdk-030/view.html) · [验收记录](archive/2026/chg-20261222-omni-sdk-030/verification.md) |

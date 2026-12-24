@@ -4,6 +4,7 @@
  */
 
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState, type RefObject } from 'react'
+import { RecentReader } from './RecentChats'
 import { IconInline } from '../icon-inline'
 import { useI18n } from '../i18n/i18n'
 import { SemanticButton, semanticAliases } from '../multimodal/semantic-controls'
@@ -103,6 +104,8 @@ function statusHealthWithMcpServers(
 
 /** `AppShellWorkspace` 的 props：标题、活动视图、聊天委托与侧栏联动 / Props wiring title, active view, chat callbacks, and drawer prefs */
 type AppShellWorkspaceProps = {
+  recent?: import('../cli-activity').RecentChat
+  onCloseRecent?: () => void
   workspaceTitle: string
   headerStatus: string
   activeViewId: AppViewId
@@ -159,6 +162,8 @@ type AppShellWorkspaceProps = {
 
 /** Shell 主体渲染路由器 / Shell workspace router mounting routed surfaces */
 export function AppShellWorkspace({
+  recent,
+  onCloseRecent,
   workspaceTitle,
   headerStatus: _headerStatus,
   activeViewId,
@@ -256,7 +261,7 @@ export function AppShellWorkspace({
     activeThread?.purpose === 'skill-run'
   const showAgentModeToolbar = activeViewId === 'home' && !showConversationFlow
   const showAgentStatusToolbar = activeViewId !== 'home' || showConversationFlow
-  const isRuntimeActive = Boolean(activeWorkspaceTab && activeRuntimeDefinition && activeViewId === 'home')
+  const isRuntimeActive = Boolean(!recent && activeWorkspaceTab && activeRuntimeDefinition && activeViewId === 'home')
   const activeRuntimePreviewId = isRuntimeActive && activeWorkspaceTab && activeRuntime
     ? `preview-${activeWorkspaceTab.id}-${activeRuntime.generation}`
     : null
@@ -587,8 +592,12 @@ export function AppShellWorkspace({
           </span>}
           <div className="app-workspace-drag-gap draggable" aria-hidden="true" />
           <div className={`app-workspace-actions no-drag${isRuntimeActive ? ' local-app-runtime-actions' : ''}`}>
-            {!isRuntimeActive && showAgentModeToolbar ? <AgentModeMenu agent={agentMode} onOpenSettings={() => openAgentSettings('project')} /> : null}
-            {!isRuntimeActive && showAgentStatusToolbar ? (
+            {recent && <button type="button" className="btn btn-toolbar" data-mm-label={t('activity.close')}
+              aria-label={t('activity.close')} title={t('activity.close')} onClick={onCloseRecent}>
+              <IconInline name="x" />
+            </button>}
+            {!recent && !isRuntimeActive && showAgentModeToolbar ? <AgentModeMenu agent={agentMode} onOpenSettings={() => openAgentSettings('project')} /> : null}
+            {!recent && !isRuntimeActive && showAgentStatusToolbar ? (
               <AppAgentStatusPopover
                 open={agentStatusOpen}
                 loading={agentStatusLoading}
@@ -606,7 +615,7 @@ export function AppShellWorkspace({
               <IconInline name="message" />
               <span>{runtimeDevelopmentUi.actionLabel}</span>
             </button> : null}
-            {!isRuntimeActive ? <SemanticButton
+            {!recent && !isRuntimeActive ? <SemanticButton
               type="button"
               className={`btn btn-toolbar${folderToolbarActive ? ' is-active' : ''}`}
               id="btn-toggle-file-panel"
@@ -649,9 +658,10 @@ export function AppShellWorkspace({
             onLogsToggle={() => setLocalAppLogsOpen((open) => !open)}
             showToolbar={false}
           /> : null}
+          {recent && <RecentReader key={recent.key} row={recent} onClose={onCloseRecent} />}
           <ChatPage
             ref={chatRef}
-            hidden={activeViewId !== 'home' || isRuntimeActive}
+            hidden={Boolean(recent) || activeViewId !== 'home' || isRuntimeActive}
             activeProject={activeProject}
             activeThread={activeThread}
             projectDefaultModelPick={projectDefaultModelPick}
@@ -708,12 +718,12 @@ export function AppShellWorkspace({
               />
             </Suspense>
           ) : null}
-          {filePreview ? (
+          {!recent && filePreview ? (
             <ProjectFilePreviewOverlay preview={filePreview} onClose={() => setFilePreview(null)} />
           ) : null}
         </main>
         <AppWorkspaceSidePanel
-          open={sidePanel.open}
+          open={!recent && sidePanel.open}
           activeTab={sidePanel.tab}
           onActiveTabChange={(tab) => setSidePanel((prev) => ({ ...prev, open: true, tab }))}
           onClose={() => setSidePanel((prev) => ({ ...prev, open: false }))}

@@ -3,6 +3,7 @@
  * Chat surface coordinating composer, model/permission pickers, Agent IPC stream, and per-thread state.
  */
 
+import { agyVariant, availableEfforts, effortField, type ReasoningEffort } from '../../reasoning-effort'
 import {
   forwardRef,
   useCallback,
@@ -50,6 +51,7 @@ import {
   resolveBackendId,
   defaultModelPickForSettings,
   sameModelPick,
+  sameModelTarget,
   supportsImagesForPick,
 } from '../../model-pick'
 import { TOOL_DEFAULT } from '../../shared-models'
@@ -294,7 +296,7 @@ type ChatPageProps = {
   /** 有值时禁用输入并用它作为拦截文案；用于 Runtime 未就绪或只读态。 */
   submitBlockedReason?: string
   agentStatusSnapshot: ClaudeAgentStatusSnapshot | null
-  /** 按 threadId 查找持久化 sessionId（重启后恢复 SDK）/ Threads list for resolving persisted session ids */
+  /** 按 threadId 查找持久化 sessionId（重启后恢复 CLI 会话）/ Threads list for resolving persisted session ids */
   threads: ThreadMetadata[]
   projects: WorkspaceProject[]
   projectOrderIds: readonly string[]
@@ -376,7 +378,7 @@ function buildDataCardPrompt(userRequest: string, threadId: string): string {
   ].join('\n')
 }
 
-/** 将线程用途映射到 `claudeChat.submit` 的 `promptMode` / Map thread `purpose` to SDK `promptMode` */
+/** 将线程用途映射到 `claudeChat.submit` 的 `promptMode` / Map thread `purpose` to CLI `promptMode` */
 function promptModeForThreadPurpose(purpose: ThreadMetadata['purpose']): ClaudeChatSubmitPayload['promptMode'] | undefined {
   if (purpose === 'home-plugin-customization' || purpose === 'home-plugin-card-customization') return purpose
   if (purpose === 'task-run') return 'home-plugin-task-run'
@@ -1066,7 +1068,7 @@ export const ChatPage = forwardRef<ChatPageHandle, ChatPageProps>(function ChatP
       ])
         .then(([settingsSnap, cliSnap]) => {
           if (legacyDisposed || request !== legacySeq) return
-          setCatalogError(!settingsSnap)
+          setCatalogError(!settingsSnap || !cliSnap)
           if (cliSnap) {
             cliBackendSettingsRef.current = cliSnap
             setCliBackendSettings(cliSnap)
@@ -1095,9 +1097,9 @@ export const ChatPage = forwardRef<ChatPageHandle, ChatPageProps>(function ChatP
     const requestedPick = activeThread?.id ? activeThreadModelPick : newThreadModelPick
     const defaultPick = { providerId: projectModelCatalog.activeProviderId, anthropicModel: projectModelCatalog.activeAnthropicModel }
     const effectiveRow = requestedPick ? modelRowForPick(modelMenuRows, requestedPick)
-      : defaultPick.providerId === TOOL_DEFAULT ? modelMenuRows.find(isNativeRow)
+      : !defaultPick.providerId || defaultPick.providerId === TOOL_DEFAULT ? modelMenuRows.find(isNativeRow)
       : modelRowForPick(modelMenuRows, defaultPick) ??
-        modelMenuRows.find(row => row.providerId === defaultPick.providerId && row.backendId === 'claude-code') ?? modelMenuRows[0]
+        (!defaultPick.anthropicModel ? modelMenuRows.find(row => row.providerId === defaultPick.providerId && row.backendId === 'claude-code') : undefined)
     const effectivePick = legacyClaude ? undefined : requestedPick ?? (effectiveRow ? modelPickFromRow(effectiveRow) : undefined)
     const row = legacyClaude ? legacyRow : modelRowForPick(modelMenuRows, effectivePick)
     const displayModel = row?.anthropicModelId ?? effectivePick?.anthropicModel ?? t('chat.modelFallback')
@@ -1118,6 +1120,14 @@ export const ChatPage = forwardRef<ChatPageHandle, ChatPageProps>(function ChatP
   const boundBackend = resolveBackendId((boundPick ?? currentRow)?.backendId)
   const backend = pendingBackend ?? boundBackend
   const backendRows = modelMenuRows.filter(row => resolveBackendId(row.backendId) === backend)
+  const effortOptions = !pendingBackend && currentRow && !legacyClaude
+    ? availableEfforts(modelPickFromRow(currentRow), projectChatEnabled ? projectModelCatalog?.cliBackends : cliBackendSettings) : []
+  // ACP 将一个系列的不同强度列成多个 id。模型菜单仅展示系列，强度交给相邻控件。
+  const visibleModelRows = backend !== 'antigravity' ? backendRows : backendRows.filter((row, index) => {
+    const family = agyVariant(row.anthropicModelId).family
+    if (currentRow && agyVariant(currentRow.anthropicModelId).family === family) return row === currentRow
+    return index === backendRows.findIndex(candidate => agyVariant(candidate.anthropicModelId).family === family)
+  })
   const supportsCompact = backend === 'claude-code'
   const pickerLocked = isRunning || submitting || applyingPick || Boolean(activeUserInputPrompt || activeReadOnlyPrompt)
   const permissionManaged = projectChatEnabled && !chatBridge?.setPermissionMode
@@ -1286,7 +1296,7 @@ export const ChatPage = forwardRef<ChatPageHandle, ChatPageProps>(function ChatP
 
   // --- Model & permission pickers: floating position + click-outside / 模型与权限选择器：浮层定位与点击外部关闭 ---
 
-  const pickChatMenuRow = async (row: ChatModelMenuRow, target = backend) => {
+  const pickChatMenuRow = async (row: ChatModelMenuRow, target = backend, effort?: ReasoningEffort | null) => {
     if (pickerLocked || !modelMenuRows.includes(row) || resolveBackendId(row.backendId) !== target) return false
     const generation = ++pickerGeneration.current
     const applied = () => {
@@ -1294,10 +1304,12 @@ export const ChatPage = forwardRef<ChatPageHandle, ChatPageProps>(function ChatP
       setPendingBackend(undefined)
       setSubmitError('')
       setPickerError('')
-      if (hasMessages && !sameModelPick(boundPick, pick)) setHandoffPending(true)
+      if (hasMessages && !sameModelTarget(boundPick, pick)) setHandoffPending(true)
       focusDraft()
     }
-    const pick = modelPickFromRow(row)
+    const base = modelPickFromRow(row)
+    const inherited = sameModelTarget(boundPick,base) ? boundPick?.reasoningEffort : undefined
+    const pick = { ...base, ...effortField(effort === undefined ? inherited : effort) }
     if (activeThread?.id) {
       if (projectChatEnabled) {
         setApplyingPick(true)
@@ -1316,7 +1328,7 @@ export const ChatPage = forwardRef<ChatPageHandle, ChatPageProps>(function ChatP
       }
       currentModelPickRef.current = pick
       setThreadChatState(activeThread.id, (prev) => {
-        const changed = !sameModelPick(prev.modelPick, pick)
+        const changed = !sameModelTarget(prev.modelPick, pick)
         return {
           ...prev,
           model: pick.anthropicModel,
@@ -1777,7 +1789,8 @@ export const ChatPage = forwardRef<ChatPageHandle, ChatPageProps>(function ChatP
     const differentThread = Boolean(target?.threadId && target.threadId !== activeThread?.id)
     const intent = target?.modelPick ?? (differentThread ? threadChatStore.read(target?.threadId).modelPick : boundPick)
     const row = intent ? modelRowForPick(modelMenuRows, intent) : currentRow
-    const blocked = (!differentThread && selectionIssue) || (intent && !row ? t('chat.modelUnavailable') : inputIssue(text, attachmentsForSubmit, row))
+    const legacyUnavailable = differentThread && !intent && !modelMenuRows.some(item=>resolveBackendId(item.backendId)==='claude-code')
+    const blocked = (!differentThread && selectionIssue) || (legacyUnavailable || (intent && !row) ? t('chat.modelUnavailable') : inputIssue(text, attachmentsForSubmit, row))
     if (blocked) { onStatusChange(blocked); return false }
     const isLocalCompactCommand = text.toLowerCase() === '/compact' && attachmentsForSubmit.length === 0
     const projectForSubmit =
@@ -1845,7 +1858,7 @@ export const ChatPage = forwardRef<ChatPageHandle, ChatPageProps>(function ChatP
       onStatusChange(t('chat.modelUnavailable'))
       return false
     }
-    const modelPickChanged = !sameModelPick(submittingChatState.modelPick, modelPickForSubmit)
+    const modelPickChanged = !sameModelTarget(submittingChatState.modelPick, modelPickForSubmit)
     const backendChanged =
       Boolean(submittingChatState.sessionId) &&
       Boolean(modelPickForSubmit) &&
@@ -1962,8 +1975,14 @@ export const ChatPage = forwardRef<ChatPageHandle, ChatPageProps>(function ChatP
     const threadId = activeThreadIdRef.current
     if (!threadId) return
 
+    if (selectionIssue || !currentRow) {
+      onStatusChange(selectionIssue || t('chat.modelUnavailable'))
+      return
+    }
     if (projectChatEnabled) {
-      void chatBridge?.editAndSubmitRun({ threadId, messageId, text: nextText })
+      void chatBridge?.editAndSubmitRun({ threadId, messageId, text: nextText }).then(result=>{
+        if (!result?.ok) setSubmitError(result?.error.message ?? t('chat.errorGeneric'))
+      }).catch(()=>setSubmitError(t('chat.errorGeneric')))
       return
     }
 
@@ -2140,7 +2159,7 @@ export const ChatPage = forwardRef<ChatPageHandle, ChatPageProps>(function ChatP
             ...prev,
             model: resolvedOptions.modelPick?.anthropicModel ?? prev.model,
             modelPick: resolvedOptions.modelPick,
-            sessionId: sameModelPick(prev.modelPick, resolvedOptions.modelPick) ? prev.sessionId : undefined,
+            sessionId: sameModelTarget(prev.modelPick, resolvedOptions.modelPick) ? prev.sessionId : undefined,
           }))
         }
         const submitted = await submitPrompt(prompt, {
@@ -2682,7 +2701,7 @@ export const ChatPage = forwardRef<ChatPageHandle, ChatPageProps>(function ChatP
     t,
   ])
 
-  // --- File diff UX: mark reviewed + optional rewind via SDK / 文件 diff：标记已读与可选 SDK 回滚 ---
+  // --- File diff UX: mark reviewed + optional rewind via CLI / 文件 diff：标记已读与可选 CLI 回滚 ---
 
   const reviewFileChanges = useCallback(
     (item: ChatFileDiffItem) => {
@@ -2824,10 +2843,17 @@ export const ChatPage = forwardRef<ChatPageHandle, ChatPageProps>(function ChatP
         if (projectWindow) window.dispatchEvent(new CustomEvent('agentos:open-backend-settings', { detail: target }))
         else window.location.hash = 'settings/general/' + encodeURIComponent(target)
       }}
-      modelMenuRows={backendRows}
+      modelMenuRows={visibleModelRows}
+      effortOptions={effortOptions}
+      effort={boundPick?.reasoningEffort}
+      defaultEffort={backend === 'antigravity' && currentRow ? agyVariant(currentRow.anthropicModelId).effort : undefined}
+      onEffortChange={effort => {
+        if (currentRow && (!effort || effortOptions.includes(effort))) void pickChatMenuRow(currentRow, backend, effort ?? null)
+      }}
       modelMenuSelectionKey={modelMenuSelectionKey}
       modelPopoverBox={modelPopoverBox}
       displayModelName={pendingBackend ? t('chat.chooseModel') : loadingModels ? t('chat.loadingModels') :
+        currentRow && backend === 'antigravity' ? agyVariant(currentRow.anthropicModelId).family :
         currentRow && !isNativeRow(currentRow) ? [currentRow.headline, currentRow.metaLine.split(' · ')[0]].filter(Boolean).join(' · ') :
         currentRow?.headline ?? boundPick?.anthropicModel ?? (legacyClaude && historicalModel ? historicalModel : t('chat.chooseModel'))}
       contextUsage={composerContextUsage}

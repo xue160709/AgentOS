@@ -1,3 +1,4 @@
+import { reportUsage } from '../../activity/usage'
 import { promises as fs } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -124,6 +125,10 @@ export class AgySubagents {
       const key = 'step-' + index
       if (step.type === 'PLANNER_RESPONSE') {
         if (step.status && step.status !== 'DONE') continue
+        if (!seen && launch.child) {
+          reportUsage(this.timeline.context.reportUsage, 'antigravity', step, launch.child,
+            String(index), stringOf(step.model))
+        }
         if (!seen && stringOf(step.thinking)) {
           this.timeline.step(id, { type: 'thinking_start', requestId, thinkingId: key, title: 'Think' })
           this.timeline.step(id, { type: 'thinking_delta', requestId, thinkingId: key, text: preview(step.thinking) })

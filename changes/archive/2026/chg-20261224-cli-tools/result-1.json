@@ -1,0 +1,20 @@
+{
+  "change":"chg-20261224-cli-tools",
+  "revision":1,
+  "verify_commit":"01c3aa68c700a8624e24ebfa9d105e734e788ab7",
+  "target":"macOS 27.0 26A428 arm64 / Electron 30.5.1 / Node 26.8.1",
+  "date_utc":"2026-12-24",
+  "classification":"independent formal verification",
+  "result":"FAIL",
+  "archive_allowed":false,
+  "counts":{"acceptance_pass":8,"acceptance_fail":1,"acceptance_skipped":0,"design_pass":4,"design_fail":0,"design_skipped":0},
+  "passed":["AC-CLI-001","AC-CLI-002","AC-CLI-003","AC-CLI-004","AC-CLI-005","AC-CLI-006","AC-CLI-007","AC-CLI-009","DI-1","DI-2","DI-3","DI-4"],
+  "failed":[{"id":"AC-CLI-008","observation":"Default Claude Code 2.1.39 passes the app handshake but reports unknown option --forward-subagent-text on ordinary chat before the first model request. The alternate 2.1.314 passes all streams.","evidence":["handshake.log","flags.log","shared-default-claude.log","claude.log","shared-temp.log","claude-current.log"]}],
+  "skipped":[],
+  "scope_exclusions":["live account authentication","paid upstream","real installation and Homebrew upgrade","Windows/Linux hardware","signing and notarization"],
+  "start_git_clean":true,
+  "end_git_clean":true,
+  "source_changes":false,
+  "contract_changes":false,
+  "report":"report.md"
+}

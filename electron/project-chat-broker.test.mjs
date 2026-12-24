@@ -835,3 +835,40 @@ test('AC-HARNESS-006 historical Claude session without a pick requires explicit 
   assert.equal(h.runner.submitted[0].sessionId,'keep')
   assert.equal(h.runner.submitted[0].handoffContext,undefined)
 })
+
+test('AC-CLI-006 managed work is rejected before writing the prompt if the original tool is missing',async()=>{
+  let attempt
+  const h=makeHarness(workspace(),{preflight:input=>{attempt=input;return '未安装 Claude Code'}})
+  const info={projectId:'project-1',threadId:'managed',title:'Managed',purpose:'task-run',homePluginSlug:'home'}
+  assert.equal((await h.broker.ensureManagedThread(info)).ok,true)
+  const before=structuredClone(h.state())
+  const result=await h.broker.submitManagedRun({...info,text:'test',promptMode:'home-plugin-task-run',agentModeSettingsOverride:{enabled:true,todoEnabled:true}})
+  assert.equal(result.ok,false)
+  assert.equal(attempt.text,'test')
+  assert.match(result.error.message,/未安装/)
+  assert.equal(h.runner.submitted.length,0)
+  assert.deepEqual(h.state(),before)
+})
+
+test('AC-REC-6 project model snapshot, effort-only change and default reset do not discard CLI session',async()=>{
+  const h=makeHarness()
+  const threadId=await createThread(h,'Effort')
+  const scope={projectId:'project-1',threadId,routeGeneration:1}
+  const initial={backendId:'deepseek-harness',providerId:'deepseek-harness',anthropicModel:'deepseek-flash'}
+  const first=await h.broker.submitRun({...scope,modelPick:initial,text:'first'})
+  const requestId=first.value.requestId
+  h.broker.publish({type:'session_start',requestId,sessionId:'existing',backendId:initial.backendId,model:initial.anthropicModel,cwd:'/project'})
+  h.broker.publish({type:'result',requestId,sessionId:'existing',result:'ok'})
+  await h.broker.idle()
+  const before=h.runner.resets.length
+  for(const modelPick of [{...initial,reasoningEffort:'off'},initial,{...initial,reasoningEffort:'high'}]) {
+    assert.equal((await h.broker.setThreadModel({...scope,modelPick})).ok,true)
+    const snapshot=await h.broker.getSnapshot('project-1')
+    assert.deepEqual(snapshot.value.threads.find(t=>t.id===threadId).chatState.modelPick,modelPick)
+  }
+  const next=await h.broker.submitRun({...scope,text:'next'})
+  assert.equal(next.ok,true)
+  assert.equal(h.runner.resets.length,before)
+  assert.equal(h.runner.submitted[1].sessionId,'existing')
+  assert.equal(h.runner.submitted[1].modelPick.reasoningEffort,'high')
+})

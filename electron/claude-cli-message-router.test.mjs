@@ -10,7 +10,7 @@ const ts = require('typescript')
 const testDir = dirname(fileURLToPath(import.meta.url))
 
 function loadRouterModule() {
-  const modulePath = resolve(testDir, './claude-agent-runner/sdk-message-router.ts')
+  const modulePath = resolve(testDir, './claude-agent-runner/cli-message-router.ts')
   const source = readFileSync(modulePath, 'utf8')
   const { outputText } = ts.transpileModule(source, {
     compilerOptions: {
@@ -53,16 +53,16 @@ function createActiveRequest(overrides = {}) {
   }
 }
 
-test('Claude SDK router surfaces local slash command output as assistant text', () => {
-  const { ClaudeSdkMessageRouter } = loadRouterModule()
+test('Claude CLI router surfaces local slash command output as assistant text', () => {
+  const { ClaudeCliMessageRouter } = loadRouterModule()
   const events = []
-  const router = new ClaudeSdkMessageRouter(
+  const router = new ClaudeCliMessageRouter(
     (event) => events.push(event),
     () => ({ model: 'Claude Agent' }),
   )
   const activeRequest = createActiveRequest()
 
-  router.handleSdkMessage(
+  router.handleCliMessage(
     {
       type: 'system',
       subtype: 'local_command_output',
@@ -84,16 +84,16 @@ test('Claude SDK router surfaces local slash command output as assistant text', 
   assert.equal(events[1].title, '本地命令输出')
 })
 
-test('Claude SDK router surfaces context compaction as a transcript boundary event', () => {
-  const { ClaudeSdkMessageRouter } = loadRouterModule()
+test('Claude CLI router surfaces context compaction as a transcript boundary event', () => {
+  const { ClaudeCliMessageRouter } = loadRouterModule()
   const events = []
-  const router = new ClaudeSdkMessageRouter(
+  const router = new ClaudeCliMessageRouter(
     (event) => events.push(event),
     () => ({ model: 'Claude Agent' }),
   )
   const activeRequest = createActiveRequest()
 
-  router.handleSdkMessage(
+  router.handleCliMessage(
     {
       type: 'system',
       subtype: 'status',
@@ -103,7 +103,7 @@ test('Claude SDK router surfaces context compaction as a transcript boundary eve
     },
     activeRequest,
   )
-  router.handleSdkMessage(
+  router.handleCliMessage(
     {
       type: 'system',
       subtype: 'compact_boundary',
@@ -144,11 +144,11 @@ test('Claude SDK router surfaces context compaction as a transcript boundary eve
 })
 
 test('Claude reconciles thinking snapshots per block and never publishes incomplete JSON input', () => {
-  const { ClaudeSdkMessageRouter } = loadRouterModule()
+  const { ClaudeCliMessageRouter } = loadRouterModule()
   const events = []
-  const router = new ClaudeSdkMessageRouter(event => events.push(event), () => ({}))
+  const router = new ClaudeCliMessageRouter(event => events.push(event), () => ({}))
   const request = createActiveRequest()
-  const stream = event => router.handleSdkMessage({ type: 'stream_event', event }, request)
+  const stream = event => router.handleCliMessage({ type: 'stream_event', event }, request)
   stream({ type: 'message_start', message: { id: 'm1' } })
   for (const index of [0,1]) {
     stream({ type: 'content_block_start', index, content_block: { type: 'thinking', thinking: '' } })
@@ -160,8 +160,8 @@ test('Claude reconciles thinking snapshots per block and never publishes incompl
   const message = { type:'assistant', message: { id: 'm1', content: [
     {type:'thinking', thinking:'late snapshot'}, {type:'thinking', thinking:'partial'},
   ] } }
-  router.handleSdkMessage(message, request)
-  router.handleSdkMessage(message, request)
+  router.handleCliMessage(message, request)
+  router.handleCliMessage(message, request)
   assert.doesNotMatch(JSON.stringify(events), /dont-show/)
   const starts = events.filter(e => e.type === 'thinking_start')
   assert.equal(starts.length, 2)

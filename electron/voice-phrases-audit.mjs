@@ -39,8 +39,8 @@ async function fixture(root) {
   const load = (entry, deps = []) => importTranspiledTsProject(root, 'src/multimodal/' + entry + '.ts',
     deps.map((dep) => 'src/multimodal/' + dep + '.ts'))
   const { VoiceCommandSession } = await load('voice-session', ['config', 'ai-bridge', 'voice-selection',
-    'voice-routing', 'voice-targets', 'actions', 'voice-result', '../model-pick', '../shared-models', '../claude-chat-types'])
-  const { previewCommand } = await load('voice-preview', ['actions', 'voice-targets', '../model-pick', '../shared-models', '../claude-chat-types'])
+    'voice-routing', 'voice-targets', 'actions', 'voice-result', '../model-pick', '../reasoning-effort', '../shared-models', '../claude-chat-types'])
+  const { previewCommand } = await load('voice-preview', ['actions', 'voice-targets', '../model-pick', '../reasoning-effort', '../shared-models', '../claude-chat-types'])
   const { agentOsMultimodalConfig: config } = await load('config', ['actions'])
   const actions = await load('actions')
   const t = createTranslator(readJson(root, 'src/locales/zh.json'))

@@ -21,6 +21,8 @@ import type {
   ToolStatus,
   TranscriptItem,
 } from '../types'
+import { TokenNumber } from '../activity'
+import type { Tokens } from '../../cli-activity'
 import { AgentGroup, SubagentPanel, type AgentSelection } from './SubagentPanel'
 import { AttachmentThumb } from './AttachmentThumb'
 import { formatBytes, formatDuration } from './format'
@@ -51,6 +53,8 @@ type TranscriptRenderEntry =
 /** Memoized transcript map / Memoized transcript list renderer */
 export const Transcript = memo(function Transcript({
   items,
+  readOnly = false,
+  tokens,
   isRunning = false,
   activeRunState,
   onCopyMessage,
@@ -62,6 +66,8 @@ export const Transcript = memo(function Transcript({
   rewindUsesBrokerLookup = false,
 }: {
   items: TranscriptItem[]
+  readOnly?: boolean
+  tokens?: Record<string, Tokens>
   isRunning?: boolean
   activeRunState?: ThreadRunState
   onCopyMessage?: (text: string) => void
@@ -92,6 +98,9 @@ export const Transcript = memo(function Transcript({
       if (agents[0].id !== item.id) return null
       return <AgentGroup key={item.id} agents={agents} selectedId={selection?.id} select={select} />
     }
+    if (item.type === 'commentary' && readOnly) {
+      return <div key={item.id} className="timeline-note recent-plain">{item.content}</div>
+    }
     if (item.type === 'commentary') return <AssistantMarkdown key={item.id}
       className="timeline-note markdown-body" content={item.content} />
     if (item.type === 'tool') return <ToolRow key={item.id} item={item} />
@@ -113,7 +122,9 @@ export const Transcript = memo(function Transcript({
       <ChatMessage
         key={item.id}
         item={item}
-        canEdit={!isRunning}
+        readOnly={readOnly}
+        usage={tokens?.[item.id]}
+        canEdit={!readOnly && !isRunning}
         onCopyMessage={onCopyMessage}
         onForkMessage={onForkMessage}
         onEditUserMessage={onEditUserMessage}
@@ -124,7 +135,10 @@ export const Transcript = memo(function Transcript({
 
   return (
     <>
-      {selection && selected && <SubagentPanel agents={selected} selection={selection} onSelect={select} renderStep={renderItem} />}
+      {selection && selected && <SubagentPanel agents={selected} selection={selection} onSelect={select}
+        renderStep={step=>selection.id.includes(':restored-') && step.type==='commentary'
+          ? <div key={step.id} className="timeline-note recent-plain">{step.content}</div>
+          : renderItem(step)} />}
       {entries.map((entry) => {
         if (entry.kind === 'item') return renderItem(entry.item)
         if (entry.kind === 'process-group') {
@@ -160,7 +174,9 @@ export const Transcript = memo(function Transcript({
             )}
             <ChatMessage
               item={entry.message}
-              canEdit={!isRunning}
+              readOnly={readOnly}
+              usage={tokens?.[entry.message.id]}
+              canEdit={!readOnly && !isRunning}
               showDurationLabel={!hasProcessTrace}
               onCopyMessage={onCopyMessage}
               onForkMessage={onForkMessage}
@@ -450,6 +466,8 @@ function ProcessTraceBlock({
 
 const ChatMessage = memo(function ChatMessage({
   item,
+  readOnly,
+  usage,
   canEdit,
   showDurationLabel = true,
   onCopyMessage,
@@ -458,6 +476,8 @@ const ChatMessage = memo(function ChatMessage({
   onUserMessageEditDismissed,
 }: {
   item: ChatMessageItem
+  readOnly?: boolean
+  usage?: Tokens
   canEdit: boolean
   showDurationLabel?: boolean
   onCopyMessage?: (text: string) => void
@@ -558,7 +578,8 @@ const ChatMessage = memo(function ChatMessage({
         </div>
       ) : hasBody ? (
         item.role === 'assistant' ? (
-          <AssistantMessageContent content={item.content} status={item.status} />
+          readOnly ? <div className="recent-plain">{item.content}</div> :
+            <AssistantMessageContent content={item.content} status={item.status} />
         ) : (
           <div dangerouslySetInnerHTML={{ __html: bodyHtml }} />
         )
@@ -576,6 +597,7 @@ const ChatMessage = memo(function ChatMessage({
           </span>
         ) : null}
         {shouldRenderBubble ? <div className="chat-message__bubble markdown-body">{contentNode}</div> : null}
+        {usage && item.role === 'assistant' && <TokenNumber value={usage} />}
         {!isEditing && shouldRenderBubble ? (
           <div className="chat-message-actions" aria-label={t('chat.messageActionsAria')}>
             <button
@@ -590,7 +612,7 @@ const ChatMessage = memo(function ChatMessage({
             >
               <IconInline name="copy" />
             </button>
-            {item.role === 'assistant' ? (
+            {!readOnly && item.role === 'assistant' ? (
               <button
                 type="button"
                 className="chat-message-action"
@@ -604,7 +626,7 @@ const ChatMessage = memo(function ChatMessage({
                 <IconInline name="fork" />
               </button>
             ) : null}
-            {item.role === 'user' ? (
+            {!readOnly && item.role === 'user' ? (
               <button
                 type="button"
                 className="chat-message-action"

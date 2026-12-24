@@ -362,6 +362,7 @@ export class CodexBackendAdapter implements AgentBackendAdapter {
             ...(launch ? {} : { summary: 'auto' }),
             input: [{ type: 'text', text: finalPrompt }],
             ...(model ? { model } : {}),
+            ...(context.modelPick?.reasoningEffort ? { effort: context.modelPick.reasoningEffort } : {}),
             cwd: context.cwd,
             approvalPolicy: policy.codexApprovalPolicy,
             sandboxPolicy: context.runtimeRoot

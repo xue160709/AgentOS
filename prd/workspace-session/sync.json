@@ -1,15 +1,43 @@
 {
-  "lastPrdSyncCommit": "27851a1fcbd8e8a85b0892d8a5d30db5a17acc5f",
-  "lastPrdSyncAt": "2026-06-24",
+  "lastPrdSyncCommit": "1493afcd4bd6bef3fcceabfec6444eaf1605c724",
+  "lastPrdSyncAt": "2026-12-24",
   "module": "workspace-session",
   "lastChangedFiles": [
-    "src/components/types.ts",
-    "src/components/workspace-session.ts",
     "src/components/AppShell.tsx",
-    "src/chat-workspace-persistence.ts",
-    "src/workspace-snapshot-resolution.ts",
-    "electron/chat-workspace-store.ts",
-    "electron/workspace-session.test.mjs"
+    "src/components/AppShellSidebar.tsx",
+    "src/components/AppShellWorkspace.tsx",
+    "src/components/RecentChats.tsx",
+    "src/components/activity.tsx",
+    "src/cli-activity.ts",
+    "src/styles/activity.css",
+    "electron/activity/service.ts",
+    "electron/activity/worker.ts",
+    "electron/activity/files.ts",
+    "electron/activity/sources.ts",
+    "electron/activity/catalog.ts",
+    "electron/activity/transcript.ts",
+    "electron/activity/identity.ts",
+    "electron/main.ts",
+    "electron/preload.ts",
+    "electron/cli-activity.test.mjs",
+    "scripts/verify-activity-window.cjs"
   ],
-  "notes": "全量同步：Workspace Session acceptance 已通过；immediate durable save、debounce mirror、runtime-only fingerprint 与 workspaceRevision 已完成验收状态同步，后续可补全页面点击式 E2E 截图。"
+  "notes": "同步最近主对话、聊天内子代理、本机 Token 统计和按模型选择的思考强度。包含未提交代码观察。主工作区起始基线与隔离验收提交分别记录。",
+  "changeId": "chg-20261224-recent-usage",
+  "verifyCommit": "056b7412fae973c64cce0ff6e452dcb25a9065ab",
+  "previousSync": {
+    "lastPrdSyncCommit": "27851a1fcbd8e8a85b0892d8a5d30db5a17acc5f",
+    "lastPrdSyncAt": "2026-06-24",
+    "module": "workspace-session",
+    "lastChangedFiles": [
+      "src/components/types.ts",
+      "src/components/workspace-session.ts",
+      "src/components/AppShell.tsx",
+      "src/chat-workspace-persistence.ts",
+      "src/workspace-snapshot-resolution.ts",
+      "electron/chat-workspace-store.ts",
+      "electron/workspace-session.test.mjs"
+    ],
+    "notes": "全量同步：Workspace Session acceptance 已通过；immediate durable save、debounce mirror、runtime-only fingerprint 与 workspaceRevision 已完成验收状态同步，后续可补全页面点击式 E2E 截图。"
+  }
 }

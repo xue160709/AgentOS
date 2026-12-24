@@ -707,15 +707,14 @@
   font-size: var(--text-xs);
 }
 
-
 /* 个人账号只展开当前任务。工具配置仍由原来的 CLI 面板管理。 */
-.model-account-row, .model-empty, .model-tool-row, .model-account-actions, .model-choice,
+.model-account-row, .model-empty, .model-account-actions, .model-choice,
 .model-choice label, .model-key-input, .model-account__label {
   display: flex;
   align-items: center;
   gap: 10px;
 }
-.model-empty, .model-account-row, .model-tool-row { padding: 14px 16px; }
+.model-empty, .model-account-row { padding: 14px 16px; }
 .model-empty, .model-hint, .model-account-description span, .model-account-description small,
 .model-choice small, .model-tool-state, .model-image-choice {
   font-size: var(--text-xs);
@@ -727,20 +726,48 @@
 .model-account-row { flex-direction: row; flex-wrap: wrap; }
 .model-account-description { display: grid; gap: 3px; overflow-wrap: anywhere; min-width: 0; flex: 1 1 240px; }
 .model-account-actions { margin-left: auto; }
-.model-account-description strong, .model-tool-row span:first-child { font-weight: var(--font-weight-semibold); }
-.model-account-description strong, .model-tool-row, .model-account, .model-advanced {
+.model-account-description strong, .model-tool-name strong { font-weight: var(--font-weight-semibold); }
+.model-account-description strong, .model-account, .model-advanced {
   font-size: var(--text-sm);
 }
 .model-tool + .model-tool { border-top: 1px solid var(--color-token-border-light); }
-.model-tool-heading { display: flex; align-items: center; padding-right: 16px; }
+.model-tool-heading, .model-tool-actions, .model-tool-name, .model-tool-notice {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.model-tool-heading { padding: 10px 16px; min-height: 50px; justify-content: space-between; }
 .model-tool-switch:has(input:disabled) { opacity: .45; }
 .model-tool-switch:not(:has(input:disabled)) { cursor: pointer; }
-.model-tool-heading:not(:has(.model-tool-switch)) { padding-right: 60px; }
-.model-tool-row { color: inherit; background: transparent; border: 0; width: 100%; text-align:left; cursor: pointer; }
-.model-tool-row:hover { background: var(--color-token-list-hover-background); }
-.model-tool-row span:first-child { flex: 1; }
-.model-tool-row span:last-child { font-size: var(--text-xs); }
-.model-tool-panel { padding: 0 16px 16px; }
+.model-tool-name { flex: 1; min-width: 0; justify-content: space-between; flex-wrap: wrap; row-gap: 2px; }
+.model-tool-name strong { font-size:var(--text-sm); }
+.model-tool-state { font-variant-numeric: tabular-nums; overflow-wrap:anywhere; }
+.model-tool-actions { flex-wrap: wrap; gap: 8px; }
+.model-tool-more, .model-tool-link {
+  border:0; background:transparent; font:inherit; cursor:pointer; color:inherit;
+}
+.model-tool-heading.is-missing .model-tool-action { min-width:42px; }
+.settings-provider-row:has(> .model-tool-link) { grid-template-columns: minmax(0,1fr) auto; align-items:center; }
+.settings-provider-row > .model-tool-link { margin:8px 16px 8px 8px; max-width:140px; }
+@media (max-width: 620px) {
+  .settings-provider-row:has(> .model-tool-link) { grid-template-columns:minmax(0,1fr); }
+  .settings-provider-row > .model-tool-link { margin:0 16px 10px 34px; }
+}
+.model-tool-more { height:30px; min-width:32px; font-weight:600; letter-spacing:1px; border-radius:var(--radius-md); }
+.model-tool-more:hover, .model-tool-more[aria-expanded=true] { background: var(--color-token-list-hover-background); }
+.model-tool-link { padding: 2px 0; font-size:var(--text-xs); text-decoration:underline; text-underline-offset:3px; justify-self:start; }
+.model-tool-notice { margin:0; padding: 0 16px 12px; font-size:var(--text-xs); flex-wrap:wrap; }
+.model-tool-notice[role=alert] span { color: var(--color-token-error-foreground); }
+.model-tool-panel { padding: 0 16px 10px; }
+.model-tool-panel fieldset { border:0; padding:0; margin:0; min-width:0; }
+.model-tool-panel input, .model-tool-panel select { min-width:0; }
+.model-tool-path { user-select:text; overflow-wrap:anywhere; }
+.model-tools { container-type: inline-size; }
+@container (max-width: 560px) {
+  .model-tool-heading { padding: 12px; flex-wrap:wrap; }
+  .model-tool-heading .model-tool-actions { gap:4px; margin-left:auto; }
+  .model-tool-name { flex-direction:column; align-items:flex-start; flex-basis:130px; }
+}
 .model-advanced, .model-account details { padding: 8px 0; }
 .model-advanced summary, .model-account summary { cursor: pointer; color:var(--color-token-text-secondary); }
 .model-advanced[open] > summary, .model-account details[open] > summary { margin-bottom: 12px; }

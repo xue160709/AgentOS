@@ -18,6 +18,8 @@ import {
 import { MultimodalGroup } from '@xue160709/omni-ui-react'
 import { IconInline } from '../icon-inline'
 import { SemanticButton, semanticAliases } from '../multimodal/semantic-controls'
+import type { RecentChat } from '../cli-activity'
+import { RecentChats } from './RecentChats'
 import type { AppUpdaterState } from '../desktop-types'
 import type { AppLocale } from '../i18n/i18n'
 import { useI18n } from '../i18n/i18n'
@@ -59,6 +61,8 @@ type ContextMenuState = {
 }
 
 type AppShellSidebarProps = {
+  recent?: RecentChat
+  onOpenRecent?: (item: RecentChat) => void
   activeViewId: AppViewId
   settingsCategory: SettingsCategoryId
   projects: WorkspaceProject[]
@@ -116,6 +120,8 @@ type AppShellSidebarProps = {
 
 /** 可拖拽分割的可折叠侧栏 / Resizable collapsible sidebar with splitter affordance */
 export function AppShellSidebar({
+  recent,
+  onOpenRecent,
   activeViewId,
   settingsCategory,
   projects,
@@ -1067,7 +1073,7 @@ export function AppShellSidebar({
                                 <div className="app-thread-empty">{t('sidebar.noThreadHistory')}</div>
                               ) : null}
                               {displayedThreads.map((thread) => {
-                                const isThreadActive = activeThreadId === thread.id
+                                const isThreadActive = !recent && activeThreadId === thread.id
                                 const isConfirming = confirmingArchiveThreadId === thread.id
                                 const isPinned = Boolean(thread.pinnedAt)
                                 const isHomePluginThread =
@@ -1274,6 +1280,12 @@ export function AppShellSidebar({
                       </MultimodalGroup>
                     )
                   })}
+                  <RecentChats
+                    threads={threads}
+                    current={recent?.key ?? (activeThreadId ? 'app:' + activeThreadId : undefined)}
+                    onOpen={item => item.threadId ? onSelectThread(item.threadId) : onOpenRecent?.(item)}
+                    formatTime={time => formatThreadTime(time, locale, t)}
+                  />
                 </div>
               </>
             )}

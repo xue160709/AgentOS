@@ -155,7 +155,7 @@ export class DeepSeekHarnessBackendAdapter implements AgentBackendAdapter {
       },
     })
     try {
-      await initializeCli(client, this.id, context.cwd, { signal, model, provider: launch?.provider ?? config.provider })
+      await initializeCli(client, this.id, context.cwd, { signal, model, provider: launch?.provider ?? config.provider, reasoningEffort: context.modelPick?.reasoningEffort })
       initialized = true
       if (resumeSessionId) await client.request('session/resume', { sessionId }, { signal })
       const text = buildCliTurnPrompt(cliMessage(context, resumeSessionId), context.appendSystemPrompt, !resumeSessionId, context.runtimeRoot)

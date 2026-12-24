@@ -1,0 +1,216 @@
+{
+  "change": "chg-20261224-claude-current",
+  "revision": 1,
+  "attempt": 4,
+  "verify_commit": "ef8ec28398f85cd241083003935cbba9496b5bbe",
+  "verification": "project-verify",
+  "independent": true,
+  "framework": "Electron",
+  "result": "PASS",
+  "archive_allowed": true,
+  "todo_can_check": true,
+  "counts": {
+    "acceptance_pass": 3,
+    "acceptance_fail": 0,
+    "acceptance_skipped": 0,
+    "acceptance_blocked": 0,
+    "design_pass": 3,
+    "design_fail": 0,
+    "design_skipped": 0,
+    "design_blocked": 0
+  },
+  "passed": [
+    "AC-CCR-001",
+    "AC-CCR-002",
+    "AC-CCR-003",
+    "DI-1",
+    "DI-2",
+    "DI-3"
+  ],
+  "failed": [],
+  "skipped": [],
+  "blocked": [],
+  "regression": {
+    "change": "chg-20261224-cli-tools",
+    "revision": 1,
+    "result": "PASS",
+    "counts": {
+      "acceptance_pass": 9,
+      "acceptance_fail": 0,
+      "acceptance_skipped": 0,
+      "acceptance_blocked": 0,
+      "design_pass": 4,
+      "design_fail": 0,
+      "design_skipped": 0,
+      "design_blocked": 0
+    },
+    "passed": [
+      "AC-CLI-001",
+      "AC-CLI-002",
+      "AC-CLI-003",
+      "AC-CLI-004",
+      "AC-CLI-005",
+      "AC-CLI-006",
+      "AC-CLI-007",
+      "AC-CLI-008",
+      "AC-CLI-009",
+      "DI-1",
+      "DI-2",
+      "DI-3",
+      "DI-4"
+    ],
+    "failed": [],
+    "skipped": [],
+    "blocked": []
+  },
+  "platform": {
+    "os": "macOS 27.0 (26A428)",
+    "arch": "arm64",
+    "app": "0.1.17",
+    "node": "26.8.1",
+    "electron": "30.5.1",
+    "claude": "2.1.314",
+    "codex": "0.177.3",
+    "dsh": "0.2.2-rc.5",
+    "antigravity": "controlled fixture"
+  },
+  "evidence": "report.md",
+  "commands": [
+    {
+      "log": "versions.log",
+      "command": "/bin/bash -c command\\ -v\\ claude\\;\\ claude\\ --version\\;\\ codex\\ --version\\;\\ dsh\\ --version\\;\\ claude\\ --help\\ \\|\\ grep\\ -E\\ \\\"forward-subagent\\|replay-user\\|include-partial\\\"",
+      "exit": 0
+    },
+    {
+      "log": "targeted.log",
+      "command": "node --test --test-concurrency=1 electron/cli-tools.test.mjs electron/cli-management.test.mjs electron/agent-backend-routing.test.mjs electron/claude-cli-message-router.test.mjs electron/shared-models.test.mjs electron/project-chat-broker.test.mjs electron/claude-agent-runner-web-search.test.mjs electron/omni-intent-voice.test.mjs",
+      "exit": 0
+    },
+    {
+      "log": "claude.log",
+      "command": "node scripts/verify-claude-cli.mjs",
+      "exit": 0
+    },
+    {
+      "log": "trace.log",
+      "command": "node --require ./test-results/formal-4/verifier/trace.cjs scripts/verify-claude-cli.mjs",
+      "exit": 0
+    },
+    {
+      "log": "rejected.log",
+      "command": "node test-results/formal-4/verifier/rejected.mjs",
+      "exit": 0
+    },
+    {
+      "log": "shared.log",
+      "command": "node scripts/verify-shared-models.mjs",
+      "exit": 0
+    },
+    {
+      "log": "installer.log",
+      "command": "node test-results/formal-4/verifier/installer.mjs",
+      "exit": 0
+    },
+    {
+      "log": "approval-wait.log",
+      "command": "node test-results/formal-4/verifier/approval-wait.mjs",
+      "exit": 0
+    },
+    {
+      "log": "routes.log",
+      "command": "node test-results/formal-4/verifier/other-routes.mjs",
+      "exit": 0
+    },
+    {
+      "log": "ui.log",
+      "command": "node_modules/.bin/electron scripts/verify-voice-window.cjs --cli-tools --project-chat",
+      "exit": 0
+    },
+    {
+      "log": "models-ui.log",
+      "command": "node_modules/.bin/electron scripts/verify-voice-window.cjs --shared-models --project-chat",
+      "exit": 0
+    },
+    {
+      "log": "keyboard.log",
+      "command": "node_modules/.bin/electron test-results/formal-4/verifier/keyboard.cjs --cli-tools --project-chat",
+      "exit": 0
+    },
+    {
+      "log": "rejected-ui.log",
+      "command": "node_modules/.bin/electron test-results/formal-4/verifier/rejected-window.cjs --cli-tools --project-chat",
+      "exit": 0
+    },
+    {
+      "log": "packagecheck.log",
+      "command": "node scripts/verify-cli-package.mjs test-results/formal-4/coordinator/packaging/mac-arm64/AgentOS.app/Contents/Resources",
+      "exit": 0
+    }
+  ],
+  "checks": {
+    "targeted": {
+      "passed": 111,
+      "failed": 0,
+      "skipped": 0
+    },
+    "coordinatorRegression": {
+      "passed": 647,
+      "failed": 0,
+      "skipped": 0
+    },
+    "sharedStreamingTurns": 10,
+    "actualClaude": {
+      "launched": 11,
+      "closed": 11,
+      "forwardSubagent": 11,
+      "regular": 10,
+      "restrictedIntent": 1,
+      "userFrames": 8,
+      "beforeReady": 0,
+      "contextRequests": 7,
+      "contextReplies": 7
+    },
+    "rejection": {
+      "entrypoints": [
+        "settings",
+        "resume chat",
+        "voice"
+      ],
+      "starts": 3,
+      "userFrames": 0,
+      "modelRequests": 0,
+      "pathSwitches": 0,
+      "accountBytesUnchanged": true
+    },
+    "packaging": {
+      "archiveEntries": 13463,
+      "resourceEntries": 27,
+      "claudeSdk": false,
+      "bundledClaude": false,
+      "cliBridge": true
+    },
+    "extraScan": {
+      "initial": "registry-name-precheck.txt",
+      "initialExit": 1,
+      "reason": "Six npm identity references in installation, CLI resolution and compiled output, manually classified. No installed package or SDK in app.",
+      "final": "final-state.log",
+      "exit": 0
+    }
+  },
+  "isolation": {
+    "independentHomes": 14,
+    "allRemoved": true,
+    "gitClean": true,
+    "productChanged": false,
+    "contractChanged": false,
+    "userInstallationChanged": false,
+    "realLogin": false,
+    "paidModel": false
+  },
+  "limitations": [
+    "macOS arm64 only",
+    "Controlled release, install, sign-in, search and model endpoints",
+    "Unsigned application package",
+    "No old-version success requirement"
+  ]
+}

@@ -54,6 +54,10 @@ export const DESKTOP_INVOKE_CHANNELS = {
   saveProjectContextInstructions: 'desktop:save-project-context-instructions',
   addProjectContextEntries: 'desktop:add-project-context-entries',
   removeProjectContextEntry: 'desktop:remove-project-context-entry',
+  listRecentChats: 'desktop:activity:list',
+  readRecentChat: 'desktop:activity:read',
+  getTokenOverview: 'desktop:activity:usage',
+  getThreadTokens: 'desktop:activity:thread',
   getChatWorkspace: 'chat-workspace:get',
   saveChatWorkspace: 'chat-workspace:save',
   applyWorkspaceCommand: 'chat-workspace:command',
@@ -139,6 +143,7 @@ export const DESKTOP_INVOKE_CHANNELS = {
 } as const satisfies Record<DesktopInvokeCapability, string>
 
 export const DESKTOP_EVENT_CHANNELS = {
+  onActivityChanged: 'desktop:activity:changed',
   onProjectFilesChanged: 'desktop:project-files-changed',
   onSpeechRecognitionEvent: 'desktop:speech-recognition-event',
   onVoiceCapture: 'desktop:voice-command-capture',

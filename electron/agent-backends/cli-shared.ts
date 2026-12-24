@@ -197,6 +197,7 @@ export async function buildCliStatusPatch(
   cachedAvailability?: AgentBackendAvailability,
 ): Promise<{ patch: AgentBackendStatusPatch; availability: AgentBackendAvailability }> {
   const availability =
+    !config.enabled ? { available: false, reason: '工具已停用。' } :
     cachedAvailability && !context.refresh
       ? cachedAvailability
       : await testCliBackendAvailability({

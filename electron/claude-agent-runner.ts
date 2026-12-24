@@ -7,6 +7,7 @@
 import type {
   AgentBackendDescriptor,
   ChatModelPick,
+  CliAgentBackendConfig,
   ClaudeAgentResolvedConfig,
   ClaudeAgentStatusRequest,
   ClaudeAgentStatusSnapshot,
@@ -35,16 +36,19 @@ export class ClaudeAgentRunner {
     eventSink: ClaudeChatEventSink,
     cwd: string,
     resolveConfig: (modelPick?: ChatModelPick) => ClaudeAgentResolvedConfig,
-    resolveAgentModeSettings: (rootPath: string) => Promise<AgentModeProjectSettings>,
+    resolveAgentModeSettings: (rootPath: string, backendId?:string) => Promise<AgentModeProjectSettings>,
     resolveWebSearchSettings: () => Promise<AgentWebSearchSettings>,
     resolveUiLocale: () => AppUiLocale,
     observeEvent?: (event: ClaudeChatEvent) => void,
     extraBackends: AgentBackendAdapter[] = [],
+    resolveTool: () => CliAgentBackendConfig = () => ({enabled: true, executablePath: '', models: [], defaultModel: ''}),
+    recordUsage?: (receipt: import('./activity/usage').Receipt) => void,
   ) {
     const registry = new AgentBackendRegistry()
     registry.register(
       new ClaudeCodeBackendAdapter({
         appRoot: cwd,
+        resolveTool,
         resolveConfig,
         resolveAgentModeSettings,
         resolveWebSearchSettings,
@@ -61,6 +65,7 @@ export class ClaudeAgentRunner {
       resolveAgentModeSettings,
       resolveUiLocale,
       observeEvent,
+      recordUsage,
     })
   }
 

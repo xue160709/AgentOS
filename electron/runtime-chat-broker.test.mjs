@@ -296,3 +296,24 @@ test('AC-HARNESS-006 Runtime legacy Claude history cannot be reassigned by submi
   assert.equal((await h.runtime.submitRun(auth,{threadId,text:'follow up'})).ok,true)
   assert.equal(h.runner.submitted[1].sessionId,'keep')
 })
+
+test('AC-REC-6 Runtime changes only reasoning effort, resumes the original session and keeps the setting in the snapshot',async()=>{
+  const h=harness({preflight:()=>undefined})
+  const auth=authority('workspace:w1')
+  const {value:{threadId}}=await h.runtime.createThread(auth,{title:'Effort'})
+  const initial={backendId:'codex',providerId:'codex',anthropicModel:'gpt-5.6-luna'}
+  const first=await h.runtime.submitRun(auth,{threadId,modelPick:initial,text:'first'})
+  h.core.publish({type:'session_start',requestId:first.value.requestId,backendId:'codex',sessionId:'existing',model:initial.anthropicModel})
+  h.core.publish({type:'result',requestId:first.value.requestId,sessionId:'existing',result:'ok'})
+  await h.core.idle()
+  const before=h.runner.reset.length
+  const modelPick={...initial,reasoningEffort:'low'}
+  assert.equal((await h.runtime.setThreadModel(auth,{threadId,modelPick})).ok,true)
+  assert.deepEqual((await h.runtime.getSnapshot(auth)).value.threads[0].chatState.modelPick,modelPick)
+  assert.equal((await h.runtime.submitRun(auth,{threadId,modelPick:initial,text:'stale'})).ok,false)
+  assert.equal((await h.runtime.submitRun(auth,{threadId,modelPick,text:'next'})).ok,true)
+  assert.equal(h.runner.reset.length,before)
+  assert.equal(h.runner.submitted[1].sessionId,'existing')
+  assert.equal(h.runner.submitted[1].modelPick.reasoningEffort,'low')
+  assert.equal(h.runner.submitted[1].handoffContext,undefined)
+})

@@ -14,7 +14,7 @@ import type { AgentBackendStatusContext, AgentBackendStatusPatch } from './types
 export type ResolveCliModel = (pick: ChatModelPick) => ModelConnection | undefined
 export type CliModelLaunch = { args: string[]; env: NodeJS.ProcessEnv; provider: string }
 
-// 工具和它能启动的 shell 只持有一次性本地令牌。真实密钥不进入环境、命令行、工作目录或 SDK 会话。
+// 工具和它能启动的 shell 只持有一次性本地令牌。真实密钥不进入环境、命令行、工作目录或工具会话。
 // 仅透传当前模型的协议，不开放通用代理，不允许子进程更改上游地址、转发认证头或跟随重定向。
 export async function openModelRelay(connection: ModelConnection, allowedModels = [connection.model]) {
   const token = 'sk-' + randomBytes(32).toString('hex')
