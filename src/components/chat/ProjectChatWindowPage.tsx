@@ -216,7 +216,7 @@ export function ProjectChatWindowPage({ projectId }: { projectId: string }) {
       <ChatPage
         hidden={false} activeProject={project} activeThread={activeThread} projectChatSnapshots={brokerSnapshots} projectChatEnabled agentStatusSnapshot={null}
         threads={threads} projects={[project]} projectOrderIds={[projectId]} threadRunStates={runStatesFromSnapshot(snapshot)} onStatusChange={setStatus}
-        onNewThread={() => undefined} onForkThread={() => undefined} onCreateProject={() => undefined} onSelectProject={() => undefined} onSelectThread={selectThread}
+        onNewThread={beginNewThread} onForkThread={() => undefined} onCreateProject={() => undefined} onSelectProject={() => undefined} onSelectThread={selectThread}
         onThreadChatStateChange={() => undefined} onThreadPromptSubmit={() => undefined} onThreadRunStateChange={() => undefined} onThreadCompletionStateChange={() => undefined}
         projectHomeModelPick={isNewThread ? newThreadModelPick : undefined} onProjectHomeModelPickChange={(_projectId, pick) => setNewThreadModelPick(pick)}
         onRefreshAgentStatus={() => undefined} agentMode={inactiveAgentMode} agentModeEnabled={false} todoEnabled={false} agentModeLoading={false}

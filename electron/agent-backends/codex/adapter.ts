@@ -37,6 +37,7 @@ export const CODEX_CAPABILITIES: AgentBackendCapabilities = {
   thinking: true,
   toolCalls: true,
   permissionGating: true,
+  autoReview: 'native-account',
   askUserQuestion: true,
   fileDiff: true,
   fileRewind: false,
@@ -151,6 +152,8 @@ export class CodexBackendAdapter implements AgentBackendAdapter {
 
     // initialize 和 resume 期间进程就可能退出，立即接住 rejection，随后仍由 await 处理。
     void turnDone.catch(() => undefined)
+    const approvalsReviewer = context.effectivePermissionMode === 'auto' && !launch && !context.runtimeRoot
+      ? 'auto_review' : 'user'
     const client = new StdioJsonRpcClient({
       env: launch?.env,
       command: executablePath,
@@ -307,6 +310,7 @@ export class CodexBackendAdapter implements AgentBackendAdapter {
               cwd: context.cwd,
               ...(model ? { model } : {}),
               ...(launch ? {modelProvider:launch.provider} : {}),
+              approvalsReviewer,
               approvalPolicy: policy.codexApprovalPolicy,
               sandbox: policy.codexSandboxMode,
             },
@@ -323,6 +327,7 @@ export class CodexBackendAdapter implements AgentBackendAdapter {
               cwd: context.cwd,
               ...(model ? { model } : {}),
               ...(launch ? {modelProvider:launch.provider} : {}),
+              approvalsReviewer,
               approvalPolicy: policy.codexApprovalPolicy,
               sandbox: policy.codexSandboxMode,
             },
@@ -368,8 +373,11 @@ export class CodexBackendAdapter implements AgentBackendAdapter {
             ...(model ? { model } : {}),
             ...(context.modelPick?.reasoningEffort ? { effort: context.modelPick.reasoningEffort } : {}),
             cwd: context.cwd,
+            approvalsReviewer,
             approvalPolicy: policy.codexApprovalPolicy,
-            sandboxPolicy: context.runtimeRoot
+            sandboxPolicy: policy.codexSandboxMode === 'read-only'
+              ? { type: 'readOnly' }
+              : context.runtimeRoot
               ? { type: 'workspaceWrite', writableRoots: [path.resolve(context.runtimeRoot)] }
               : undefined,
           },

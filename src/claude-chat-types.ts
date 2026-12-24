@@ -27,6 +27,8 @@ export type AgentBackendCapabilities = {
   fileDiff: boolean
   fileRewind: boolean
   sessionResume: boolean
+  autoReview?: 'native' | 'native-account' | 'classifier'
+  nativeCompact?: boolean
   contextUsage: boolean
   mcpServers: boolean
   images: boolean
@@ -885,6 +887,7 @@ export type ClaudeChatEventBase =
       requestId: string
       sessionId: string
       result: string
+      compactSummary?: string
       costUsd?: number
       durationMs?: number
     }

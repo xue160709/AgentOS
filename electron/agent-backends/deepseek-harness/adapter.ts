@@ -137,7 +137,11 @@ export class DeepSeekHarnessBackendAdapter implements AgentBackendAdapter {
     let accepting = false
     let initialized = false
     const client = new StdioJsonRpcClient({
-      env: launch?.env,
+      // The SDK profile reads this at startup. Never inherit a more permissive
+      // shell preset or enable an experimental approval plugin on the user's behalf.
+      env: { ...(launch?.env ?? process.env), DSH_PERMISSION_MODE:
+        context.effectivePermissionMode === 'acceptEdits' || context.effectivePermissionMode === 'bypassPermissions'
+          ? 'workspace-write' : 'read-only' },
       command: executablePath, args, cwd: context.cwd,
       onNotification: (method, params) => {
         if (accepting && !signal.aborted && !timeline.ended) timeline.handle(method, asRecord(params))

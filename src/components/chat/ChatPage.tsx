@@ -24,7 +24,6 @@ import { ATTACHMENT_THUMBNAIL_MAX_CHARS, thumbnailSizeFor } from '../../chat-att
 import { IconInline } from '../../icon-inline'
 import type {
   AgentContextCatalog,
-  AgentContextSource,
   ChatModelPick,
   ClaudeChatAttachment,
   ClaudeChatAttachmentPickerResult,
@@ -33,10 +32,10 @@ import type {
   ClaudeChatEvent,
   ClaudeChatSubmitPayload,
   ClaudePermissionMode,
-  ProjectFileSearchItem,
 } from '../../claude-chat-types'
 import { CLAUDE_AGENT_MODEL_CATALOG_CHANGED_EVENT, CLAUDE_AGENT_SETTINGS_CHANGED_EVENT, OPEN_AGENT_STATUS_EVENT } from '../../app-events'
-import { attachmentIssue, isCompactCommand } from '../../chat-preflight'
+import { effectiveChatPermission } from '../../chat-permission'
+import { attachmentIssue, attachmentMetadata, isCompactCommand } from '../../chat-preflight'
 import { buildHandoffContext } from '../../chat-handoff'
 import type { HomePluginRunItem, SpeechRecognitionStatus } from '../../desktop-types'
 import { useI18n } from '../../i18n/i18n'
@@ -58,7 +57,6 @@ import { TOOL_DEFAULT } from '../../shared-models'
 import type { CliAgentBackendSettings } from '../../claude-chat-types'
 import type {
   ChatFileDiffItem,
-  ChatMessageAttachment,
   ChatMessageItem,
   ChatTaskItem,
   ChatState,
@@ -78,11 +76,14 @@ import { threadChatStore, useThreadChatSelector } from './thread-chat-state-stor
 import { ChatStartView } from './ChatStartView'
 import { ChatThreadView } from './ChatThreadView'
 import { ChatRun, type ChatRunTransition } from './chat-run'
-import { projectContent } from '../../project-content'
 import { writeClipboardText } from './clipboard'
 import { Composer } from './Composer'
+import { ComposerReferenceDialog } from './ComposerReferenceDialog'
+import { referenceMessages, type ReferenceDraft } from './composer-references'
+import { buildComposerSuggestions, commandName, composerAction, getComposerTrigger, isComposerSuggestionAlreadyApplied, type ComposerAction } from './composer-suggestions'
+import { useComposerMentions } from './use-composer-mentions'
 import { formatBytes } from './format'
-import type { BuiltInSlashCommand, ChatModelMenuRow, ComposerSuggestion, ComposerTrigger, PermissionModeRow } from './local-types'
+import type { ChatModelMenuRow, ComposerSuggestion, PermissionModeRow } from './local-types'
 import type { WorkspaceAgentModeState } from '../useWorkspaceAgentMode'
 import { agentCommandChannel } from '../../agent-command-channel'
 import type {
@@ -90,10 +91,10 @@ import type {
   ProjectChatAttachment,
   ProjectChatAttachmentSelection,
   ProjectChatModelCatalog,
+  ProjectChatThreadStatus,
 } from '../../project-chat-contract'
 
 const PROCESS_TRACE_TOGGLE_EVENT = 'chat-process-trace:toggle'
-const MAX_COMPOSER_SUGGESTIONS = 64
 const MAX_COMPOSER_ATTACHMENTS = 8
 const COMPOSER_ATTACHMENT_MAX_TOTAL_BYTES = 24 * 1024 * 1024
 const COMPOSER_PASTE_IMAGE_MAX_BYTES = 5 * 1024 * 1024
@@ -302,6 +303,7 @@ type ChatPageProps = {
   projectOrderIds: readonly string[]
   threadRunStates: Record<string, ThreadRunState>
   onStatusChange: (text: string) => void
+  onOpenAside?: (text: string) => boolean | void
   onNewThread: (projectId?: string, options?: CreateWorkspaceThreadOptions) => string | void
   onForkThread: (projectId: string, items: TranscriptItem[], title: string, model?: string, modelPick?: ChatModelPick) => void
   onCreateProject: (mode: 'scratch' | 'existing') => void | Promise<void>
@@ -347,25 +349,6 @@ type SubmitPromptTarget = {
 }
 
 /** 内置 slash 命令清单 / Built-in slash commands backed by i18n strings */
-function getBuiltInSlashCommands(t: (path: string, vars?: Record<string, string | number>) => string): BuiltInSlashCommand[] {
-  return [
-    {
-      kind: 'built-in',
-      command: 'compact',
-      title: t('chat.slashCompactTitle'),
-      description: t('chat.slashCompactDesc'),
-      argumentHint: '[instructions]',
-    },
-    {
-      kind: 'built-in',
-      command: 'status',
-      title: t('chat.slashStatusTitle'),
-      description: t('chat.slashStatusDesc'),
-      argumentHint: '',
-    },
-  ]
-}
-
 /** 为「数据卡片」Home Plugin 起草阶段拼装的系统提示词 / System prompt for creating a single data-card Home Plugin */
 function buildDataCardPrompt(userRequest: string, threadId: string): string {
   return [
@@ -404,6 +387,7 @@ export const ChatPage = forwardRef<ChatPageHandle, ChatPageProps>(function ChatP
     threadRunStates,
     onStatusChange,
     onNewThread,
+    onOpenAside,
     onForkThread,
     onCreateProject,
     onSelectProject,
@@ -479,7 +463,16 @@ export const ChatPage = forwardRef<ChatPageHandle, ChatPageProps>(function ChatP
   const [pendingUserInputPrompts, setPendingUserInputPrompts] = useState<PendingUserInputPrompt[]>([])
   const [composerSelection, setComposerSelection] = useState({ start: 0, end: 0 })
   const [dismissedAutocompleteKey, setDismissedAutocompleteKey] = useState('')
-  const [fileMentionResults, setFileMentionResults] = useState<ProjectFileSearchItem[]>([])
+  const [referenceDraft, setReferenceDraft] = useState<{ draft: ReferenceDraft; value: string; start: number; end: number }>()
+  const [readingReference, setReadingReference] = useState(false)
+  const [composerHint, setComposerHint] = useState('')
+  const referenceRequest = useRef(0)
+  // Only keep command names in this window. Never store user arguments, paths or quotes.
+  const [recentCommands, setRecentCommands] = useState<string[]>([])
+  const rememberCommand = (text: string) => {
+    const name = commandName(text)
+    if (name && !name.endsWith(':')) setRecentCommands(previous => [name, ...previous.filter(item => item !== name)].slice(0, 5))
+  }
   const [composerSuggestionIndex, setComposerSuggestionIndex] = useState(0)
   /** 与 Electron Claude 设置对齐；Composer 展示此标签 / Mirrors Electron agent settings label shown in composer */
   const [globalDisplayModel, setGlobalDisplayModel] = useState('Claude Agent')
@@ -609,8 +602,14 @@ export const ChatPage = forwardRef<ChatPageHandle, ChatPageProps>(function ChatP
     activeProject.id,
     (snapshot) => snapshot?.permissionMode,
   )
-  const permissionModeRows = useMemo(() => getPermissionModeRows(t), [t])
-  const permissionModeLabel = permissionModeRows.find((row) => row.mode === permissionMode)?.label ?? t('chat.permissionModeAuto')
+  const [legacyBackends, setLegacyBackends] = useState<import('../../claude-chat-types').AgentBackendDescriptor[]>([])
+  useEffect(() => {
+    if (projectChatEnabled || !window.claudeChat?.listBackends) return
+    let current = true
+    void window.claudeChat.listBackends().then(rows => { if (current) setLegacyBackends(rows) }).catch(() => {})
+    return () => { current = false }
+  }, [projectChatEnabled, cliBackendSettings])
+
   const speechRecognitionSupported =
     window.desktop?.platform === 'darwin' &&
     Boolean(
@@ -1125,19 +1124,27 @@ export const ChatPage = forwardRef<ChatPageHandle, ChatPageProps>(function ChatP
   // ACP 将一个系列的不同强度列成多个 id。模型菜单仅展示系列，强度交给相邻控件。
   const visibleModelRows = backend !== 'antigravity' ? backendRows : backendRows.filter((row, index) => {
     const family = agyVariant(row.anthropicModelId).family
-    if (currentRow && agyVariant(currentRow.anthropicModelId).family === family) return row === currentRow
+    if (currentRow && boundBackend === backend && agyVariant(currentRow.anthropicModelId).family === family) return row === currentRow
     return index === backendRows.findIndex(candidate => agyVariant(candidate.anthropicModelId).family === family)
   })
-  const supportsCompact = backend === 'claude-code'
   const pickerLocked = isRunning || submitting || applyingPick || Boolean(activeUserInputPrompt || activeReadOnlyPrompt)
   const permissionManaged = projectChatEnabled && !chatBridge?.setPermissionMode
+  const capabilities = projectModelCatalog?.backendCapabilities?.[boundBackend]
+    ?? legacyBackends.find(item => item.id === boundBackend)?.capabilities
+  const smartFallback = effectiveChatPermission('auto', capabilities, currentRow ? modelPickFromRow(currentRow) : boundPick, permissionManaged) !== 'auto'
+  const permissionModeRows = useMemo(() => getPermissionModeRows(t).map(row =>
+    row.mode === 'auto' && smartFallback ? { ...row, description: t('chat.smartFallbackDesc') } : row
+  ), [smartFallback, t])
+  const displayedMode = permissionManaged && permissionMode === 'bypassPermissions' ? 'default' : permissionMode
+  const permissionModeLabel = displayedMode === 'auto' && smartFallback
+    ? t('chat.smartFallback') : permissionModeRows.find(row => row.mode === displayedMode)?.label ?? t('chat.permissionModeAuto')
   const loadingModels = !(projectChatEnabled ? projectModelCatalog : claudeSettingsSnapshot)
   const missingModel = !loadingModels && (!backendRows.length || (!pendingBackend && !currentRow))
   const selectionIssue = catalogError ? t('chat.errorGeneric') : loadingModels ? t('chat.loadingModels')
     : pickerError || (missingModel ? t((boundPick || legacyClaude) && !pendingBackend ? 'chat.modelUnavailable' : 'chat.noBackendModels')
       : pendingBackend || applyingPick ? t('chat.chooseModel') : '')
   const inputIssue = (text: string, files: ClaudeChatAttachment[], row?: ChatModelMenuRow) => {
-    if (isCompactCommand(text) && resolveBackendId(row?.backendId) !== 'claude-code') return t('chat.backendNoCompact')
+    if (isCompactCommand(text) && files.length) return t('chat.compactAttachments')
     const issue = attachmentIssue(files, Boolean(row?.supportsImages))
     return issue ? issue.name + ' · ' + t(`chat.${issue.reason}`) : ''
   }
@@ -1148,11 +1155,17 @@ export const ChatPage = forwardRef<ChatPageHandle, ChatPageProps>(function ChatP
     input.setSelectionRange(composerSelectionRef.current.start, composerSelectionRef.current.end)
   }, [])
   useLayoutEffect(() => {
+    referenceRequest.current++
+    setComposerHint('')
+    setReferenceDraft(undefined)
+    setReadingReference(false)
+    setDismissedAutocompleteKey('')
     pickerGeneration.current++
     setPendingBackend(undefined)
     setPickerError('')
     setApplyingPick(false)
     setHandoffPending(false)
+    setModelPickerOpen(false)
     setSubmitError('')
     setPermissionModeOpen(false)
   }, [activeProject.id, activeThread?.id])
@@ -1162,7 +1175,6 @@ export const ChatPage = forwardRef<ChatPageHandle, ChatPageProps>(function ChatP
       setPermissionModeOpen(false)
     }
   }, [pickerLocked])
-  useLayoutEffect(() => { if (pendingBackend) modelPopoverAnchorRef.current?.focus() }, [pendingBackend])
   const changeBackend = (value?: string) => {
     if (pickerLocked) return
     const next = value === boundBackend ? undefined : value
@@ -1175,8 +1187,8 @@ export const ChatPage = forwardRef<ChatPageHandle, ChatPageProps>(function ChatP
     setSubmitError('')
     setPickerError('')
     setPermissionModeOpen(false)
-    setModelPickerOpen(false)
-    if (!next) focusDraft()
+    setModelPickerOpen(Boolean(value))
+    if (!value) focusDraft()
   }
 
   // --- Composer autocomplete: slash commands, @mentions, debounced file search / 输入框联想：斜杠、@ 与防抖文件搜索 ---
@@ -1188,54 +1200,55 @@ export const ChatPage = forwardRef<ChatPageHandle, ChatPageProps>(function ChatP
   const activeAutocompleteKey = activeComposerTrigger
     ? `${activeComposerTrigger.kind}:${activeComposerTrigger.start}:${activeComposerTrigger.query}`
     : ''
-  const composerSuggestions = useMemo(
-    () => buildComposerSuggestions(activeComposerTrigger, agentContext, fileMentionResults, t)
-      .filter(item => supportsCompact || !isCompactCommand(item.insertText)),
-    [activeComposerTrigger, agentContext, fileMentionResults, t, supportsCompact],
-  )
-  const composerAutocompleteOpen =
-    Boolean(activeComposerTrigger) &&
-    activeAutocompleteKey !== dismissedAutocompleteKey &&
-    composerSuggestions.length > 0
-
+  const showSuggestions = Boolean(activeComposerTrigger) && activeAutocompleteKey !== dismissedAutocompleteKey
+    && !readingReference && !referenceDraft && !isComposingText && !modelPickerOpen && !permissionModeOpen
+  const mentions = useComposerMentions({
+    trigger: showSuggestions ? activeComposerTrigger : null,
+    project: activeProject, threadId: activeThread?.id, threads, projects, bridge: chatBridge,
+    scoped: Boolean(projectWindow) || chatBridge?.kind === 'runtime',
+  })
+  // Scoped windows have no access to the global session snapshot. Ask their
+  // own broker only when browsing commands and discard late model/thread replies.
+  const scopedStatusKey = projectWindow && hasMessages && activeThread
+    ? JSON.stringify([activeProject.id, activeThread.id, boundBackend, boundPick?.providerId, boundPick?.anthropicModel])
+    : ''
+  const [scopedStatus, setScopedStatus] = useState<{ key: string; value: ProjectChatThreadStatus }>()
+  const browsingCommands = showSuggestions && activeComposerTrigger?.kind === 'slash'
   useEffect(() => {
+    const threadId = activeThread?.id
+    if (!browsingCommands || !scopedStatusKey || !threadId || !chatBridge?.getThreadStatus) return
+    let active = true
+    void chatBridge.getThreadStatus({ threadId }).then(result => {
+      if (!active) return
+      setScopedStatus(result?.ok && result.value.threadId === threadId
+        ? { key: scopedStatusKey, value: result.value } : undefined)
+    }).catch(() => { if (active) setScopedStatus(undefined) })
+    return () => { active = false }
+  }, [browsingCommands, scopedStatusKey, activeThread?.id, chatBridge])
+  const currentStatus = projectWindow
+    ? scopedStatus?.key === scopedStatusKey ? scopedStatus.value : undefined
+    : activeThread && agentStatusSnapshot?.threadId === activeThread.id
+      && agentStatusSnapshot.backendId === boundBackend && agentStatusSnapshot.sessionId === activeThreadSessionId
+      ? agentStatusSnapshot : undefined
+  const nativeCommands = currentStatus?.slashCommands
+  const canOpenAside = Boolean(onOpenAside)
+  const composerSuggestions = useMemo(
+    () => buildComposerSuggestions(activeComposerTrigger, agentContext, mentions.files, mentions.chats, t,
+      { recent: recentCommands, native: nativeCommands, aside: canOpenAside }),
+    [activeComposerTrigger, agentContext, mentions.files, mentions.chats, t, recentCommands, nativeCommands, canOpenAside],
+  )
+  // A browser prefix is not a prompt. Esc dismisses the lookup and leaves the
+  // token available as literal text. Ordinary slash commands can still be sent.
+  const lookupPending = showSuggestions && (activeComposerTrigger?.kind === 'mention'
+    || (activeComposerTrigger?.kind === 'slash' && /^(?:$|(?:skill|more):)/i.test(activeComposerTrigger.query)))
+  const composerAutocompleteOpen = showSuggestions && (composerSuggestions.length > 0 || lookupPending)
+
+  useLayoutEffect(() => {
     setComposerSuggestionIndex(0)
   }, [activeAutocompleteKey])
-
-  useEffect(() => {
-    if (activeComposerTrigger?.kind !== 'mention') {
-      setFileMentionResults([])
-      return
-    }
-
-    const query = activeComposerTrigger.query
-    if (projectChatEnabled) {
-      let active = true
-      const timer = window.setTimeout(() => {
-        void chatBridge?.searchFiles({ query }).then((result) => {
-          if (!active) return
-          setFileMentionResults(result?.ok ? result.value.map((item) => ({ ...item, path: item.relativePath })) : [])
-        }).catch(() => { if (active) setFileMentionResults([]) })
-      }, 90)
-      return () => {
-        active = false
-        window.clearTimeout(timer)
-      }
-    }
-    const searchSession = projectContent.createSearchSession()
-    const timer = window.setTimeout(() => {
-      searchSession.search({
-        rootPath: activeProject.path,
-        query,
-        onResult: (result) => setFileMentionResults(result.ok ? result.items : []),
-      })
-    }, 90)
-
-    return () => {
-      window.clearTimeout(timer)
-      searchSession.dispose()
-    }
-  }, [activeComposerTrigger, activeProject.path, chatBridge, projectChatEnabled])
+  useLayoutEffect(() => {
+    if (composerSuggestionIndex >= composerSuggestions.length) setComposerSuggestionIndex(0)
+  }, [composerSuggestionIndex, composerSuggestions.length])
 
   useLayoutEffect(() => {
     if (!composerAutocompleteOpen || !chatInputRef.current) {
@@ -1360,7 +1373,7 @@ export const ChatPage = forwardRef<ChatPageHandle, ChatPageProps>(function ChatP
     }
     const gap = 6
     const pad = 8
-    const maxListPx = 372
+    const maxListPx = 476
 
     const sync = () => {
       const anchor = modelPopoverAnchorRef.current
@@ -1370,11 +1383,8 @@ export const ChatPage = forwardRef<ChatPageHandle, ChatPageProps>(function ChatP
       const maxH = Math.min(maxListPx, Math.max(100, spaceAbove))
       const minWidth = Math.max(r.width, 248)
       const vw = window.innerWidth
-      let width = Math.min(Math.max(minWidth, 260), vw - pad * 2)
-      /** 右上角与按钮右上角对齐（面板右边贴按钮右边），再水平夹紧避免出屏 */
-      let left = r.right - width
-      if (left < pad) left = pad
-      if (left + width > vw - pad) left = vw - pad - width
+      const width = Math.min(Math.max(minWidth, 354), vw - pad * 2)
+      const left = Math.max(pad, Math.min(r.left, vw - pad - width))
       const bottom = window.innerHeight - r.top + gap
       setModelPopoverBox({ left, bottom, width, maxHeight: maxH })
     }
@@ -1395,7 +1405,7 @@ export const ChatPage = forwardRef<ChatPageHandle, ChatPageProps>(function ChatP
     }
     const gap = 6
     const pad = 8
-    const maxListPx = 260
+    const maxListPx = 420
 
     const sync = () => {
       const anchor = permissionModePopoverAnchorRef.current
@@ -1405,7 +1415,7 @@ export const ChatPage = forwardRef<ChatPageHandle, ChatPageProps>(function ChatP
       const maxH = Math.min(maxListPx, Math.max(120, spaceAbove))
       const minWidth = Math.max(r.width, 248)
       const vw = window.innerWidth
-      let width = Math.min(Math.max(minWidth, 280), vw - pad * 2)
+      let width = Math.min(Math.max(minWidth, 326), vw - pad * 2)
       let left = r.left
       if (left + width > vw - pad) left = vw - pad - width
       if (left < pad) left = pad
@@ -1429,10 +1439,11 @@ export const ChatPage = forwardRef<ChatPageHandle, ChatPageProps>(function ChatP
       if (!t) return
       if (modelPickerRef.current?.contains(t)) return
       if (modelPopoverSurfaceRef.current?.contains(t)) return
+      setPendingBackend(undefined)
       setModelPickerOpen(false)
     }
     const onKeyDown = (event: WindowEventMap['keydown']) => {
-      if (event.key === 'Escape') { setModelPickerOpen(false); focusDraft() }
+      if (event.key === 'Escape') { setPendingBackend(undefined); setModelPickerOpen(false); focusDraft() }
     }
     document.addEventListener('mousedown', onPointerDown)
     window.addEventListener('keydown', onKeyDown)
@@ -1792,7 +1803,7 @@ export const ChatPage = forwardRef<ChatPageHandle, ChatPageProps>(function ChatP
     const legacyUnavailable = differentThread && !intent && !modelMenuRows.some(item=>resolveBackendId(item.backendId)==='claude-code')
     const blocked = (!differentThread && selectionIssue) || (legacyUnavailable || (intent && !row) ? t('chat.modelUnavailable') : inputIssue(text, attachmentsForSubmit, row))
     if (blocked) { onStatusChange(blocked); return false }
-    const isLocalCompactCommand = text.toLowerCase() === '/compact' && attachmentsForSubmit.length === 0
+    const isLocalCompactCommand = isCompactCommand(text) && attachmentsForSubmit.length === 0
     const projectForSubmit =
       target?.project ?? (activeThread ? projects.find((project) => project.id === activeThread.projectId) : undefined) ?? activeProject
 
@@ -1875,7 +1886,7 @@ export const ChatPage = forwardRef<ChatPageHandle, ChatPageProps>(function ChatP
     const submitAttempt = chatRun.submit({
       threadId: submittingThreadId,
       text,
-      attachments: attachmentsForSubmit.map(toChatMessageAttachment),
+      attachments: attachmentsForSubmit.map(attachmentMetadata),
       model: modelPickForSubmit?.anthropicModel,
       modelPick: modelPickForSubmit,
       clearSession: modelPickChanged,
@@ -2381,25 +2392,132 @@ export const ChatPage = forwardRef<ChatPageHandle, ChatPageProps>(function ChatP
     requestAnimationFrame(restoreFocus)
   }, [])
 
-  const insertComposerSuggestion = useCallback(
-    (suggestion: ComposerSuggestion) => {
-      if (!activeComposerTrigger) return
-      const before = inputValue.slice(0, activeComposerTrigger.start)
-      const after = inputValue.slice(activeComposerTrigger.end)
-      const nextValue = `${before}${suggestion.insertText}${after}`
-      const nextCursor = before.length + suggestion.insertText.length
-      setInputValue(nextValue)
-      setDismissedAutocompleteKey('')
-      setComposerSelection({ start: nextCursor, end: nextCursor })
-      requestAnimationFrame(() => {
-        const input = chatInputRef.current
-        if (!input) return
-        input.focus()
-        input.setSelectionRange(nextCursor, nextCursor)
-      })
-    },
-    [activeComposerTrigger, inputValue],
-  )
+  const replaceComposerToken = (start: number, end: number, text: string) => {
+    const current = inputValueRef.current
+    setComposerDraftValue(current.slice(0, start) + text + current.slice(end), start + text.length)
+    setDismissedAutocompleteKey('')
+    requestAnimationFrame(focusDraft)
+  }
+
+  const runComposerAction = (action: ComposerAction, start: number, end: number) => {
+    if (action === 'btw') {
+      if (!onOpenAside) { setComposerHint(t('chat.asideUnavailable')); return false }
+      const question = inputValueRef.current.slice(start, end).trim().replace(/^\/btw\b/i, '').trim()
+      if (onOpenAside(question) === false) {
+        setComposerHint(t('chat.asideTooLong'))
+        return false
+      }
+      setComposerHint('')
+      rememberCommand('/btw')
+      setComposerDraftValue(inputValueRef.current.slice(0, start) + inputValueRef.current.slice(end), start)
+      return true
+    }
+    if (pickerLocked) return false
+    setComposerHint('')
+    if (action === 'new' && pendingAttachmentsRef.current.length) {
+      setComposerHint(t('chat.newWithAttachments'))
+      setDismissedAutocompleteKey(activeAutocompleteKey)
+      return false
+    }
+    rememberCommand('/' + action)
+    replaceComposerToken(start, end, action === 'files' ? '@file:' : action === 'chats' ? '@chat:' : '')
+    switch (action) {
+      case 'model':
+        setModelPickerOpen(true)
+        break
+      case 'permissions':
+        if (permissionManaged) setComposerHint(t('chat.permissionModeManagedElsewhere'))
+        else setPermissionModeOpen(true)
+        break
+      case 'new':
+        onNewThread(activeProject.id)
+        break
+      case 'status':
+        if (projectWindow) {
+          setComposerHint([currentRow?.headline ?? globalDisplayModel, permissionModeLabel,
+            composerContextUsage && Math.round(composerContextUsage.percentage) + '%'].filter(Boolean).join(' · '))
+          onRefreshAgentStatus(true)
+        } else {
+          window.dispatchEvent(new CustomEvent(OPEN_AGENT_STATUS_EVENT, { detail: { refresh: true } }))
+          onStatusChange(t('chat.statusPanelOpened'))
+        }
+        break
+      case 'diff': {
+        const rows = scrollRegionRef.current?.querySelectorAll('.file-diff-row')
+        if (rows?.length) rows[rows.length - 1].scrollIntoView({ block: 'center', behavior: 'smooth' })
+        else setComposerHint(t('chat.noDiff'))
+        break
+      }
+    }
+    return true
+  }
+
+  const addReference = (attachment: ClaudeChatAttachment, start: number, end: number) => {
+    const merged = mergeComposerAttachments(pendingAttachmentsRef.current, [attachment])
+    const first = merged.skipped[0]
+    if (first) {
+      setComposerHint(t('chat.attachmentSkipped', { name: first.name, reason: first.reason }))
+      return
+    }
+    pendingAttachmentsRef.current = merged.attachments
+    setPendingAttachments(merged.attachments)
+    setComposerHint('')
+    replaceComposerToken(start, end, '')
+  }
+
+  const insertComposerSuggestion = async (suggestion: ComposerSuggestion) => {
+    if (!activeComposerTrigger || readingReference || submitting) return
+    const { start, end } = activeComposerTrigger
+    setComposerHint('')
+    if (suggestion.kind === 'slash' && suggestion.item.kind === 'built-in') {
+      const action = composerAction(suggestion.insertText)
+      if (action) { runComposerAction(action, start, end); return }
+    }
+    if (suggestion.kind !== 'chat' && !(suggestion.kind === 'file' && suggestion.item.type === 'file' && chatBridge?.readReferences)) {
+      replaceComposerToken(start, end, suggestion.insertText)
+      return
+    }
+    const request = ++referenceRequest.current
+    const current = () => request === referenceRequest.current && inputValueRef.current === inputValue
+    setReadingReference(true)
+    setDismissedAutocompleteKey(activeAutocompleteKey)
+    try {
+      if (suggestion.kind === 'chat') {
+        const source = suggestion.item
+        const local = source.threadId ? threadChatStore.read(source.threadId) : undefined
+        const native = !source.threadId && !projectWindow && chatBridge?.kind !== 'runtime'
+          ? await window.desktop?.readRecentChat?.(source.key) : undefined
+        if (!current()) return
+        const messages = referenceMessages(local?.items ?? native?.items ?? [])
+        if (!messages.length || (source.matchId && !messages.some(message => message.id === source.matchId))) {
+          setComposerHint(t('chat.noReference'))
+          return
+        }
+        setReferenceDraft({ draft: { source, messages, incomplete: native?.incomplete }, value: inputValue, start, end })
+        return
+      }
+      const relativePath = suggestion.item.relativePath
+      const result = await chatBridge?.readReferences?.({ relativePaths: [relativePath], allowImages: activeModelSupportsImages })
+      if (!current()) return
+      const attachment = result?.ok && result.value.attachments[0]
+      if (!attachment || (attachment.kind === 'text' && !attachment.text)) {
+        const reason = result?.ok ? result.value.skipped[0]?.reason : result?.error.message
+        setComposerHint(reason || t('chat.noReference'))
+        return
+      }
+      const text = attachment.kind === 'text' ? relativePath + '\n\n' + attachment.text : undefined
+      const size = text ? new TextEncoder().encode(text).length : attachment.size
+      if (text && size > 512 * 1024) { setComposerHint(t('chat.attachmentLimit')); return }
+      addReference({
+        ...attachment, path: '', id: 'file-ref-' + crypto.randomUUID(), preview: relativePath.slice(-160),
+        ...(text ? { text, size } : {}),
+      }, start, end)
+    } catch {
+      if (current()) setComposerHint(t('chat.noReference'))
+    } finally {
+      if (request === referenceRequest.current) setReadingReference(false)
+    }
+  }
 
   // --- Voice submit boundary + Home “data card” draft / 语音提交边界 + 首页「数据卡片」草稿 ---
 
@@ -2509,6 +2627,10 @@ export const ChatPage = forwardRef<ChatPageHandle, ChatPageProps>(function ChatP
   }
 
   const submitComposer = async () => {
+    if (readingReference || referenceDraft || lookupPending) return false
+    const action = /^\/btw(?:\s|$)/i.test(inputValueRef.current.trim()) ? 'btw' : composerAction(inputValueRef.current)
+    if (action) return runComposerAction(action, 0, inputValueRef.current.length)
+    setComposerHint('')
     if (selectionIssue || pickerLocked) { if (selectionIssue) onStatusChange(selectionIssue); return false }
     if (submittingRef.current) return false
     submittingRef.current = true
@@ -2533,7 +2655,9 @@ export const ChatPage = forwardRef<ChatPageHandle, ChatPageProps>(function ChatP
     if (homeComposerMode === 'data-card-draft' && !hasMessages && !activeThread) {
       return submitDataCardDraft(text)
     }
-    return submitPrompt(text, getActiveSubmitTarget(), pendingAttachmentsRef.current)
+    const accepted = await submitPrompt(text, getActiveSubmitTarget(), pendingAttachmentsRef.current)
+    if (accepted) rememberCommand(text)
+    return accepted
   }
   submitComposerRef.current = submitComposer
 
@@ -2615,6 +2739,17 @@ export const ChatPage = forwardRef<ChatPageHandle, ChatPageProps>(function ChatP
   ])
 
   const handleInputKeydown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
+    if (isComposingText || event.nativeEvent.isComposing || event.keyCode === 229) return
+    if (event.key === 'Escape' && composerAutocompleteOpen) {
+      event.preventDefault()
+      setDismissedAutocompleteKey(activeAutocompleteKey)
+      return
+    }
+    if (event.shiftKey && event.key === 'Enter') return
+    if (composerAutocompleteOpen && !composerSuggestions.length && event.key === 'Enter') {
+      event.preventDefault()
+      return
+    }
     if (composerAutocompleteOpen && composerSuggestions.length > 0) {
       if (event.key === 'ArrowDown') {
         event.preventDefault()
@@ -2632,14 +2767,9 @@ export const ChatPage = forwardRef<ChatPageHandle, ChatPageProps>(function ChatP
           setDismissedAutocompleteKey(activeAutocompleteKey)
         } else {
           event.preventDefault()
-          insertComposerSuggestion(suggestion)
+          void insertComposerSuggestion(suggestion)
           return
         }
-      }
-      if (event.key === 'Escape') {
-        event.preventDefault()
-        setDismissedAutocompleteKey(activeAutocompleteKey)
-        return
       }
     }
 
@@ -2755,13 +2885,7 @@ export const ChatPage = forwardRef<ChatPageHandle, ChatPageProps>(function ChatP
     [activeProject, chatBridge, onStatusChange, projectChatEnabled, projects, setThreadChatState, t, threads],
   )
 
-  const composerContextUsage = useMemo(() => {
-    const sessionId = activeThreadSessionId?.trim()
-    if (!sessionId || !agentStatusSnapshot?.contextUsage) return undefined
-    if (agentStatusSnapshot.threadId !== activeThread?.id) return undefined
-    if (agentStatusSnapshot.sessionId !== sessionId) return undefined
-    return agentStatusSnapshot.contextUsage
-  }, [activeThreadSessionId, activeThread?.id, agentStatusSnapshot])
+  const composerContextUsage = currentStatus?.contextUsage
 
   const compactContext = () => {
     const threadId = activeThread?.id
@@ -2805,13 +2929,22 @@ export const ChatPage = forwardRef<ChatPageHandle, ChatPageProps>(function ChatP
   // --- Composer subtree (props-only; layout lives in `Composer.tsx`) / Composer 子树（仅传参；布局在 Composer 组件内）---
 
   const composer = (
+    <>
+    {referenceDraft && <ComposerReferenceDialog draft={referenceDraft.draft}
+      onClose={() => { setReferenceDraft(undefined); requestAnimationFrame(focusDraft) }}
+      onAdd={attachment => {
+        setReferenceDraft(undefined)
+        if (inputValueRef.current === referenceDraft.value) addReference(attachment, referenceDraft.start, referenceDraft.end)
+        else setComposerHint(t('chat.draftChanged'))
+      }}
+    />}
     <Composer
       inputValue={inputValue}
       isRunning={isRunning}
       disabled={activeProject.pathMissing || Boolean(submitBlockedReason)}
       activeModelSupportsImages={activeModelSupportsImages}
       pendingAttachments={pendingAttachments}
-      permissionMode={permissionMode}
+      permissionMode={displayedMode}
       permissionModeLabel={permissionModeLabel}
       permissionModeRows={permissionModeRows}
       permissionModeOpen={permissionModeOpen}
@@ -2821,7 +2954,10 @@ export const ChatPage = forwardRef<ChatPageHandle, ChatPageProps>(function ChatP
       switching={Boolean(pendingBackend)}
       pickerLocked={pickerLocked}
       permissionManaged={permissionManaged}
-      submitIssue={selectionIssue || inputIssue(inputValue, pendingAttachments, currentRow)}
+      submitIssue={readingReference ? t('chat.readingReference') : selectionIssue || inputIssue(inputValue, pendingAttachments, currentRow)}
+      hint={composerHint}
+      searching={mentions.pending}
+      lookupPending={lookupPending}
       submitting={submitting}
       submitError={submitting && backend === 'deepseek-harness' ? t('chat.checkingBackend') : submitError}
       onRestoreFailed={failedPrompt && !pickerLocked && !inputValue && !pendingAttachments.length &&
@@ -2838,6 +2974,12 @@ export const ChatPage = forwardRef<ChatPageHandle, ChatPageProps>(function ChatP
       showSettings={missingModel || Boolean(pickerError || submitError)}
       showHandoff={hasMessages && (Boolean(pendingBackend) || handoffPending)}
       onBackendChange={changeBackend}
+      backendOptions={Array.from(new Set([
+        ...Object.keys(projectModelCatalog?.backendCapabilities ?? {}),
+        ...legacyBackends.map(row => row.id),
+        ...Object.keys((projectChatEnabled ? projectModelCatalog?.cliBackends : cliBackendSettings)?.backends ?? {}),
+        ...modelMenuRows.map(row => resolveBackendId(row.backendId)), backend,
+      ]))}
       onConfigure={(target = backend) => {
         setModelPickerOpen(false)
         if (projectWindow) window.dispatchEvent(new CustomEvent('agentos:open-backend-settings', { detail: target }))
@@ -2877,6 +3019,7 @@ export const ChatPage = forwardRef<ChatPageHandle, ChatPageProps>(function ChatP
       setModelPickerOpen={setModelPickerOpen}
       setComposerSuggestionIndex={setComposerSuggestionIndex}
       onInputChange={(value, selectionStart, selectionEnd) => {
+        setComposerHint('')
         inputValueRef.current = value
         composerSelectionRef.current = { start: selectionStart, end: selectionEnd }
         if (speechDraftRangeRef.current && value !== lastSpeechAppliedValueRef.current) {
@@ -2897,13 +3040,14 @@ export const ChatPage = forwardRef<ChatPageHandle, ChatPageProps>(function ChatP
       onSendClick={handleSendClick}
       onToggleSpeechRecognition={() => void toggleSpeechRecognition()}
       onAddComposerAttachments={() => void addComposerAttachments()}
-      onCompactContext={supportsCompact ? compactContext : undefined}
+      onCompactContext={compactContext}
       onCompactContextUnavailable={handleUnsupportedContextCompact}
       onRefreshContextUsage={() => onRefreshAgentStatus(false)}
       onRemoveComposerAttachment={removeComposerAttachment}
-      onInsertComposerSuggestion={insertComposerSuggestion}
+      onInsertComposerSuggestion={suggestion => void insertComposerSuggestion(suggestion)}
       onPickChatMenuRow={(row) => void pickChatMenuRow(row)}
     />
+    </>
   )
 
   // --- Main render: active thread transcript vs empty “start” surface / 主渲染：有消息走会话轨，否则走起始视图 ---
@@ -3078,142 +3222,6 @@ function taskStatusLabel(status: ChatTaskItem['status'], t: (path: string, vars?
   return t('chat.todoStatusPending')
 }
 
-function getComposerTrigger(value: string, selectionStart: number, selectionEnd: number): ComposerTrigger | null {
-  if (selectionStart !== selectionEnd) return null
-  const beforeCursor = value.slice(0, selectionStart)
-  const currentLineStart = beforeCursor.lastIndexOf('\n') + 1
-  const currentLine = beforeCursor.slice(currentLineStart)
-  const slashMatch = /^(\s*)\/([A-Za-z0-9_-]*)$/.exec(currentLine)
-  if (slashMatch) {
-    const slashOffset = currentLine.indexOf('/')
-    return {
-      kind: 'slash',
-      query: slashMatch[2] ?? '',
-      start: currentLineStart + slashOffset,
-      end: selectionStart,
-    }
-  }
-
-  const mentionMatch = /(^|[\s([{])@([^\s@]*)$/.exec(beforeCursor)
-  if (!mentionMatch) return null
-  return {
-    kind: 'mention',
-    query: mentionMatch[2] ?? '',
-    start: selectionStart - (mentionMatch[2]?.length ?? 0) - 1,
-    end: selectionStart,
-  }
-}
-
-function buildComposerSuggestions(
-  trigger: ComposerTrigger | null,
-  catalog: AgentContextCatalog | null,
-  fileResults: ProjectFileSearchItem[],
-  t: (path: string, vars?: Record<string, string | number>) => string,
-): ComposerSuggestion[] {
-  if (!trigger) return []
-  if (trigger.kind === 'slash') return buildSlashSuggestions(trigger.query, catalog, t)
-  return buildMentionSuggestions(trigger.query, catalog, fileResults, t)
-}
-
-function buildSlashSuggestions(query: string, catalog: AgentContextCatalog | null, t: (path: string, vars?: Record<string, string | number>) => string): ComposerSuggestion[] {
-  const normalizedQuery = normalizeSuggestionQuery(query)
-  const builtIns: ComposerSuggestion[] = getBuiltInSlashCommands(t).map((command) => ({
-    id: `slash-built-in-${command.command}`,
-    kind: 'slash',
-    title: `${command.title}${command.argumentHint ? ` ${command.argumentHint}` : ''}`,
-    subtitle: `${t('chat.slashBuiltInPrefix')}${command.description}`,
-    insertText: `${command.title} `,
-    item: command,
-  }))
-
-  const skills: ComposerSuggestion[] = (catalog?.skills ?? []).map((skill) => ({
-    id: `slash-${skill.path}`,
-    kind: 'slash',
-    title: `${skill.title}${skill.argumentHint ? ` ${skill.argumentHint}` : ''}`,
-    subtitle: `${formatContextScope(skill.scope, t)} · ${formatContextSource(skill.source)} · ${skill.description || skill.relativePath}`,
-    insertText: `${skill.title} `,
-    item: skill,
-  }))
-
-  return builtIns
-    .concat(skills)
-    .filter((suggestion) =>
-      matchesSuggestion(normalizedQuery, suggestion.title, suggestion.subtitle, suggestion.insertText),
-    )
-    .slice(0, MAX_COMPOSER_SUGGESTIONS)
-}
-
-function buildMentionSuggestions(
-  query: string,
-  catalog: AgentContextCatalog | null,
-  fileResults: ProjectFileSearchItem[],
-  t: (path: string, vars?: Record<string, string | number>) => string,
-): ComposerSuggestion[] {
-  const normalizedQuery = normalizeSuggestionQuery(query.replace(/^agent-/, ''))
-  const files: ComposerSuggestion[] = fileResults.map((file) => ({
-    id: `file-${file.path}`,
-    kind: 'file',
-    title: file.type === 'directory' ? `${file.relativePath}/` : file.relativePath,
-    subtitle: file.type === 'directory' ? t('chat.mentionFileTypeDir') : t('chat.mentionFileTypeFile'),
-    insertText: `${formatFileMention(file.relativePath, file.type)} `,
-    item: file,
-  }))
-
-  const agents: ComposerSuggestion[] = (catalog?.agents ?? []).map((agent) => ({
-    id: `agent-${agent.path}`,
-    kind: 'agent',
-    title: `@agent-${agent.name}`,
-    subtitle: `${formatContextScope(agent.scope, t)} · ${formatContextSource(agent.source)} · ${agent.description || agent.relativePath}`,
-    insertText: `@agent-${agent.name} `,
-    item: agent,
-  }))
-
-  return files
-    .concat(agents)
-    .filter((suggestion) =>
-      matchesSuggestion(normalizedQuery, suggestion.title, suggestion.subtitle, suggestion.insertText),
-    )
-    .slice(0, MAX_COMPOSER_SUGGESTIONS)
-}
-
-function matchesSuggestion(query: string, ...values: string[]): boolean {
-  if (!query) return true
-  return values.some((value) => normalizeSuggestionQuery(value).includes(query))
-}
-
-function normalizeSuggestionQuery(value: string): string {
-  return value.trim().toLowerCase()
-}
-
-function isComposerSuggestionAlreadyApplied(
-  value: string,
-  trigger: ComposerTrigger,
-  suggestion: ComposerSuggestion,
-): boolean {
-  const currentToken = value.slice(trigger.start, trigger.end).trim()
-  const insertedToken = suggestion.insertText.trim()
-  return currentToken.length > 0 && currentToken === insertedToken
-}
-
-function formatFileMention(relativePath: string, type: ProjectFileSearchItem['type']): string {
-  const mentionPath = type === 'directory' ? `${relativePath.replace(/\/+$/u, '')}/` : relativePath
-  if (!/[\s"']/u.test(mentionPath)) return `@${mentionPath}`
-  return `@"${mentionPath.replace(/"/g, '\\"')}"`
-}
-
-function toChatMessageAttachment(attachment: ClaudeChatAttachment): ChatMessageAttachment {
-  return {
-    id: attachment.id,
-    kind: attachment.kind,
-    name: attachment.name,
-    path: attachment.path,
-    mimeType: attachment.mimeType,
-    size: attachment.size,
-    preview: attachment.preview,
-    dataUrl: attachment.dataUrl,
-  }
-}
-
 function projectChatAttachmentFromComposer(attachment: ClaudeChatAttachment): ProjectChatAttachment {
   return attachment.kind === 'image'
     ? { id: attachment.id, kind: 'image', name: attachment.name, mimeType: attachment.mimeType, size: attachment.size, base64: attachment.base64, preview: attachment.preview, dataUrl: attachment.dataUrl }
@@ -3267,15 +3275,6 @@ function updateFileDiffStatus(
   const it = next[idx] as ChatFileDiffItem
   next[idx] = { ...it, status, detail }
   return { ...state, items: next }
-}
-
-function formatContextScope(scope: 'user' | 'project', t: (path: string, vars?: Record<string, string | number>) => string): string {
-  return scope === 'user' ? t('chat.scopeUser') : t('chat.scopeProject')
-}
-
-function formatContextSource(source: AgentContextSource): string {
-  if (source === 'claude') return '.claude'
-  return '.agents'
 }
 
 function readStoredPermissionMode(): ClaudePermissionMode {

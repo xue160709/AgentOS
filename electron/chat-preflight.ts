@@ -24,11 +24,11 @@ export function validateChatSelection(input: Selection, settings: ClaudeAgentSet
     return `${backendDisplayName(id)} · ${pick.anthropicModel} 已停用或移除，请恢复设置或重新选择模型。`
   }
   if (isCliBackendId(id) && text !== undefined) {
-    if (id !== 'claude-code' && isCompactCommand(text)) return `${backendDisplayName(id)} 不支持 /compact。`
     const binary = resolveConfiguredCliBinary(id, backends.backends[id])
     if (!binary.ok) return binary.reason
   }
   if (attachments?.length) {
+    if (text && isCompactCommand(text)) return '请单独发送 /compact，先移除附件。'
     const issue = attachmentIssue(attachments, supportsImagesForPick(settings, pick, !pick, backends))
     if (issue) return issue.name + ' · ' + (issue.reason === 'unsupportedImage' ? '所选模型不支持图片' : '附件为空或超过大小限制')
   }

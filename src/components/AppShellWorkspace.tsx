@@ -698,6 +698,15 @@ export function AppShellWorkspace({
             threadRunStates={threadRunStates}
             onStatusChange={onStatusChange}
             onNewThread={onNewThread}
+            onOpenAside={canDiscuss && activeThread ? (text) => {
+              if (text) {
+                const question = [drafts.current.get(activeThread.id)?.question, text].filter(Boolean).join('\n')
+                if (question.length > 6000) return false
+                setPrefill({ threadId: activeThread.id, tab: 'btw', text: question, asQuestion: true })
+              }
+              setSidePanel({ open: true, tab: 'btw' })
+              return true
+            } : undefined}
             onForkThread={onForkThread}
             onCreateProject={onCreateProject}
             onSelectProject={onSelectProject}

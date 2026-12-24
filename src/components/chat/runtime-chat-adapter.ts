@@ -35,7 +35,9 @@ export function createRuntimeChatBridge(): ChatBridge {
     answerPrompt: async (input) => runtimeChatApi()?.answerPrompt(input),
     getModelCatalog: async () => runtimeChatApi()?.getModelCatalog(),
     getAgentContext: async () => runtimeChatApi()?.getAgentContext(),
+    getThreadStatus: async (input) => runtimeChatApi()?.getThreadStatus(input),
     searchFiles: async (input) => runtimeChatApi()?.searchFiles(input),
+    readReferences: async (input) => runtimeChatApi()?.readAttachments(input),
     pickAttachments: async (options) => runtimeChatApi()?.pickAttachments(options),
     // setPermissionMode 缺席：Runtime 开发对话跟随主窗口的权限模式。
   }

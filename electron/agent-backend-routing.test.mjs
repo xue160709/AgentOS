@@ -365,7 +365,7 @@ test('AC-BACKEND-011 & AC-BACKEND-012: Runtime mutation fence covers CLI tools a
     assert.equal(resolveCliPermissionPolicy('default').autoApproveFileEdits, false)
     assert.equal(resolveCliPermissionPolicy('acceptEdits').autoApproveFileEdits, true)
     assert.equal(resolveCliPermissionPolicy('acceptEdits').autoApproveShell, false)
-    assert.equal(resolveCliPermissionPolicy('auto').autoApproveFileEdits, true)
+    assert.equal(resolveCliPermissionPolicy('auto').autoApproveFileEdits, false) // escalations require explicit consent
     assert.equal(resolveCliPermissionPolicy('auto').autoApproveShell, false)
     assert.equal(resolveCliPermissionPolicy('bypassPermissions').autoApproveShell, true)
 
@@ -436,4 +436,156 @@ test('AC-CLI-006/007 a disabled Claude blocks legacy and managed work, leaves an
   await new Promise(resolve=>setTimeout(resolve,35))
   assert.equal(claude.calls.length,0)
   assert.equal(codex.calls.length,1)
+})
+
+const { buildHandoffContext } = loadTs(path.resolve(root, 'src/chat-handoff.ts'))
+function compactHarness(id, options = {}) {
+  const registry = new AgentBackendRegistry()
+  const adapter = makeMockAdapter(id, options)
+  registry.register(adapter)
+  let finish
+  const events = []
+  const runner = new AgentRunner({
+    eventSink: { publish(event) {
+      events.push(event)
+      if (['result', 'error', 'cancelled'].includes(event.type)) finish(event)
+    } },
+    cwd: process.cwd(), registry,
+    resolveAgentModeSettings: async () => ({ enabled: false, todoEnabled: false, mcpServers: [] }),
+    resolveUiLocale: () => 'zh',
+  })
+  const submit = (text, extra = {}) => new Promise(resolve => {
+    finish = resolve
+    runner.submit({ text, threadId: 'compact-thread', modelPick: { backendId: id, providerId: id, anthropicModel: 'test' }, ...extra })
+  })
+  return { adapter, events, submit, runner }
+}
+
+for (const id of ['codex', 'antigravity', 'deepseek-harness']) {
+  test(id + ' /compact rotates only after a valid summary and hands it off once', { timeout: 5000 }, async () => {
+    const h = compactHarness(id, { onRunTurn(ctx) {
+      const result = ctx.sessionId === 'old' ? '<handoff>保留接口 A</handoff>' : 'ok'
+      ctx.emit({ type: 'assistant_delta', requestId: ctx.requestId, text: result, messageId: ctx.assistantMessageId })
+      ctx.emit({ type: 'result', requestId: ctx.requestId, sessionId: ctx.sessionId || 'new', result })
+    } })
+    const event = await h.submit('/compact 重点保留接口', { sessionId: 'old', sessionBackendId: id, runtimeRoot: process.cwd() })
+    assert.equal(event.compactSummary, '保留接口 A')
+    assert.equal(h.adapter.calls[0].effectivePermissionMode, 'plan')
+    assert.match(h.adapter.calls[0].prompt, /重点保留接口/)
+    assert.equal(h.events.some(e => e.type === 'assistant_delta'), false)
+    const old = { type: 'message', role: 'user', id: 'old', content: '不应再次注入' }
+    const state = foldChatRunEvent({ items: [old], sessionId: 'old', sessionBackendId: id }, event)
+    assert.equal(state.sessionId, undefined)
+    assert.equal(state.items[0], old)
+    assert.equal(state.items.at(-1).type, 'context_compaction')
+    const history = buildHandoffContext(state.items)
+    assert.doesNotMatch(history, /不应再次注入/)
+    await h.submit('继续', { handoffContext: history })
+    assert.equal(h.adapter.calls[1].sessionId, undefined)
+    assert.match(h.adapter.calls[1].prompt, /保留接口 A/)
+    await h.submit('下一步', { retryHandoffContext: history })
+    assert.equal(h.adapter.calls[2].sessionId, 'new')
+    assert.equal(h.adapter.calls[2].prompt, '下一步')
+    await h.runner.dispose()
+  })
+}
+
+test('native compact uses adapter declaration and bypasses skill expansion', { timeout: 5000 }, async () => {
+  const h = compactHarness('claude-code', { capabilities: { nativeCompact: true } })
+  const event = await h.submit('/compact keep tests', { sessionId: 'old', sessionBackendId: 'claude-code' })
+  assert.equal(event.type, 'result')
+  assert.equal(h.adapter.calls[0].prompt, '/compact keep tests')
+  assert.equal(h.adapter.calls[0].sessionId, 'old')
+  await h.runner.dispose()
+})
+
+test('empty history, invalid summary and attachments cannot silently replace a session', { timeout: 5000 }, async () => {
+  const h = compactHarness('codex')
+  assert.equal((await h.submit('/compact')).type, 'error')
+  assert.equal((await h.submit('/compact', { attachments: [{ kind: 'text', id: 'a', name: 'a.txt', text: 'x', size: 1, path: '' }] })).type, 'error')
+  assert.equal((await h.submit('/compact', { sessionId: 'old', sessionBackendId: 'codex' })).code, 'compact_failed')
+  await h.submit('继续')
+  assert.equal(h.adapter.calls.at(-1).sessionId, 'old')
+  await h.runner.dispose()
+})
+
+test('cancelling compact rejects late output and keeps the old CLI binding', { timeout: 5000 }, async () => {
+  let ready
+  const started = new Promise(resolve => { ready = resolve })
+  const h = compactHarness('codex', { async onRunTurn(ctx) {
+    if (ctx.prompt.includes('<handoff>')) {
+      ready(ctx.requestId)
+      await new Promise(resolve => ctx.abortSignal.addEventListener('abort', resolve, { once: true }))
+    }
+    ctx.emit({ type: 'result', requestId: ctx.requestId, sessionId: 'old', result: '<handoff>late</handoff>' })
+  } })
+  const pending = h.submit('/compact', { sessionId: 'old', sessionBackendId: 'codex' })
+  await h.runner.cancel(await started)
+  assert.equal((await pending).type, 'cancelled')
+  assert.equal(h.events.some(e => e.compactSummary), false)
+  await h.submit('继续')
+  assert.equal(h.adapter.calls[1].sessionId, 'old')
+  await h.runner.dispose()
+})
+
+test('latest host summary survives handoff limits, keeps recent work and excludes older messages', () => {
+  const summary = (text) => ({ type: 'context_compaction', id: 'handoff-' + text, status: 'done', summary: text })
+  const history = buildHandoffContext([summary('stale'), summary('current'),
+    { type: 'message', role: 'user', content: 'x'.repeat(15000) + 'end' }])
+  assert.match(history, /current/)
+  assert.doesNotMatch(history, /stale/)
+  assert.match(history, /end$/)
+  assert.ok(history.length <= 12000)
+})
+const { effectiveChatPermission } = loadTs(path.resolve(root,'src/chat-permission.ts'))
+test('AC-CMP-02 smart uses verified capabilities, never widens a custom account or Runtime', async () => {
+  const mode = (autoReview, providerId, anthropicModel, runtime = false) =>
+    effectiveChatPermission('auto', {autoReview}, { backendId:'codex', providerId, anthropicModel }, runtime)
+  assert.equal(mode('native-account','codex','gpt-5.6'),'auto')
+  assert.equal(mode('native-account','custom','gpt-5.6'),'default')
+  assert.equal(mode('classifier','@claude-code','opus'),'auto')
+  assert.equal(mode('classifier','custom','GLM-5.3'),'default')
+  assert.equal(mode('classifier','@claude-code','claude-sonnet-4-6'),'auto')
+  assert.equal(mode('classifier','@claude-code','claude-sonnet-4-5'),'default')
+  assert.equal(mode(undefined,'deepseek-harness','deepseek-flash'),'default')
+  assert.equal(mode('native','antigravity','gemini-4-neon-low'),'auto')
+  for(const capability of ['native','classifier','native-account']) {
+    assert.equal(mode(capability,'codex','claude-sonnet-4-6',true),'default')
+    assert.equal(effectiveChatPermission('bypassPermissions',{autoReview:capability},undefined,true),'default')
+    for (const name of ['default','plan','acceptEdits']) assert.equal(effectiveChatPermission(name,{autoReview:capability},undefined,false),name)
+  }
+  for (const [id,capability,expected] of [['codex','native-account','auto'],['antigravity','native','auto'],['deepseek-harness',undefined,'default']]) {
+    const h = compactHarness(id,{capabilities:{autoReview:capability}})
+    await h.submit('first',{permissionMode:'auto'})
+    await h.submit('second',{permissionMode:'auto',runtimeRoot:process.cwd()})
+    assert.deepEqual(h.adapter.calls.map(call=>call.effectivePermissionMode),[expected,'default'])
+  }
+})
+test('AC-CMP-04 review and plan use a read-only turn, preserving the selected permission for later runs', async () => {
+  const h = compactHarness('codex')
+  for (const command of ['review','plan']) {
+    await h.submit('/'+command+' Selected area',{permissionMode:'acceptEdits'})
+    const call = h.adapter.calls.at(-1)
+    assert.equal(call.effectivePermissionMode,'plan')
+    assert.match(call.prompt,/Do not make changes/)
+    assert.match(call.prompt,/Selected area/)
+  }
+  await h.submit('continue',{permissionMode:'acceptEdits'})
+  assert.equal(h.adapter.calls.at(-1).effectivePermissionMode,'acceptEdits')
+  await h.runner.dispose()
+})
+
+test('AC-CMP-02 plan blocks tool mutations in Claude hooks even outside a Runtime scope', async () => {
+  const checks = []
+  const h = compactHarness('claude-code', { async onRunTurn(ctx) {
+    const tools = ['Read', 'Edit', 'Bash', 'ExitPlanMode']
+    const row = await Promise.all(tools.map(name => ctx.checkRuntimeMutation(name, {})))
+    checks.push(row.map(check => check.allowed))
+    ctx.emit({ type: 'result', requestId: ctx.requestId, sessionId: 'old', result: 'ok' })
+  } })
+  await h.submit('/plan', { permissionMode: 'bypassPermissions' })
+  await h.submit('review', { permissionMode: 'plan' })
+  await h.submit('continue', { permissionMode: 'default' })
+  assert.deepEqual(checks, [[true, false, false, false], [true, false, false, false], [true, true, true, true]])
+  await h.runner.dispose()
 })

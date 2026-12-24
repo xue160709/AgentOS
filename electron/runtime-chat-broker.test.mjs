@@ -60,6 +60,23 @@ function harness(options = {}) {
   return { core, project, runtime, runner, events, resolved, projects: () => projects, runtimes: () => runtimes }
 }
 
+test('AC-CMP-03 project and Runtime submit the selected excerpt once and persist display metadata only', async () => {
+  for (const runtime of [true, false]) {
+    const h = harness()
+    const caller = authority('project:p1')
+    const created = runtime ? await h.runtime.createThread(caller, {title:'Quote'})
+      : await h.project.createThread({projectId:'p1',title:'Quote',source:'user'})
+    const attachment = { id:'chat-ref-1', kind:'text', name:'Quoted.txt', mimeType:'text/plain', size:12, text:'excerpt-only', preview:'One message' }
+    const input = { threadId:created.value.threadId, text:'Use this', attachments:[attachment] }
+    const sent = runtime ? await h.runtime.submitRun(caller, input) : await h.project.submitRun({projectId:'p1', ...input})
+    assert.equal(sent.ok,true)
+    assert.equal(h.runner.submitted[0].attachments[0].text,'excerpt-only')
+    const state = runtime ? h.runtimes().runtimeDevelopmentThreads[0] : h.projects().threads[0]
+    assert.equal(state.chatState.items[0].attachments[0].preview,'One message')
+    assert.ok(!JSON.stringify(state).includes('excerpt-only'))
+  }
+})
+
 test('Runtime facade registers only the development coordinator and rejects submit after exit', async () => {
   const lifecycle = []; let accepting = true
   const developmentCoordinator = {

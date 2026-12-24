@@ -9,6 +9,15 @@ export const HANDOFF_MAX_CHARS = 12_000
  * 避免通过 setThreadModel 预先清空 sessionId 后，下一条消息因 modelPick 已相同而遗漏历史交接。
  */
 export function buildHandoffContext(items: TranscriptItem[]): string | undefined {
+  // A successful manual compact replaces earlier messages only for model input.
+  for (let i = items.length - 1; i >= 0; i--) {
+    const item = items[i]
+    if (item.type !== 'context_compaction' || item.status !== 'done' || !item.summary || !item.id.startsWith('handoff-')) continue
+    const prefix = '此前对话的交接摘要：\n' + item.summary.slice(0, HANDOFF_MAX_CHARS / 2) + '\n\n'
+    const recent = buildHandoffContext(items.slice(i + 1)) ?? ''
+    const room = HANDOFF_MAX_CHARS - prefix.length
+    return prefix + (recent.length > room ? '…' + recent.slice(1 - room) : recent)
+  }
   const messages = items
     .filter((item): item is ChatMessageItem => item.type === 'message' && Boolean(item.content.trim()))
     .slice(-HANDOFF_MAX_MESSAGES)

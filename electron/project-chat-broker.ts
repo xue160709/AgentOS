@@ -5,6 +5,7 @@ import type {
   ClaudePermissionMode,
 } from '../src/claude-chat-types'
 import { randomUUID } from 'node:crypto'
+import { attachmentMetadata } from '../src/chat-preflight'
 import { buildHandoffContext } from '../src/chat-handoff'
 import { implicitBackendSwitch, resolveBackendId, sameModelPick, sameModelTarget } from '../src/model-pick'
 import {
@@ -310,7 +311,7 @@ export class ProjectChatBroker implements ClaudeChatEventSink {
       const runnerAttachments = toRunnerAttachments(input.attachments)
       const userMessage = {
         type: 'message' as const, id: this.createId('user'), role: 'user' as const, content: input.text,
-        status: 'done' as const, createdAt: now, completedAt: now, attachments: runnerAttachments,
+        status: 'done' as const, createdAt: now, completedAt: now, attachments: runnerAttachments?.map(attachmentMetadata),
       }
       const priorHasUserMessage = thread.chatState.items.some((item) => item.type === 'message' && item.role === 'user')
       const title = !priorHasUserMessage && (thread.title === '新对话' || thread.title === 'New thread') ? derivedThreadTitle(input.text) ?? thread.title : thread.title

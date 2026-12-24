@@ -988,7 +988,7 @@ function installProjectChatProductionComposition(): void {
     readProjectDefault,
     workspace, settings: getClaudeAgentSettingsStore(), backendSettings: { load: () => withCliInstallationStatus(getAgentBackendSettingsStore().load()) }, getBackendCapabilities, runner, discoverAgentContext, searchProjectFiles: async (rootPath, query) => searchProjectFiles(rootPath, query),
     pickAttachments: async (allowImages) => { const result = await dialog.showOpenDialog(mainWindow, { properties: ['openFile', 'multiSelections'] }); return result.canceled ? { attachments: [], skipped: [] } : readChatAttachments(result.filePaths, allowImages) },
-    readAttachments: readChatAttachments, realpath: (input) => fs.realpath(input),
+    readAttachments: (files, images) => readChatAttachments(files, images, true), realpath: (input) => fs.realpath(input),
   })
   const rendererEntry = VITE_DEV_SERVER_URL ?? pathToFileURL(path.join(RENDERER_DIST, 'index.html')).toString()
   const viewStateStore = new ProjectChatViewStateStore({ userDataPath: app.getPath('userData') })
@@ -1116,7 +1116,7 @@ function installProjectChatProductionComposition(): void {
     runtimeWorkspace: runtimeStore, resolveScope: resolveRuntimeChatScope, settings: getClaudeAgentSettingsStore(), backendSettings: { load: () => withCliInstallationStatus(getAgentBackendSettingsStore().load()) }, getBackendCapabilities, runner,
     discoverAgentContext, searchProjectFiles: async (rootPath, query) => searchProjectFiles(rootPath, query),
     pickAttachments: async (allowImages) => { const result = await dialog.showOpenDialog(mainWindow, { properties: ['openFile', 'multiSelections'] }); return result.canceled ? { attachments: [], skipped: [] } : readChatAttachments(result.filePaths, allowImages) },
-    readAttachments: readChatAttachments, realpath: (input) => fs.realpath(input),
+    readAttachments: (files, images) => readChatAttachments(files, images, true), realpath: (input) => fs.realpath(input),
   })
   const runtimeRouter = createRuntimeChatIpcRouter({
     broker: runtimeBroker, capabilities, rendererEntries: [rendererEntry], scopedRead: runtimeScopedRead,
@@ -3475,7 +3475,10 @@ function hashForLog(value: string): string {
 
 // --- Attachment ingest & file tree / 附件读取与文件树 ---
 
-async function readChatAttachments(filePaths: string[], allowImages: boolean): Promise<ClaudeChatAttachmentPickerResult> {
+// Source files are accepted only after the scoped reader resolves symlinks
+// and checks containment. Keep general attachment picker and IPC allowlists intact.
+const referenceSource = /\.(?:tsx?|jsx?|mjs|cjs|py|rb|php|vue|svelte|rs|go|swift|java|kt|cpp|c|h|hpp|cs|css|scss|less|html?|xml|toml|ya?ml|sql|sh|json|mdx|csv|dart|lua|m|mm)$/i
+async function readChatAttachments(filePaths: string[], allowImages: boolean, scopedReference = false): Promise<ClaudeChatAttachmentPickerResult> {
   const attachments: ClaudeChatAttachment[] = []
   const skipped: Array<{ name: string; path: string; reason: string }> = []
   const selected = filePaths.slice(0, CHAT_ATTACHMENT_MAX_FILES)
@@ -3496,7 +3499,8 @@ async function readChatAttachments(filePaths: string[], allowImages: boolean): P
     const name = path.basename(resolvedPath)
     const extension = path.extname(name).toLowerCase()
     const imageMimeType = CHAT_IMAGE_MEDIA_TYPES.get(extension)
-    const isTextAttachment = CHAT_TEXT_EXTENSIONS.has(extension)
+    const source = scopedReference && referenceSource.test(name) && !name.startsWith('.')
+    const isTextAttachment = CHAT_TEXT_EXTENSIONS.has(extension) || source
 
     if (!isTextAttachment && !imageMimeType) {
       skipped.push({ name, path: resolvedPath, reason: '仅支持 MD、TXT、PNG、JPG、GIF、WEBP' })
@@ -3525,11 +3529,15 @@ async function readChatAttachments(filePaths: string[], allowImages: boolean): P
           continue
         }
         const text = await fs.readFile(resolvedPath, 'utf8')
+        if (source && (text.includes('\0') || Buffer.byteLength(text) > CHAT_TEXT_ATTACHMENT_MAX_BYTES)) {
+          skipped.push({ name, path: resolvedPath, reason: '无法引用此文本文件' })
+          continue
+        }
         acceptedBytes += stat.size
         attachments.push({
           id: createAttachmentId(attachments.length),
           kind: 'text',
-          name,
+          name: source ? name + '.txt' : name,
           path: resolvedPath,
           mimeType: extension === '.md' || extension === '.markdown' ? 'text/markdown' : 'text/plain',
           size: stat.size,

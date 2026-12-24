@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import path from 'node:path'
+import { attachmentMetadata } from '../src/chat-preflight'
 import { buildHandoffContext } from '../src/chat-handoff'
 import { implicitBackendSwitch, resolveBackendId, sameModelPick, sameModelTarget } from '../src/model-pick'
 import type { ClaudeChatEvent, ClaudePermissionMode } from '../src/claude-chat-types'
@@ -299,7 +300,7 @@ export class RuntimeChatBroker {
     const clearSession = backendChanged || (modelChanged && !sameModelTarget(thread.chatState.modelPick, input.modelPick))
     if (clearSession) { try { await this.options.core.resetThread(thread.id) } catch { return this.fail('internal-error', 'Unable to reset the thread.') } }
     const now = this.now(); const attachments = input.attachments?.map((item) => ({ ...item, path: '' }))
-    const message = { type: 'message' as const, id: this.createId('user'), role: 'user' as const, content: input.text, status: 'done' as const, createdAt: now, completedAt: now, attachments }
+    const message = { type: 'message' as const, id: this.createId('user'), role: 'user' as const, content: input.text, status: 'done' as const, createdAt: now, completedAt: now, attachments: attachments?.map(attachmentMetadata) }
     const title = !thread.chatState.items.some((item) => item.type === 'message' && item.role === 'user') && (thread.title === '新对话' || thread.title === 'New thread') ? derivedTitle(input.text) ?? thread.title : thread.title
     const persisted = {
       ...thread,

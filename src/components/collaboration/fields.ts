@@ -14,7 +14,7 @@ export type Fields = {
   budget: number
   revisions: number
 }
-export type Prefill = { threadId: string; tab: 'btw' | 'team'; text: string }
+export type Prefill = { threadId: string; tab: 'btw' | 'team'; text: string; asQuestion?: boolean }
 export type Send = (c: CollaborationCommand) => Promise<CollaborationView | undefined>
 export const empty = (projectId: string): Destination => ({ projectId, threadId: '' })
 export const blank = (projectId: string): Fields => ({

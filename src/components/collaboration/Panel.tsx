@@ -125,7 +125,7 @@ export function CollaborationPanel({
   useEffect(() => {
     if (prefill?.threadId !== threadId || prefill.tab !== active) return
     const text = prefill.text.slice(0, 6000)
-    if (active === 'btw') patch({ quote: text })
+    if (active === 'btw') patch(prefill.asQuestion ? { question: text } : { quote: text })
     else {
       patch({ goal: text })
       setForm(true)
