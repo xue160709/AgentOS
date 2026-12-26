@@ -2161,6 +2161,8 @@
     "stepTruncated": "内容过长，已截断",
     "stepThought": "思考",
     "thoughtSummary": "思考摘要",
+    "thoughtPending": "正在等待思考内容…",
+    "followingTools": "随后调用了 {{calls}}",
     "thoughtHidden": "未返回思考正文",
     "thoughtCount": "已思考 {{count}} 次",
     "thoughtFinished": "已思考",

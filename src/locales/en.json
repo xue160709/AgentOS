@@ -2161,6 +2161,8 @@
     "stepTruncated": "Preview truncated",
     "stepThought": "Thinking",
     "thoughtSummary": "Reasoning summary",
+    "thoughtPending": "Waiting for reasoning text…",
+    "followingTools": "Tools called next: {{calls}}",
     "thoughtHidden": "No reasoning text provided",
     "thoughtCount": "Thought {{count}} times",
     "thoughtFinished": "Thought",

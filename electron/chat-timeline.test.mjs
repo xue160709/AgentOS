@@ -265,3 +265,20 @@ test('AC-CHAT-003 DeepSeek terminal lastAssistantMessage may contain the only co
   assert.equal(c.items[0].steps[0].content,'checking')
   assert.equal(c.items[0].result,'final')
 })
+
+test('unlabelled text stays on its own side of tools and child reasoning after reload', () => {
+  const c = conversation()
+  c.send(text('first'))
+  c.send(tool)
+  c.send(done)
+  c.send(text('sec'))
+  c.send(text('ond'))
+  for (const step of [text('a'), thought, text('b'), text('c')]) c.send(child('agent', step))
+  c.send(text('last'))
+  c.send({type:'result',sessionId:'s',result:'last'})
+  const saved = serializeChatThreadRollout({id:'t',title:'test',createdAt:1,updatedAt:1,chatState:c.chat},{})
+  for (const items of [c.items, readChatThreadRollout(saved,{model:'test',items:[]}).items]) {
+    assert.deepEqual(items.map(item=>item.content || item.type), ['first','tool','second','subagent','last'])
+    assert.deepEqual(items[3].steps.map(step=>step.content || step.type), ['a','thinking','bc'])
+  }
+})

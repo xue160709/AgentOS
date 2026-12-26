@@ -1,4 +1,6 @@
 import '../src/style.css'
+import { foldChatRunEvent } from '../src/project-chat-reducer'
+import { serializeChatThreadRollout, readChatThreadRollout } from '../src/chat-workspace-persistence'
 import { createRoot } from 'react-dom/client'
 import { I18nProvider, LOCALE_STORAGE_KEY } from '../src/i18n/i18n'
 import { ChatThreadView } from '../src/components/chat/ChatThreadView'
@@ -63,7 +65,10 @@ window.verify=async function(record,view,locale) {
   check(all('.chat-transcript .thinking-row').length===report.thoughts,'thinking count')
   for(const thought of all('details.thinking-row')){
     await click(thought.querySelector('summary'))
-    check(thought.querySelector('pre')?.innerText.trim(),'empty visible thought')
+    const source=items.find(x=>x.id===thought.dataset.transcriptItemId)
+    check(thought.open,'thinking did not expand')
+    if(source.content.trim()) check(thought.querySelector('pre')?.textContent===source.content,'missing reasoning text')
+    else check(!thought.querySelector('pre') && thought.querySelector('.thinking-row__note')?.innerText,'missing status')
     await click(thought.querySelector('summary'))
   }
   if(!report.visible) check(one('.thinking-row__status')?.innerText,'missing empty-state label')
@@ -120,6 +125,43 @@ window.verifyEdges=async function() {
   const order=all('article.chat-message, .thinking-row')
   check(order.length===5 && order[1].dataset.transcriptItemId==='thinking:a:t' &&
     order[4].dataset.transcriptItemId==='thinking:b:t','duplicate block id crossed turns')
+  await render('stream',[{...thinking('b'),content:'  '}],true,'b')
+  await click(one('.thinking-row summary'))
+  check(one('.thinking-row[open] .thinking-row__note'),'no waiting state')
+  await render('stream',[thinking('b')],true,'b')
+  check(one('.thinking-row[open] pre')?.textContent==='thought b','stream closed or missing')
+  await render('stream',[{...thinking('b'),status:'done'}, {...tool('one','done'),requestId:'b',name:'SampleTool'},message('assistant','b')])
+  check(one('.thinking-row[open] .thinking-row__note')?.innerText.includes('SampleTool'),'missing subsequent call')
+  let chat={model:'test',items:[]}
+  const send=event=>{chat=foldChatRunEvent(chat,{requestId:'mix',...event})}
+  const say=text=>send({type:'assistant_delta',messageId:'assistant-mix',blockId:'same',text})
+  const think=thinkingId=>{
+    send({type:'thinking_start',thinkingId,title:'Think'})
+    send({type:'thinking_delta',thinkingId,text:'summary '+thinkingId})
+    send({type:'thinking_done',thinkingId})
+  }
+  const sequence=()=>all('.chat-transcript .thinking-row,.chat-transcript .timeline-note,.chat-transcript article.chat-message,.chat-transcript .tool-row')
+    .map(el=>el.matches('.thinking-row')?'T':el.matches('.tool-row')?'call':el.querySelector('p')?.textContent).join('|')
+  think('1');say('fi');say('rst');think('2')
+  await render('mix',chat.items,true,'mix')
+  check(sequence()==='T|first|T','stream reordered '+sequence())
+  await click(one('.thinking-row summary'))
+  say('second')
+  send({type:'tool_start',toolUseId:'read',name:'Read',inputPreview:'sample.txt'})
+  send({type:'tool_done',toolUseId:'read',status:'done',output:'ok'})
+  think('3');say('third');think('4');say('last')
+  const expected='T|first|T|second|call|T|third|T|last'
+  await render('mix',chat.items,true,'mix')
+  check(sequence()===expected && one('.thinking-row[open] pre')?.textContent==='summary 1','long stream '+sequence())
+  send({type:'result',sessionId:'sample',result:'last'})
+  await render('mix',chat.items)
+  check(sequence()===expected,'completed '+sequence())
+  const saved=serializeChatThreadRollout({id:'mix',title:'test',createdAt:1,updatedAt:1,chatState:chat},{})
+  const restored=readChatThreadRollout(saved,{model:'test',items:[]})
+  await render('restored-mix',restored.items)
+  check(sequence()===expected,'restored '+sequence())
+  await render('project-mix',restored.items.map(({requestId,...item})=>item))
+  check(sequence()===expected,'project '+sequence())
   const blank=['x','y'].map(n=>({...thinking('a'),id:'thinking:a:'+n,thinkingId:n,content:'',durationMs:500}))
   await render('single',[blank[0],message('assistant','a')])
   check(one('.trace-count')?.innerText===(localStorage.getItem(LOCALE_STORAGE_KEY)==='en'?'1 step':'1 步'),'singular step label')

@@ -9,8 +9,7 @@
 }
 
 .status-row__summary--static,
-.activity-row__main--static,
-.thinking-row__header--static {
+.activity-row__main--static {
   cursor: default;
 }
 
@@ -122,6 +121,11 @@
   gap: calc(var(--spacing) * 2);
   cursor: pointer;
   list-style: none;
+}
+
+.thinking-row__note {
+  margin: 4px 0 8px 16px;
+  overflow-wrap: anywhere;
 }
 
 .activity-row__dot,

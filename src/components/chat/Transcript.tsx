@@ -44,6 +44,7 @@ type TranscriptRenderEntry =
   | {
       kind: 'assistant-turn'
       message: ChatMessageItem
+      messageIndex: number
       processItems: ProcessTranscriptItem[]
     }
   | {
@@ -125,6 +126,7 @@ export const Transcript = memo(function Transcript({
       <ChatMessage
         key={item.id}
         item={item}
+        showDurationLabel={false}
         readOnly={readOnly}
         usage={tokens?.[item.id]}
         canEdit={!readOnly && !isRunning}
@@ -160,11 +162,16 @@ export const Transcript = memo(function Transcript({
         const isActiveAssistantTurn = Boolean(activeRunState?.requestId && activeRunState.requestId === requestId)
         const liveStartedAt = isActiveAssistantTurn ? activeRunState?.startedAt : undefined
         const processDurationMs = entry.message.durationMs
+        // 后续步骤到达时保留正文原位，下一段正文到达前也不把上一段挪到底部。
+        const inline = Boolean(entry.message.content.trim()) && entry.processItems.slice(entry.messageIndex)
+          .some(step => step.type !== 'activity' || step.status === 'error')
         const hasProcessTrace = entry.processItems.length > 0 || isActiveAssistantTurn
         return (
           <Fragment key={`assistant-turn-${entry.message.id}`}>
             {hasProcessTrace ? (
               <ProcessTraceBlock
+                inlineMessage={inline ? entry.message : undefined}
+                messageIndex={entry.messageIndex}
                 status={entry.message.status}
                 durationMs={processDurationMs}
                 liveStartedAt={liveStartedAt}
@@ -175,7 +182,7 @@ export const Transcript = memo(function Transcript({
             ) : (
               entry.processItems.map((item) => renderItem(item))
             )}
-            <ChatMessage
+            {!inline && <ChatMessage
               item={entry.message}
               readOnly={readOnly}
               usage={tokens?.[entry.message.id]}
@@ -185,7 +192,7 @@ export const Transcript = memo(function Transcript({
               onForkMessage={onForkMessage}
               onEditUserMessage={onEditUserMessage}
               onUserMessageEditDismissed={onUserMessageEditDismissed}
-            />
+            />}
           </Fragment>
         )
       })}
@@ -217,8 +224,13 @@ function groupTranscriptForRendering(items: TranscriptItem[], activeRunState?: T
     }
   }
 
+  const messageOffsets = new Map<string, number>()
   const processItemsByRequestId = new Map<string, ProcessTranscriptItem[]>()
   for (const item of items) {
+    if (item.type === 'message' && item.role === 'assistant') {
+      const id = getAssistantRequestId(item)
+      if (id) messageOffsets.set(id, processItemsByRequestId.get(id)?.length ?? 0)
+    }
     if (!isProcessTranscriptItem(item)) continue
     const requestId = getProcessRequestId(item)
     if (!requestId || !assistantRequestIds.has(requestId)) continue
@@ -277,6 +289,7 @@ function groupTranscriptForRendering(items: TranscriptItem[], activeRunState?: T
       const entry: Extract<TranscriptRenderEntry, { kind: 'assistant-turn' }> = {
         kind: 'assistant-turn',
         message: item,
+        messageIndex: pendingProcessItems.length + (requestId ? messageOffsets.get(requestId) ?? 0 : 0),
         processItems: uniqueProcessItems([...pendingProcessItems, ...requestProcessItems]),
       }
       entries.push(entry)
@@ -379,6 +392,8 @@ function ProcessTraceBlock({
   durationMs,
   liveStartedAt,
   processItems,
+  inlineMessage,
+  messageIndex = 0,
   renderItem,
   isRunning = false,
 }: {
@@ -386,6 +401,8 @@ function ProcessTraceBlock({
   durationMs?: number
   liveStartedAt?: number
   processItems: ProcessTranscriptItem[]
+  inlineMessage?: ChatMessageItem
+  messageIndex?: number
   renderItem: (item: TranscriptItem) => ReactNode
   isRunning?: boolean
 }) {
@@ -419,8 +436,24 @@ function ProcessTraceBlock({
     // 子任务已有独立入口；派发和等待的底层工具回执仍可在完整过程里核实。
     return !(hasAgents && item.type === 'tool' && item.status === 'done' && ['subagent', 'wait_agent'].includes(item.name))
   })
-  const rows = isOpen ? processItems : primary
-  const groups: ProcessTranscriptItem[][] = []
+  // 只列出本轮相邻两次思考之间实际发生的调用，工具参数和结果仍由原工具行展示。
+  const calls = new Map<string, string[]>()
+  let thought: ChatThinkingItem | undefined
+  for (const step of processItems) {
+    if (step.type === 'thinking') thought = step
+    if (step.type === 'tool' && thought && getProcessRequestId(step) === getProcessRequestId(thought)) {
+      const names = calls.get(thought.id) ?? []
+      names.push(toolLabel(step.name, t))
+      calls.set(thought.id, names)
+    }
+  }
+  const rows: (ProcessTranscriptItem | ChatMessageItem)[] = [...(isOpen ? processItems : primary)]
+  if (inlineMessage) {
+    const before = new Set(processItems.slice(0, messageIndex))
+    const next = rows.findIndex(row => row.type !== 'message' && !before.has(row))
+    rows.splice(next < 0 ? rows.length : next, 0, inlineMessage)
+  }
+  const groups: (ProcessTranscriptItem | ChatMessageItem)[][] = []
   for (const item of rows) {
     const group = groups[groups.length - 1]
     const first = group?.[0]
@@ -430,8 +463,9 @@ function ProcessTraceBlock({
       first.status === 'done' && !item.content.trim() && !first.content.trim()) group.push(item)
     else groups.push([item])
   }
-  // 长轮次仅预览最近动作，但保留所有失败、运行中和子任务入口。
-  const visible = isOpen ? groups : groups.filter(([item], index) =>
+  // 正文与思考交错时保留完整时间线，避免最近六步预览截断前文。
+  const interleaved = inlineMessage || primary.some(item => item.type === 'commentary' || item.type === 'thinking')
+  const visible = isOpen || interleaved ? groups : groups.filter(([item], index) =>
     index >= groups.length - 6 || item.type === 'subagent' || pinned.has(item.id) ||
     ('status' in item && item.status !== 'done' && item.status !== 'info'))
   const canToggle = isOpen || primary.length < processItems.length || visible.length < groups.length ||
@@ -452,9 +486,9 @@ function ProcessTraceBlock({
       </button> : <div className="chat-message__duration">{header}</div>}
       {visible.length > 0 && <div className="chat-process-group__body">{visible.map(group => {
         const first = group[0]
-        if (group.length > 1 && first.type === 'thinking') {
+        if (first.type === 'thinking') {
           const durationMs = group.reduce((sum, item) => sum + (item.type === 'thinking' ? item.durationMs ?? 0 : 0), 0)
-          return <ThinkingRow key={first.id} item={{ ...first, durationMs }} count={group.length} />
+          return <ThinkingRow key={first.id} item={group.length === 1 ? first : { ...first, durationMs }} count={group.length} calls={calls.get(group[group.length - 1].id)?.join(' → ')} />
         }
         if (group.length < 2 || first.type !== 'tool') return renderItem(first)
         const label = t('chat.toolGroup', { name: toolLabel(first.name, t), count: group.length })
@@ -810,27 +844,30 @@ function joinInlineParts(parts: string[]): string | undefined {
   return text || undefined
 }
 
-const ThinkingRow = memo(function ThinkingRow({ item, count = 1 }: { item: ChatThinkingItem; count?: number }) {
+const ThinkingRow = memo(function ThinkingRow({ item, count = 1, calls }: { item: ChatThinkingItem; count?: number; calls?: string }) {
   const { t } = useI18n()
   const [isOpen, setIsOpen] = useState(false)
   const running = item.status === 'running'
+  const hasText = Boolean(item.content.trim())
   const title = count > 1 ? t('chat.thoughtCount', { count }) : t(running ? 'chat.thinkingRunning' : item.status === 'cancelled' ? 'chat.stepCancelled'
-    : item.status === 'error' ? 'chat.responseInterrupted' : item.summary && item.content ? 'chat.thoughtSummary' : 'chat.thoughtFinished')
+    : item.status === 'error' ? 'chat.responseInterrupted' : item.summary && hasText ? 'chat.thoughtSummary' : 'chat.thoughtFinished')
   const summary = <>
-    <span className={`status-row__chevron${item.content ? '' : ' status-row__chevron--hidden'}`} />
+    <span className="status-row__chevron" />
     <span className="thinking-row__title">{title}</span>
     {running && item.startedAt ? <LiveProcessDuration startedAt={item.startedAt} /> : null}
     {!!item.durationMs && <time>{formatDuration(item.durationMs)}</time>}
-    {!running && !item.content && <span className="thinking-row__status">{t('chat.thoughtHidden')}</span>}
+    {!running && !hasText && !isOpen && <span className="thinking-row__status">{t('chat.thoughtHidden')}</span>}
   </>
-  if (!item.content) return <div className={`thinking-row thinking-row--${item.status}`} data-transcript-item-id={item.id} data-count={count}>
-    <div className="thinking-row__header thinking-row__header--static">{summary}</div>
-  </div>
   return <details className={`thinking-row thinking-row--${item.status}`} data-transcript-item-id={item.id}
-    data-testid="transcript-thinking" data-mm-label={title} open={isOpen}
+    data-count={count} data-testid="transcript-thinking" data-mm-label={title} open={isOpen}
     onToggle={event => handleTranscriptLayoutToggle(event, () => setIsOpen(event.currentTarget.open))}>
     <summary className="thinking-row__header" data-mm-label={title}>{summary}</summary>
-    {isOpen && <pre>{item.content}</pre>}
+    {isOpen && <>
+      {hasText ? <pre>{item.content}</pre> : <div className="thinking-row__note">
+        {t(running ? 'chat.thoughtPending' : 'chat.thoughtHidden')}
+      </div>}
+      {calls && <div className="thinking-row__note">{t('chat.followingTools', { calls })}</div>}
+    </>}
   </details>
 })
 

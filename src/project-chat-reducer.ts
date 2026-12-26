@@ -26,8 +26,10 @@ export function foldChatRunEvent(prev: ChatState, event: ClaudeChatEvent, contex
     const items = [...prev.items]
     if (index >= 0) {
       const item = items[index] as ChatMessageItem
-      // 保持最终回复 ID 稳定，新的正文块出现时才把上一段留在原处作为过程说明。
-      if (item.content && event.blockId && item.blockId && item.blockId !== event.blockId) {
+      // 有的 CLI 在多段思考之间复用消息编号。以真实步骤为边界，连续文本增量仍合并。
+      const interrupted = index < items.length - 1 && items.slice(index + 1).some(step =>
+        (step.type === 'thinking' || step.type === 'tool' || step.type === 'subagent') && step.requestId === event.requestId)
+      if (item.content && (interrupted || (event.blockId && item.blockId && item.blockId !== event.blockId))) {
         items[index] = { type: 'commentary', requestId: event.requestId, id: `note:${event.requestId}:${index}`, content: item.content }
       } else {
         const next: ChatMessageItem = { ...item, id: event.messageId, ...(event.blockId ? { blockId: event.blockId } : {}),
@@ -84,11 +86,13 @@ function foldStep(items: TranscriptItem[], event: ChatStepEvent, now: number): T
 function foldStep(items: TranscriptItem[], event: ChatStepEvent, now: number): TranscriptItem[] {
   const { requestId } = event
   if (event.type === 'assistant_delta') {
-    const id = `note-${requestId}-${event.blockId || event.messageId}`
-    const index = items.findIndex(item => item.type === 'commentary' && item.id === id)
-    const previous = items[index]
-    const content = (previous?.type === 'commentary' ? previous.content : '') + event.text
-    return replaceAt(items, index < 0 ? items.length : index, { type: 'commentary', id, requestId, content })
+    const last = items[items.length - 1]
+    const suffix = ':' + (event.blockId || event.messageId)
+    if (last?.type === 'commentary' && last.id === 'note:' + requestId + ':' + (items.length - 1) + suffix) {
+      return replaceAt(items, items.length - 1, { ...last, content: last.content + event.text })
+    }
+    const id = 'note:' + requestId + ':' + items.length + suffix
+    return [...items, { type: 'commentary', id, requestId, content: event.text }]
   }
   if ('thinkingId' in event) {
     const { thinkingId } = event
