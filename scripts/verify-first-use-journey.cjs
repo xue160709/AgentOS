@@ -235,11 +235,12 @@ async function desktop() {
       await wait('/[1-9]/.test(' + q(by('initial-model-count')) + '?.innerText)', 'local model available')
       await shot('project')
       await click('.app-shell-empty__submit')
-      await see(by('locate-current-project'), project)
+      await see('.app-project-group.is-active .app-project-name', project)
       assert.deepEqual((await workspace()).threads, [])
-      for (const [id, text] of Object.entries({ chats: '聊天', projects: '项目', resources: '资料', tools: '工具' })) {
+      for (const [id, text] of Object.entries({ chats: '聊天', projects: '项目' })) {
         await see('#sidebar-' + id, text)
       }
+      await see('.sidebar-shortcuts', '搜索')
       await fill('#chat-input', question)
       await see('.bot-picker-current', '通用助手')
       await ready('#composer-model-trigger[data-backend=codex]')

@@ -82,10 +82,11 @@ test('sidebar chrome keeps stable drag regions without swallowing interactive co
   assert.match(styleSource, /\.draggable \[draggable='true'\][^{]*\{\s*-webkit-app-region:\s*no-drag/s)
 })
 
-test('collapsed project titlebar drag strip leaves the window navigation clickable', () => {
+test('project titlebar is draggable with either sidebar state and leaves collapsed navigation clickable', () => {
   const shell = readStylesheet()
   const project = readFileSync(resolve(dirname(fileURLToPath(import.meta.url)), '../src/components/project-settings-dialog.css'), 'utf8')
   assert.match(shell, /\.is-sidebar-collapsed \.app-body\s*\{[^}]*--chrome-safe-left:[^;]*var\(--spacing-token-safe-header-left\)[^;]*var\(--width-chrome-toolbar\)/)
+  assert.match(project, /^\.app-workspace:has\(\.project-app-home\)::before\s*\{[^}]*flex: 0 0 max\([^}]*-webkit-app-region: drag/m)
   assert.match(project, /\.is-sidebar-collapsed \.app-workspace:has\(\.project-app-home\)::before[^{]*\{[^}]*margin-left: var\(--chrome-safe-left, 0px\)/)
 })
 

@@ -109,6 +109,8 @@
 
 - [~] **MCP 工具连接 P0 + P1** 11 项均已实现并完成开发自检。推荐、链接、JSON 与手动配置均已接入，默认仅当前项目可用。4 个免登录服务实查成功。已补齐[当前聊天连接状态和列表重测](changes/active/chg-20261224-mcp/verification.md#mcp-current-connection)，待独立验收。[11 项 TODO](changes/active/chg-20261224-mcp/TODO.md) · [实机体验](changes/active/chg-20261224-mcp/view.html) · [验证记录](changes/active/chg-20261224-mcp/verification.md)
 
+- [x] 侧栏「项目」标题行统一移除定位图标和重复的当前项目名，保留添加按钮和项目行选中高亮。普通项目、合集展开和折叠均已做渲染测试。
+- [x] 项目首页展开和收起侧栏时均保留顶部拖动区。搜索、记忆、Bot 管理、微信聊天移至侧栏顶部单排。后台 Electron 自检覆盖展开、收起、再展开，核对拖动区样式、按钮命中和日历交互。未用系统鼠标实拖。
 - [x] 修复项目页收起侧栏后左上角菜单被窗口拖动区覆盖的问题。macOS 写作页已用鼠标坐标验证展开、收起、再展开。
 - [ ] 最近会话按 CLI 和时间组织，优化侧栏响应。已实现并自检，待独立验收。[任务](changes/active/chg-20261224-recent-navigation/TODO.md)
 - [x] 项目列表下方的最近主对话、聊天内子代理与全局设置首页 Token 用量，以及四个 CLI 的思考强度选择与执行。[6 项验收与四工具实测](changes/archive/2026/chg-20261224-recent-usage/verification.md)

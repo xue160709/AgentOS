@@ -1093,7 +1093,40 @@ html[data-window-effects='mac-vibrancy'] .app-sidebar {
   justify-content: flex-end;
 }
 
-/* Keep the current project and the four navigation groups reachable even with a long project list. */
+/* The tools stay above the independently scrolling project and thread lists. */
+.sidebar-shortcuts {
+  display: flex;
+  flex: none;
+  gap: var(--spacing);
+}
+.sidebar-shortcuts > button {
+  flex: 1 1 0;
+  min-width: 0;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--spacing);
+  margin: 0;
+  padding: calc(var(--spacing) * 1.5) 0;
+  font-size: var(--text-xs);
+  line-height: 1.25;
+  color: var(--color-token-text-secondary);
+  background: color-mix(in oklab, var(--color-token-text-primary) 5%, transparent);
+}
+.sidebar-shortcuts > button:hover {
+  color: var(--color-token-text-primary);
+  background: var(--color-token-list-hover-background);
+}
+.sidebar-shortcuts > button > span:last-child {
+  max-width: 100%;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.app-chrome-toolbar:has(> button:only-child) {
+  width: fit-content;
+}
+
 .sidebar-action-group {
   flex: none;
   min-width: 0;
@@ -1136,8 +1169,10 @@ html[data-window-effects='mac-vibrancy'] .app-sidebar {
 .sidebar-project-heading > .app-sidebar-section-label {
   flex: none;
 }
-.sidebar-locate-project,
 .sidebar-collection-toggle {
+  flex: none;
+  text-align: start;
+  overflow-wrap: anywhere;
   display: flex;
   min-width: 0;
   align-items: center;
@@ -1152,25 +1187,9 @@ html[data-window-effects='mac-vibrancy'] .app-sidebar {
   color: var(--color-token-text-secondary);
   cursor: pointer;
 }
-.sidebar-locate-project {
-  margin-inline-end: auto;
-  font-weight: var(--font-weight-semibold);
-  color: var(--color-token-text-primary);
-}
-.sidebar-locate-project svg,
 .sidebar-collection-toggle > span:first-child {
   display: inline-flex;
   flex: none;
-}
-.sidebar-locate-project span {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.sidebar-collection-toggle {
-  flex: none;
-  text-align: start;
-  overflow-wrap: anywhere;
 }
 .sidebar-collection-toggle[aria-expanded="false"] svg { transform: rotate(-90deg); }
 .sidebar-collection-toggle small {
@@ -1178,11 +1197,9 @@ html[data-window-effects='mac-vibrancy'] .app-sidebar {
   font-size: var(--text-xs);
   font-variant-numeric: tabular-nums;
 }
-.sidebar-locate-project:hover,
 .sidebar-collection-toggle:hover {
   background: var(--color-token-list-hover-background);
 }
-.sidebar-locate-project:focus-visible,
 .sidebar-collection-toggle:focus-visible,
 .sidebar-action-pair button:focus-visible {
   outline: 2px solid var(--color-token-focus-border);
@@ -1204,10 +1221,8 @@ html[data-window-effects='mac-vibrancy'] .app-sidebar {
   padding-block: var(--spacing);
 }
 .sidebar-secondary .runtime-tabs-list { margin-bottom: 0; }
-.sidebar-secondary .sidebar-action-group:not(:has(button)) { display: none; }
 @media (pointer: coarse) {
   .sidebar-action-pair > button,
-  .sidebar-locate-project,
   .sidebar-collection-toggle { min-height: var(--size-target-touch); }
 }
 

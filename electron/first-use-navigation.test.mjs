@@ -45,7 +45,7 @@ const imported = COLLECTION_ITEMS.map(({ slug, name }, index) => ({
 const render = child => renderToStaticMarkup(createElement(I18nProvider, null,
   createElement(omni.MultimodalProvider, null, child)))
 
-test('the real rail renders chat first, then project navigation, recent chats, resources and tools', () => {
+test('the rail keeps one shortcut row above chats and projects, and workbench below recent chats', () => {
   const rail = projects => {
     const workspace = { projects, threads: [], activeProjectId: projects.at(-1).id }
     return render(createElement(BotWorkspace, { enabled: true, workspace },
@@ -60,17 +60,23 @@ test('the real rail renders chat first, then project navigation, recent chats, r
     'memory-nav', 'bot-manage', 'weixin-nav', 'runtime-new-tab', 'workbench-add-empty', 'btn-footer-settings']) {
     assert.ok(single.includes('="' + id + '"'), 'missing control ' + id)
   }
-  const order = ['sidebar-chats', 'sidebar-projects', 'recent-chats', 'sidebar-resources', 'sidebar-tools']
+  const shortcuts = single.match(/<nav class="sidebar-shortcuts no-drag"[^>]*>(.*?)<\/nav>/s)?.[1]
+  assert.equal(shortcuts?.match(/<button /g)?.length, 4)
+  const order = ['btn-sidebar-search', 'memory-nav', 'bot-manage', 'weixin-nav', 'sidebar-chats', 'sidebar-projects', 'recent-chats', 'runtime-new-tab']
     .map(id => single.indexOf('="' + id + '"'))
   assert.ok(order.every((position, i) => position >= 0 && (!i || position > order[i - 1])))
   const folded = rail([ordinary, ...imported])
   assert.match(folded, /data-testid="sidebar-collection-toggle"[^>]+aria-expanded="false"/)
-  assert.match(folded, /data-testid="locate-current-project"[^>]+定位当前项目 · 写作/)
+  for (const markup of [single, folded]) {
+    assert.doesNotMatch(markup, /locate-current-project/)
+    assert.match(markup, /id="sidebar-projects">项目<\/h2><button [^>]*data-testid="project-add"/)
+  }
   assert.doesNotMatch(folded, /data-project-id="writing"/)
   storage.set('CodeX-UI-Template-sidebar-collection-expanded-v1', '1')
   const expanded = rail([ordinary, ...imported])
   storage.clear()
   assert.equal(expanded.match(/data-project-id=/g)?.length, 21)
+  assert.match(expanded, /class="app-project-group is-active"[^>]*><div [^>]*data-project-id="writing"/)
   assert.match(expanded, /data-project-id="writing"/)
 })
 

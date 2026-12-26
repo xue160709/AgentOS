@@ -12,14 +12,15 @@
   height: 16px;
 }
 
-/* Only reserve a native titlebar safe area if the window controls would cover the app. */
-.app-shell.is-sidebar-collapsed .app-workspace:has(.project-app-home)::before,
-html[data-windows-titlebar-overlay='true'] .app-workspace:has(.project-app-home)::before {
+/* Keep a native drag strip above both native and Web project content. */
+.app-workspace:has(.project-app-home)::before {
   content: '';
   flex: 0 0 max(var(--height-toolbar-pane), var(--spacing-token-safe-header-top));
-  /* Electron treats overlapping drag regions as native window hits, regardless of z-index. */
-  margin-left: var(--chrome-safe-left, 0px);
   -webkit-app-region: drag;
+}
+.app-shell.is-sidebar-collapsed .app-workspace:has(.project-app-home)::before {
+  /* Native drag regions take precedence over the sidebar toggle. */
+  margin-left: var(--chrome-safe-left, 0px);
 }
 
 .project-settings-dialog {

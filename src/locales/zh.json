@@ -931,7 +931,6 @@
     "resourcesSection": "资料",
     "toolsSection": "工具",
     "collection": "阅读与写作合集",
-    "locateProject": "定位当前项目 · {{name}}",
     "newThreadInProject": "在此项目中新建对话",
     "newThreadInProjectAria": "在 {{name}} 中新建对话",
     "expandProject": "展开项目",

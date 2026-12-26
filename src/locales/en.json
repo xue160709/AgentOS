@@ -931,7 +931,6 @@
     "resourcesSection": "Resources",
     "toolsSection": "Tools",
     "collection": "Reading & Writing",
-    "locateProject": "Locate current project · {{name}}",
     "newThreadInProject": "New thread in this project",
     "newThreadInProjectAria": "New thread in {{name}}",
     "expandProject": "Expand project",

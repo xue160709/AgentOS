@@ -37,7 +37,7 @@ export function BotManageButton() {
   const { locale } = useI18n()
   const label = locale === 'en' ? 'Bot manager' : 'Bot 管理'
   return bots ? <button type="button" data-testid="bot-manage" className="app-nav-item" data-mm-label={label}
-    title={label} onClick={() => bots.open()}><Bot size={16} strokeWidth={1.65} /><span>{label}</span></button> : null
+    title={label} aria-label={label} onClick={() => bots.open()}><Bot size={16} strokeWidth={1.65} /><span>{locale === 'en' ? 'Bots' : label}</span></button> : null
 }
 
 type Props = {

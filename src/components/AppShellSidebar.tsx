@@ -16,7 +16,7 @@ import {
   type RefObject,
 } from 'react'
 import { MultimodalGroup } from '@xue160709/omni-ui-react'
-import { BookOpen, LocateFixed } from 'lucide-react'
+import { BookOpen } from 'lucide-react'
 import { IconInline } from '../icon-inline'
 import { SemanticButton, semanticAliases } from '../multimodal/semantic-controls'
 import type { RecentChat } from '../cli-activity'
@@ -249,25 +249,6 @@ export function AppShellSidebar({
     setSkillTip(null)
     try { localStorage.setItem(COLLECTION_EXPANDED_KEY, expanded ? '1' : '0') } catch { /* Keep the in-session preference. */ }
   }
-
-  const [locating, setLocating] = useState(false)
-  const locateCurrentProject = () => {
-    if (collectionIds.has(activeProjectId) && !collectionExpanded) changeCollection(true)
-    if (activeThreadId && activeViewId === 'home' && !recent && !activeWorkspaceTabId) {
-      if (collapsedProjectIdSet.has(activeProjectId)) onToggleSidebarProjectCollapsed(activeProjectId)
-      setExpandedThreadListByProject(prev => ({ ...prev, [activeProjectId]: true }))
-    }
-    setLocating(true)
-  }
-  useLayoutEffect(() => {
-    if (!locating) return
-    const row = sidebarRef.current?.querySelector('.app-project-group.is-active')
-    const target = row?.querySelector<HTMLButtonElement>('.app-thread-select[aria-current="page"]') ??
-      row?.querySelector<HTMLButtonElement>('.app-project-select')
-    target?.focus({ preventScroll: true })
-    target?.scrollIntoView({ block: 'nearest' })
-    setLocating(false)
-  }, [locating, sidebarRef])
 
   // --- Project row HTML5 DnD: set dataTransfer + compute drop “before/after” / 项目行原生拖拽：写入 dataTransfer 并计算插入前后 ---
 
@@ -764,6 +745,36 @@ export function AppShellSidebar({
               </>
             ) : (
               <>
+                <nav className="sidebar-shortcuts no-drag" aria-label={t('sidebar.toolsSection')}>
+                  <SemanticButton
+                    type="button"
+                    className="app-sidebar-search"
+                    id="btn-sidebar-search"
+                    title={t('omni.controls.globalSearch')}
+                    semantic={{
+                      id: 'agentos.control.sidebar.search',
+                      role: 'button',
+                      label: t('omni.controls.globalSearch'),
+                      actions: ['press'],
+                      hint: { aliases: semanticAliases(t, 'omni.aliases.globalSearch') },
+                    }}
+                    onClick={onOpenSearch}
+                  >
+                    <IconInline name="search" />
+                    <span>{t('search.open')}</span>
+                  </SemanticButton>
+                  <button type="button" data-testid="memory-nav" title={t('shell.viewMemory')} data-mm-label={t('shell.viewMemory')} onClick={onOpenMemory}
+                    aria-current={activeViewId === 'memory' ? 'page' : undefined}
+                    className={`app-nav-item${activeViewId === 'memory' ? ' is-active' : ''}`}>
+                    <BookOpen size={16} strokeWidth={1.65} /><span>{t('shell.viewMemory')}</span>
+                  </button>
+                  <BotManageButton />
+                  {visibleWeixin && <button data-mm-label={t('wx.title')} type="button" data-testid="weixin-nav" title={t('wx.title')} onClick={onOpenWeixin}
+                    aria-current={activeViewId === 'weixin' ? 'page' : undefined}
+                    className={`app-nav-item${activeViewId === 'weixin' ? ' is-active' : ''}`}>
+                    <IconInline name="weixin" /><span>{t('wx.title')}</span>
+                  </button>}
+                </nav>
                 <section className="sidebar-action-group" aria-labelledby="sidebar-chats">
                   <h2 className="app-sidebar-section-label" id="sidebar-chats">{t('sidebar.chatsSection')}</h2>
                   <div className="sidebar-action-pair">
@@ -789,14 +800,6 @@ export function AppShellSidebar({
                 </section>
                 <div className="app-sidebar-section-heading sidebar-project-heading">
                   <h2 className="app-sidebar-section-label" id="sidebar-projects">{t('sidebar.projectsSection')}</h2>
-                  {currentProject && <button type="button" className="sidebar-locate-project"
-                    data-testid="locate-current-project" data-mm-label={t('sidebar.locateProject', { name: currentProject.name })}
-                    title={t('sidebar.locateProject', { name: currentProject.name })}
-                    aria-label={t('sidebar.locateProject', { name: currentProject.name })}
-                    onClick={locateCurrentProject}>
-                    <LocateFixed size={14} strokeWidth={1.8} aria-hidden="true"/>
-                    <span>{currentProject.name}</span>
-                  </button>}
                   <SemanticButton
                     type="button"
                     className="app-sidebar-section-action"
@@ -1362,98 +1365,61 @@ export function AppShellSidebar({
                     formatTime={recentTime}
                   />
                 </div>
-                <div className="sidebar-secondary no-drag">
-                  <section className="sidebar-action-group" aria-labelledby="sidebar-resources">
-                    <h2 className="app-sidebar-section-label" id="sidebar-resources">{t('sidebar.resourcesSection')}</h2>
-                    <div className="sidebar-action-pair">
-                      <SemanticButton
-                        type="button"
-                        className="app-sidebar-search"
-                        id="btn-sidebar-search"
-                        semantic={{
-                          id: 'agentos.control.sidebar.search',
-                          role: 'button',
-                          label: t('omni.controls.globalSearch'),
-                          actions: ['press'],
-                          hint: { aliases: semanticAliases(t, 'omni.aliases.globalSearch') },
-                        }}
-                        onClick={onOpenSearch}
-                      >
-                        <IconInline name="search" />
-                        <span>{t('search.open')}</span>
-                      </SemanticButton>
-                      <button type="button" data-testid="memory-nav" data-mm-label={t('shell.viewMemory')} onClick={onOpenMemory}
-                        aria-current={activeViewId === 'memory' ? 'page' : undefined}
-                        className={`app-nav-item${activeViewId === 'memory' ? ' is-active' : ''}`}>
-                        <BookOpen size={16} strokeWidth={1.65} /><span>{t('shell.viewMemory')}</span>
-                      </button>
-                    </div>
-                  </section>
-                  <section className="sidebar-action-group" aria-labelledby="sidebar-tools">
-                    <h2 className="app-sidebar-section-label" id="sidebar-tools">{t('sidebar.toolsSection')}</h2>
-                    <div className="sidebar-action-pair">
-                      <BotManageButton />
-                      {visibleWeixin && <button data-mm-label={t('wx.title')} type="button" data-testid="weixin-nav" onClick={onOpenWeixin}
-                        aria-current={activeViewId === 'weixin' ? 'page' : undefined}
-                        className={`app-nav-item${activeViewId === 'weixin' ? ' is-active' : ''}`}>
-                        <IconInline name="weixin" /><span>{t('wx.title')}</span>
+                {showWorkbench && (
+                  <div className="sidebar-secondary no-drag">
+                    <div className="app-sidebar-section runtime-tabs-section" data-testid="runtime-tabs-section">
+                      <div className="app-sidebar-section-heading">
+                        <div className="app-sidebar-section-label">{t('runtime.section')}</div>
+                        <button data-mm-label={t('runtime.newTab')} data-mm-aliases="Runtime|运行时|Workbench" type="button" className="app-sidebar-section-action" data-testid="runtime-new-tab" aria-label={t('runtime.newTab')} title={t('runtime.newTab')} onClick={onNewRuntime}>
+                          <IconInline name="plus" />
+                        </button>
+                      </div>
+                      {workspaceTabs.length > 0 ? (
+                        <div className="local-app-sidebar-list runtime-tabs-list" aria-label={t('runtime.section')}>
+                          {workspaceTabs.map((tab) => {
+                            const editing = editingRuntimeTabId === tab.id
+                            return <div className={`local-app-sidebar-row runtime-tab-row${activeWorkspaceTabId === tab.id ? ' is-active' : ''}`} key={tab.id} data-testid="runtime-tab">
+                              {editing ? <input data-mm-label={t('runtime.rename')}
+                                autoFocus
+                                className="runtime-tab-title-input"
+                                data-testid="runtime-tab-title-input"
+                                value={editingRuntimeTabTitle}
+                                maxLength={64}
+                                onChange={(event) => setEditingRuntimeTabTitle(event.target.value)}
+                                onKeyDown={(event) => {
+                                  if (event.key === 'Enter') { event.preventDefault(); void commitRuntimeTabRename(tab) }
+                                  if (event.key === 'Escape') { event.preventDefault(); setEditingRuntimeTabId(null); setRuntimeTabRenameError('') }
+                                }}
+                                aria-label={t('runtime.rename')}
+                              /> : <button data-mm-label={tab.title}
+                                type="button"
+                                className="local-app-sidebar-select runtime-tab-select"
+                                data-runtime-tab-id={tab.id}
+                                aria-current={activeWorkspaceTabId === tab.id ? 'page' : undefined}
+                                onClick={() => onSelectWorkspaceTab(tab.id)}
+                                onContextMenu={(event) => openRuntimeTabMenu(event, tab)}
+                                onKeyDown={(event) => {
+                                  if (event.key === 'ContextMenu' || (event.key === 'F10' && event.shiftKey)) {
+                                    event.preventDefault()
+                                    openRuntimeTabMenu(event, tab)
+                                  }
+                                }}
+                              >
+                                <IconInline name="laptop" />
+                                <span>{tab.title}</span>
+                                <WorkbenchNotice notice={workbenchNotices[tab.id]} />
+                              </button>}
+                              {!editing ? <button data-mm-label={t('runtime.workbenchMenu', { title: tab.title })} type="button" className="runtime-tab-menu-trigger" aria-label={t('runtime.workbenchMenu', { title: tab.title })} title={t('runtime.workbenchMenu', { title: tab.title })} onClick={(event) => openRuntimeTabMenu(event, tab)}><IconInline name="moreHorizontal" /></button> : null}
+                              {editing && runtimeTabRenameError ? <small className="runtime-tab-rename-error">{runtimeTabRenameError}</small> : null}
+                            </div>
+                          })}
+                        </div>
+                      ) : <button type="button" data-mm-label={t('runtime.empty')} className="local-app-sidebar-empty workbench-add-empty" data-testid="workbench-add-empty" onClick={onNewRuntime}>
+                        <IconInline name="folder" />{t('runtime.empty')}
                       </button>}
                     </div>
-                    {showWorkbench && (
-                      <div className="app-sidebar-section runtime-tabs-section" data-testid="runtime-tabs-section">
-                        <div className="app-sidebar-section-heading">
-                          <div className="app-sidebar-section-label">{t('runtime.section')}</div>
-                          <button data-mm-label={t('runtime.newTab')} data-mm-aliases="Runtime|运行时|Workbench" type="button" className="app-sidebar-section-action" data-testid="runtime-new-tab" aria-label={t('runtime.newTab')} title={t('runtime.newTab')} onClick={onNewRuntime}>
-                            <IconInline name="plus" />
-                          </button>
-                        </div>
-                        {workspaceTabs.length > 0 ? (
-                          <div className="local-app-sidebar-list runtime-tabs-list" aria-label={t('runtime.section')}>
-                            {workspaceTabs.map((tab) => {
-                              const editing = editingRuntimeTabId === tab.id
-                              return <div className={`local-app-sidebar-row runtime-tab-row${activeWorkspaceTabId === tab.id ? ' is-active' : ''}`} key={tab.id} data-testid="runtime-tab">
-                                {editing ? <input data-mm-label={t('runtime.rename')}
-                                  autoFocus
-                                  className="runtime-tab-title-input"
-                                  data-testid="runtime-tab-title-input"
-                                  value={editingRuntimeTabTitle}
-                                  maxLength={64}
-                                  onChange={(event) => setEditingRuntimeTabTitle(event.target.value)}
-                                  onKeyDown={(event) => {
-                                    if (event.key === 'Enter') { event.preventDefault(); void commitRuntimeTabRename(tab) }
-                                    if (event.key === 'Escape') { event.preventDefault(); setEditingRuntimeTabId(null); setRuntimeTabRenameError('') }
-                                  }}
-                                  aria-label={t('runtime.rename')}
-                                /> : <button data-mm-label={tab.title}
-                                  type="button"
-                                  className="local-app-sidebar-select runtime-tab-select"
-                                  data-runtime-tab-id={tab.id}
-                                  aria-current={activeWorkspaceTabId === tab.id ? 'page' : undefined}
-                                  onClick={() => onSelectWorkspaceTab(tab.id)}
-                                  onContextMenu={(event) => openRuntimeTabMenu(event, tab)}
-                                  onKeyDown={(event) => {
-                                    if (event.key === 'ContextMenu' || (event.key === 'F10' && event.shiftKey)) {
-                                      event.preventDefault()
-                                      openRuntimeTabMenu(event, tab)
-                                    }
-                                  }}
-                                >
-                                  <IconInline name="laptop" />
-                                  <span>{tab.title}</span>
-                                  <WorkbenchNotice notice={workbenchNotices[tab.id]} />
-                                </button>}
-                                {!editing ? <button data-mm-label={t('runtime.workbenchMenu', { title: tab.title })} type="button" className="runtime-tab-menu-trigger" aria-label={t('runtime.workbenchMenu', { title: tab.title })} title={t('runtime.workbenchMenu', { title: tab.title })} onClick={(event) => openRuntimeTabMenu(event, tab)}><IconInline name="moreHorizontal" /></button> : null}
-                                {editing && runtimeTabRenameError ? <small className="runtime-tab-rename-error">{runtimeTabRenameError}</small> : null}
-                              </div>
-                            })}
-                          </div>
-                        ) : <button type="button" data-mm-label={t('runtime.empty')} className="local-app-sidebar-empty workbench-add-empty" data-testid="workbench-add-empty" onClick={onNewRuntime}>
-                          <IconInline name="folder" />{t('runtime.empty')}
-                        </button>}
-                      </div>
-                    )}
-                  </section>
-                </div>
+                  </div>
+                )}
               </>
             )}
           </div>

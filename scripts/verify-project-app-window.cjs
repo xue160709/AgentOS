@@ -33,6 +33,36 @@ run(async ({ base, profile, write }) => {
   assert.equal(await js('document.querySelector(".project-app-native main").ownerDocument===document'),true)
   assert.equal(await js('!!document.querySelector(".project-app-home iframe,.project-app-home webview")'),false)
   await snap('02-calendar')
+  // Check the native drag region independently from DOM hit testing.
+  const chrome = () => js(`(() => {
+    const workspace = document.querySelector('.app-workspace:has(.project-app-home)')
+    const strip = getComputedStyle(workspace, '::before')
+    const toggle = document.querySelector('#btn-toggle-sidebar')
+    const bounds = toggle.getBoundingClientRect()
+    return {
+      drag: strip.webkitAppRegion,
+      top: document.querySelector('.project-app-home').getBoundingClientRect().top,
+      clear: workspace.getBoundingClientRect().left + parseFloat(strip.marginLeft) >= bounds.right,
+      toggle: getComputedStyle(toggle).webkitAppRegion,
+    }
+  })()`)
+  for (const [index, collapsed] of [false, true, false].entries()) {
+    if (index) await click('#btn-toggle-sidebar')
+    await js('Promise.all(document.querySelector(".app-sidebar").getAnimations().map(a => a.finished)).then(() => true)')
+    await wait(() => js('document.querySelector(".app-sidebar").offsetWidth ' + (collapsed ? '=== 0' : '> 0')), 'sidebar width')
+    const state = await chrome()
+    assert.equal(state.drag, 'drag')
+    assert.equal(state.toggle, 'no-drag')
+    assert.ok(state.top >= 40 && state.clear, JSON.stringify(state))
+    if (!collapsed) {
+      const buttons = await js(`[...document.querySelectorAll('.sidebar-shortcuts > button')].map(button => {
+        const r = button.getBoundingClientRect()
+        return { top: r.top, hit: button.contains(document.elementFromPoint(r.x + r.width/2, r.y + r.height/2)) }
+      })`)
+      assert.equal(buttons.length, 4)
+      assert.ok(buttons.every(button => button.hit && button.top === buttons[0].top))
+    }
+  }
   await click('button[aria-label^="2026-12-21"]',inPage)
   await expectPage('尚未交付 · 技术日报')
   for (const text of ['242','44','3 / 4']) await expectPage(text)
