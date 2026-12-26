@@ -1,3 +1,4 @@
+import type { AppExtensions, WebBounds } from './extensions'
 /** The first folder is the default cwd. Positions never identify a folder. */
 export type ProjectFolder = { id: string; path: string; name: string }
 export type HomeBinding = { root: string; appId: string; enabled: boolean }
@@ -33,7 +34,7 @@ export function normalizeProjectSpace(value: unknown, primary: string): ProjectS
   return result
 }
 
-export const APP_CAPABILITIES = ['files.read', 'files.write', 'sqlite.read', 'sqlite.write', 'tasks', 'node', 'reading', 'writing'] as const
+export const APP_CAPABILITIES = ['files.read', 'files.write', 'sqlite.read', 'sqlite.write', 'tasks', 'node', 'reading', 'writing', 'agent', 'history', 'tools', 'group', 'services'] as const
 export type AppCapability = typeof APP_CAPABILITIES[number]
 /** Shared by the SDK, the application bridge and the main-process permission check. */
 export const PROJECT_APP_METHODS = {
@@ -50,11 +51,22 @@ export const PROJECT_APP_METHODS = {
   'tasks.get': 'tasks',
   'tasks.cancel': 'tasks',
   'server.call': 'node',
+  'agent.capabilities': 'agent',
+  'agent.run': 'agent',
+  'agent.get': 'agent',
+  'agent.list': 'agent',
+  'agent.cancel': 'agent',
+  'agent.retry': 'agent',
+  'agent.open': 'agent',
+  'agent.history': 'history',
+  'agent.followup': 'agent',
+  'agent.read': 'agent',
+
   'reading.call': 'reading',
   'writing.call': 'writing',
 } as const satisfies Record<string, AppCapability | null>
 export type ProjectAppMethod = keyof typeof PROJECT_APP_METHODS
-export type AppManifest = { id: string; name: string; version: string; api: 1; permissions: AppCapability[] }
+export type AppManifest = { id: string; name: string; version: string; api: 1 | 2; permissions: AppCapability[] } & AppExtensions
 export type AppMount = {
   session: string
   manifest: AppManifest
@@ -70,6 +82,9 @@ export type AppCommand =
   | { op: 'ready' | 'failed'; session: string; message?: string }
   | { op: 'update' | 'rollback' | 'revoke' | 'stop'; projectId: string }
   | { op: 'close'; session: string }
+  | { op: 'web'; session: string; bounds: WebBounds | null }
+  | { op: 'runs' }
+  | { op: 'cancelRun'; id: string }
   | { op: 'call'; session: string; method: string; args: unknown[] }
 export type AppResponse = { ok: true; mount?: AppMount; value?: unknown } | { ok: false; message: string }
-export type AppNotice = { projectId: string; error?: string; failed?: boolean; stopped?: boolean; changed?: boolean }
+export type AppNotice = { projectId: string; webReady?: string; runsChanged?: boolean; error?: string; failed?: boolean; stopped?: boolean; changed?: boolean }

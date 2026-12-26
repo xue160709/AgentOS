@@ -62,6 +62,11 @@ const describe: Record<AppCapability, string> = {
   'sqlite.write': '逐次确认并备份后修改一个数据库单元格',
   tasks: '查看项目技能和模型，逐次确认后向模型发送纯文本任务，离开页面会取消任务',
   node: '启动完整 Node.js 后端',
+  agent: '调用助手并管理本应用发起的任务',
+  history: '读取聊天历史记录',
+  tools: '在任务中调用工具',
+  group: '发起多位助手参与的群聊',
+  services: '启动或连接应用服务',
   reading: '只读授权目录的运行统计、日报原稿和阅读站资料。加入写作引用时需确认。',
   writing: '查看已关联的写作资料和已选引用，编辑授权稿件。另存、导出、配图和向外发送另行确认。',
 }
@@ -389,6 +394,9 @@ export class ProjectAppEngine {
           this.opts.notice({ projectId: id, stopped: true })
         } else throw new Error('未知应用操作')
         return { ok: true }
+      }
+      if (command.op === 'runs' || command.op === 'cancelRun' || command.op === 'web') {
+        throw new Error('当前版本尚不支持此应用操作')
       }
       const session = this.sessions.get(command.session)
       if (command.op === 'close') {
