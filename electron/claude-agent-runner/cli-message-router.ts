@@ -401,19 +401,22 @@ export class ClaudeCliMessageRouter {
   private handleAssistantMessage(message: Extract<CliMessage, { type: 'assistant' }>, activeRequest: ActiveRequest): void {
     const content = message.message.content
     const id = stringOf(message.message.id) || this.streamingId || 'message-' + ++this.messageSequence
-    const streamed = id === this.streamingId
-    if (Array.isArray(content)) {
-      for (const [index, block] of content.entries()) {
+    // 完整快照可能同时含多段正文、思考与工具。按原顺序补齐尚未流出的文字。
+    const previous = this.textByMessage.get(id) || (id === this.streamingId ? this.streamedText : '')
+    const text = extractTextFromContent(content)
+    let consumed = text.startsWith(previous) ? previous.length : id === this.streamingId ? text.length : 0
+    const parts = Array.isArray(content) ? content : [{ type: 'text', text }]
+    for (const [index, block] of parts.entries()) {
+      if (isRecord(block) && block.type === 'text' && typeof block.text === 'string') {
+        const delta = block.text.slice(consumed)
+        consumed = Math.max(0, consumed - block.text.length)
+        if (delta) this.emitAssistantDelta(activeRequest, delta, id)
+      } else {
         this.emitToolStartFromBlock(block, activeRequest)
         this.emitThinkingFromCompleteBlock(id, index, block, activeRequest)
       }
     }
-    const text = extractTextFromContent(content)
-    if (!text) return
-    const previous = this.textByMessage.get(id) || (streamed && this.streamedText) || ''
-    const delta = text.startsWith(previous) ? text.slice(previous.length) : streamed ? '' : text
-    if (delta) this.emitAssistantDelta(activeRequest, delta, id)
-    this.textByMessage.set(id, previous + delta)
+    if (text.startsWith(previous)) this.textByMessage.set(id, text)
   }
 
   private handleUserMessage(message: Extract<CliMessage, { type: 'user' }>, activeRequest: ActiveRequest): void {
@@ -475,6 +478,10 @@ export class ClaudeCliMessageRouter {
       return
     }
 
+    if (block.type === 'text' && typeof block.text === 'string' && block.text) {
+      this.streamedText += block.text
+      this.emitAssistantDelta(activeRequest, block.text, this.streamingId || undefined)
+    }
     activeRequest.streamBlocks.set(index, {
       id: `${block.type}-${activeRequest.requestId}-${index}`,
       type: block.type === 'text' ? 'text' : 'other',

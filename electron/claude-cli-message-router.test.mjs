@@ -168,3 +168,26 @@ test('Claude reconciles thinking snapshots per block and never publishes incompl
   assert.deepEqual(starts.map(start => events.filter(e => e.thinkingId === start.thinkingId)
     .reduce((text,e)=>e.content ?? text + (e.text ?? ''), '')), ['late snapshot', 'partial'])
 })
+
+test('Claude mixed snapshots keep block order and skip previously streamed text', () => {
+  const { ClaudeCliMessageRouter } = loadRouterModule()
+  for (const streamed of [false, true]) {
+    const events = []
+    const router = new ClaudeCliMessageRouter(event => events.push(event), () => ({}))
+    const request = createActiveRequest()
+    const stream = event => router.handleCliMessage({type:'stream_event',event},request)
+    if (streamed) {
+      stream({type:'message_start',message:{id:'mixed'}})
+      stream({type:'content_block_start',index:0,content_block:{type:'text',text:'first'}})
+    }
+    const snapshot = { type:'assistant', message:{id:'mixed',content:[
+      {type:'text',text:'first'}, {type:'thinking',thinking:'summary'},
+      {type:'text',text:'second'}, {type:'tool_use',id:'read',name:'Read',input:{}},
+      {type:'text',text:'last'},
+    ]}}
+    router.handleCliMessage(snapshot, request)
+    router.handleCliMessage(snapshot, request)
+    assert.deepEqual(events.filter(e=>['assistant_delta','thinking_delta','tool_start'].includes(e.type))
+      .map(e=>e.text ?? e.name), ['first','summary','second','Read','last'])
+  }
+})
