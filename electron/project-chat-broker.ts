@@ -494,6 +494,7 @@ export class ProjectChatBroker implements ClaudeChatEventSink {
           sessionId: persistedThread.chatState.sessionId,
           ...(persistedThread.chatState.sessionBackendId ? { sessionBackendId: persistedThread.chatState.sessionBackendId } : {}),
           ...directories, projectId: project.id,
+          ...(thread.chatState.items.some(item=>item.type==='message'&&item.group) || familyLink(thread.creationSource).parentThreadId ? {privateAudience:true} : {}),
           projectRuntimePrompt: !project.space?.home?.enabled && context.projectRuntimePrompt === true, permissionMode,
           ...(thread.purpose === 'home-plugin-card-customization' ? { promptMode: thread.purpose } : {}),
         }, pendingRequestId)

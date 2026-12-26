@@ -838,6 +838,9 @@ if (isRuntimeDevelopmentWindowProfile()) {
   contextBridge.exposeInMainWorld('desktop', desktopAdapter)
   contextBridge.exposeInMainWorld('claudeChat', claudeChatAdapter)
   contextBridge.exposeInMainWorld('projectChat', projectChatAdapter)
+  contextBridge.exposeInMainWorld('agentMemory', {
+    invoke: (action, input = {}) => ipcRenderer.invoke('memory:action', action, input),
+  } satisfies import('../src/memory-contract').MemoryBridge)
   contextBridge.exposeInMainWorld('weixin', {
     invoke: (action: import('../src/weixin').WxAction) => ipcRenderer.invoke('weixin:action', action),
     subscribe(callback: (state: import('../src/weixin').WxState) => void) {

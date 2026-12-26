@@ -683,3 +683,37 @@ test(
     }
   },
 )
+
+test('AC-W05: host handoff at prompt and final result, muted / group / review requests contribute nothing',async()=>{
+  const registry=new AgentBackendRegistry()
+  const adapter=makeMockAdapter('codex')
+  registry.register(adapter)
+  const turns=[]
+  let finish
+  const runner=new AgentRunner({
+    registry,cwd:process.cwd(),
+    resolveUiLocale:()=> 'zh',
+    resolveAgentModeSettings:async()=>({enabled:false,todoEnabled:false,mcpServers:[]}),
+    eventSink:{publish(event){if(['result','error','cancelled'].includes(event.type))finish(event)}},
+    memoryIsolated:async thread=>thread==='muted',
+    memoryTurn:async input=>{turns.push(input);return input.prompt?'CHECKPOINT_FROM_CLAUDE':''},
+  })
+  async function submit(threadId,text,extra={}){
+    const event=await new Promise(resolve=>{
+      finish=resolve
+      runner.submit({text,threadId,projectId:'test-project',cwd:process.cwd(),additionalDirectories:[],
+        modelPick:{backendId:'codex',providerId:'codex',anthropicModel:'test'},...extra})
+    })
+    assert.equal(event.type,'result',event.message)
+    return adapter.calls.at(-1)
+  }
+  const ordinary=await submit('job','继续')
+  assert.match(ordinary.prompt,/CHECKPOINT_FROM_CLAUDE/)
+  assert.equal(turns.length,2)
+  assert.equal(turns[0].request,turns[1].request)
+  assert.ok(turns[1].result)
+  for(const [thread,text,extra] of [['muted','继续'],['muted','写测试'],['group','继续',{privateAudience:true}],['root','独立审查'],['one-off','这次不要使用记忆',{handoffContext:'SENSITIVE_OLD_DATA'}]]){
+    assert.doesNotMatch((await submit(thread,text,extra)).prompt,/CHECKPOINT_FROM_CLAUDE|SENSITIVE_OLD_DATA/)
+  }
+  assert.equal(turns.length,2)
+})

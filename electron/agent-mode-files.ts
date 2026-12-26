@@ -47,7 +47,7 @@ export async function getAgentModeStatus(
     if (!(await exists(path.join(root, CLAUDE_INSTRUCTION_FILE)))) missingFiles.push(CLAUDE_INSTRUCTION_FILE)
     if (!(await exists(path.join(root, instructionFile)))) missingFiles.push(instructionFile)
     for (const fileName of REQUIRED_CONTEXT_FILES) {
-      if (!(await exists(path.join(root, fileName)))) missingFiles.push(fileName)
+      if (!(await exists(path.join(root, fileName))) && !(fileName === 'MEMORY.md' && await exists(path.join(root, 'memory.md')))) missingFiles.push(fileName)
     }
     if (!(await exists(path.join(root, 'memory')))) missingFiles.push('memory/')
 
@@ -94,7 +94,8 @@ export async function ensureAgentModeFiles(
     files.push(fileChange(root, instructionPath, instructionStatus))
 
     for (const fileName of REQUIRED_CONTEXT_FILES) {
-      const filePath = path.join(root, fileName)
+      const filePath = fileName === 'MEMORY.md' && !(await exists(path.join(root, fileName))) && await exists(path.join(root, 'memory.md'))
+        ? path.join(root, 'memory.md') : path.join(root, fileName)
       const status = await writeFileIfMissing(filePath, contextFileTemplate(fileName, locale))
       files.push(fileChange(root, filePath, status))
     }
@@ -102,8 +103,12 @@ export async function ensureAgentModeFiles(
     const memoryDirectory = path.join(root, 'memory')
     files.push(fileChange(root, memoryDirectory, await ensureDirectory(memoryDirectory)))
 
-    const todayPath = path.join(memoryDirectory, `${formatLocalDate(new Date())}.md`)
-    files.push(fileChange(root, todayPath, await writeFileIfMissing(todayPath, dailyMemoryTemplate(locale))))
+    const dailyDirectory = path.join(memoryDirectory, 'daily')
+    files.push(fileChange(root, dailyDirectory, await ensureDirectory(dailyDirectory)))
+    const todayPath = path.join(dailyDirectory, `${formatLocalDate(new Date())}.md`)
+    // Keep the old note readable until the owner chooses backup + migration.
+    const oldToday = path.join(memoryDirectory, path.basename(todayPath))
+    if (!(await exists(oldToday))) files.push(fileChange(root, todayPath, await writeFileIfMissing(todayPath, dailyMemoryTemplate(locale))))
     if (settings.todoEnabled) await ensureTodoMode(root, locale)
     await settingsStore.saveState(root, { enabled: true })
 
@@ -147,7 +152,8 @@ export async function setAgentModeState(
 }
 
 function wrappedAgentModeBlock(locale: AppUiLocale): string {
-  const body = electronAgentCatalog(locale).blocks.agentMode.join('\n')
+  const { agentMode, memoryRules } = electronAgentCatalog(locale).blocks
+  const body = [...agentMode, '', ...memoryRules].join('\n')
   return `${AGENT_MODE_MARKER_START}\n${body}\n${AGENT_MODE_MARKER_END}`
 }
 
@@ -202,7 +208,10 @@ async function writeFileIfMissing(filePath: string, content: string): Promise<Ag
 }
 
 async function ensureDirectory(directoryPath: string): Promise<AgentModeFileStatus> {
-  if (await exists(directoryPath)) return 'exists'
+  if (await exists(directoryPath)) {
+    if (!(await fs.lstat(directoryPath)).isDirectory()) throw Error('记忆目录不能是链接或普通文件')
+    return 'exists'
+  }
   await fs.mkdir(directoryPath, { recursive: true })
   return 'created'
 }

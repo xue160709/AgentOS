@@ -43,6 +43,8 @@ export class ClaudeAgentRunner {
     extraBackends: AgentBackendAdapter[] = [],
     resolveTool: () => CliAgentBackendConfig = () => ({enabled: true, executablePath: '', models: [], defaultModel: ''}),
     recordUsage?: (receipt: import('./activity/usage').Receipt) => void,
+    memoryTurn?: import('./agent-runner').AgentRunnerOptions['memoryTurn'],
+    memoryIsolated?: import('./agent-runner').AgentRunnerOptions['memoryIsolated'],
   ) {
     const registry = new AgentBackendRegistry()
     registry.register(
@@ -66,6 +68,8 @@ export class ClaudeAgentRunner {
       resolveUiLocale,
       observeEvent,
       recordUsage,
+      memoryTurn,
+      memoryIsolated,
     })
   }
 

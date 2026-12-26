@@ -1,5 +1,7 @@
 # AgentOS 全量验收清单
 
+- [ ] 2026-12-26 UserBank 记忆与跨 CLI 接续，修订 11。双仓开发自检通过，38 项独立验收尚未签发，旧服务保持不变。[开发自检](changes/active/chg-20261226-userbank/verification.md) · [独立验收计划](changes/active/chg-20261226-userbank/ExampleMapping.md)
+
 - [x] 2026-12-24 工具账号与型号选择，修订 2 独立验收 84e029f。AC-AUTH-001 至 005 和 DI-1 通过，全量 811/811。[记录](changes/archive/2026/chg-20261224-cli-account/verification.md)
 
 - [x] 2026-12-24 群聊与子对话，修订 1，独立正式验收 `0d21844736466ce47f1e9397a0a641d2050c3985`。AC-GT-001 至 009 和 DI-GT-001 至 004 全部通过，串行回归 793/793。五组生产窗口使用模拟 CLI，另有四端真实回包与用量复算。[验收记录](changes/archive/2026/chg-20261224-group-threads/verification.md) · [完整报告](test-results/group-threads/attempt-3/report.md)

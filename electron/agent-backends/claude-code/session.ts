@@ -90,7 +90,7 @@ export class ClaudeCliSession {
     }
     try {
       const launch = cliInvocation(executable,args)
-      this.child = spawn(launch.command,launch.args, { cwd, env: env as NodeJS.ProcessEnv, windowsHide: true, shell: false, stdio: 'pipe' })
+      this.child = spawn(launch.command,launch.args, { cwd, env: { ...env as NodeJS.ProcessEnv, AGENTOS_MEMORY_HOST: '1' }, windowsHide: true, shell: false, stdio: 'pipe' })
     } catch (error) {
       this.cleanup()
       throw error

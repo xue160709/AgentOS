@@ -23,7 +23,7 @@ function loadWorkspaceSession(cache = new Map()) {
       const candidate = resolve(dirname(modulePath), `${specifier}.ts`)
       if (existsSync(candidate)) return loadWorkspaceSessionModule(candidate, cache)
     }
-    return require(specifier)
+    return createRequire(modulePath)(specifier)
   }
   Function('exports', 'module', 'require', outputText)(module.exports, module, localRequire)
   return module.exports
@@ -42,7 +42,7 @@ function loadWorkspaceSessionModule(modulePath, cache) {
       const candidate = resolve(dirname(modulePath), `${specifier}.ts`)
       if (existsSync(candidate)) return loadWorkspaceSessionModule(candidate, cache)
     }
-    return require(specifier)
+    return createRequire(modulePath)(specifier)
   }
   Function('exports', 'module', 'require', outputText)(module.exports, module, localRequire)
   return module.exports

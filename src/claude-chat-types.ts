@@ -118,6 +118,8 @@ export type ClaudeChatSubmitPayload = {
   retryHandoffContext?: string
   /** 仅主进程构造，供恢复既有会话时补入最近的公开群聊。 */
   discussionDelta?: string
+  /** Group and child threads must not contribute to project handoffs. */
+  privateAudience?: boolean
   /** 特殊提示词通道；普通聊天省略 / Special prompt channel; omitted for normal chat */
   promptMode?: 'home-plugin-customization' | 'home-plugin-card-customization' | 'home-plugin-task-run'
   /**

@@ -1,0 +1,26 @@
+[workspace]
+members = ["target/userbank-core"]
+resolver = "2"
+
+[package]
+name = "agentos-memory-desktop"
+edition = "2021"
+version = "0.1.0"
+rust-version = "1.89"
+publish = false
+license = "MIT"
+description = "Private AgentOS adapter for UserBank, local sources and legacy SQLite"
+
+[[bin]]
+name = "agentos-memory-desktop"
+path = "src/desktop/main.rs"
+
+[dependencies]
+userbank-memory = { path = "target/userbank-core" }
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+rusqlite = { version = "0.37", features = ["bundled", "extra_check", "hooks", "limits"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+uuid = { version = "1", features = ["v4"] }
+
+tempfile = "3"

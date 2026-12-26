@@ -16,6 +16,7 @@ import {
   type RefObject,
 } from 'react'
 import { MultimodalGroup } from '@xue160709/omni-ui-react'
+import { BookOpen } from 'lucide-react'
 import { IconInline } from '../icon-inline'
 import { SemanticButton, semanticAliases } from '../multimodal/semantic-controls'
 import type { RecentChat } from '../cli-activity'
@@ -66,6 +67,7 @@ type ContextMenuState = {
 
 import { useWeixinVisible } from './WeixinPage'
 type AppShellSidebarProps = {
+  onOpenMemory: () => void
   onOpenWeixin: () => void
   recent?: RecentChat
   onOpenRecent?: (item: RecentChat) => void
@@ -128,6 +130,7 @@ type AppShellSidebarProps = {
 
 /** 可拖拽分割的可折叠侧栏 / Resizable collapsible sidebar with splitter affordance */
 export function AppShellSidebar({
+  onOpenMemory,
   onOpenWeixin,
   recent,
   onOpenRecent,
@@ -728,6 +731,11 @@ export function AppShellSidebar({
               </>
             ) : (
               <>
+                <button type="button" data-testid="memory-nav" data-mm-label={t('shell.viewMemory')} onClick={onOpenMemory}
+                  aria-current={activeViewId === 'memory' ? 'page' : undefined}
+                  className={`app-nav-item${activeViewId === 'memory' ? ' is-active' : ''}`}>
+                  <BookOpen size={16} strokeWidth={1.65} /><span>{t('shell.viewMemory')}</span>
+                </button>
                 {visibleWeixin && <button data-mm-label={t('wx.title')} type="button" data-testid="weixin-nav" onClick={onOpenWeixin}
                   aria-current={activeViewId === 'weixin' ? 'page' : undefined}
                   className={`app-nav-item${activeViewId === 'weixin' ? ' is-active' : ''}`}>
@@ -1152,7 +1160,7 @@ export function AppShellSidebar({
                                 <div className="app-thread-empty">{t('sidebar.noThreadHistory')}</div>
                               ) : null}
                               {displayedThreads.map(({thread,depth}, threadIndex) => {
-                                const isThreadActive = activeViewId !== 'weixin' && !recent && activeThreadId === thread.id
+                                const isThreadActive = activeViewId !== 'weixin' && activeViewId !== 'memory' && !recent && activeThreadId === thread.id
                                 const isConfirming = confirmingArchiveThreadId === thread.id
                                 const isPinned = Boolean(thread.pinnedAt)
                                 const isHomePluginThread =

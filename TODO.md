@@ -10,9 +10,10 @@
 - 2026-07-05 模块验收快照：11 个 prd 模块、124 个验收场景中 115 ✅ / 0 ❌ / 9 ⚠️ / 0 ⬜（`desktop-shell-settings-release` 的真实托盘/macOS 语音权限人工项；`multimodal-voice-control` 的 live Provider、真实语音悬浮窗、helper 异常恢复、真实打开应用与默认浏览器打开人工项）。
 - 本节主线为 **omni-ui 多模态组件融合和语音命令窗口**。第一阶段可靠性修复见 [验收记录](changes/archive/2026/chg-20261217-voice-reliability/verification.md) 和 [540 句口语报告](changes/archive/2026/chg-20261217-voice-reliability/view.html)。这批增量检查与原模块的人工项分开计数。
 
-## UserBank 个人记忆与 MCP
+## UserBank 记忆与跨 CLI 接续
 
-- [ ] 按 AgentOS 设计完整迁入 UserBank 0.4，五表项目库支持跨 CLI 接续。[语义模型](changes/active/chg-20261226-userbank/memory-model.md)已确认为[SQLite 与引擎设计](changes/active/chg-20261226-userbank/memory-engine.md)基础，独立验收通过后才切换旧服务。[方案](changes/active/chg-20261226-userbank/view.html) · [38 项任务](changes/active/chg-20261226-userbank/TODO.md) · [30 项验收](changes/active/chg-20261226-userbank/ExampleMapping.md)
+- [x] 修订 11 双仓实现与开发自检。userbank-core/cli 单独维护内核、命令和 Skill，AgentOS 锁定上游并打包。已验证隔离画像预览、工作记忆 Hook、长期记忆、AgentOS 管理页和本地测试包。[一页总览](changes/active/chg-20261226-userbank/view.html) · [开发证据](changes/active/chg-20261226-userbank/verification.md)
+- [ ] 先固定上游版本，再完成剩余兼容与三端实测、正式分发和回退演练，冻结候选版本并独立验收 38 项。通过后才执行 2 项现场复查。当前未动旧服务。[执行清单](changes/active/chg-20261226-userbank/TODO.md) · [验收](changes/active/chg-20261226-userbank/ExampleMapping.md)
 
 ## 右侧多标签工作区
 

@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="change-status" content="implementing">
+<meta name="change-revision" content="11">
+<meta name="change-stage" content="实施中">
+<title>AgentOS 记忆 · 修订 11</title>
+<style>
+  :root{color-scheme:light dark;--ink:light-dark(#202124,#ececec);--muted:light-dark(#666a71,#adadb1);--line:light-dark(#dfdfe0,#38383a);--soft:light-dark(#f7f7f8,#202023);--link:light-dark(#1f5d99,#9bc4f7)}
+  *{box-sizing:border-box}
+  body{margin:0 auto;padding:44px 26px 80px;max-width:1000px;font:15px/1.75 -apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif;color:var(--ink);background:light-dark(#fff,#151516)}
+  header,nav,.flow{display:flex;gap:18px;align-items:baseline;flex-wrap:wrap}
+  header,figcaption,small{color:var(--muted);font-size:13px} header{justify-content:space-between}
+  h1,h2,h3{font-weight:620;line-height:1.35;letter-spacing:-.02em}h1{font-size:clamp(25px,4.2vw,41px);margin:43px 0 8px}h2{font-size:21px;margin:0 0 13px}h3{font-size:16px;margin:5px 0}
+  a{color:var(--link);text-underline-offset:4px;text-decoration-thickness:1px}nav{margin-top:17px;font-size:14px;gap:7px 20px}
+  section{margin-top:35px;padding-top:25px;border-top:1px solid var(--line)}
+  section:first-of-type{border:0;margin-top:26px;padding:18px 22px;background:var(--soft);border-radius:13px}section:first-of-type h2{font-size:15px;margin-bottom:5px}
+  p{margin:6px 0 12px}.muted{color:var(--muted)}figure{margin:20px 0 8px}img{display:block;max-width:100%;height:auto;border-radius:12px;border:1px solid var(--line)}figcaption{margin-top:7px}
+  .flow>div{flex:1 1 200px;border-top:2px solid var(--line);padding:14px 0 0}.flow p{font-size:14px;color:var(--muted)}
+  code{font: .93em ui-monospace,monospace;overflow-wrap:anywhere}summary{cursor:pointer;padding:10px 0;color:var(--link)}summary:focus-visible,a:focus-visible{outline:2px solid var(--link);outline-offset:4px}
+  .checks{display:grid;grid-template-columns:minmax(7em,1fr) 3fr;font-size:14px}.checks>*{border-bottom:1px solid var(--line);padding:12px 0}.checks b{font-weight:550}
+  @media(max-width:570px){body{padding:25px 18px 60px}h1{margin-top:24px}section{margin-top:24px}.checks{display:block}.checks b{display:block;padding-bottom:0;border:0}.checks div{padding-top:3px}.flow{gap:6px}header{gap:5px}}
+</style>
+</head>
+<body>
+<header><span>AgentOS　/　记忆</span><span>修订 11　·　开发自检　·　旧服务仍在使用</span></header>
+<h1>在 Codex 做到一半，换 Claude 继续</h1>
+<p class="muted">短期进度自动交接，长期决定按需查写。打开左侧「记忆」，就能看到保存了什么。</p>
+<section>
+  <h2>现在需要你决定什么</h2>
+  <p>当前无需操作。按已确认的安排，先由独立验收者核对候选版本，通过后才备份并逐端切换。跨端测试使用合成数据。本人画像另在隔离私有库检查，正式配置保持原样。</p>
+  <nav><a href="product.md">完整方案</a><a href="TODO.md">执行清单</a><a href="verification.md">开发自检记录</a><a href="ExampleMapping.md">独立验收表</a></nav>
+</section>
+<section>
+  <h2>一次工作如何接上</h2>
+  <div class="flow">
+    <div><small>01　Codex 收尾</small><h3>已完成导出，测试通过</h3><p>Hook 从本轮结果提取进度和下一步。保存 24 小时，留在本机，不复制聊天记录。</p></div>
+    <div><small>02　Claude Code 接手</small><h3>“继续检查空文件”</h3><p>同一项目收到尚未读过的交接。以当前代码为准重新核对。普通无关问题跳过。</p></div>
+    <div><small>03　保留长期决定</small><h3>“以后默认离线导出”</h3><p>按需调用 CLI。写入成功后，其他已获准的端能查到该项目的决定。交接过期不影响决定。</p></div>
+  </div>
+  <a href="memory-model.md">哪些值得记，哪些要跳过</a>
+</section>
+<section>
+  <h2>一个入口，看清全部内容</h2>
+  <p>按个人、项目、工作记忆或长期记忆查看。接入、来源和旧库收在「更多」。不会在日常对话里弹出整理请求。</p>
+  <figure><a href="screenshots/desktop-light.png"><img src="screenshots/desktop-light.png" width="1390" height="820" alt="AgentOS 浅色桌面，左侧记忆入口与范围分类，中间标题和摘要，右侧查看长期偏好。"></a><figcaption>实际 Electron 窗口 · 合成资料，点击查看原图</figcaption></figure>
+  <details><summary>查看深色模式下的工作交接</summary><figure><img src="screenshots/work-dark.png" width="1020" height="705" alt="深色窗口中的临时工作进度，标明来源、时效和未核实状态。"></figure></details>
+  <a href="design.md">界面与操作说明</a>
+</section>
+<section>
+  <h2>退出 AgentOS 也能用</h2>
+  <p>新版 CLI、共享内核、Hook 和 Skill 在 <code>userbank-core/cli</code> 独立维护。AgentOS 保留桌面适配，打包时取用锁定版本。安装包携带本机命令、受限桌面助手、Skill 和整理指南。客户端按事件直接调用包内程序。没有常驻服务、记忆 MCP 或 HTTP 端口。</p>
+  <p>项目保留手写的 <code>MEMORY.md</code>，共享条目单独放在 <code>memory/entries/</code>。个人资料、交接、授权和历史留在本机。用户自行管理 Git。</p>
+  <nav><a href="memory-engine.md">权限、命令与迁移</a><a href="../../../native/memory/README.md">构建和复测</a><a href="exploration.md">决策记录</a></nav>
+</section>
+<section>
+  <h2>已经验证到哪一步</h2>
+  <div class="checks">
+    <b>双仓构建</b><div>CLI 已独立编译。在空目录核对两仓构建，缺件或版本不一致会停止。macOS arm64 本地包在空 PATH 下完成读写和交接。</div>
+    <b>画像预览</b><div>12 份原文保存在本机隔离个人库，外部 CLI 可见 0 条。此报告仅附合成资料截图。</div>
+    <b>Codex 与 Claude</b><div>实际客户端进程完成双向 Hook 交接，Codex 通过工具写入长期决定，Claude 通过工具读回。本机固定模型回复，不代表真实模型一定主动调用。</div>
+    <b>agy</b><div>合成事件与真实进程握手已测，隔离账号尚未登录，真实会话往返待测。</div>
+    <b>切换门槛</b><div>38 项独立验收尚未签发。通过后再做 2 项现场复查。正式签名、公证、其他平台与回退仍需独立核对。</div>
+  </div>
+</section>
+</body>
+</html>

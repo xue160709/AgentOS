@@ -2,7 +2,7 @@
 
 | Change ID | 标题 | 状态 | 路径 |
 |---|---|---|---|
-| `chg-20261226-userbank` | UserBank 个人与项目记忆、跨 CLI 接续 | 修订 2 · 切换前独立验收 | [方案](active/chg-20261226-userbank/view.html) · [任务](active/chg-20261226-userbank/TODO.md) |
+| `chg-20261226-userbank` | UserBank Skill、CLI 与 Hook | 修订 11 · UserBank Core 独立 CLI，AgentOS 锁定打包并完成开发自检，待独立验收，未切换 | [方案](active/chg-20261226-userbank/view.html) · [任务](active/chg-20261226-userbank/TODO.md) |
 | `chg-20261226-command-window` | 命令窗口精简与快捷操作 | 已归档（delivered · 开发自检） | [实测界面](archive/2026/chg-20261226-command-window/view.html) · [自检记录](archive/2026/chg-20261226-command-window/verification.md) |
 | `chg-20261226-native-columns` | 补全独立阅读与写作项目 | delivered · 修订 1 · 5 项待验收 | [界面](deferred/chg-20261226-native-columns/view.html) · [自检](deferred/chg-20261226-native-columns/TODO.md) |
 | `chg-20261225-file-actions` | 项目文件操作 | 已归档（verified · 4/4） | [截图](archive/2026/chg-20261225-file-actions/view.html) · [验收](archive/2026/chg-20261225-file-actions/TODO.md) |

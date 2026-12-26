@@ -16,7 +16,13 @@
   "type": "module",
   "main": "dist-electron/main.js",
   "scripts": {
-    "dev": "npm run build:speech-cli && vite",
+    "dev": "npm run build:memory -- --debug && npm run build:speech-cli && vite",
+    "build:memory": "node scripts/build-memory.mjs",
+    "memory:pin": "node scripts/userbank-core.cjs --pin",
+    "test:memory": "npm run build:memory -- --debug && cargo test --workspace --locked --manifest-path native/memory/Cargo.toml && node --test native/memory/tests/desktop.test.mjs native/memory/tests/handoff.mjs",
+    "verify:memory:ui": "electron scripts/verify-voice-window.cjs --memory",
+    "verify:memory:clients": "node scripts/verify-memory-clients.mjs",
+    "verify:memory:package": "node scripts/verify-memory-package.mjs",
     "build:speech-cli": "node scripts/build-speech-cli.mjs",
     "typecheck": "tsc",
     "test:electron": "node --test electron/*.test.mjs",
@@ -36,10 +42,10 @@
     "verify:voice-project-chat": "electron scripts/verify-voice-window.cjs --project-chat",
     "verify:omni-sdk": "node scripts/build-voice-dev-fixture.mjs && electron scripts/verify-voice-window.cjs --sdk",
     "test:home-plugin": "node .agents/skills/a2ui-project-home-panel/scripts/validate_home_plugin.js --allow-missing",
-    "build": "npm run build:speech-cli && tsc && vite build && electron-builder --config electron-builder.config.cjs",
+    "build": "npm run build:memory && npm run build:speech-cli && tsc && vite build && electron-builder --config electron-builder.config.cjs",
     "build:icons:win": "node scripts/generate-windows-icon.mjs",
-    "build:local": "npm run build:speech-cli && tsc && vite build && electron-builder --config electron-builder.config.cjs --publish never",
-    "release": "npm run build:speech-cli && tsc && vite build && electron-builder --config electron-builder.config.cjs --publish always",
+    "build:local": "npm run build:memory && npm run build:speech-cli && tsc && vite build && electron-builder --config electron-builder.config.cjs --publish never",
+    "release": "npm run build:memory && npm run build:speech-cli && tsc && vite build && electron-builder --config electron-builder.config.cjs --publish always",
     "preview": "vite preview"
   },
   "devDependencies": {

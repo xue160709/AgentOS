@@ -1,3 +1,4 @@
+import { MemoryPage } from './memory/MemoryPage'
 import { WorkspaceFileActions } from './WorkspaceFileActions'
 /**
  * 中央工作区：聊天页、文档、设置与侧栏抽屉协同。
@@ -133,6 +134,7 @@ type AppShellWorkspaceProps = {
   threadRunStates: Record<string, ThreadRunState>
   chatRef: RefObject<ChatPageHandle | null>
   onStatusChange: (text: string) => void
+  onPrivateThread: () => Promise<void>
   onNewThread: (projectId?: string, options?: CreateWorkspaceThreadOptions) => string | void
   onForkThread: (projectId: string, items: TranscriptItem[], title: string, model?: string, modelPick?: ChatModelPick) => void
   onCreateProject: (mode: 'scratch' | 'existing') => void | Promise<void>
@@ -194,6 +196,7 @@ export function AppShellWorkspace({
   chatRef,
   onStatusChange,
   onNewThread,
+  onPrivateThread,
   onForkThread,
   onCreateProject,
   onDevelopProjectApp,
@@ -277,7 +280,7 @@ export function AppShellWorkspace({
   const showConversationFlow = surface === 'chat'
   const showProjectApp = surface === 'app' && activeViewId === 'home' && !activeWorkspaceTab && !recent
   const showAgentModeToolbar = activeViewId === 'home' && !showConversationFlow
-  const showAgentStatusToolbar = activeViewId !== 'weixin' && (activeViewId !== 'home' || showConversationFlow)
+  const showAgentStatusToolbar = activeViewId !== 'memory' && activeViewId !== 'weixin' && (activeViewId !== 'home' || showConversationFlow)
   const isRuntimeActive = Boolean(!recent && activeWorkspaceTab && activeRuntimeDefinition && activeViewId === 'home')
   const activeRuntimePreviewId = isRuntimeActive && activeWorkspaceTab && activeRuntime
     ? `preview-${activeWorkspaceTab.id}-${activeRuntime.generation}`
@@ -686,7 +689,7 @@ export function AppShellWorkspace({
               aria-expanded={discussionTab===tab} onClick={()=>toggleSidePanelTab(tab)}>
               {tab==='btw'?'BTW':label('teamTab')}
             </button>)}
-            {!recent && !isRuntimeActive && activeViewId !== 'weixin' ? <SemanticButton
+            {!recent && !isRuntimeActive && activeViewId !== 'memory' && activeViewId !== 'weixin' ? <SemanticButton
               type="button"
               className={`btn btn-toolbar${folderToolbarActive ? ' is-active' : ''}`}
               id="btn-toggle-file-panel"
@@ -806,6 +809,7 @@ export function AppShellWorkspace({
             onRunProjectSkill={onRunProjectSkill}
             onStopProjectSkillRun={onStopProjectSkillRun}
           />
+          {activeViewId === 'memory' && <MemoryPage onPrivateThread={onPrivateThread} />}
           {activeViewId === 'weixin' && <WeixinPage />}
           {!isRuntimeActive ? <DocsPage hidden={activeViewId !== 'docs'} /> : null}
           {!isRuntimeActive && activeViewId === 'settings' ? (
@@ -852,7 +856,7 @@ export function AppShellWorkspace({
               if (discussionTab === 'btw') setSidePanel({ open: false, tab: 'btw' })
               onSelectThread(id)
             }}/>}
-          open={activeViewId !== 'weixin' && !recent && sidePanel.open}
+          open={activeViewId !== 'memory' && activeViewId !== 'weixin' && !recent && sidePanel.open}
           activeTab={sidePanel.tab}
           onActiveTabChange={(tab) => setSidePanel((prev) => ({ ...prev, open: true, tab }))}
           onClose={() => setSidePanel((prev) => ({ ...prev, open: false }))}

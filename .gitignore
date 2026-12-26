@@ -45,4 +45,14 @@ package-lock.json
 /prd-old
 /test-results
 /.agents
-/changes
+/changes/*
+!/changes/active/
+/changes/active/*
+!/changes/active/chg-20261226-userbank/
+/changes/active/chg-20261226-userbank/*
+!/changes/active/chg-20261226-userbank/*.md
+!/changes/active/chg-20261226-userbank/view.html
+!/changes/active/chg-20261226-userbank/screenshots/
+
+/native/memory/target/
+/.memory-deps/

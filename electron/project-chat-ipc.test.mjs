@@ -486,7 +486,7 @@ test('path recovery is limited to the fixed project window capability', async ()
 
 test('preload profile is controlled only by the exact Main additionalArgument', () => {
   const main = loadPreloadProfile(['electron', 'app'])
-  assert.deepEqual(main.exposed, ['workspaceMedia', 'sideTerminal', 'desktop', 'claudeChat', 'projectChat', 'weixin'])
+  assert.deepEqual(main.exposed, ['workspaceMedia', 'sideTerminal', 'desktop', 'claudeChat', 'projectChat', 'agentMemory', 'weixin'])
   const runtime = loadPreloadProfile(['electron', 'app', '--agentos-window-kind=runtime-development'])
   assert.deepEqual(runtime.exposed, ['runtimeChat'])
   const project = loadPreloadProfile(['electron', 'app', '--agentos-window-kind=project-chat'])

@@ -79,6 +79,7 @@ import type {
   RuntimeEvent,
 } from './types'
 import type { RecentChat } from '../cli-activity'
+import { MemoryPage } from './memory/MemoryPage'
 import { AppShellSidebar } from './AppShellSidebar'
 import { ProjectSettingsDialog, type ProjectSettingsDraft } from './ProjectSettingsDialog'
 import type { ConfigureProject } from '../project-app/contract'
@@ -2827,7 +2828,7 @@ export function AppShell() {
 
   const isNavigationEntryValid = useCallback(
     (entry: AppNavigationEntry): boolean => {
-      if (entry.kind === 'settings' || entry.kind === 'weixin') return true
+      if (entry.kind === 'settings' || entry.kind === 'memory' || entry.kind === 'weixin') return true
       const workspace = chatWorkspace
       if (!workspace) return false
       if (entry.kind === 'workspace-tab') {
@@ -2848,6 +2849,7 @@ export function AppShell() {
 
   const currentNavigationEntry = useMemo<AppNavigationEntry | null>(() => {
     if (!chatWorkspace) return null
+    if (activeViewId === 'memory') return { kind: 'memory' }
     if (activeViewId === 'weixin') return { kind: 'weixin' }
     if (activeViewId === 'settings') {
       return { kind: 'settings', category: settingsCategory }
@@ -2888,6 +2890,7 @@ export function AppShell() {
 
   const applyNavigationEntry = useCallback(
     (entry: AppNavigationEntry) => {
+      if (entry.kind === 'memory') { navigateAppView('memory'); return }
       if (entry.kind === 'weixin') { navigateAppView('weixin'); return }
       if (entry.kind === 'settings') {
         openSettingsCategory(entry.category)
@@ -3164,6 +3167,13 @@ export function AppShell() {
     /> : null}
   </>
 
+  if (!activeProject && activeViewId === 'memory') {
+    return <div className="app-shell" id="app-shell"><main className="memory-standalone">
+      <button className="btn btn-ghost no-drag" type="button" data-mm-label={t('sidebar.backToApp')}
+        onClick={() => navigateAppView('home')}>{t('sidebar.backToApp')}</button>
+      <MemoryPage />
+    </main></div>
+  }
   const openingMcp = activeViewId === 'settings' && settingsCategory === 'mcp'
   if (chatWorkspace.projects.length === 0 && chatWorkspace.workspaceTabs.length === 0 && !openingMcp) {
     return (
@@ -3179,6 +3189,7 @@ export function AppShell() {
               className="btn btn-ghost workbench-first-open" disabled={localAppDialogBusy || initialModelBusy} onClick={openLocalAppEntry}>
               <IconInline name="folder" />{t('runtime.firstOpen')}
             </button>
+            <button type="button" className="btn btn-ghost" data-mm-label={t('shell.viewMemory')} onClick={() => navigateAppView('memory')}>{t('shell.viewMemory')}</button>
           </header>
 
           <div className="app-shell-empty__flow" aria-label={t('shell.initFlowAria')}>
@@ -3527,7 +3538,7 @@ export function AppShell() {
   // --- Primary layout once a project exists: sidebar rail + workspace stack / 存在项目后的主布局：侧栏轨道 + 工作区堆叠 ---
   // 首页、对话和本地应用共用路由，但在语音上下文里是不同的操作范围。
   const homeScope = activeRuntimeDefinition ? 'runtime' : activeThread ? 'chat' : 'home'
-  const multimodalPageId = activeViewId === 'weixin' ? 'agentos.page.weixin' :
+  const multimodalPageId = activeViewId === 'memory' ? 'agentos.page.memory' : activeViewId === 'weixin' ? 'agentos.page.weixin' :
     activeViewId === 'settings'
       ? `agentos.page.settings.${settingsCategory}`
       : activeViewId === 'docs'
@@ -3538,13 +3549,13 @@ export function AppShell() {
     chat: t('nav.home'),
     runtime: t('localApp.section'),
   }
-  const multimodalPageTitle = activeViewId === 'weixin' ? t('wx.title') :
+  const multimodalPageTitle = activeViewId === 'memory' ? t('shell.viewMemory') : activeViewId === 'weixin' ? t('wx.title') :
     activeViewId === 'settings'
       ? t(settingsWorkspaceTitleKey(settingsCategory))
       : activeViewId === 'docs'
         ? t(VIEW_HEADING_KEYS.docs)
         : homeTitle[homeScope]
-  const multimodalPageRoute = activeViewId === 'weixin' ? '#weixin' :
+  const multimodalPageRoute = activeViewId === 'memory' ? '#memory' : activeViewId === 'weixin' ? '#weixin' :
     activeViewId === 'settings'
       ? `#settings/${settingsCategory}`
       : activeViewId === 'docs'
@@ -3575,6 +3586,10 @@ export function AppShell() {
           <WorkspaceSaveErrorNotice error={workspaceSaveError} retrying={workspaceSaveRetrying} onRetry={() => void retryWorkspaceSave()} retryLabel={t('runtime.retryWorkspaceSave')} />
           {runtimeFeedback}
           <AppShellSidebar
+            onOpenMemory={() => {
+              void setActiveLocalAppPreviewVisible(false)
+              navigateAppView('memory')
+            }}
             onOpenWeixin={() => {
               void setActiveLocalAppPreviewVisible(false)
               navigateAppView('weixin')
@@ -3678,6 +3693,17 @@ export function AppShell() {
             threadRunStates={threadRunStates}
             chatRef={chatRef}
             onStatusChange={setHeaderStatus}
+            onPrivateThread={async () => {
+              if (!activeProject || !window.agentMemory) throw Error(t('chat.errorGeneric'))
+              const project = activeProject.id
+              const thread = projectChatEnabled
+                ? await createBrokerThread(project, { activate: false })
+                : createThreadInProject(project, { activate: false })
+              if (!thread) throw Error(t('chat.errorGeneric'))
+              await window.agentMemory.invoke('memory_isolate_thread', { thread })
+              if (projectChatEnabled) await refreshProjectChatSnapshot(project)
+              selectThread(thread)
+            }}
             onNewThread={createThreadInProject}
             onForkThread={forkThreadInProject}
             onCreateProject={createProject}

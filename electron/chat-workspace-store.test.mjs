@@ -37,7 +37,7 @@ function loadTsModule(modulePath, cache = new Map()) {
       const candidate = resolve(dirname(resolvedPath), `${specifier}.ts`)
       if (existsSync(candidate)) return loadTsModule(candidate, cache)
     }
-    return require(specifier)
+    return createRequire(resolvedPath)(specifier)
   }
   Function('exports', 'module', 'require', outputText)(module.exports, module, localRequire)
   return module.exports

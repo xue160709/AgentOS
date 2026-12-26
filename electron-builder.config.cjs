@@ -43,4 +43,41 @@ if (teamId) {
   base.mac = { ...base.mac, notarize: false };
 }
 
+// Package the pinned UserBank CLI and its Skill with the local desktop adapter.
+const { checkMemoryBinary } = require('./scripts/check-memory-binary.cjs')
+const core = require('./scripts/userbank-core.cjs')
+const memoryRoot = path.join(__dirname, 'native', 'memory')
+const binaries = ['userbank-memory', 'agentos-memory-desktop'].map(name => name + (process.platform === 'win32' ? '.exe' : ''))
+if (process.platform === 'darwin') {
+  base.mac.binaries = [...(base.mac.binaries ?? []), ...binaries.map(name => 'Contents/Resources/memory/' + name)]
+}
+const fromMemory = (file, dest) => ({ from: path.join(memoryRoot, file), to: 'memory/' + dest })
+base.extraResources = [
+  ...(base.extraResources ?? []),
+  ...binaries.map(name => fromMemory('target/release/' + name, name)),
+  fromMemory('target/userbank-core/skill', 'skill'),
+  fromMemory('target/userbank-core/LICENSE', 'LICENSE'),
+]
+base.beforePack = ({ arch, electronPlatformName }) => {
+  core.verify()
+  core.verify(core.stage)
+  const target = require('builder-util').Arch[arch]
+  if (target !== process.arch || electronPlatformName !== process.platform) throw Error('Cross-target memory helper unavailable: ' + target)
+  for (const name of binaries) {
+    const file = path.join(memoryRoot, 'target', 'release', name)
+    checkMemoryBinary(file, electronPlatformName, target)
+  }
+  for (const file of ['SKILL.md', 'references/organize.md']) fs.accessSync(path.join(core.stage,'skill',file))
+}
+// Only package-owned files may be executed by the installed hooks. Exercise
+// the actual Resources directory before signing/publishing, in a temporary HOME.
+base.afterPack = ({ appOutDir, electronPlatformName, packager }) => {
+  const resources = electronPlatformName === 'darwin'
+    ? path.join(appOutDir, packager.appInfo.productFilename + '.app', 'Contents', 'Resources')
+    : path.join(appOutDir, 'resources')
+  const run = require('node:child_process').spawnSync(process.execPath,
+    [path.join(__dirname,'scripts/verify-memory-package.mjs'), resources],
+    { stdio:'inherit', timeout:120000, env:{ ...process.env, AGENTOS_MEMORY_PRE_SIGN:'1' } })
+  if (run.error || run.status !== 0) throw run.error ?? Error('Packaged AgentOS memory check failed')
+}
 module.exports = base;

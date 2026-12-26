@@ -16,7 +16,7 @@ import type {
 } from '../claude-chat-types'
 
 /** 顶部主导航视图 / Primary shell view id */
-export type AppViewId = 'weixin' | 'home' | 'docs' | 'settings'
+export type AppViewId = 'memory' | 'weixin' | 'home' | 'docs' | 'settings'
 
 /** Runtime directory trust state / Runtime 目录信任状态 */
 export type RuntimeTrustStatus = 'trusted' | 'revoked'

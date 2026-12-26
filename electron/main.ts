@@ -1,3 +1,4 @@
+import { MemoryService, memoryPaths, dispatchMemory } from './memory-service'
 import { bindSideTools } from './side-tools'
 import { ProjectAppEngine } from './project-app/engine'
 import { createPageServices, hasDirtyWriting } from '../integrations/intelligent-pages/host'
@@ -255,6 +256,7 @@ let voiceCommandWindow: BrowserWindow | null = null
 let tray: Tray | null = null
 let isQuitting = false
 let currentTrayLocale: TrayLocale = 'zh'
+let agentMemory: MemoryService | undefined
 let claudeAgentRunner: ClaudeAgentRunner | null = null
 let claudeChatEventMultiplexer: ClaudeChatEventMultiplexer | null = null
 let weixinChannel: WeixinService | undefined
@@ -587,6 +589,8 @@ function createWindow() {
     ],
     () => getAgentBackendSettingsStore().getBackendConfig('claude-code'),
     recordActivity,
+    turn => agentMemory?.turn(turn) ?? Promise.resolve(''),
+    thread => agentMemory?.isolated(thread) ?? Promise.resolve(false),
   )
 
   taskHomePluginManager = new TaskHomePluginManager({
@@ -1918,6 +1922,21 @@ if (gotSingleInstanceLock) {
     mcpService = new McpService(agentModeSettingsStore,url=>shell.openExternal(url))
     app.once('will-quit',()=>mcpService.close())
     chatWorkspaceStore = new ChatWorkspaceStore(userDataPath)
+    agentMemory = new MemoryService(
+      memoryPaths(app.isPackaged ? process.resourcesPath : app.getAppPath(), app.isPackaged),
+      () => {
+        const workspace = getChatWorkspaceStore()
+        return (workspace.current() ?? workspace.read())?.projects.filter(p => !p.pathMissing).map(p => ({
+          id: p.id, name: p.name, root: p.path, additional: p.space?.folders.slice(1).map(f => f.path) ?? [],
+        })) ?? []
+      },
+      file => shell.showItemInFolder(file),
+    )
+    ipcMain.handle('memory:action', (event, action: unknown, input: unknown) => {
+      const invoke = async () => dispatchMemory(agentMemory, win,
+        VITE_DEV_SERVER_URL ?? pathToFileURL(path.join(RENDERER_DIST, 'index.html')).href, event, action, input)
+      return action === 'memory_access' ? runChatWorkspaceOperation(invoke) : invoke()
+    })
     chatWorkspaceCoordinator = new ChatWorkspaceCoordinator()
     void runAttachmentThumbnailMigration()
     localAppTrustStore = new LocalAppTrustStore(userDataPath)
@@ -2401,6 +2420,14 @@ if (gotSingleInstanceLock) {
           try {
             if (existing) {
               const updated = proposed.projects.find(p => p.id === existing.id)
+              const folders = (p: typeof existing) => [p.path, ...(p.space?.folders.slice(1).map(f => f.path) ?? [])]
+              if (!updated || JSON.stringify(folders(existing)) !== JSON.stringify(folders(updated))) {
+                try {
+                  await agentMemory?.detachProject(existing.id)
+                } catch {
+                  return { ok: false, code: 'workspace-save-failed', message: '旧目录的记忆授权未能撤回，项目未更改。请先在记忆页断开该项目。' }
+                }
+              }
               if (JSON.stringify(existing.space) !== JSON.stringify(updated?.space)) {
                 const currentApp = existing.space?.home
                 const nextApp = updated?.space?.home

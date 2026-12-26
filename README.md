@@ -161,6 +161,8 @@ AgentOS 的核心不是「新建一个机器人」，而是「选择一个项目
 
 ### 开发者
 
+本机记忆使用 `MixLabPro/userbank-core` 的新版 `cli/`。检出同级 `userbank-core` 或设置 `USERBANK_CORE_DIR`。AgentOS 校验锁定版本后，与[桌面适配器](native/memory/README.md)一起构建和打包。开发机需要 Rust 1.89 以上、Cargo 和平台 C/C++ 编译器。运行 `npm run dev` 会构建调试版，`npm run build:local` 构建随包分发的发布版。安装用户无需 Rust 或旧 UserBank。使用 `npm run test:memory` 在合成库验证。旧系统切换须先独立验收。
+
 如果你想基于 AgentOS 框架开发自己的产品，建议使用 `AgentOS-Framework` 分支：
 
 ```bash

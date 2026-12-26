@@ -134,6 +134,7 @@ export async function buildRuntimeContext(
   agentModeSettings?: AgentModeProjectSettings,
   uiLocale: AppUiLocale = 'zh',
   allowChatHtml = false,
+  skipMemory = false,
 ): Promise<RuntimeContext> {
   const catalogResult = await discoverAgentContext(rootPath, {
     agentModeEnabled: agentModeSettings?.enabled,
@@ -149,10 +150,15 @@ export async function buildRuntimeContext(
           instructionFiles: [],
         }
 
+  if (skipMemory) {
+    catalog.instructionFiles = catalog.instructionFiles.filter(file =>
+      !/(^|[\\/])memory\.md$|(^|[\\/])memory[\\/](?:daily[\\/])?\d{4}-\d{2}-\d{2}\.md$/i.test(file.path))
+    catalog.skills = catalog.skills.filter(skill => !/^(?:agentos-memory|userbank)$/i.test(skill.command))
+  }
   return {
     catalog,
     agents: await buildAgentDefinitions(catalog.agents),
-    appendSystemPrompt: await buildAppendSystemPrompt(catalog, agentModeSettings, uiLocale, allowChatHtml),
+    appendSystemPrompt: await buildAppendSystemPrompt(catalog, agentModeSettings, uiLocale, allowChatHtml, skipMemory),
   }
 }
 
@@ -732,7 +738,8 @@ async function readInstructionFiles(
         await pushInstructionFile(files, path.join(projectDirectory, 'memory.md'), sourceRoot, 'memory.md')
       }
       for (const candidate of recentDailyMemoryFileNames()) {
-        const filePath = path.join(projectDirectory, 'memory', candidate)
+        const dailyPath = path.join(projectDirectory, 'memory', 'daily', candidate)
+        const filePath = await exists(dailyPath) ? dailyPath : path.join(projectDirectory, 'memory', candidate)
         await pushInstructionFile(files, filePath, sourceRoot, candidate)
       }
     }
@@ -831,12 +838,13 @@ async function buildAppendSystemPrompt(
   agentModeSettings?: AgentModeProjectSettings,
   uiLocale: AppUiLocale = 'zh',
   allowChatHtml = false,
+  skipMemory = false,
 ): Promise<string | undefined> {
   const promptCopy = electronAgentCatalog(uiLocale).prompt
   const hostInstructionFiles = catalog.instructionFiles.filter((file) => file.loadMode === 'host')
   const hostSkills = catalog.skills
   const hasAgentModeSettings =
-    agentModeSettings?.enabled === true &&
+    !skipMemory && agentModeSettings?.enabled === true &&
     (Boolean(agentModeSettings.user.trim()) || Boolean(agentModeSettings.identity.trim()))
   const hasHostContext = hostInstructionFiles.length > 0 || hostSkills.length > 0 || hasAgentModeSettings
 
@@ -856,13 +864,17 @@ async function buildAppendSystemPrompt(
   for (const file of hostInstructionFiles) {
     if (remaining <= 0) break
     const rawContent = await readTextFile(file.path, Math.min(MAX_INSTRUCTION_FILE_CHARS, remaining))
-    const content = sanitizeInstructionContent(file, rawContent, agentModeSettings)
+    const scopedContent = skipMemory && isAgentInstructionFile(file)
+      ? stripMarkedSection(rawContent, AGENT_MODE_MARKER_START, AGENT_MODE_MARKER_END) : rawContent
+    const content = sanitizeInstructionContent(file, scopedContent, agentModeSettings)
     if (!content.trim()) continue
     remaining -= content.length
     sections.push([`## ${file.relativePath}`, content.trim()].join('\n'))
   }
 
-  if (agentModeSettings?.enabled === true) {
+  if (skipMemory) {
+    sections.push('This turn is isolated from memory. Do not load, save or summarize personal or project memories, daily notes or cross-session handoffs. Follow the project rules and the current request.')
+  } else if (agentModeSettings?.enabled === true) {
     const identity = agentModeSettings.identity.trim()
     const user = agentModeSettings.user.trim()
     if (identity) sections.push([promptCopy.identityHeading, identity].join('\n'))
@@ -887,7 +899,45 @@ function sanitizeInstructionContent(
   if (agentModeSettings?.todoEnabled === false) {
     next = stripMarkedSection(next, TODO_MODE_MARKER_START, TODO_MODE_MARKER_END)
   }
-  return next
+  return currentMemoryRules(next)
+}
+
+// Only upgrade the exact stock paragraphs in the host's prompt. The original file,
+// custom policies and project instructions outside the generated block stay intact.
+const oldMemoryRules = {
+  zh: [
+    '### 记忆约定',
+    '',
+    '- 每日笔记放在 `memory/YYYY-MM-DD.md`。',
+    '- 长期记忆放在 `MEMORY.md`。',
+    '- 在完成一次具体工作后，把变更、结论、涉及的文件及未结案项记入当日日记。',
+    '- 对未来会话仍重要的偏好、事实或决策同步沉淀进 `MEMORY.md`。',
+    '- 除非用户明确要求记住，否则不要保存密钥。',
+  ].join('\n'),
+  en: [
+    '### Memory discipline',
+    '',
+    '- Daily notes live in `memory/YYYY-MM-DD.md`.',
+    '- Long-term memory lives in `MEMORY.md`.',
+    '- After completing work, append what changed, decisions made, touched files, and open loops to today’s daily note.',
+    '- Promote durable preferences, facts, and decisions into `MEMORY.md` when they should carry across sessions.',
+    '- Do not store secrets unless the user explicitly asks you to remember them.',
+  ].join('\n'),
+}
+
+function currentMemoryRules(content: string): string {
+  const start = content.indexOf(AGENT_MODE_MARKER_START)
+  if (start < 0) return content
+  const end = content.indexOf(AGENT_MODE_MARKER_END, start)
+  if (end < 0) return content
+  const block = content.slice(start, end).replaceAll('\r\n', '\n')
+  for (const locale of ['zh', 'en'] as const) {
+    const old = `\n${oldMemoryRules[locale]}\n`
+    if (!block.includes(old)) continue
+    const updated = ['', ...electronAgentCatalog(locale).blocks.memoryRules, ''].join('\n')
+    return content.slice(0, start) + block.replace(old, () => updated) + content.slice(end)
+  }
+  return content
 }
 
 function isAgentInstructionFile(file: AgentInstructionFile): boolean {

@@ -117,7 +117,7 @@ export class StdioJsonRpcClient {
     const launch = cliInvocation(options.command, options.args)
     this.child = spawn(launch.command, launch.args, {
       cwd: options.cwd,
-      env: env as NodeJS.ProcessEnv,
+      env: { ...env as NodeJS.ProcessEnv, AGENTOS_MEMORY_HOST: '1' },
       stdio: ['pipe', 'pipe', 'pipe'],
       windowsHide: true,
     })

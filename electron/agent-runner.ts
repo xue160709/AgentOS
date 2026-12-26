@@ -112,6 +112,8 @@ export type AgentRunnerOptions = {
   resolveAgentModeSettings: (rootPath: string, backendId?:string) => Promise<AgentModeProjectSettings>
   resolveUiLocale: () => AppUiLocale
   observeEvent?: (event: ClaudeChatEvent) => void
+  memoryIsolated?: (thread:string) => Promise<boolean>
+  memoryTurn?: (turn: import('./memory-service').MemoryTurn) => Promise<string>
   recordUsage?: (receipt: Receipt) => void
 }
 
@@ -560,11 +562,16 @@ export class AgentRunner {
         ...(await this.options.resolveAgentModeSettings(activeRequest.cwd, adapter.id)),
         ...(activeRequest.agentModeSettingsOverride ?? {}),
       }
+      const mutedThread = await this.options.memoryIsolated?.(activeRequest.threadId)
+      const skipOnce = /(?:不要|不用|不使用|不写入|别|跳过|关闭|禁用|无).{0,9}(?:记忆|记录|记住|交接)|临时对话|隐私模式|不留痕|独立(?:审查|评审|验收)|\b(?:(?:no|without|disable|do not use|don't use) memory|independent (?:review|audit|verification))\b/i.test(prompt)
+      const discussion = activeRequest.payload.privateAudience || !!activeRequest.payload.discussionDelta
+      const skipMemory = !!mutedThread || skipOnce || discussion
       const runtimeContext = activeRequest.projectApp
         ? { catalog: projectAppCatalog(activeRequest.cwd), agents: {}, appendSystemPrompt: '' }
         : await buildRuntimeContext(
             activeRequest.cwd, agentModeSettings, this.options.resolveUiLocale(),
             !activeRequest.runtimeRoot && !activeRequest.promptMode,
+            skipMemory,
           )
       this.captureHostContextCatalog(threadState, runtimeContext.catalog)
 
@@ -588,7 +595,7 @@ export class AgentRunner {
         extras,
       )
       const resumeSessionId =
-        threadState.sessionBackendId === adapter.id ? threadState.sessionId?.trim() || undefined : undefined
+        !skipOnce && threadState.sessionBackendId === adapter.id ? threadState.sessionId?.trim() || undefined : undefined
 
       // Reserve /compact before skill expansion. Native adapters own their session.
       const compact = isCompactCommand(prompt)
@@ -614,7 +621,19 @@ export class AgentRunner {
         shortcut[2]?.trim(),
       ].filter(Boolean).join('\n\n') : resolvedPrompt
       const nativeCompact = compact && !summarize
-      const freshPrompt = nativeCompact ? turnPrompt : withHandoffContext(turnPrompt, activeRequest.payload.retryHandoffContext ?? activeRequest.handoffContext)
+      // Only ordinary local project threads may exchange work. Model switching inside
+      // this thread already carries its own history. Never revive a stale CLI session.
+      const handoff = this.options.memoryTurn
+      const memory = handoff && activeRequest.projectId && !activeRequest.runtimeRoot && !activeRequest.projectApp
+        && !activeRequest.promptMode && !skipMemory
+        && !compact && !prompt.trimStart().startsWith('/')
+        ? { projectId: activeRequest.projectId, cwd: activeRequest.cwd, backend: adapter.id,
+            thread: activeRequest.threadId, request: activeRequest.requestId } : null
+      const extra = memory && handoff ? await handoff({ ...memory, prompt }).catch(() => '') : ''
+      if (activeRequest.cancelled || activeRequest.abortController.signal.aborted) return
+      const activePrompt = extra ? withHandoffContext(turnPrompt, extra) : turnPrompt
+      const freshPrompt = nativeCompact || skipOnce ? turnPrompt : withHandoffContext(activePrompt, activeRequest.payload.retryHandoffContext ?? activeRequest.handoffContext)
+      let checkpoint: Promise<string> | undefined
 
       if (attachments.length > 0) {
         const imageCount = attachments.filter((a) => a.kind === 'image').length
@@ -652,7 +671,7 @@ export class AgentRunner {
         payload: activeRequest.payload,
         // Native slash commands must start at byte zero. The pending discussion
         // remains available for the next normal turn. A generated handoff needs it now.
-        prompt: !resumeSessionId || nativeCompact ? freshPrompt : withHandoffContext(turnPrompt, activeRequest.payload.discussionDelta),
+        prompt: !resumeSessionId || nativeCompact ? freshPrompt : withHandoffContext(activePrompt, activeRequest.payload.discussionDelta),
         freshPrompt,
         appendSystemPrompt,
         attachments,
@@ -678,6 +697,9 @@ export class AgentRunner {
               }
               event = { ...event, compactSummary: summary, result: '', sessionId: '' }
             }
+          }
+          if (event.type === 'result' && memory && handoff && !activeRequest.cancelled && !activeRequest.terminal) {
+            checkpoint = handoff({ ...memory, result: event.result }).catch(() => '')
           }
           this.handleAdapterEvent(activeRequest, adapter, event)
         },
@@ -731,6 +753,7 @@ export class AgentRunner {
           })
         },
       })
+      await checkpoint
     } catch (error) {
       if (!activeRequest.cancelled && !activeRequest.terminal) {
         this.emit({

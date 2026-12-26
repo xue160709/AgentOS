@@ -68,6 +68,7 @@ export const VIEW_HEADING_KEYS: Record<Exclude<AppViewId, 'settings'>, string> =
   home: 'shell.viewHome',
   docs: 'shell.viewDocs',
   weixin: 'wx.title',
+  memory: 'shell.viewMemory',
 }
 
 /** 设置分类对应的工作区标题键 / Workspace title key per settings category */
@@ -95,7 +96,7 @@ export const NAV_VIEW_IDS = ['home', 'docs'] as const
 /** 将任意 hash 头部规范为主视图 / Normalize hash head to primary AppViewId */
 export function normalizeViewId(value: string): AppViewId {
   const head = value.split('/')[0] ?? ''
-  return head === 'weixin' || head === 'docs' || head === 'settings' ? head : 'home'
+  return head === 'memory' || head === 'weixin' || head === 'docs' || head === 'settings' ? head : 'home'
 }
 
 /** 读取当前 location hash 对应视图 / Read AppViewId from window.location.hash */

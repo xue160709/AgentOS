@@ -16,6 +16,7 @@ const paletteChecks = process.argv.includes('--palette')
 const liveChecks = process.argv.includes('--gemini-live')
 let liveFixture
 const websiteChecks = process.argv.includes('--website-bindings')
+const memoryChecks = process.argv.includes('--memory')
 const mcpChecks = process.argv.includes('--mcp')
 let mcpFixture
 const toolChecks = process.argv.includes('--cli-tools')
@@ -25,7 +26,7 @@ const sdkChecks = process.argv.includes('--sdk')
 const dev = sdkChecks || process.argv.includes('--dev-fixture')
 const sequenceChecks = process.argv.includes('--sequence')
 const originChecks = process.argv.includes('--voice-origin')
-const broker = (liveChecks && !process.argv.includes('--legacy-live')) || mcpChecks || websiteChecks || originChecks || process.argv.includes('--project-chat')
+const broker = (liveChecks && !process.argv.includes('--legacy-live')) || mcpChecks || memoryChecks || websiteChecks || originChecks || process.argv.includes('--project-chat')
 let rearrange
 const brokerWrites = [], applications = []
 const renderer = path.join(root, dev ? 'test-results/voice-reliability/dev' : 'dist')
@@ -33,7 +34,7 @@ const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'agentos-voice-test-'))
 app.setPath('userData', profile)
 app.setPath('sessionData', profile)
 app.commandLine.appendSwitch('disable-background-networking')
-const out = path.resolve(process.env.VOICE_TEST_OUTPUT || (mcpChecks && path.join(root, 'test-results/mcp-connections')) || path.join(root, 'test-results/voice-reliability', paletteChecks ? 'command-window' : websiteChecks ? 'website-connections' : liveChecks ? 'gemini-live' : sdkChecks ? 'sdk' : sequenceChecks ? 'sequence' : originChecks ? 'voice-origin-windows' : broker ? 'project-chat-windows' : dev ? 'dev-windows' : 'windows'))
+const out = path.resolve(process.env.VOICE_TEST_OUTPUT || (memoryChecks && path.join(root, 'test-results/userbank/ui')) || (mcpChecks && path.join(root, 'test-results/mcp-connections')) || path.join(root, 'test-results/voice-reliability', paletteChecks ? 'command-window' : websiteChecks ? 'website-connections' : liveChecks ? 'gemini-live' : sdkChecks ? 'sdk' : sequenceChecks ? 'sequence' : originChecks ? 'voice-origin-windows' : broker ? 'project-chat-windows' : dev ? 'dev-windows' : 'windows'))
 fs.mkdirSync(out, { recursive: true })
 
 function load(file) {
@@ -91,7 +92,7 @@ async function capture(win, name) {
   await wait(100)
   const image = await win.webContents.capturePage()
   assert.ok(!image.isEmpty())
-  fs.writeFileSync(path.join(out, name + '.png'), (toolChecks || mcpChecks ? image.resize({width:win.getContentSize()[0]}) : image).toPNG())
+  fs.writeFileSync(path.join(out, name + '.png'), (toolChecks || mcpChecks || memoryChecks ? image.resize({width:win.getContentSize()[0]}) : image).toPNG())
 }
 
 const fixtures = [
@@ -322,6 +323,18 @@ function handlers() {
     })
     ipcMain.handle(channel.initializePermissionMode, () => ({ ok: true, value: 'default' }))
     ipcMain.handle(channel.getThreadStatus, () => ({ ok: false, error: { code: 'unavailable', message: 'fixture' } }))
+    if (memoryChecks) {
+      ipcMain.handle(channel.createThread, (_, input) => {
+        assert.equal(input.projectId, 'p1')
+        const threadId = 'isolated-thread'
+        workspace.threads.unshift({
+          id: threadId, projectId: 'p1', title: input.title, createdAt: 7, updatedAt: 7,
+          chatState: { model: pick.anthropicModel, modelPick: pick, items: [] },
+        })
+        sequence++
+        return { ok: true, value: { threadId, workspaceRevision: sequence } }
+      })
+    }
     if (liveChecks) {
       liveFixture.complete = require('./verify-live-window.cjs').bindChat({
         ipcMain, channel, chat, getWorkspace: () => workspace, routeGeneration,
@@ -889,6 +902,14 @@ async function run() {
   }
   handlers()
   main = createWindow('main')
+  if (memoryChecks) {
+    await require('./verify-memory-window.cjs').verify({
+      main, js, count, body, click, setValue, capture, until, wait, pass, workspace, load, profile, renderer,
+      empty: () => { workspace = { ...workspace, activeProjectId: '', activeThreadId: '', projects: [], threads: [] } },
+    })
+    assert.deepEqual(failures, [])
+    return
+  }
   if (websiteChecks) {
     await require('./verify-website-window.cjs').verify({
       main, js, count, body, click, setValue, capture, until, wait, pass, workspace, load, profile, renderer,
@@ -1449,7 +1470,7 @@ function finish(exitCode) {
     chat: chat.map(({ threadId, text, modelPick, attachments }) => ({ threadId, text, modelPick, attachmentCount: attachments?.length })),
     changes: operations.map(({ patch }) => patch), intentCount: prompts.length,
   }, null, 2))
-  console.log(mcpChecks ? 'MCP Electron checks:' : websiteChecks ? 'Website Electron checks:' : 'Voice Electron checks:', passed.length, 'output:', out)
+  console.log(memoryChecks ? 'Memory Electron checks:' : mcpChecks ? 'MCP Electron checks:' : websiteChecks ? 'Website Electron checks:' : 'Voice Electron checks:', passed.length, 'output:', out)
   speech.dispose()
   for (const win of [main, voice]) if (win && !win.isDestroyed()) win.destroy()
   app.exit(exitCode)
