@@ -1,3 +1,4 @@
+import { awarenessGrant } from './project-awareness-turn'
 import type {
   ChatModelPick,
   ClaudeChatEvent,
@@ -702,6 +703,7 @@ export class ProjectChatBroker implements ClaudeChatEventSink {
           ...(persistedThread.chatState.sessionBackendId ? { sessionBackendId: persistedThread.chatState.sessionBackendId } : {}),
           ...directories, projectId: project.id,
           ...bot?.payload, ...scopedDigest(thread, historyItems, identity),
+          ...awarenessGrant(context, thread, privateAudience, input.text),
           ...(privateAudience ? { privateAudience: true } : {}),
           projectRuntimePrompt: !project.space?.home?.enabled && context.projectRuntimePrompt === true, permissionMode,
           ...(thread.purpose === 'home-plugin-card-customization' ? { promptMode: thread.purpose } : {}),
@@ -804,6 +806,7 @@ export class ProjectChatBroker implements ClaudeChatEventSink {
           text, attachments: undefined, threadId: thread.id, modelPick: edited.chatState.modelPick,
           handoffContext: editHandoffContext, sessionId: undefined, ...directories, projectId: project.id,
           ...bot?.payload, ...scopedDigest(thread, items.slice(0, index), identity),
+          ...awarenessGrant(context, thread, privateAudience, text),
           ...(privateAudience ? { privateAudience: true } : {}),
           projectRuntimePrompt: !project.space?.home?.enabled && context.projectRuntimePrompt === true, permissionMode,
         }, pendingRequestId)

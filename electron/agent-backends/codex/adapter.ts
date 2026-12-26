@@ -24,7 +24,8 @@ import {
 import { cliExtraDirectories } from '../project-directories'
 import { initializeCli } from '../cli-handshake'
 import { textOnlyArgs, textOnlyOptions, textOnlyReady } from './text-only'
-import { StdioJsonRpcClient } from '../stdio-jsonrpc'
+import { StdioJsonRpcClient, StdioJsonRpcError } from '../stdio-jsonrpc'
+import { answerProjectRequest, projectTool } from './project-tool'
 import {
   resolveCliPermissionPolicy,
   type AgentBackendAdapter,
@@ -139,6 +140,8 @@ export class CodexBackendAdapter implements AgentBackendAdapter {
     let didEmitTerminal = false
     let activeThreadId = resumeSessionId || ''
     let activeTurnId = ''
+    let admission: Promise<void> | undefined
+    let projects = context.textOnly || context.runtimeRoot || context.isolateSettings ? undefined : context.projectLookup
     let accepting = false
     const timeline = new CodexTimeline({ ...context, emit(event) {
       didEmitOutput = true
@@ -211,6 +214,16 @@ export class CodexBackendAdapter implements AgentBackendAdapter {
       onServerRequest: async (method, params) => {
         if (context.textOnly) throw new Error('Tools disabled')
         const rec = asRecord(params)
+        if (method === 'item/tool/call' && rec.tool === projectTool.name) {
+          // The turn/start response and a server request can share one stdout
+          // chunk. Bind the tool to the acknowledged turn, never to a subagent.
+          didEmitOutput = true
+          if (admission) await admission.catch(() => undefined)
+          const current = () => accepting && !didEmitTerminal && !context.abortSignal.aborted
+            && !!activeThreadId && activeThreadId === rec.threadId && (!resumeSessionId || activeThreadId === resumeSessionId)
+            && !!activeTurnId && activeTurnId === rec.turnId
+          return answerProjectRequest(rec, projects, current)
+        }
         const itemId = readString(rec, 'itemId', 'callId', 'id') || `approval-${Date.now()}`
         didEmitOutput = true
         if (method === 'item/tool/requestUserInput') {
@@ -321,22 +334,32 @@ export class CodexBackendAdapter implements AgentBackendAdapter {
         )
         activeThreadId = readString(asRecord(resumed.thread), 'id') || readString(resumed, 'threadId') || resumeSessionId
       } else {
-        const started = asRecord(
-          await client.request(
-            'thread/start',
-            {
-              ...(context.textOnly ? await textOnlyOptions(client, context.cwd, context.abortSignal) : {}),
-              cwd: context.cwd,
-              ...(model ? { model } : {}),
-              ...(launch ? {modelProvider:launch.provider} : {}),
-              approvalsReviewer,
-              approvalPolicy: policy.codexApprovalPolicy,
-              sandbox: policy.codexSandboxMode,
-            },
-            { signal: context.abortSignal },
-          ),
-        )
-        activeThreadId = readString(asRecord(started.thread), 'id') || readString(started, 'threadId') || `codex-${context.requestId}`
+        const options = {
+          ...(context.textOnly ? await textOnlyOptions(client, context.cwd, context.abortSignal) : {}),
+          cwd: context.cwd,
+          ...(model ? { model } : {}),
+          ...(launch ? {modelProvider:launch.provider} : {}),
+          approvalsReviewer,
+          approvalPolicy: policy.codexApprovalPolicy,
+          sandbox: policy.codexSandboxMode,
+        }
+        const start = () => client.request('thread/start', {
+          ...options, ...(projects ? { dynamicTools: [projectTool] } : {}),
+        }, { signal: context.abortSignal })
+        let started: Record<string, unknown>
+        try {
+          started = asRecord(await start())
+        } catch (error) {
+          // Older servers can reject experimental tool declarations. Only
+          // retry rejected thread setup, never a submitted user turn.
+          if (!projects || context.abortSignal.aborted || !(error instanceof StdioJsonRpcError)
+              || error.code !== -32602) throw error
+          projects = undefined
+          started = asRecord(await start())
+        }
+        const issuedId = readString(asRecord(started.thread), 'id') || readString(started, 'threadId')
+        if (!issuedId) projects = undefined
+        activeThreadId = issuedId || `codex-${context.requestId}`
         if (context.textOnly) await textOnlyReady(client, activeThreadId, context.abortSignal)
       }
 
@@ -364,32 +387,32 @@ export class CodexBackendAdapter implements AgentBackendAdapter {
       )
 
       accepting = true
-      const turnResp = asRecord(
-        await client.request(
-          'turn/start',
-          {
-            threadId: activeThreadId,
-            // 请求模型支持的公开摘要。自定义上游保留原本的能力协商。
-            ...(launch ? {} : { summary: 'auto' }),
-            input: [{ type: 'text', text: finalPrompt }],
-            ...(model ? { model } : {}),
-            ...(context.modelPick?.reasoningEffort ? { effort: context.modelPick.reasoningEffort } : {}),
-            cwd: context.cwd,
-            approvalsReviewer,
-            approvalPolicy: policy.codexApprovalPolicy,
-            sandboxPolicy: policy.codexSandboxMode === 'read-only'
-              ? { type: 'readOnly' }
-              : context.runtimeRoot
-              ? { type: 'workspaceWrite', writableRoots: [path.resolve(context.runtimeRoot)] }
-              : policy.codexSandboxMode === 'workspace-write' && additionalDirectories.length
-              ? { type: 'workspaceWrite', writableRoots: [context.cwd, ...additionalDirectories] }
-              : undefined,
-          },
-          { signal: context.abortSignal },
-        ),
-      )
-      activeTurnId = readString(asRecord(turnResp.turn), 'id') || readString(turnResp, 'turnId') || ''
-
+      admission = client.request(
+        'turn/start',
+        {
+          threadId: activeThreadId,
+          // 请求模型支持的公开摘要。自定义上游保留原本的能力协商。
+          ...(launch ? {} : { summary: 'auto' }),
+          input: [{ type: 'text', text: finalPrompt }],
+          ...(model ? { model } : {}),
+          ...(context.modelPick?.reasoningEffort ? { effort: context.modelPick.reasoningEffort } : {}),
+          cwd: context.cwd,
+          approvalsReviewer,
+          approvalPolicy: policy.codexApprovalPolicy,
+          sandboxPolicy: policy.codexSandboxMode === 'read-only'
+            ? { type: 'readOnly' }
+            : context.runtimeRoot
+            ? { type: 'workspaceWrite', writableRoots: [path.resolve(context.runtimeRoot)] }
+            : policy.codexSandboxMode === 'workspace-write' && additionalDirectories.length
+            ? { type: 'workspaceWrite', writableRoots: [context.cwd, ...additionalDirectories] }
+            : undefined,
+        },
+        { signal: context.abortSignal },
+      ).then(result => {
+        const turnResp = asRecord(result)
+        activeTurnId = readString(asRecord(turnResp.turn), 'id') || readString(turnResp, 'turnId')
+      })
+      await admission
       await turnDone
       return { retryWithoutSession: false }
     } catch (error) {
@@ -407,6 +430,7 @@ export class CodexBackendAdapter implements AgentBackendAdapter {
       })
       return { retryWithoutSession: false }
     } finally {
+      accepting = false
       context.abortSignal.removeEventListener('abort', onAbort)
       await client.close()
     }

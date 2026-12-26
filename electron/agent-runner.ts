@@ -1,3 +1,4 @@
+import { awarenessKey, type AwarenessPayload, type AwarenessTurn } from './project-awareness-turn'
 /**
  * 后端无关的统一 Agent 宿主编排器。
  * Backend-agnostic host orchestrator: thread routing, cancellation, event coalescing,
@@ -66,6 +67,7 @@ type ActiveHostRequest = {
   backendId: AgentBackendId
   cwd: string
   runtimeRoot?: string
+  awarenessAllowed?: boolean
   projectId?: string
   projectRuntimePrompt: boolean
   projectApp: boolean
@@ -123,6 +125,7 @@ export type AgentRunnerOptions = {
   /** Main supplies durable ownership for sessions not yet loaded after restart. */
   botSessionOwner?: (sessionId: string) => BotSessionOwner | undefined
   memoryIsolated?: (thread:string) => Promise<boolean>
+  awarenessTurn?: AwarenessTurn
   memoryTurn?: (turn: import('./memory-service').MemoryTurn) => Promise<string>
   recordUsage?: (receipt: Receipt) => void
 }
@@ -175,8 +178,8 @@ export class AgentRunner {
     return sessionId ? this.botSessions.get(sessionId) ?? this.options.botSessionOwner?.(sessionId) : undefined
   }
 
-  submit(input: ClaudeChatSubmitPayload & BotTurnPayload & ScopedDigestPayload & { runtimeRoot?: string }): ClaudeChatSubmitResult {
-    const { [botTurnKey]: bot, [scopedDigestKey]: scopedDigest, ...payload } = input
+  submit(input: ClaudeChatSubmitPayload & BotTurnPayload & ScopedDigestPayload & AwarenessPayload & { runtimeRoot?: string }): ClaudeChatSubmitResult {
+    const { [botTurnKey]: bot, [scopedDigestKey]: scopedDigest, [awarenessKey]: awarenessAllowed, ...payload } = input
     const text = payload.text.trim()
     const attachments = normalizeAttachments(payload.attachments)
     const requestId = randomUUID()
@@ -281,6 +284,7 @@ export class AgentRunner {
       cwd,
       runtimeRoot,
       projectId: typeof payload.projectId === 'string' && payload.projectId.trim() ? payload.projectId.trim() : undefined,
+      awarenessAllowed,
       projectRuntimePrompt: payload.projectRuntimePrompt === true,
       projectApp: Boolean(payload.projectApp === true && payload.projectId && runtimeRoot && runtimeRoot === cwd),
       additionalDirectories: boundWorkspace && !runtimeRoot ? payload.additionalDirectories : undefined,
@@ -568,6 +572,8 @@ export class AgentRunner {
     previousRunPromise?: Promise<void>,
   ): Promise<void> {
     const samples: Sample[] = []
+    const { signal } = activeRequest.abortController
+    let awareness: Awaited<ReturnType<AwarenessTurn>>
     let session = '', model = activeRequest.modelPick?.anthropicModel ?? '', resumed = ''
     try {
       // AC-BACKEND-007: 同线程重新提交前等待旧请求/子进程完全退出，防止会话锁竞争
@@ -684,7 +690,12 @@ export class AgentRunner {
             thread: activeRequest.threadId, request: activeRequest.requestId } : null
       const extra = memory && handoff ? await handoff({ ...memory, prompt }).catch(() => '') : ''
       if (activeRequest.cancelled || activeRequest.abortController.signal.aborted) return
-      const activePrompt = extra ? withHandoffContext(turnPrompt, extra) : turnPrompt
+      if (memory && activeRequest.awarenessAllowed && !activeRequest.projectRuntimePrompt &&
+          !process.env.AGENTOS_MEMORY_DISABLED && this.options.awarenessTurn) {
+        awareness = await this.options.awarenessTurn({ backend: adapter.id, projectId: memory.projectId, thread: memory.thread, signal }).catch(() => undefined)
+        if (signal.aborted || activeRequest.cancelled) return
+      }
+      const activePrompt = withHandoffContext(turnPrompt, [extra, awareness?.context].filter(Boolean).join('\n\n'))
       const digest = skipMemory ? undefined : activeRequest.scopedDigest
       const freshPrompt = nativeCompact || skipOnce ? turnPrompt
         : withHandoffContext(activePrompt, digest ?? activeRequest.payload.retryHandoffContext ?? activeRequest.handoffContext)
@@ -723,6 +734,7 @@ export class AgentRunner {
       }
       await adapter.runTurn({
         isolateSettings: Boolean(skipMemory || bot || activeRequest.promptMode || compact),
+        ...(adapter.id === 'codex' && awareness?.lookup ? { projectLookup: awareness.lookup } : {}),
         requestId: activeRequest.requestId,
         assistantMessageId: activeRequest.assistantMessageId,
         threadId: activeRequest.threadId,
@@ -746,6 +758,10 @@ export class AgentRunner {
         abortSignal: activeRequest.abortController.signal,
         reportUsage: sample => samples.push(sample),
         emit: event => {
+          if (event.type === 'result' || event.type === 'error' || event.type === 'cancelled') {
+            awareness?.close()
+            awareness = undefined
+          }
           if ((event.type === 'session_start' || event.type === 'result') && event.sessionId) {
             const id = event.sessionId.trim()
             const owner = this.botOwner(id)
@@ -845,6 +861,7 @@ export class AgentRunner {
         })
       }
     } finally {
+      awareness?.close()
       // 仅保存归属和数字。即使取消或失败也可能已产生消耗；记账不能阻止请求收尾。
       if (this.options.recordUsage && (session || samples.length) && isCliBackendId(adapter.id)) {
         try {

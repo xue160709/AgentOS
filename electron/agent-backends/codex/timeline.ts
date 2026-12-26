@@ -1,3 +1,4 @@
+import { projectTool } from './project-tool'
 import { reportUsage } from '../../activity/usage'
 import { Timeline, type Fields, blocks, fields, outputText, preview, stringOf } from '../timeline'
 import type { AgentBackendTurnContext } from '../types'
@@ -133,6 +134,9 @@ export class CodexTimeline {
       if (key && stream.completed.has(key)) return false
       if (complete && key) stream.completed.add(key)
       if (type !== 'reasoning') this.closeReason(agent, 'legacy')
+      // Do not save
+      // the dynamic tool's raw queries or returned passages as a second copy.
+      if (type === 'dynamicToolCall' && item.tool === projectTool.name) return false
       if (type === 'agentMessage') {
         if (complete) this.message(agent, key || 'answer', stringOf(item.text), true)
       } else if (type === 'reasoning') {

@@ -54,6 +54,7 @@ if (process.platform === 'darwin') {
 const fromMemory = (file, dest) => ({ from: path.join(memoryRoot, file), to: 'memory/' + dest })
 base.extraResources = [
   ...(base.extraResources ?? []),
+  { from: path.join(__dirname, 'scripts/library/lookup.cjs'), to: 'library/lookup.cjs' },
   ...binaries.map(name => fromMemory('target/release/' + name, name)),
   fromMemory('target/userbank-core/skill', 'skill'),
   fromMemory('target/userbank-core/LICENSE', 'LICENSE'),

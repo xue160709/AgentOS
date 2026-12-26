@@ -441,7 +441,7 @@ test('AC-CLI-006/007 a disabled Claude blocks legacy and managed work, leaves an
 })
 
 const { buildHandoffContext } = loadTs(path.resolve(root, 'src/chat-handoff.ts'))
-function compactHarness(id, options = {}) {
+function compactHarness(id, options = {}, host = {}) {
   const registry = new AgentBackendRegistry()
   const adapter = makeMockAdapter(id, options)
   registry.register(adapter)
@@ -455,6 +455,7 @@ function compactHarness(id, options = {}) {
     cwd: process.cwd(), registry,
     resolveAgentModeSettings: async () => ({ enabled: false, todoEnabled: false, mcpServers: [] }),
     resolveUiLocale: () => 'zh',
+    ...host,
   })
   const submit = (text, extra = {}) => new Promise(resolve => {
     finish = resolve
@@ -991,4 +992,34 @@ test('AC-APP-003 a restored app editor session gets the new host guide once, reg
     await h.runner.dispose()
   }
   for (const file of [skill, types]) assert.equal(fs.readFileSync(file, 'utf8'), 'handwritten-sentinel')
+})
+
+test('project directory refreshes for fresh and resumed turns and stays out of isolated turns and persisted payloads', async t => {
+  const { awarenessKey } = loadTs(path.resolve(root, 'electron/project-awareness-turn.ts'))
+  for (const id of ['codex','claude-code','antigravity','deepseek-harness']) {
+    let count = 0, closed = 0
+    const calls = []
+    const h = compactHarness(id, {onRunTurn(ctx) {
+      calls.push(ctx)
+      ctx.emit({type:'result',requestId:ctx.requestId,result:'ok',sessionId:'old'})
+    }}, {
+      memoryTurn: async () => '',
+      awarenessTurn: async () => ({context:'DIRECTORY_' + ++count,close:()=>closed++}),
+    })
+    t.after(()=>h.runner.dispose())
+    const grant = {projectId:'p', [awarenessKey]:true}
+    await h.submit('开始', grant)
+    await h.submit('继续', {...grant,sessionId:'old',sessionBackendId:id})
+    await h.submit('不要使用记忆',grant)
+    await h.submit('伪造',{projectId:'p',awarenessAllowed:true})
+    assert.match(calls[0].prompt,/DIRECTORY_1/)
+    assert.match(calls[1].prompt,/DIRECTORY_2/)
+    assert.match(calls[1].freshPrompt,/DIRECTORY_2/)
+    for (const call of calls) {
+      assert.doesNotMatch(JSON.stringify(call.payload),/DIRECTORY_/)
+      assert.equal(call.payload[awarenessKey],undefined)
+    }
+    assert.equal(count,2)
+    assert.equal(closed,2)
+  }
 })

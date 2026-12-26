@@ -1,3 +1,4 @@
+import { projectAwareness } from './project-awareness'
 import { BOT_CHANNEL, isBotHome } from '../src/bot-profiles'
 import { BotProfileStore } from './bot-profile-store'
 import { dispatchBotCommand } from './bot-commands'
@@ -608,6 +609,20 @@ function createWindow() {
     turn => agentMemory?.turn(turn) ?? Promise.resolve(''),
     thread => agentMemory?.isolated(thread) ?? Promise.resolve(false),
     id => botSessionOwner(chatWorkspaceStore?.current() ?? chatWorkspaceStore?.read(), id),
+    turn => projectAwareness(turn, {
+      workspace: () => chatWorkspaceStore?.current() ?? null,
+      isolated: id => agentMemory?.isolated(id) ?? Promise.resolve(true),
+      collaborate: (command, guard) => collaborationService().handle(command, guard),
+      confirm: async (message, detail) => {
+        const parent = win
+        if (!parent || parent.isDestroyed() || turn.signal.aborted) return false
+        const answer = await dialog.showMessageBox(parent, {
+          type:'question', message, detail, buttons:['取消','允许'], defaultId:0, cancelId:0,
+          signal: turn.signal,
+        })
+        return answer.response === 1 && !turn.signal.aborted && parent === win && !parent.isDestroyed()
+      },
+    }),
   )
 
   taskHomePluginManager = new TaskHomePluginManager({

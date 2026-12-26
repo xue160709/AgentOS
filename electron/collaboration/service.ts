@@ -145,8 +145,13 @@ export class Collaboration {
     }
   }
   // 只将变更串行化。模型执行不持有命令队列，停止、查看和主聊天可独立进行。
-  handle(input: unknown): Promise<CollaborationView> {
-    const operation = this.queue.then(() => this.apply(parseCommand(input)))
+  handle(input: unknown, beforeApply?: () => Promise<void>): Promise<CollaborationView> {
+    const operation = this.queue.then(async () => {
+      const command = parseCommand(input)
+      // 轮内协作在排队期间可能失去授权，首次写入前重新检查。
+      if (beforeApply) await beforeApply()
+      return this.apply(command)
+    })
     this.queue = operation.catch(() => undefined)
     return operation
   }

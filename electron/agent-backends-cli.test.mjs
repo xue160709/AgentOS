@@ -579,3 +579,32 @@ test('AC-PAPP-003 agy acp repeats --add-dir for independent paths, and does not 
     assert.equal(events.at(-1).type, 'result')
   }
 })
+
+test('Codex project tool rejects other turns and keeps excerpts off the timeline', async () => {
+  for (const sessionId of [undefined,'existing']) {
+    const calls=[]
+    const events=await exercise(CodexBackendAdapter,()=>{
+      let threadId='fresh'
+      return m=>{
+        if(m.method==='thread/resume'){threadId=m.params.threadId;answer(m.id,{thread:{id:threadId}})}
+        if(m.method==='turn/start'){
+          answer(m.id,{turn:{id:'current'}})
+          const request={threadId,turnId:'current',tool:'agentos_projects',arguments:{op:'projects'}}
+          for(const [id,patch] of [['child',{threadId:'child'}],['old',{turnId:'old'}],['allowed',{}]])
+            send({id,method:'item/tool/call',params:{...request,callId:id,...patch}})
+        }
+        if(m.id==='allowed'){
+          notify('item/completed',{threadId,item:{type:'dynamicToolCall',id:'allowed',tool:'agentos_projects',contentItems:m.result.contentItems}})
+          notify('item/agentMessage/delta',{threadId,delta:'answer'})
+          notify('turn/completed',{threadId,turn:{id:'current',status:'completed'}})
+        }
+      }
+    },{sessionId,projectLookup:async c=>{calls.push(c);return ['PRIVATE_DIRECTORY']}},wire=>{
+      if(!sessionId) assert.deepEqual(wire.find(m=>m.method==='thread/start').params.dynamicTools.map(t=>t.name),['agentos_projects'])
+      for(const id of ['child','old']) assert.equal(wire.find(m=>m.id===id).result.success,false)
+      assert.equal(wire.find(m=>m.id==='allowed').result.success,true)
+    })
+    assert.deepEqual(calls,[{op:'projects'}])
+    assert.doesNotMatch(JSON.stringify(events),/PRIVATE_DIRECTORY/)
+  }
+})

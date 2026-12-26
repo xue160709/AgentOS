@@ -7,6 +7,8 @@
 
 ## §1 项目概览
 
+- [x] [项目认知与对话检索](changes/archive/2026/chg-20261226-project-awareness/view.html) · 主窗口普通对话自动加载项目目录，按授权检索及协作。工作区 206 项、隔离副本 182 项开发自检通过，未独立验收。
+
 - 工具形态：Electron 桌面应用（macOS 优先）+ Vite 5 + React 19 + TypeScript。
 - 产品名称：AgentOS —— 面向本地项目与长期任务的桌面 Agent 工作台。
 - 2026-07-05 模块验收快照：11 个 prd 模块、124 个验收场景中 115 ✅ / 0 ❌ / 9 ⚠️ / 0 ⬜（`desktop-shell-settings-release` 的真实托盘/macOS 语音权限人工项；`multimodal-voice-control` 的 live Provider、真实语音悬浮窗、helper 异常恢复、真实打开应用与默认浏览器打开人工项）。
