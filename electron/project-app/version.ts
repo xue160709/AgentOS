@@ -75,6 +75,7 @@ export class AppVersion {
               }
           const features = new Set([
             ...caps.features,
+            ...(port?.openBotDraft ? ['openBotDraft'] : []),
             'direct',
             'inline',
             'sidebar',
@@ -95,6 +96,7 @@ export class AppVersion {
           if (!permissions.includes('node')) unavailable.push({ name: 'server', reason: '未声明 Node.js 后端。' })
           return { ...caps, features: [...features], unavailable }
         },
+        openBotDraft: (draft, ctx) => port?.openBotDraft?.(draft, ctx) ?? unavailable(),
         pickThread: (ctx) => port?.pickThread(ctx) ?? unavailable(),
         history: (id, ctx) => port?.history(id, ctx) ?? unavailable(),
         open: (run, ctx) => port?.open(run, ctx) ?? unavailable(),

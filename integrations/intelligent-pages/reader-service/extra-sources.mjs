@@ -14,6 +14,7 @@ export const readerDatabases = Object.freeze([
   'runs/schedule/run-stats.sqlite',
   'data/atlas.sqlite',
   'new-hci/data/atlas.sqlite',
+  'raw/db/tech/twitter.db', 'raw/db/painpoints/twitter.db',
 ])
 
 const markers = {

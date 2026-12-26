@@ -78,7 +78,7 @@ test('sidebar chrome keeps stable drag regions without swallowing interactive co
     'app-chrome-toolbar must render after aside.app-sidebar so no-drag wins over the sidebar drag region',
   )
   assert.match(styleSource, /\.app-chrome-toolbar\s*\{[^}]*-webkit-app-region:\s*no-drag/s)
-  assert.match(appShellSource, /className="app-sidebar local-app-only-sidebar draggable"/)
+  assert.doesNotMatch(appShellSource, /local-app-only-sidebar|RuntimeOnlySidebar/)
   assert.match(styleSource, /\.draggable \[draggable='true'\][^{]*\{\s*-webkit-app-region:\s*no-drag/s)
 })
 
@@ -90,10 +90,11 @@ test('project titlebar is draggable with either sidebar state and leaves collaps
   assert.match(project, /\.is-sidebar-collapsed \.app-workspace:has\(\.project-app-home\)::before[^{]*\{[^}]*margin-left: var\(--chrome-safe-left, 0px\)/)
 })
 
-test('sidebar menu excludes the entire popup from the native drag region, including the last workbench close action', () => {
+test('sidebar menu excludes the entire popup from the native drag region, including project page actions', () => {
   const sidebar = readFileSync(resolve(dirname(fileURLToPath(import.meta.url)), '../src/components/AppShellSidebar.tsx'), 'utf8')
   const menu = sidebar.indexOf('className="app-sidebar-context-menu"')
   assert.ok(menu > sidebar.indexOf('</aside>'))
-  assert.match(sidebar.slice(menu), /runtime-tab-menu-close/)
+  assert.match(sidebar.slice(menu), /item.id.startsWith\('project-'\)/)
+  assert.doesNotMatch(sidebar, /runtime-tab-menu-close/)
   assert.match(readStylesheet(), /\.app-sidebar-context-menu\[role="menu"\]\s*\{[^}]*-webkit-app-region:\s*no-drag/s)
 })

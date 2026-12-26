@@ -1,4 +1,5 @@
 export const labels = {
+  inspiration:'创意库', deep:'深读原文库', monthly:'月度分析',
   innovation:'创新侧写', story:'编辑选题', topic:'选题库', fresh:'每日追题', new:'新题草稿', pulse:'痛点变化',
   review:'趋势追踪', weekly:'本周选题', angle:'联读追问', interview:'访谈', old:'旧题再访', novelty:'新发现',
   report:'日报与周刊', digest:'每日联读', thread:'今日主线', need:'痛点专题', voice:'观点与分歧',
@@ -8,7 +9,7 @@ export const labels = {
 }
 
 export const number = n => Number(n||0).toLocaleString('en-US')
-export const route = id => '/read/'+encodeURIComponent(id)
+export const route = id => /^deep-[a-f0-9]{64}$/.test(id) ? '/deep?id='+id.slice(5) : '/read/'+encodeURIComponent(id)
 export const cut = x => typeof x === 'string' ? x.trim().slice(0,100) : ''
 export function href(base, values) {
   const params = new URLSearchParams()

@@ -29,7 +29,11 @@ const creating = new Map<RuntimeScopeId, Promise<OpenRuntimeDevelopmentResult>>(
 
 // 旧版自动创建也记为 user，且会复用空线程。标题与当前语言都不能证明来源。
 // 只认旧版完整的无附件首条请求，只用于恢复，绝不向此类线程补发或改写来源。
-const legacyPrompts = new Set([zh.runtime.createPrompt, en.runtime.createPrompt])
+const legacyPrompts = new Set([
+  zh.runtime.createPrompt, en.runtime.createPrompt,
+  zh.runtime.createPrompt.replace('数据可视化页面', '数据可视化工作台'),
+  en.runtime.createPrompt.replace('data-visualization page', 'data-visualization workbench'),
+])
 function isLegacyCreation(thread: RuntimeDevelopmentThread): boolean {
   if (thread.creationSource.kind !== 'user' || thread.runtimeDefinitionId) return false
   const first = thread.chatState.items.find(item => item.type === 'message' && item.role === 'user')

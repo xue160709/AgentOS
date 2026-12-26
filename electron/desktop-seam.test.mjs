@@ -112,9 +112,8 @@ test('Main uses one workspace coordinator and locks the Runtime trust commit bef
     ts.forEachChild(node, visit)
   }
   visit(source)
-  // 8th save: the `FIX-WS-01` workspace command handler.
-  // 9th save: the `R4-03` serve-override handler.
-  assert.equal(saves.length, 9)
+  // The four independent tab mutations were retired.
+  assert.equal(saves.length, 5)
   for (const save of saves) {
     let parent = save.parent; let wrapped = false
     while (parent) {
@@ -151,9 +150,9 @@ test('Desktop seam contract drives preload forwarding and main registration', ()
 
   assert.deepEqual(DESKTOP_STATIC_CAPABILITIES, ['platform', 'isDevRuntime', 'windowEffects'])
   assert.equal(DESKTOP_INVOKE_CHANNELS.getAppVersion, DESKTOP_INVOKE_CHANNELS.getAppUpdaterState)
-  assert.equal(DESKTOP_INVOKE_CHANNELS.createWorkspaceTab, 'desktop:workspace-tab:create')
-  assert.equal(DESKTOP_INVOKE_CHANNELS.openWorkspaceTab, 'desktop:workspace-tab:open')
-  assert.equal(DESKTOP_INVOKE_CHANNELS.closeWorkspaceTab, 'desktop:workspace-tab:close')
+  for (const key of ['createWorkspaceTab','openWorkspaceTab','closeWorkspaceTab','renameWorkspaceTab']) {
+    assert.equal(DESKTOP_INVOKE_CHANNELS[key], undefined)
+  }
 
   for (const capability of Object.keys(DESKTOP_INVOKE_CHANNELS)) {
     assert.match(preload, new RegExp(`DESKTOP_INVOKE_CHANNELS\\.${capability}\\b`), `preload forwards ${capability}`)
@@ -200,10 +199,10 @@ test('Static build keeps last-good Preview alive and cancellation uses the build
   assert.match(shellWorkspace, /runtime-open-development/)
   assert.doesNotMatch(shellWorkspace, /data-testid="runtime-build"/)
   const sidebar = readFileSync(resolve(root, 'src/components/AppShellSidebar.tsx'), 'utf8')
-  assert.match(sidebar, /id: 'runtime-tab-development'[\s\S]*?onRuntimeDevelopmentAction\(tab, development\)/)
+  assert.match(sidebar, /page.projectId === project.id|t.projectId === project.id/)
   // `C-RSM-505`: no build/refresh items; process controls only while troubleshooting.
   assert.doesNotMatch(sidebar, /id: 'runtime-tab-build'|id: 'runtime-tab-refresh'/)
-  assert.match(sidebar, /const troubleshootItems: ContextMenuItem\[\] = troubleshoot \?/)
+  assert.match(sidebar, /onViewWorkspaceRuntime\(page\)/)
   const appShell = readFileSync(resolve(root, 'src/components/AppShell.tsx'), 'utf8')
   assert.match(appShell, /onRuntimeDevelopmentAction=\{activeWorkspaceTab \?[\s\S]*?kind: 'workspace-runtime', workspaceTabId: activeWorkspaceTab\.id/)
   assert.doesNotMatch(appShell, /startLocalAppDevelopment|openWorkspaceTabProjectChat/)
@@ -215,49 +214,23 @@ test('Static build keeps last-good Preview alive and cancellation uses the build
   assert.doesNotMatch(preview, /runtime\?\.buildStatus, runtime\?\.mode/)
 })
 
-test('Local App Tab close is Main-authoritative and releases side effects only after readback', () => {
+test('independent tab operations are retired and removing a project stops its pages', () => {
   const main = readFileSync(resolve(root, 'electron/main.ts'), 'utf8')
-  const start = main.indexOf('ipcMain.handle(DESKTOP_INVOKE_CHANNELS.closeWorkspaceTab')
-  const end = main.indexOf('ipcMain.handle(DESKTOP_INVOKE_CHANNELS.trustRuntimeDirectory', start)
-  assert.ok(start >= 0 && end > start)
-  const handler = main.slice(start, end)
-  assert.match(handler, /runChatWorkspaceOperation/)
-  assert.match(handler, /rawExpectedRevision/)
-  assert.match(handler, /activeWorkspaceTabId/)
-  assert.match(handler, /persisted\.workspaceTabs\.some\(\(item\) => item\.id === tabId\)/)
-  assert.ok(handler.indexOf('await getChatWorkspaceStore().save(proposed)') < handler.indexOf('const persisted = getChatWorkspaceStore().read()'))
-  assert.ok(handler.indexOf('const persisted = getChatWorkspaceStore().read()') < handler.indexOf('await localAppPreviewManager?.closeForTab'))
-  assert.ok(handler.indexOf('await localAppPreviewManager?.closeForTab') < handler.indexOf('localAppRuntimeManager?.release'))
-  assert.match(handler, /localAppRuntimeManager\?\.release\(committed\.runtimeDefinitionId, `tab:\$\{committed\.tabId\}`\)/)
-  assert.match(handler, /code: 'workspace-save-failed'/)
-  const saveFailure = handler.slice(handler.indexOf("code: 'workspace-save-failed'"), handler.indexOf('if (!committed.ok)'))
-  assert.doesNotMatch(saveFailure, /closeForTab|\.release\(/)
-
   const appShell = readFileSync(resolve(root, 'src/components/AppShell.tsx'), 'utf8')
-  const closeStart = appShell.indexOf('const closeLocalAppTab')
-  const closeEnd = appShell.indexOf('const renameLocalAppTab', closeStart)
-  const closeFlow = appShell.slice(closeStart, closeEnd)
-  assert.ok(closeFlow.indexOf('await workspaceSession.flush()') < closeFlow.indexOf('await window.desktop.getChatWorkspace()'))
-  assert.ok(closeFlow.indexOf('await window.desktop.getChatWorkspace()') < closeFlow.indexOf('window.desktop.closeWorkspaceTab('))
-  assert.ok(closeFlow.indexOf('window.desktop.closeWorkspaceTab(') < closeFlow.indexOf('flushSync(() => adoptAuthoritativeSnapshot(result.workspace))'))
-  assert.ok(closeFlow.indexOf('flushSync(() => adoptAuthoritativeSnapshot(result.workspace))') < closeFlow.indexOf('persistChatWorkspaceStateToLocalStorage(result.workspace)'))
-  assert.doesNotMatch(closeFlow, /releaseLocalAppRuntime/)
+  for (const source of [main, appShell, readFileSync(resolve(root, 'electron/preload.ts'), 'utf8')]) {
+    assert.doesNotMatch(source, /\b(create|open|close|rename)WorkspaceTab\b/)
+  }
+  assert.match(main, /removedPages.some[\s\S]*runtimeDevelopmentBusy[\s\S]*for \(const projectRuntimeDefinition of stopping\)[\s\S]*closeForLocalApp[\s\S]*await localAppRuntimeManager\?\.stop/)
   const cleanupStart = appShell.indexOf('// --- Autosave through Workspace Session')
   const cleanupEnd = appShell.indexOf('// --- Routing helper', cleanupStart)
   assert.match(appShell.slice(cleanupStart, cleanupEnd), /workspaceSession\.flush\(\)\.catch/)
   assert.doesNotMatch(appShell.slice(cleanupStart, cleanupEnd), /workspaceSession\.close\(\)/)
 })
 
-test('Local App chooser opens existing tabs through the authoritative Main commit before Runtime attach', () => {
+test('migrated pages follow project selection and native preview visibility', () => {
   const appShell = readFileSync(resolve(root, 'src/components/AppShell.tsx'), 'utf8')
-  const openFlowStart = appShell.indexOf('const openExistingLocalApp')
-  const openFlowEnd = appShell.indexOf('const stopLocalApp', openFlowStart)
-  const openFlow = appShell.slice(openFlowStart, openFlowEnd)
-  assert.ok(openFlow.indexOf('await workspaceSession.flush()') < openFlow.indexOf('await window.desktop.getChatWorkspace()'))
-  assert.ok(openFlow.indexOf('await window.desktop.getChatWorkspace()') < openFlow.indexOf('window.desktop.openWorkspaceTab('))
-  assert.ok(openFlow.indexOf('adoptAuthoritativeSnapshot(result.workspace)') < openFlow.indexOf('startLocalApp(result.definition.id'))
-  assert.match(appShell, /await hideActiveLocalAppPreview\(\)[\s\S]{0,120}setLocalAppChooserOpen\(true\)/)
-  assert.doesNotMatch(appShell, /onChooseNew=\{\(\) => \{ setLocalAppChooserOpen\(false\); void inspectLocalApp\(\) \}\}/)
+  assert.match(appShell, /page.projectId === activeProject.id && page.id === homePreference.slice\(4\)/)
+  assert.doesNotMatch(appShell, /workbench-first-open|openExistingLocalApp|RuntimeOnlySidebar/)
   const preview = readFileSync(resolve(root, 'src/components/RuntimePreview.tsx'), 'utf8')
   assert.match(preview, /setRuntimePreviewVisible\?\.\(previewId, false\)/)
   // A stale tab captured by a closing dialog must never re-show its native view.
@@ -269,9 +242,6 @@ test('Local App chooser opens existing tabs through the authoritative Main commi
   assert.doesNotMatch(appShell, /openProjectRuntimeTab/)
   assert.doesNotMatch(projectHomeRuntime, /onOpenTab|project-runtime-open-tab/)
   const main = readFileSync(resolve(root, 'electron/main.ts'), 'utf8')
-  const openWorkspaceTab = main.slice(main.indexOf('ipcMain.handle(DESKTOP_INVOKE_CHANNELS.openWorkspaceTab'), main.indexOf('const resolveProjectRuntime'))
-  assert.match(openWorkspaceTab, /definition\.owner\.kind !== 'workspace'/)
-  assert.match(openWorkspaceTab, /code: 'owner-mismatch'/)
   assert.match(main, /closeForLocalApp\(rawId\.trim\(\)\)[\s\S]{0,120}localAppRuntimeManager\?\.stop\(rawId/)
   assert.match(main, /closeForTab\([\s\S]{0,120}localAppRuntimeManager\?\.release\(rawId\.trim\(\), consumerId/)
   assert.match(main, /if \(!host\) return localAppRuntimeManager\?\.release\(runtimeDefinitionId, consumerId\)/)
@@ -280,31 +250,13 @@ test('Local App chooser opens existing tabs through the authoritative Main commi
   assert.doesNotMatch(localWorkspace, /!showToolbar \? <div className="local-app-runtime-summary"/)
 })
 
-test('Local App creation keeps durable commit before runtime start in Main', () => {
+test('migration completes before shell access and page recovery keeps its busy guard', () => {
   const main = readFileSync(resolve(root, 'electron/main.ts'), 'utf8')
-  const start = main.indexOf('ipcMain.handle(DESKTOP_INVOKE_CHANNELS.createWorkspaceTab')
-  const end = main.indexOf('ipcMain.handle(DESKTOP_INVOKE_CHANNELS.trustRuntimeDirectory', start)
-  assert.ok(start >= 0 && end > start)
-  const handler = main.slice(start, end)
-  assert.ok(handler.indexOf('localAppTrustStore') < handler.indexOf('getChatWorkspaceStore().save(proposed)'))
-  assert.ok(handler.indexOf('getChatWorkspaceStore().save(proposed)') < handler.indexOf('runtimeManager.register(committed.definition)'))
-  assert.doesNotMatch(handler, /runtimeManager\.start\(/)
-  assert.match(handler, /getChatWorkspaceStore\(\)\.read\(\)/)
-  assert.match(handler, /const wasTrusted =/)
-  assert.match(handler, /if \(!wasTrusted\) await trustStore\.revoke/)
-  assert.match(handler, /const tabIds = new Set\(current\.workspaceTabs\.map/)
-  assert.match(handler, /typeof rawTitle !== 'string' \|\| rawTitle\.trim\(\)\.length < 1 \|\| rawTitle\.trim\(\)\.length > 64/)
-  assert.match(handler, /title: rawTitle\.trim\(\)/)
-  assert.match(handler, /while \(tabIds\.has\(tabId\)\)/)
-  assert.doesNotMatch(handler, /id: `\$\{definition\.id\}-tab`/)
   const appShell = readFileSync(resolve(root, 'src/components/AppShell.tsx'), 'utf8')
-  const createFlow = appShell.slice(appShell.indexOf('const trustAndCreateLocalApp'), appShell.indexOf('const openExistingLocalApp'))
-  assert.match(createFlow, /await workspaceSession.flush\(\)[\s\S]+await desktop.getChatWorkspace\(\)[\s\S]+await desktop.createWorkspaceTab\(draft.rootPath, revision, draft.name\)/)
+  assert.match(main, /await migrateProjectWebPages\(chatWorkspaceStore, userDataPath\)[\s\S]*ipcMain.handle\(DESKTOP_INVOKE_CHANNELS.inspectRuntimeDirectory/)
   const busy = appShell.slice(appShell.indexOf('const busyDialog'), appShell.indexOf('const inspectLocalApp'))
   assert.match(busy, /if \(localAppBusyRef.current\) return/)
   assert.match(busy, /catch [\s\S]*setLocalAppDialogError[\s\S]*finally [\s\S]*setLocalAppDialogBusy\(false\)/)
-  const successBranch = createFlow.slice(createFlow.indexOf('await desktop.createWorkspaceTab('))
-  assert.match(successBranch, /if \(!result.ok\).*return.*[\s\S]+adoptAuthoritativeSnapshot\(result.workspace\)[\s\S]+startLocalApp\(result.definition.id, 'user', result.tab.id\)/)
   assert.match(appShell, /const startLocalApp =[\s\S]+await window.desktop.startRuntime\(localAppId, cause, consumer\)/)
 })
 
@@ -325,8 +277,8 @@ test('Local App relocation gates the Main revision after renderer flush and retu
   assert.match(handler, /wasTrustedNewRoot/)
   assert.match(handler, /item\.id !== rawId[\s\S]{0,180}oldCanonicalRoot/)
   const appShell = readFileSync(resolve(root, 'src/components/AppShell.tsx'), 'utf8')
-  const start = appShell.indexOf('const trustAndCreateLocalApp')
-  const flow = appShell.slice(start, appShell.indexOf('await desktop.createWorkspaceTab', start))
+  const start = appShell.indexOf('const confirmPageRelocation')
+  const flow = appShell.slice(start, appShell.indexOf('const stopLocalApp', start))
   assert.match(flow, /await workspaceSession.flush\(\)[\s\S]+await desktop.getChatWorkspace\(\)[\s\S]+workspaceRevisionOf\(authoritative\)[\s\S]+await desktop.relocateRuntime\(relocatingId, draft.rootPath, revision\)/)
   assert.match(flow, /adoptAuthoritativeSnapshot\(result\.workspace\)/)
   const picker = appShell.slice(appShell.indexOf('const inspectLocalApp'), start)

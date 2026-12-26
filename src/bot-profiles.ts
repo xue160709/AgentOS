@@ -49,7 +49,12 @@ export type BotNewInput = { botId: string; title: string; modelPick?: ChatModelP
 export type BotLocation = { project: WorkspaceProject; threadId: string }
 export type BotCommand = BotStoreCommand | ({kind:'bind'} & BotBindInput) | ({kind:'new'} & BotNewInput)
 export type BotResponse = {ok:true; value: BotStoreResult & {location?:BotLocation}} | {ok:false; message:string}
-export interface BotBridge { invoke(command:BotCommand): Promise<BotResponse> }
+export interface BotBridge {
+  invoke(command:BotCommand): Promise<BotResponse>
+  draft(id:string, request:string, current:import('./bot-draft').BotSuggestion, projectId?:string): Promise<import('./bot-draft').DraftReply | undefined>
+  stopDraft(id:string):void
+  onDraft(listener:(draft:import('./bot-draft').BotSuggestion)=>void):()=>void
+}
 declare global { interface Window { botProfiles?: BotBridge } }
 
 export const BOT_CHANNEL = 'agentos:bot-profiles'

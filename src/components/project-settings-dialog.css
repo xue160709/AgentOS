@@ -1,15 +1,47 @@
-.app-project-row:has(.project-menu-trigger) {
-  grid-template-columns: minmax(0, 1fr) 26px 26px;
-}
-.app-project-row.has-project-app:has(.project-menu-trigger) {
-  grid-template-columns: minmax(0, 1fr) 26px 26px 26px;
+.app-project-group > .app-project-row {
+  grid-template-columns: minmax(0, 1fr);
+  grid-auto-flow: column;
+  grid-auto-columns: 26px;
 }
 .app-project-row .project-menu-trigger { opacity: 0; }
 .app-project-row:focus-within .project-menu-trigger { opacity: 1; }
-.app-project-row .project-chat-trigger { color: var(--color-token-text-primary); }
-.app-project-row .app-project-toggle:is(.project-menu-trigger, .project-chat-trigger) > span svg {
+.app-project-row .project-chat-trigger,
+.sidebar-project-heading .app-sidebar-section-action {
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  margin: 0;
+  border-radius: var(--radius-md);
+  color: var(--color-token-text-secondary);
+  opacity: .76;
+}
+.app-project-row .project-chat-trigger:is(:hover, :focus-visible),
+.sidebar-project-heading .app-sidebar-section-action:is(:hover, :focus-visible) {
+  color: var(--color-token-text-primary);
+  background: color-mix(in oklab, currentColor 10%, transparent);
+  opacity: 1;
+}
+@media (hover: hover) and (pointer: fine) {
+  .app-project-row:not(:hover):not(:focus-within) .project-chat-trigger { opacity: 0; }
+  .app-project-row:focus-within .project-chat-trigger { opacity: 1; }
+}
+.app-project-row .project-menu-trigger > span svg { width: 16px; height: 16px; }
+.project-navigation-options {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-4);
+}
+.project-settings-dialog .project-navigation-options label {
+  flex-direction: row;
+  align-items: center;
+  cursor: pointer;
+}
+.project-settings-dialog .project-navigation-options input {
   width: 16px;
   height: 16px;
+  padding: 0;
+  margin: 0;
+  accent-color: var(--color-token-link);
 }
 
 /* Keep a native drag strip above both native and Web project content. */

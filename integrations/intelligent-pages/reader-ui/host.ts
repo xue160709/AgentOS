@@ -14,6 +14,7 @@ export function deskName({ projectName, sharedDesk }: { projectName?: string; sh
 }
 
 export const ReaderHost = createContext<{
+  previewKey?: string
   sourceId?: string
   sharedDesk?: boolean
   projectName?: string

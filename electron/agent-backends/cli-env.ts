@@ -7,6 +7,14 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 
+let sharedGitDir: string | undefined
+let portableGit = false
+
+export function setSharedGitDirectory(dir?: string, managed = false) {
+  portableGit = managed
+  sharedGitDir = dir
+}
+
 export type EnvRecord = Record<string, string | undefined>
 
 function getCommonCliBinDirs(
@@ -53,7 +61,7 @@ function getCommonCliBinDirs(
  */
 export function buildCliExecutableEnv(
   baseEnv: EnvRecord = process.env,
-  options: { homeDir?: string; platform?: NodeJS.Platform } = {},
+  options: { homeDir?: string; platform?: NodeJS.Platform; skipSharedGit?: boolean } = {},
 ): EnvRecord {
   const platform = options.platform ?? process.platform
   const homeDir = options.homeDir ?? os.homedir()
@@ -97,9 +105,27 @@ export function buildCliExecutableEnv(
     }
   }
 
+  // Keep Node and the other tools in their original order when the first Git already works.
+  if (sharedGitDir && !options.skipSharedGit && platform === process.platform) {
+    const git = platform === 'win32' ? 'git.exe' : 'git'
+    const first = merged.findIndex(dir => isExecutableFile(path.join(dir, git)))
+    if (first < 0) push(sharedGitDir)
+    else if (merged[first] !== sharedGitDir) {
+      const index = merged.indexOf(sharedGitDir)
+      if (index >= 0) merged.splice(index, 1)
+      merged.splice(first, 0, sharedGitDir)
+    }
+  }
+  // Portable Unix builds use a build-time prefix, so resolve helpers and templates relative to the app.
+  const gitRoot = portableGit && sharedGitDir && !options.skipSharedGit && platform === process.platform && platform !== 'win32'
+    ? path.dirname(sharedGitDir) : undefined
   const nextPath = merged.join(delimiter)
   return {
     ...baseEnv,
+    ...(gitRoot ? {
+      GIT_EXEC_PATH: baseEnv.GIT_EXEC_PATH || path.join(gitRoot, 'libexec', 'git-core'),
+      GIT_TEMPLATE_DIR: baseEnv.GIT_TEMPLATE_DIR || path.join(gitRoot, 'share', 'git-core', 'templates'),
+    } : {}),
     PATH: nextPath,
     ...(platform === 'win32' ? { Path: nextPath } : {}),
   }

@@ -1,3 +1,6 @@
+import { parseDraft } from '../../bot-draft'
+import { BotDraftCard } from '../bots/BotDraftCard'
+import { useBots } from '../bots/BotWorkspace'
 import { BotRemember } from '../bots/BotPicker'
 import { BotAvatar } from '../bots/BotRail'
 /**
@@ -36,6 +39,7 @@ import { containsGenerativeWidget, parseGenerativeUiSegments } from './generativ
 import { workspaceMedia } from '../../workspace-media'
 import { MediaText } from './MediaText'
 import { renderMarkdownSegments } from './markdown'
+import { librarySourceLine, onLibraryCitationClick } from './library-citation'
 import { RichCodeBlock } from './RichCodeBlock'
 
 type ProcessTranscriptItem = ChatToolItem | ChatThinkingItem | ChatActivityItem | ChatSubagentItem | ChatCommentaryItem
@@ -447,7 +451,7 @@ function ProcessTraceBlock({
   const settledLabel = durationMs ? formatDuration(durationMs) : ''
   const hasAgents = processItems.some(item => item.type === 'subagent')
   const primary = processItems.filter(item => {
-    if (item.type === 'activity') return item.status === 'error'
+    if (item.type === 'activity') return item.status === 'error' || item.id.endsWith('-library')
     // 子任务已有独立入口；派发和等待的底层工具回执仍可在完整过程里核实。
     return !(hasAgents && item.type === 'tool' && item.status === 'done' && ['subagent', 'wait_agent'].includes(item.name))
   })
@@ -614,12 +618,12 @@ const ChatMessage = memo(function ChatMessage({
               type="button"
               className="chat-message-edit__btn chat-message-edit__btn--submit"
               disabled={!canSaveEdit}
-              data-mm-label={t('chat.editSubmit')}
+              data-mm-label={t(item.hadLibraryReferences ? 'chat.editToDraft' : 'chat.editSubmit')}
               data-mm-aliases={t('chat.editMessageAria')}
               onClick={saveEdit}
             >
               <IconInline name="check" />
-              <span>{t('chat.editSubmit')}</span>
+              <span>{t(item.hadLibraryReferences ? 'chat.editToDraft' : 'chat.editSubmit')}</span>
             </button>
           </div>
         </div>
@@ -711,6 +715,15 @@ const AssistantMessageContent = memo(function AssistantMessageContent({
     [content, isStreaming],
   )
 
+  const bots = useBots()
+  const { locale } = useI18n()
+  if (bots && content.trimStart().startsWith('```bot-draft')) {
+    if (isStreaming) return <span role="status">{locale === 'zh' ? '正在起草 Bot…' : 'Drafting bot…'}</span>
+    const draft = status === 'done' && parseDraft(content)
+    if (draft && !('question' in draft)) return <BotDraftCard draft={draft}
+      action={locale === 'zh' ? '在添加页打开' : 'Review and add'}
+      apply={()=>bots.open({initialTab:'new', initialDraft:draft})}/>
+  }
   if (segments.length === 0) {
     return (
       <>
@@ -742,6 +755,7 @@ const AssistantMarkdown = memo(function AssistantMarkdown({
   content: string
   className?: string
 }) {
+  const { t } = useI18n()
   const segments = useMemo(() => renderMarkdownSegments(content), [content])
   const body = segments.map((segment, index) => {
     if (segment.type === 'code') {
@@ -751,6 +765,9 @@ const AssistantMarkdown = memo(function AssistantMarkdown({
       <div
         key={`html-${index}`}
         className="assistant-markdown__html"
+        data-mm-label={segment.html.includes('#agentos-library/') ? t('chat.libraryCitation') : undefined}
+        data-mm-sensitive="true"
+        onClick={onLibraryCitationClick}
         dangerouslySetInnerHTML={{ __html: segment.html }}
       />
     )
@@ -932,7 +949,14 @@ const ActivityRow = memo(function ActivityRow({ item }: { item: ChatActivityItem
       onToggle={(event) => handleTranscriptLayoutToggle(event, () => setIsOpen(event.currentTarget.open))}
     >
       <summary className="activity-row__main" data-mm-label={item.title} data-mm-aliases={statusLabel[item.status]}>{summary}</summary>
-      {item.preview ? <pre>{item.preview}</pre> : null}
+      {item.preview && item.id.endsWith('-library') ? (
+        <pre className="library-activity-sources">{item.preview.split('\n').map((line, i) => {
+          const source = librarySourceLine(line)
+          if (!source || !window.desktop?.library) return <span key={i}>{source?.title ?? line}</span>
+          return <a key={i} data-mm-label={source.title} data-mm-sensitive="true" href={source.href}
+            onClick={onLibraryCitationClick}>{source.title}</a>
+        })}</pre>
+      ) : item.preview ? <pre>{item.preview}</pre> : null}
     </details>
   )
 })

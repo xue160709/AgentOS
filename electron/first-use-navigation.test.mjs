@@ -12,6 +12,7 @@ const { outputFiles } = await build({
     export { COLLECTION_ITEMS, collectionAppId } from '../src/project-app/collection'
     export { buildComposerSuggestions, composerAction } from '../src/components/chat/composer-suggestions'
     export { translate, I18nProvider } from '../src/i18n/i18n'
+    export { ProjectSettingsDialog } from '../src/components/ProjectSettingsDialog'
     export { AppShellSidebar } from '../src/components/AppShellSidebar'
     export { BotWorkspace } from '../src/components/bots/BotWorkspace'
     export { AppSearchModal } from '../src/components/AppSearchModal'
@@ -45,7 +46,7 @@ const imported = COLLECTION_ITEMS.map(({ slug, name }, index) => ({
 const render = child => renderToStaticMarkup(createElement(I18nProvider, null,
   createElement(omni.MultimodalProvider, null, child)))
 
-test('the rail keeps one shortcut row above chats and projects, and workbench below recent chats', () => {
+test('the rail keeps one shortcut row above chats and projects, without a standalone website section', () => {
   const rail = projects => {
     const workspace = { projects, threads: [], activeProjectId: projects.at(-1).id }
     return render(createElement(BotWorkspace, { enabled: true, workspace },
@@ -57,25 +58,35 @@ test('the rail keeps one shortcut row above chats and projects, and workbench be
   const single = rail([ordinary])
   assert.doesNotMatch(single, /sidebar-collection-toggle/)
   for (const id of ['btn-sidebar-new-thread', 'bot-create-group', 'project-add', 'recent-chats', 'btn-sidebar-search',
-    'memory-nav', 'bot-manage', 'weixin-nav', 'runtime-new-tab', 'workbench-add-empty', 'btn-footer-settings']) {
+    'memory-nav', 'library-nav', 'bot-manage', 'weixin-nav', 'btn-footer-settings']) {
     assert.ok(single.includes('="' + id + '"'), 'missing control ' + id)
   }
   const shortcuts = single.match(/<nav class="sidebar-shortcuts no-drag"[^>]*>(.*?)<\/nav>/s)?.[1]
   assert.equal(shortcuts?.match(/<button /g)?.length, 4)
-  const order = ['btn-sidebar-search', 'memory-nav', 'bot-manage', 'weixin-nav', 'sidebar-chats', 'sidebar-projects', 'recent-chats', 'runtime-new-tab']
+  assert.doesNotMatch(shortcuts, /btn-sidebar-search/)
+  assert.match(single, /class="btn btn-toolbar app-sidebar-search no-drag"[^>]+aria-label=/)
+  const order = ['btn-sidebar-search', 'memory-nav', 'library-nav', 'bot-manage', 'weixin-nav', 'sidebar-chats', 'sidebar-projects', 'recent-chats']
     .map(id => single.indexOf('="' + id + '"'))
   assert.ok(order.every((position, i) => position >= 0 && (!i || position > order[i - 1])))
   const folded = rail([ordinary, ...imported])
   assert.match(folded, /data-testid="sidebar-collection-toggle"[^>]+aria-expanded="false"/)
   for (const markup of [single, folded]) {
-    assert.doesNotMatch(markup, /locate-current-project/)
+    assert.doesNotMatch(markup, /locate-current-project|runtime-new-tab|workbench-add-empty|runtime-tab-menu|工作台/)
     assert.match(markup, /id="sidebar-projects">项目<\/h2><button [^>]*data-testid="project-add"/)
   }
-  assert.doesNotMatch(folded, /data-project-id="writing"/)
+  assert.match(folded, /情报中心<\/span><small>23<\/small>/)
+  assert.match(folded, /data-project-id="writing"/)
+  assert.ok(folded.indexOf('data-project-id="writing"') < folded.indexOf('id="sidebar-projects"'))
+  assert.doesNotMatch(folded, /data-project-id="today"/)
+  const custom = rail([{ ...ordinary, space: { showInNavigation: true, allowNewChat: false,
+    home: { enabled: true, appId: 'sample' }, navigation: [{id:'activity', label:'动态', icon:'chart'}, {id:'files',label:'文档'}] } }])
+  assert.match(custom, /动态.*文档/s)
+  assert.doesNotMatch(custom, /data-testid="project-new-chat"/)
+  assert.match(single, /data-testid="project-new-chat"/)
   storage.set('CodeX-UI-Template-sidebar-collection-expanded-v1', '1')
   const expanded = rail([ordinary, ...imported])
   storage.clear()
-  assert.equal(expanded.match(/data-project-id=/g)?.length, 21)
+  assert.equal(expanded.match(/data-project-id=/g)?.length, 25)
   assert.match(expanded, /class="app-project-group is-active"[^>]*><div [^>]*data-project-id="writing"/)
   assert.match(expanded, /data-project-id="writing"/)
 })
@@ -116,19 +127,22 @@ test('a single project stays visible, a matching title or unregistered ID does n
   assert.deepEqual(mixed.rows, [ordinary, other])
 })
 
-test('the collection folds together, retaining the current project and exact manual order on reveal', () => {
+test('all reader projects keep their original targets and writing remains independent', () => {
   const projects = [ordinary, ...imported]
   const order = ['today', ordinary.id, 'writing', 'reports']
   const current = imported.find(row => row.id === 'writing')
   assert.equal(sidebarProjects(imported.slice(0, 2), [], 'today').collectionExpanded, true)
   assert.equal(sidebarProjects(projects, order, current.id).collectionExpanded, false)
   const folded = sidebarProjects(projects, order, current.id, false)
-  assert.equal(folded.collectionIds.size, 20)
+  assert.equal(folded.collectionIds.size, 23)
   assert.deepEqual(folded.rows, [ordinary])
   assert.equal(folded.current, current)
   const open = sidebarProjects(projects, order, current.id, true)
-  assert.equal(open.rows.length, projects.length)
-  assert.deepEqual(open.rows.slice(0, order.length).map(p => p.id), order)
+  assert.deepEqual(open.navigation, [current])
+  assert.deepEqual(open.children.map(item => item.project), imported.slice(0,-1))
+  for (const item of open.children) assert.equal(item.id, item.project.id)
+  const detached = { ...imported[0], space: { ...imported[0].space, showInNavigation: false } }
+  assert.deepEqual(sidebarProjects([detached], [], detached.id).rows, [detached])
   assert.equal(open.current, current)
   assert.equal(projects[0], ordinary)
 })
@@ -171,4 +185,12 @@ test('navigation aliases are exact and available only in the current context and
   }
   assert.equal(workspaceDestination('runtime.ts', 'all', true, true), undefined)
   assert.equal(workspaceDestination('/btw hello', 'all', true, true), undefined)
+})
+
+test('settings render the migrated web page as the selected project home', () => {
+  const html = render(createElement(mod.exports.ProjectSettingsDialog, {
+    project: ordinary, projects: [ordinary], pages: [{ id: 'saved', title: '读书会' }], pageMode: 'web:saved',
+  }))
+  assert.match(html, /<option value="web:saved" selected="">网页 · 读书会<\/option>/)
+  assert.doesNotMatch(html, /工作台/)
 })

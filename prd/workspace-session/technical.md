@@ -1,5 +1,9 @@
 # 工作区与会话技术文档
 
+## 资料库导航
+
+[主窗口](../../src/components/AppShell.tsx)在独立引导页和常规工作区分别提供资料库入口，导航历史记录页面身份。[工作区](../../src/components/AppShellWorkspace.tsx)接收已解析的来源定位，只让可用的普通项目对话接收手动引用，成功写入原草稿后才返回对话。定位目标不包含本机路径，内容由资料库重新读取。
+
 ## 侧栏和搜索别名
 
 `src/components/sidebar-navigation.ts` 用登记过的合集身份归类项目，`AppShellSidebar.tsx` 负责折叠记忆和定位。`AppSearchModal.tsx` 匹配当前项目的用途名称与旧别名，重用原页面动作和旁聊可用性判断。文件、记忆和消息结果仍按各自的数据范围查询。

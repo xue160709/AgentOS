@@ -1,3 +1,5 @@
+import { parseDraft } from '../bot-draft'
+import { BotDraftCard } from '../components/bots/BotDraftCard'
 import { useLayoutEffect, useRef, useState, type CSSProperties } from 'react'
 import { IconInline } from '../icon-inline'
 import { maxAppText, type AppRun, type AppRunEvent, type AppTarget, type AppWidgetProps } from './extensions'
@@ -95,12 +97,15 @@ function Panel({ agent, input, title, theme, width, actions, onResult, locale, r
   const live = run && liveRun(run)
   const success = run?.status === 'completed'
   const canOpen = run && allowed('open') && canOpenChat(run)
-  const canFollow = current && allowed('followup') && run && supportsChat(run.kind) && run.threadId && !live
+  const drafting = input.kind === 'skill' && input.skill?.replace(/^\//, '') === 'bot-draft'
+  const reply = drafting && success ? parseDraft(run.text) : undefined
+  const readyDraft = reply && !('question' in reply) ? reply : undefined
+  const canFollow = current && allowed('followup') && run && supportsChat(run.kind) && (run.threadId || (drafting && success)) && !live
   const canAttach = canOpen && run.threadId && ['chat', 'model', 'skill'].includes(run.kind)
   const keepDraft = current && allowed('followup') && live && !!draft && question?.id !== run?.id
   const retype = run?.followup && run.needsInput && !success && !live
   const waitingForLatest = job.loading || !!readError
-  const canUse = onResult && allowed('use') && success && !!run?.text.trim()
+  const canUse = onResult && allowed('use') && success && !!run?.text.trim() && (!drafting || !!readyDraft)
   const max = maxAppText(run?.kind ?? input.kind)
   const tooLong = (run ? draft : input.text).length > max
   const label = title || t.mode[mode]
@@ -184,10 +189,12 @@ function Panel({ agent, input, title, theme, width, actions, onResult, locale, r
             {step.progress && <div>{step.progress}</div>}
           </li>)}</ol>
         </details>}
-        {lines.map((line, i) => <div className="app-chat-line" key={i}>
+        {drafting && success && (readyDraft ? <BotDraftCard draft={readyDraft}/> :
+          <div>{reply && 'question' in reply ? reply.question : lang === 'zh' ? '草稿格式无效，请追问重新生成。' : 'Invalid draft. Ask for a new draft.'}</div>)}
+        {!drafting && lines.map((line, i) => <div className="app-chat-line" key={i}>
           <b>{line.speaker}</b><div>{line.text}</div>
         </div>)}
-        {latest && <div className="app-chat-answer">{latest}</div>}
+        {!drafting && latest && <div className="app-chat-answer">{latest}</div>}
         {showData && <details><summary data-mm-label={t.result}>{t.result}</summary>
           <pre>{JSON.stringify(run.result, null, 2)}</pre>
         </details>}
@@ -208,7 +215,7 @@ function Panel({ agent, input, title, theme, width, actions, onResult, locale, r
         {run && !success && !live && !retype && current && allowed('retry') &&
           <button type="button" data-mm-label={t.retry} data-mm-sensitive="true" disabled={busy || waitingForLatest} onClick={job.retry}><IconInline name="refresh" />{t.retry}</button>}
         {canUse && <button type="button" data-mm-label={t.use} data-mm-sensitive="true" data-primary disabled={!current || busy || waitingForLatest}
-          onClick={() => current && job.apply(() => onResult(run.text))}>
+          onClick={() => current && job.apply(() => onResult(readyDraft ? JSON.stringify(readyDraft) : run.text))}>
           <IconInline name="check" />{t.use}
         </button>}
         {job.toOpen ? <span>{t.opening}</span> : canOpen && <button type="button" data-mm-label={thread ? t.open : t.convert}

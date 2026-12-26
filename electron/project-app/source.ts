@@ -308,6 +308,16 @@ function prepareCollectionSpace(command: ConfigureProject, old?: WorkspaceProjec
 }
 
 export function prepareProjectSpace(command: ConfigureProject, old?: WorkspaceProject): ProjectSpace {
+  const space = prepareBinding(command, old)
+  const show = command.showInNavigation ?? old?.space?.showInNavigation
+  const chat = command.allowNewChat ?? old?.space?.allowNewChat
+  if (show !== undefined) space.showInNavigation = show
+  if (chat !== undefined) space.allowNewChat = chat
+  if (space.home && command.home !== 'import' && command.home !== 'create' && old?.space?.navigation) space.navigation = old.space.navigation
+  return space
+}
+
+function prepareBinding(command: ConfigureProject, old?: WorkspaceProject): ProjectSpace {
   if (command.collectionRoot !== undefined) return prepareCollectionSpace(command, old)
   if (command.projectId && old?.id !== command.projectId) throw new Error('项目不存在')
   const previous = old?.space
@@ -348,7 +358,7 @@ export function prepareProjectSpace(command: ConfigureProject, old?: WorkspacePr
   let root = command.home === 'create' ? createTemplate(folders[0].path, command.name) : canonicalDirectory(command.source!)
   if (!existsSync(path.join(root,'agentos.json')) && existsSync(path.join(root,'.agentos','agentos.json'))) root = path.join(root,'.agentos')
   const source = snapshotApp(root)
-  return { folders, home: { root, appId: source.manifest.id, enabled: true } }
+  return { folders, home: { root, appId: source.manifest.id, enabled: true }, ...(source.manifest.navigation && { navigation: source.manifest.navigation }) }
 }
 
 // 只信任随包生成的栏目表。完整两文件内容（含清单、权限、空白）决定版本键，

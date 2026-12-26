@@ -1,3 +1,4 @@
+import { chatDraftPrompt } from './bot-draft-skill'
 /**
  * 扫描 `.claude`/`.agents` 目录，组装技能、子 Agent 与指令上下文。
  * Discover slash skills, sub-agents, and instruction files under conventional folders.
@@ -170,6 +171,10 @@ export async function resolvePromptWithContext(
 ): Promise<string> {
   const forcedSkillCommand = options.forcedSkillCommand?.trim()
   const invocation = parseSlashInvocation(prompt)
+  if (forcedSkillCommand === 'bot-draft' || (!forcedSkillCommand && invocation?.command === 'bot-draft')) {
+    const request = invocation?.command === 'bot-draft' ? invocation.argumentsText : prompt
+    return [chatDraftPrompt, '本次显式调用 /bot-draft。用户需求：', request].join('\n\n')
+  }
   if (forcedSkillCommand && invocation?.command !== forcedSkillCommand) {
     const forcedItem = findHostSkill(catalog, forcedSkillCommand)
     if (forcedItem) return expandSkillInvocation(forcedItem, prompt, true)
@@ -850,6 +855,7 @@ async function buildAppendSystemPrompt(
 
   let remaining = MAX_INSTRUCTION_TOTAL_CHARS
   const sections = hasHostContext ? [promptCopy.hostLoadedIntro, GENERATIVE_UI_SYSTEM_PROMPT] : [GENERATIVE_UI_SYSTEM_PROMPT]
+  if (allowChatHtml) sections.push(chatDraftPrompt)
   if (allowChatHtml) sections.push(CHAT_HTML_FALLBACK_PROMPT)
 
   if (hostSkills.length > 0) {

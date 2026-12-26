@@ -35,7 +35,7 @@ const key = async (el, value, detail={}) => {
 const ok = value => ({ok:true,value})
 const noop = () => {}
 const project={id:'p',name:'Workspace',path:'/tmp'}
-const activeThread={id:'t',title:'Existing',projectId:'p'}
+const activeThread={id:'t',title:'Existing',projectId:'p',creationSource:{kind:'user'}}
 const modelPick = {backendId:'codex',providerId:'codex',anthropicModel:'same'}
 const passed=[]
 async function chat(kind) {
@@ -50,6 +50,11 @@ async function chat(kind) {
   const attach = async () => { await click(find('.composer-add')); await click(find('.composer-attach')) }
   const opened=[]
   let globalReads=0, nativeReads=0, releaseRead, newChats=0
+  const chatRef = {current:null}
+  const groupRef = {kind:'group',id:'research'}
+  const docRef = {kind:'document',id:'manual'}
+  const sources = [{...groupRef,name:'研究方法',detail:'1 份资料'},{...docRef,name:'实验设计报告.pdf',detail:'研究方法'}]
+  let referencesAvailable = true, libraryReads = 0
   const message=(id,content,role='user')=>({id,type:'message',role,content,status:'done'})
   const other={id:'q',name:'产品设计',path:'/other'}
   const related=[
@@ -62,6 +67,12 @@ async function chat(kind) {
     {id:'raw',type:'tool',name:'Read',inputPreview:'private tool body',toolUseId:'tool',status:'done'}, {...message('partial','unfinished'),status:'streaming'}]
   for(const row of related)threadChatStore.set(row.id,{model:'codex',modelPick,items:row.id==='empty'?items.slice(2):items})
   window.desktop={
+    library:{mentions:async (projectId,query,refs)=>{
+      libraryReads++
+      check(kind==='main' && projectId==='p','scoped window queried the library')
+      if(!referencesAvailable) return []
+      return sources.filter(item=>refs ? refs.some(ref=>ref.id===item.id&&ref.kind===item.kind) : item.name.includes(query))
+    }},
     searchChatHistory:async (id,query)=>{
       globalReads++
       check(!id,'global search incorrectly scoped')
@@ -76,7 +87,7 @@ async function chat(kind) {
     },
     readRecentChat:async id=>{nativeReads++;check(id==='native','unexpected CLI body read');return {items:[message('native','native excerpt')],incomplete:true}},
   }
-  const commands = ['native-cmd','/already','native-cmd','bad path']
+  const commands = ['goal','/goal','btw','native-cmd','/already','native-cmd','bad path']
   const bridge = {
     getThreadStatus:async ({threadId})=>{
       check(kind!=='main' && threadId==='t','status scope')
@@ -128,7 +139,7 @@ async function chat(kind) {
   let generation=0
   const render=()=>root.render(<I18nProvider>
     <MultimodalProvider config={agentOsMultimodalConfig} resolverMode="rule-first" language="zh-CN" device="desktop">
-      <ChatPage key={kind+generation} {...props}/>
+      <ChatPage ref={chatRef} key={kind+generation} {...props}/>
     </MultimodalProvider>
   </I18nProvider>)
   render(); await wait();await wait()
@@ -159,8 +170,65 @@ async function chat(kind) {
     await until(()=>choice(pattern),'missing suggestion '+pattern)
     await click(choice(pattern))
   }
+  const sourceChip='[data-testid=library-reference]'
+  if (kind==='main') {
+    await change(text,'检查方法@')
+    await selectSuggestion(/引用资料库/)
+    await until(()=>choice(/研究方法/) && choice(/实验设计报告/),'library catalog missing')
+    await shot('library-suggestions')
+    await selectSuggestion(/研究方法.*资料库分组/)
+    check(text.value==='检查方法' && !submitted.length && find(sourceChip),'group selection changed or sent the draft')
+    check(await chatRef.current.insertLibraryReference(docRef,'p'),'could not insert from library')
+    await wait()
+    check(!await chatRef.current.insertLibraryReference(docRef,'another-project'),'wrong project accepted')
+    check(all(sourceChip).length===2 && find('[data-testid=library-reference-notice]') && !submitted.length,'missing source chips or disclosure')
+    await shot('library-selected')
+    await click(find(sourceChip+' .composer-attachment__remove'))
+    check(all(sourceChip).length===1 && find(sourceChip).innerText.includes('实验设计报告'),'removed wrong source')
+    await change(text,'检查方法@资料库：研究')
+    await selectSuggestion(/研究方法.*资料库分组/)
+    referencesAvailable=false
+    await click(send)
+    check(!submitted.length && all(sourceChip).length===2 && text.value==='检查方法','removed source was sent or erased the draft')
+    referencesAvailable=true
+    await click(send)
+    const run = submitted.pop()
+    check(run?.text==='检查方法' && !run.attachments.length && JSON.stringify(run.libraryRefs)===JSON.stringify([docRef,groupRef])
+      && !JSON.stringify(run).includes('实验设计报告') && !find(sourceChip),'library metadata leaked or draft survived a successful send')
+    const old = threadChatStore.read('t')
+    let edited = 0
+    bridge.editAndSubmitRun = async () => { edited++; return ok({requestId:'edit'}) }
+    threadChatStore.set('t',{ ...old, items:[
+      {...message('library-question','原始问题'),hadLibraryReferences:true},
+      {...message('library-failure','offline','assistant'),status:'error'},
+    ]})
+    await until(()=>find('.chat-recovery [data-recovery=restore]'),'missing library recovery')
+    await click(find('.chat-recovery [data-recovery=restore]'))
+    check(text.value==='原始问题' && document.body.innerText.includes('原消息引用过资料'),'missing library reselection notice')
+    await change(text,'保留我的草稿')
+    await click(find('[data-transcript-item-id=library-question] [aria-label="编辑消息"]'))
+    await change(find('.chat-message-edit textarea'),'修改过的问题')
+    await click(find('.chat-message-edit__btn--submit'))
+    check(!edited && !submitted.length && text.value==='保留我的草稿\n\n修改过的问题' && document.body.innerText.includes('原消息引用过资料'),
+      'editing a prior library turn replayed it or overwrote the current draft')
+    threadChatStore.set('t',old)
+    passed.push('PASS main · '+innerWidth+'px · @ library, from-library insertion, stale source, one-turn IDs, explicit send')
+  } else {
+    await change(text,'@')
+    check(!choice(/引用资料库/) && !find('[data-prefix="@library:"]'),'scoped window lists library')
+    check(!await chatRef.current.insertLibraryReference(docRef,'p') && !libraryReads,'scoped window opened library')
+  }
   await change(text,'/')
+  const pinned = () => (kind==='main'?['/goal','/btw']:['/goal']).every((name,i)=>all('.composer-autocomplete-option')[i]?.textContent.includes(name))
+  check(pinned() && Boolean(choice(/\/btw/))===(kind==='main'),'common commands missing')
   await shot('commands')
+  await selectSuggestion(/\/goal/)
+  check(text.value==='/goal ' && send.disabled && !submitted.length,'empty goal submitted')
+  await change(text,'/goal')
+  check(all('.composer-autocomplete-option').length===1,'duplicate goal')
+  await key(text,'Enter')
+  check(text.value==='/goal ' && !submitted.length,'goal Enter did not prepare draft')
+  await change(text,'/')
   check(all('.composer-autocomplete-option').length<=7 && choice(/我的技能/) && !choice(/fixture/),'unbounded first page')
   await selectSuggestion(/我的技能/)
   check(text.value==='/skill:' && choice(/fixture/),'skills category empty')
@@ -192,7 +260,7 @@ async function chat(kind) {
   await change(text,'/new');await key(text,'Enter')
   check(newChats===1 && !submitted.length && !text.value,'new command not local')
   await change(text,'/')
-  check(all('.composer-autocomplete-option')[0].innerText.includes('最近') && choice(/\/new/),'recents missing')
+  check(pinned() && choice(/最近/) && choice(/\/new/),'recents missing')
   await change(text,'/fix');await key(text,'Tab')
   check(text.value==='/fixture ','skill completion regressed')
   await change(text,'@agent:w');await key(text,'Enter')
@@ -251,7 +319,7 @@ async function chat(kind) {
   await shot('attached')
   await click(send)
   const referenceRun=submitted.pop()
-  check(referenceRun.threadId==='t' && referenceRun.text.trim()==='参考' &&
+  check(referenceRun.threadId==='t' && referenceRun.text.trim()==='参考' && !referenceRun.libraryRefs &&
     referenceRun.attachments[0].text===previewText && referenceRun.attachments[1].text.includes('const input') &&
     !JSON.stringify(referenceRun).includes('列出需要') && !referenceRun.text.includes('@'),'reference payload changed')
   await change(text,'@Input')
@@ -291,6 +359,9 @@ async function chat(kind) {
   await change(text,'/compact');check(send.disabled,'compact must not consume draft attachments')
   await change(text,'draft');await click(send)
   check(submitted.length===1 && submitted[0].attachments.length===2 && !submitted[0].handoffContext && text.value==='' && !find('.composer-attachment'),'payload or clearing')
+  await change(text,'/goal 验证测试通过');await click(send)
+  check(submitted.length===2 && submitted[1].text==='/goal 验证测试通过','goal lost on submit')
+  submitted.pop()
   await change(text,'/compact')
   check(!send.disabled && document.body.innerText.includes('/compact'),'missing compact command on agy')
   await click(send)
@@ -393,6 +464,7 @@ async function chat(kind) {
   await click(recover('restore'))
   check(retryInput.value==='recover me' && document.activeElement===retryInput && submitted.length===3 && !recover('restore'),
     'retry should restore only the original text, without resending')
+  check(!document.body.innerText.includes('原消息引用过资料'),'ordinary recovery incorrectly claimed prior library use')
   await click(find('#btn-send'))
   await until(()=>submitted.length>3,'manual retry did not submit')
   check(submitted.length===4 && submitted[3].text==='recover me' && !retryInput.value,
@@ -440,6 +512,37 @@ async function chat(kind) {
   await click(find(retrySelector))
   await until(()=>!recover('restore')?.disabled && find('#chat-input').value==='not yet loaded','retry did not unlock')
   check(reads===2 && !writes && submitted.length===4,'restore check sent or overwrote the saved draft')
+  if (kind==='main') {
+    let created, selected
+    props.activeThread=undefined
+    props.projectDefaultModelPick=modelPick
+    props.onSelectThread=id=>{selected=id}
+    delete bridge.bindDrafts
+    bridge.createThread=() => new Promise(resolve => { created=resolve })
+    generation++
+    render()
+    await until(()=>find('.chat-start-view #chat-input'),'new thread composer missing')
+    await change(find('#chat-input'),'问题一')
+    check(await chatRef.current.insertLibraryReference(docRef,'p'),'failed to add source to new project draft')
+    await wait()
+    await click(find('#btn-send'))
+    await until(()=>created,'thread creation never started')
+    check(find(sourceChip+' .composer-attachment__remove')?.disabled,'pending submit still allows source removal')
+    chatRef.current.setComposerText('更新后的草稿')
+    await wait()
+    created(ok({threadId:'stale-thread'}))
+    created=undefined
+    await wait()
+    check(!selected && submitted.length===4 && find('#chat-input').value==='更新后的草稿' && find(sourceChip),
+      'stale creation sent an earlier draft')
+    await click(find('#btn-send'))
+    await until(()=>created,'second thread creation did not start')
+    created(ok({threadId:'new-thread'}))
+    await until(()=>selected==='new-thread','new ordinary thread was not selected after successful submission')
+    check(submitted.length===5 && submitted[4].threadId==='new-thread' && submitted[4].text==='更新后的草稿' &&
+      JSON.stringify(submitted[4].libraryRefs)===JSON.stringify([docRef]) && !find(sourceChip),'new thread lost the selected source')
+    passed.push('PASS main · '+innerWidth+'px · guarded library edit, failure reselection and draft version during thread creation')
+  }
   passed.push('PASS '+kind+' · '+innerWidth+'px · grouped controls, permissions, @ references, message range, scope, menus, IME, stale reader, local commands, focus, expiry, cancellation, handoff, attachments, direct command, question, denial, stop, late stop, dsh retry, failed selection, image correction, legacy isolation, restore failed prompt')
 }
 async function probe(){

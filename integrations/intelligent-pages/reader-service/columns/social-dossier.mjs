@@ -24,7 +24,7 @@ const decode = bytes => {
 const read = (library,path) => decode(library.bytes(path,2_000_000))
 
 // 只解析引用清单中的白名单字段，不运行 YAML 构造器或把整份元数据交给页面。
-function parse(text) {
+export function parse(text) {
   const front = /^---[ \t]*\n([\s\S]*?)\n---[ \t]*(?:\n|$)/.exec(text)
   const body = text.slice(front?.[0].length || 0).replace(/<!--[\s\S]*?-->/g,'').trim()
   const fields = {title:'',aliases:[],sources:[],record_id:'',url:''}
@@ -61,14 +61,14 @@ function resource(folder, target) {
   return posix.normalize(posix.join(folder,target))
 }
 
-function original(library,path,record) {
+export function original(library,path,record) {
   const match = raw.exec(path)
   if (!match || !iso(match[1]) || (record != null && (!/^[a-f0-9]{64}$/.test(record) || !record.startsWith(match[2])))) return ''
   const bytes = library.bytes(path,2_000_000)
   return bytes && sha(bytes).startsWith(match[3]) ? decode(bytes) : ''
 }
 
-function sourceDetail(library, entry, wantRaw) {
+export function sourceDetail(library, entry, wantRaw) {
   if (!entry?.path) return null
   const {key,date,role,path} = entry
   if (entry.raw) {
@@ -169,6 +169,7 @@ export function dossier(library, ref, request, summaryOnly=false) {
   }
   const byDate = [...sources.values()].sort((a,b)=>b.date.localeCompare(a.date))
   const externalOnly = !!byDate[0]?.external
+  if (summaryOnly === 'people') return {byDate, quotes:docs.get('quotes')?.body || ''}
   if (summaryOnly) {
     const latest=byDate[0]
     const latestSource = latest?.path && library.inspect(latest.path)

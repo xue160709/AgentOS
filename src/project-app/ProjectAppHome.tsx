@@ -8,6 +8,8 @@ import { watchWebLayout } from './web-layout'
 import './ProjectAppHome.css'
 
 type Props = {
+  navigationId?: string
+  publishMenu?: (projectId: string, items: import('./navigation').NavigationItem[]) => void
   project: WorkspaceProject
   onDevelop: () => void
   onSettings: () => void
@@ -71,7 +73,7 @@ function WebSurface({ view, label }: { view: WebView; label: string }) {
   </div>
 }
 
-function ProjectSurface({ project, locale, resume, initial, onRetry, onDevelop, onSettings, onWarning, entryUrl, onPeer }: HomeProps) {
+function ProjectSurface({ project, navigationId, publishMenu, locale, resume, initial, onRetry, onDevelop, onSettings, onWarning, entryUrl, onPeer }: HomeProps) {
   const [initialEntry] = useState(entryUrl)
   const navigate = useRef(onPeer)
   navigate.current = onPeer
@@ -193,7 +195,7 @@ function ProjectSurface({ project, locale, resume, initial, onRetry, onDevelop, 
       const closing = pendingRecovery(projectId)
       if (closing) await closing
       if (!live) return
-      const result = await invoke(resume ? { op: 'open', projectId, resume: true } : { op: 'open', projectId })
+      const result = await invoke({ op: 'open', projectId, resume, navigationId })
       if (!live) {
         if (result.ok && result.mount) await invoke({ op: 'close', session: result.mount.session })
         return
@@ -205,6 +207,7 @@ function ProjectSurface({ project, locale, resume, initial, onRetry, onDevelop, 
       }
       const mount = result.mount
       session = mount.session
+      publishMenu?.(projectId, mount.manifest.navigation ?? [])
       permissions = mount.manifest.permissions
       if (mount.warning) onWarning(mount.warning)
       if (mount.manifest.api === 2 && mount.manifest.mode === 'web') {
@@ -236,7 +239,7 @@ function ProjectSurface({ project, locale, resume, initial, onRetry, onDevelop, 
       const current = release()
       if (current) drafts.close(() => invoke({ op: 'close', session: current }))
     }
-  }, [projectId, locale, resume, initial, strings, onWarning, initialEntry])
+  }, [projectId, locale, resume, initial, strings, onWarning, initialEntry, publishMenu, navigationId])
 
   if (view.state === 'failed' || view.state === 'stopped') {
     const stopped = view.state === 'stopped'
@@ -301,6 +304,6 @@ export function ProjectAppHome(props: Props) {
   const { locale } = useI18n()
   const { project } = props
   // 目录授权、应用身份和语言变化时抛弃旧视图，异步返回的旧挂载也会主动释放。
-  const key = JSON.stringify([project.id, project.name, project.space, locale])
+  const key = JSON.stringify([project.id, project.name, project.space, locale, props.navigationId])
   return <BoundHome key={key} {...props} locale={locale} />
 }

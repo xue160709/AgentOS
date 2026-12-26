@@ -291,3 +291,19 @@ test('AC-BOT-007 ordinary project commands cannot alias an existing private work
     assert.equal(applied.ok, false, command.type)
   }
 })
+
+test('project configuration switches a migrated page on and off without detaching the site or accepting a foreign site', () => {
+  const state = createState({ workspaceTabs: [{ id: 'page', projectId: 'project-1', runtimeDefinitionId: 'site' }] })
+  const configure = (before, webPageId) => {
+    const parsed = commands.parseWorkspaceCommand({ type: 'project.configure', projectId: 'project-1', name: 'One', paths: ['/one'], home: 'default', webPageId })
+    assert.equal(parsed.ok, true)
+    return commands.applyWorkspaceCommand(before, parsed.command, { ...context, preparedSpace: { folders: [{ id: 'folder', path: '/one', name: 'One' }] } })
+  }
+  const web = configure(state, 'page')
+  assert.equal(web.ok, true)
+  assert.equal(web.state.projectHomeViewModes['project-1'], 'web:page')
+  const normal = configure(web.state, undefined)
+  assert.equal(normal.state.projectHomeViewModes['project-1'], 'overview')
+  assert.deepEqual(normal.state.workspaceTabs, state.workspaceTabs)
+  assert.equal(configure(state, 'foreign').ok, false)
+})

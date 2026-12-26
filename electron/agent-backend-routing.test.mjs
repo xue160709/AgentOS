@@ -994,6 +994,202 @@ test('AC-APP-003 a restored app editor session gets the new host guide once, reg
   for (const file of [skill, types]) assert.equal(fs.readFileSync(file, 'utf8'), 'handwritten-sentinel')
 })
 
+test('composer goals preserve user intent and permissions across backends', async () => {
+  for (const id of ['claude-code', 'antigravity', 'codex', 'deepseek-harness']) {
+    const h = compactHarness(id)
+    try {
+      assert.equal((await h.submit('/goal')).type, 'error')
+      assert.equal(h.adapter.calls.length, 0)
+      await h.submit('/goal Run tests\nVerify results', { permissionMode: 'plan', handoffContext: 'Previous work' })
+      const [call] = h.adapter.calls
+      assert.match(call.prompt, id === 'claude-code' ? /^\/goal / : /^Work toward the following goal/)
+      assert.match(call.prompt, /Run tests\nVerify results/)
+      assert.equal(call.effectivePermissionMode, 'plan')
+      await h.submit('/goalkeeper')
+      assert.equal(h.adapter.calls.at(-1).prompt, '/goalkeeper')
+    } finally { await h.runner.dispose() }
+  }
+})
+
+for (const id of ['codex', 'claude-code', 'antigravity', 'deepseek-harness']) {
+  test(id + ' library context follows fresh/resumed/fallback prompts without writing the user payload or memory handoff', async t => {
+    const { libraryTurnKey } = loadTs(path.resolve(root, 'electron/library/turn.ts'))
+    const turns = [], handoff = [], adapterInputs = [], closed = []
+    const h = compactHarness(id, { onRunTurn(ctx) {
+      adapterInputs.push(ctx)
+      ctx.emit({ type: 'result', requestId: ctx.requestId, sessionId: 'previous', result: 'answer' })
+    } }, {
+      libraryTurn: async turn => {
+        turns.push(turn)
+        return { context: 'PRIVATE_' + turn.request,
+          images: id === 'codex' && turn.refs ? [{id:'pic',name:'pic.png',url:'data:image/png;base64,dGlkZQ=='}] : [],
+          sources: ['设计原则.md · L1–3'],
+          dispatch: async () => ({ notes: 'bound' }), close: () => closed.push(turn.request) }
+      },
+      memoryTurn: async turn => { handoff.push(turn); return turn.prompt ? 'USERBANK' : '' },
+    })
+    t.after(() => h.runner.dispose())
+    const authorized = { [libraryTurnKey]: true, projectId: 'example', cwd: process.cwd() }
+    const libraryRefs = [{ kind: 'group', id: 'selected-1' }]
+    assert.equal((await h.submit('问题', { ...authorized, libraryRefs })).type, 'result')
+    assert.equal((await h.submit('继续', { ...authorized, sessionId: 'previous', sessionBackendId: id, retryHandoffContext: 'FALLBACK' })).type, 'result')
+    assert.equal(turns.length, 2)
+    assert.deepEqual(turns[0].refs, libraryRefs)
+    assert.equal(turns[1].refs, undefined)
+    assert.equal(turns[1].projectId, 'example')
+    assert.equal(turns[1].thread, 'compact-thread')
+    assert.equal(turns[1].cwd, process.cwd())
+    assert.equal(turns[1].prompt, '继续')
+    assert.ok(turns[1].signal instanceof AbortSignal)
+    for (const [i, ctx] of adapterInputs.entries()) {
+      assert.equal(turns[i].backend, id)
+      if (id === 'codex') {
+        assert.equal(turns[i].supportsImages,true)
+        assert.equal(ctx.attachments[0]?.base64,i===0 ? 'dGlkZQ==' : undefined)
+        if (!i) assert.equal(ctx.attachments[0].mimeType,'image/png')
+        assert.doesNotMatch(JSON.stringify([ctx.payload,ctx.prompt,ctx.freshPrompt,handoff,h.events]),/dGlkZQ/)
+      }
+      if (id === 'codex') await assert.rejects(ctx.libraryDispatch({ op: 'list' }), /expired/)
+      else assert.equal(ctx.libraryDispatch, undefined)
+      assert.equal(ctx.payload.text, turns[i].prompt)
+      assert.equal(ctx.payload.libraryRefs, undefined)
+      assert.equal(ctx.payload[libraryTurnKey], undefined)
+      assert.match(ctx.prompt, /USERBANK/)
+      assert.ok(ctx.prompt.includes('PRIVATE_' + turns[i].request))
+      assert.ok(ctx.freshPrompt.includes('PRIVATE_' + turns[i].request))
+      assert.doesNotMatch(ctx.appendSystemPrompt, /PRIVATE_/)
+    }
+    assert.equal(adapterInputs[1].sessionId, 'previous')
+    assert.doesNotMatch(adapterInputs[1].prompt, /FALLBACK/)
+    assert.match(adapterInputs[1].freshPrompt, /FALLBACK/)
+    assert.deepEqual(closed, turns.map(t => t.request))
+    assert.doesNotMatch(JSON.stringify([handoff, h.events]), /PRIVATE_|selected-1/)
+    assert.ok(h.events.some(e => e.type === 'agent_activity' && /设计原则/.test(JSON.stringify(e))))
+  })
+}
+
+test('only ordinary authorized project turns may open a library, with manual requests failing closed', async t => {
+  const { libraryTurnKey } = loadTs(path.resolve(root, 'electron/library/turn.ts'))
+  let opened = 0
+  const h = compactHarness('codex', {}, {
+    libraryTurn: async () => { opened++; return { context: 'PRIVATE', sources: [] } },
+    memoryIsolated: async thread => thread === 'muted',
+  })
+  t.after(() => h.runner.dispose())
+  const authorized = { [libraryTurnKey]: true, projectId:'p', cwd: process.cwd() }
+  for (const [text, patch] of [
+    ['查论文', { [libraryTurnKey]: undefined, libraryTurn: true, mainWindow: true }],
+    ['查论文', { privateAudience:true }], ['查论文', { discussionDelta:'group' }],
+    ['查论文', { threadId:'muted' }], ['查论文', { runtimeRoot:process.cwd() }],
+    ['查论文', { projectRuntimePrompt:true }], ['查论文', { promptMode:'home-plugin-task-run' }],
+    ['查论文', { projectId:undefined }], ['独立审查', {}], ['这轮不要查资料库', {}],
+    ['这次跳过资料库', {}], ['do not use the library', {}], ['without using my library', {}],
+    ['隐私模式', {}], ['/plan 计划', {}],
+  ]) {
+    const event = await h.submit(text, { ...authorized, ...patch })
+    assert.equal(event.type, 'result', event.message)
+    assert.doesNotMatch(h.adapter.calls.at(-1).prompt, /PRIVATE/)
+    const count = h.adapter.calls.length
+    const explicit = await h.submit(text, { ...authorized, ...patch, libraryRefs:[{ kind:'group', id:'one' }] })
+    assert.equal(explicit.type, 'error', text)
+    assert.match(explicit.message, /资料/)
+    assert.equal(h.adapter.calls.length, count)
+  }
+  assert.equal(opened, 0)
+  await h.submit('哪些论文不支持这个结论？帮我查资料库', authorized)
+  assert.equal(opened, 1)
+})
+
+test('library failure is redacted, optional access can degrade, manual lookup never silently submits', async t => {
+  const { libraryTurnKey } = loadTs(path.resolve(root, 'electron/library/turn.ts'))
+  const authorized = { [libraryTurnKey]: true, projectId:'p', cwd: process.cwd() }
+  for (const libraryTurn of [undefined, async () => undefined, async () => { throw Error('/private/raw/file.txt') }]) {
+    const h = compactHarness('codex', {}, { libraryTurn })
+    t.after(() => h.runner.dispose())
+    const fallback = await h.submit('继续', authorized)
+    assert.equal(fallback.type, 'result')
+    const error = await h.submit('读这份', { ...authorized, libraryRefs:[{ kind:'document', id:'file' }] })
+    assert.equal(error.type, 'error')
+    assert.match(error.message, /资料/)
+    assert.doesNotMatch(JSON.stringify(h.events), /private\/raw/)
+    assert.equal(h.adapter.calls.length, 1)
+  }
+})
+
+test('cancellation releases an in-flight or late library grant once, including when the adapter is still running', { timeout:5000 }, async t => {
+  const { libraryTurnKey } = loadTs(path.resolve(root, 'electron/library/turn.ts'))
+  for (const late of [false,true]) {
+    let entered, resume, closed = 0
+    const started = new Promise(resolve => { entered = resolve })
+    const paused = new Promise(resolve => { resume = resolve })
+    const h = compactHarness('codex', { async onRunTurn() { entered(); await paused } }, {
+      libraryTurn: async () => {
+        if (late) { entered(); await paused }
+        return { context:'PRIVATE', sources:[], close:() => { closed++ } }
+      },
+    })
+    t.after(() => h.runner.dispose())
+    const result = h.submit('查阅', { [libraryTurnKey]:true, projectId:'p', cwd:process.cwd() })
+    await started
+    const cancelling = h.runner.cancel()
+    const beforeRelease = closed
+    resume()
+    await cancelling
+    assert.equal((await result).type, 'cancelled')
+    assert.equal(beforeRelease, late ? 0 : 1)
+    assert.equal(closed, 1)
+    assert.equal(h.adapter.calls.length, late ? 0 : 1)
+  }
+})
+
+test('ordinary existing project chat carries library access through the production broker bridge, updating a single source trace until terminal', { timeout: 5000 }, async t => {
+  const { ProjectChatBroker } = loadTs(path.resolve(root, 'electron/project-chat-broker.ts'))
+  const { createProjectChatBrokerRunnerAdapter } = loadTs(path.resolve(root, 'electron/project-chat-runtime-services.ts'))
+  const modelPick = { backendId:'codex', providerId:'codex', anthropicModel:'test' }
+  const items = [{id:'first',type:'message',role:'user',content:'旧问题',status:'done'}]
+  let state = { workspaceRevision:1, projects:[{id:'p',name:'legacy',path:process.cwd()}], threads:[
+    {id:'t', projectId:'p', title:'旧会话', creationSource:{kind:'user'},
+      chatState:{modelPick, items, sessionId:'session', sessionBackendId:'codex'}},
+  ] }
+  let broker, notify, resolveDone
+  const done = new Promise(resolve => { resolveDone = resolve })
+  const h = compactHarness('codex', { onRunTurn(ctx) {
+    assert.equal(ctx.sessionId, 'session')
+    assert.ok(ctx.prompt.includes('PRIVATE'))
+    assert.ok(ctx.prompt.includes('LIVE_DIRECTORY'))
+    notify(['B.pdf · P4','A.md · L3'])
+    ctx.emit({ type:'result', requestId:ctx.requestId, sessionId:'session', result:'答复' })
+    notify(['LATE'])
+  } }, {
+    eventSink: { publish(event) {
+      broker.publish(event)
+      if (event.type === 'result' || event.type === 'error') resolveDone(event)
+    } },
+    memoryTurn: async () => '',
+    awarenessTurn: async () => ({context:'LIVE_DIRECTORY',close() {}}),
+    libraryTurn: async turn => {
+      notify = turn.onSources
+      return { context:'PRIVATE', sources:['A.md · L3'] }
+    },
+  })
+  t.after(() => h.runner.dispose())
+  broker = new ProjectChatBroker({
+    runner:createProjectChatBrokerRunnerAdapter(h.runner),
+    store:{read:()=>state, save:async next=>(state=next)},
+  })
+  const submitted = await broker.submitRun({projectId:'p',threadId:'t',text:'请查阅'}, {mainWindow:true})
+  assert.equal(submitted.ok, true)
+  const event = await done
+  assert.equal(event.type, 'result', event.message)
+  await broker.idle()
+  const transcript = state.threads[0].chatState.items
+  const activity = transcript.filter(item => item.type === 'activity' && item.id.endsWith('-library'))
+  assert.equal(activity.length, 1)
+  assert.equal(activity[0].preview, 'A.md · L3\nB.pdf · P4')
+  assert.doesNotMatch(JSON.stringify(transcript), /PRIVATE|LATE|LIVE_DIRECTORY/)
+  assert.deepEqual(transcript.filter(x => x.role === 'user').map(x => x.content), ['旧问题', '请查阅'])
+})
+
 test('project directory refreshes for fresh and resumed turns and stays out of isolated turns and persisted payloads', async t => {
   const { awarenessKey } = loadTs(path.resolve(root, 'electron/project-awareness-turn.ts'))
   for (const id of ['codex','claude-code','antigravity','deepseek-harness']) {

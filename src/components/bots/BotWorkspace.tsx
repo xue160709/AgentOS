@@ -12,7 +12,7 @@ import './bot-workspace.css'
 
 const NewGroup = lazy(() => import('./BotGroupDialog').then(module => ({ default: module.BotGroupDialog })))
 const Manager = lazy(() => import('./BotManager').then(module => ({ default: module.BotManager })))
-type Panel = Pick<BotManagerProps, 'initialId' | 'initialTab' | 'suggestion' | 'memoryQuery'>
+type Panel = Pick<BotManagerProps, 'initialDraft' | 'initialId' | 'initialTab' | 'suggestion' | 'memoryQuery'>
 type BotActions = {
   profiles: BotProfile[]
   workspace: WorkspaceMetadataState
@@ -52,6 +52,13 @@ export function BotWorkspace({ enabled, settingsOpen, workspace, chatRef, intent
   const [issue, setIssue] = useState('')
   const lock = useRef(false)
   const bridge = enabled ? window.botProfiles : undefined
+  const [queuedDraft, queueDraft] = useState<Panel['initialDraft']>()
+  useEffect(() => bridge?.onDraft?.(queueDraft), [bridge])
+  useEffect(() => {
+    if (!queuedDraft || panel || settingsOpen || !loaded) return
+    setPanel({initialTab:'new', initialDraft:queuedDraft})
+    queueDraft(undefined)
+  }, [queuedDraft, panel, settingsOpen, loaded])
   const failed = t('chat.errorGeneric')
   const [reload, retry] = useState(0)
   useEffect(() => {

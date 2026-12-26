@@ -3,6 +3,10 @@ import { existsSync, mkdtempSync, rmdirSync, unlinkSync, writeFileSync } from 'n
 import { createServer, type Socket } from 'node:net'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
+import { parseLibraryCommand, type LibraryCommand } from './command'
+export { parseLibraryCommand, type LibraryCommand } from './command'
+
+const position = /^[1-9]\d{0,6}$/
 const failed = '{"ok":false}\n'
 const unavailable = () => Error('本轮资料库查询不可用。')
 
@@ -12,13 +16,23 @@ function closeActive() {
   for (const close of active) close()
 }
 
-// 只接受限定数量的位置参数。客户端不可信，所有小容量限制和参数校验都在宿主重复执行。
+// 只接受四条位置参数命令。客户端不可信，所有小容量限制和参数校验都在宿主重复执行。
 function decode<T>(frame: Buffer, token: Buffer, parse: (args: string[]) => T | undefined): T | undefined {
   const { token: secret, args } = JSON.parse(frame.toString('utf8'))
   if (typeof secret !== 'string' || !/^[0-9a-f]{64}$/.test(secret) ||
     !timingSafeEqual(token, Buffer.from(secret, 'hex'))) return
   if (!Array.isArray(args) || args.length > 4 || !args.every(v => typeof v === 'string' && !/[\x00-\x1f\x7f]/.test(v))) return
   return parse(args)
+}
+
+function libraryArgs(args: string[]): LibraryCommand | undefined {
+  const [op, value, from, to] = args
+  if (op === 'list' && args.length === 1) return parseLibraryCommand({ op })
+  if (op === 'search' && args.length >= 2 && args.length <= 3) return parseLibraryCommand({ op, query: value, groupId: from })
+  if (op === 'info' && args.length === 2) return parseLibraryCommand({ op, id: value })
+  if (op === 'read' && (from === undefined || position.test(from)) && (to === undefined || position.test(to))) {
+    return parseLibraryCommand({ op, id: value, start: from && Number(from), end: to && Number(to) })
+  }
 }
 
 // 命令仅指向本应用的程序、包外 helper 与本轮私有目录。凭据和资料路径不写进命令。
@@ -39,6 +53,13 @@ function prefix(directory: string) {
   }
   return 'ELECTRON_RUN_AS_NODE=1 NODE_OPTIONS= NODE_PATH= ' +
     paths.map(file => "'" + file.replace(/'/g, "'\\''") + "'").join(' ')
+}
+
+export async function openLibraryCli({ signal, dispatch }: {
+  signal: AbortSignal
+  dispatch: (command: LibraryCommand) => Promise<unknown>
+}): Promise<{ command: string; close: () => void }> {
+  return openTurnCli({ signal, dispatch, parse: libraryArgs })
 }
 
 export async function openTurnCli<T>({ signal, dispatch, parse, timeoutMs = 15000 }: {

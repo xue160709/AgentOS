@@ -1,4 +1,6 @@
 import { isBotHome } from '../bot-profiles'
+import { LibraryPage } from './library/LibraryPage'
+import { libraryThreadAllowed } from './chat/composer-references'
 import { MemoryPage } from './memory/MemoryPage'
 import type { MemoryTarget } from '../memory-contract'
 import { WorkspaceFileActions } from './WorkspaceFileActions'
@@ -46,6 +48,7 @@ import { AppFileTreePane, type AppFileTreePaneHandle } from './AppFileTreePane'
 const AppSearchModal = lazy(async () => ({ default: (await import('./AppSearchModal')).AppSearchModal }))
 import { workspaceMedia } from '../workspace-media'
 import { AppWorkspaceSidePanel, type OpenMedia, type WorkspaceSidePanelTab } from './AppWorkspaceSidePanel'
+import { allowsChat } from '../project-app/navigation'
 import { ProjectAppHome } from '../project-app/ProjectAppHome'
 import { projectSurface } from './project-surface'
 import { ChatPage, type ChatPageHandle } from './chat/ChatPage'
@@ -144,6 +147,8 @@ type AppShellWorkspaceProps = {
   chatRef: RefObject<ChatPageHandle | null>
   onStatusChange: (text: string) => void
   onPrivateThread: () => Promise<void>
+  onOpenLibrary: () => void
+  onReturnToChat: () => void
   onOpenMemory: () => void
   onNewThread: (projectId?: string, options?: CreateWorkspaceThreadOptions) => string | void
   onForkThread: (projectId: string, items: TranscriptItem[], title: string, model?: string, modelPick?: ChatModelPick) => void
@@ -157,6 +162,8 @@ type AppShellWorkspaceProps = {
   onThreadRunStateChange: (threadId: string, state: ThreadRunState | null) => void
   onThreadCompletionStateChange: (threadId: string, completedAt: number | null) => void
   onProjectHomeModelPickChange: (projectId: string, pick: ChatModelPick | undefined) => void
+  navigationId?: string
+  publishMenu: (projectId: string, items: import('../project-app/navigation').NavigationItem[]) => void
   homeModeResetKey: number
   onCreateHomePluginCardThread: (projectId: string, initialPrompt: string) => Promise<string | void> | string | void
   onEditHomePluginCard: (projectId: string, item: HomePluginRunItem) => void
@@ -164,9 +171,7 @@ type AppShellWorkspaceProps = {
   projectSkills: AgentContextSlashItem[]
   onRunProjectSkill: (projectId: string, skill: ProjectSkillRunRequest) => void
   onStopProjectSkillRun: (projectId: string, skillPath: string) => void
-  showWorkbenchInSidebar: boolean
   showProjectSkillsInSidebar: boolean
-  onShowWorkbenchInSidebarChange: (enabled: boolean) => void
   onShowProjectSkillsInSidebarChange: (enabled: boolean) => void
 }
 
@@ -210,6 +215,8 @@ export function AppShellWorkspace({
   onStatusChange,
   onNewThread,
   onPrivateThread,
+  onOpenLibrary,
+  onReturnToChat,
   onOpenMemory,
   onForkThread,
   onCreateProject,
@@ -222,16 +229,14 @@ export function AppShellWorkspace({
   onThreadRunStateChange,
   onThreadCompletionStateChange,
   onProjectHomeModelPickChange,
-  homeModeResetKey,
+  navigationId, publishMenu, homeModeResetKey,
   onCreateHomePluginCardThread,
   onEditHomePluginCard,
   hiddenSkillPaths,
   projectSkills,
   onRunProjectSkill,
   onStopProjectSkillRun,
-  showWorkbenchInSidebar,
   showProjectSkillsInSidebar,
-  onShowWorkbenchInSidebarChange,
   onShowProjectSkillsInSidebarChange,
 }: AppShellWorkspaceProps) {
   // --- Derived chrome flags (settings hide header; home “surface” vs chat stream) / 派生框架标志（设置页隐藏顶栏；首页表面对话流）---
@@ -254,6 +259,18 @@ export function AppShellWorkspace({
   const [pendingFile, setPendingFile] = useState<{ item: ProjectFileSearchItem; owner: string; findQuery?: string }>()
   const folderScope = JSON.stringify(activeProject.space?.folders)
   const [searchOpen, setSearchOpen] = useState(false)
+  const [libraryTarget, setLibraryTarget] = useState<import('../library-contract').LibraryTarget>()
+  useEffect(() => {
+    if (activeViewId !== 'library') setLibraryTarget(undefined)
+    const open = (event: Event) => {
+      const target = (event as CustomEvent<import('../library-contract').LibraryTarget>).detail
+      if (!target?.documentId) return
+      setLibraryTarget(target)
+      onOpenLibrary()
+    }
+    window.addEventListener('agentos:open-library', open)
+    return () => window.removeEventListener('agentos:open-library', open)
+  }, [activeViewId, onOpenLibrary])
   const [memoryRequest, setMemoryRequest] = useState<{ target: MemoryTarget; id: number }>()
   useEffect(() => {
     if (activeViewId !== 'memory') setMemoryRequest(undefined)
@@ -296,11 +313,14 @@ export function AppShellWorkspace({
 
   const hasThreadMessages = useThreadChatSelector(activeThread?.id, (chatState) => chatState.items.length > 0)
   const surface = projectSurface(activeProject, activeThread, hasThreadMessages)
+  const inGroupChat = useThreadChatSelector(activeThread?.id, state => Boolean(lastGroup(state.items)))
+  const canQuoteLibrary = projectChatEnabled && !activeWorkspaceTab && !activeProject.pathMissing && (activeThread || allowsChat(activeProject)) &&
+    surface !== 'app' && !inGroupChat && libraryThreadAllowed(activeProject.id, activeThread)
   const showConversationFlow = surface === 'chat'
   const showProjectApp = surface === 'app' && activeViewId === 'home' && !activeWorkspaceTab && !recent
   const privateChat = isBotHome(activeProject.id)
   const showAgentModeToolbar = !privateChat && activeViewId === 'home' && !showConversationFlow
-  const showAgentStatusToolbar = !privateChat && activeViewId !== 'memory' && activeViewId !== 'weixin' && (activeViewId !== 'home' || showConversationFlow)
+  const showAgentStatusToolbar = !privateChat && activeViewId !== 'memory' && activeViewId !== 'library' && activeViewId !== 'weixin' && (activeViewId !== 'home' || showConversationFlow)
   const isRuntimeActive = Boolean(!recent && activeWorkspaceTab && activeRuntimeDefinition && activeViewId === 'home')
   const activeRuntimePreviewId = isRuntimeActive && activeWorkspaceTab && activeRuntime
     ? `preview-${activeWorkspaceTab.id}-${activeRuntime.generation}`
@@ -736,7 +756,7 @@ export function AppShellWorkspace({
               aria-expanded={discussionTab===tab} onClick={()=>toggleSidePanelTab(tab)}>
               {label(tab==='btw'?'btw':'teamTab')}
             </button>)}
-            {!recent && !isRuntimeActive && activeViewId !== 'memory' && activeViewId !== 'weixin' ? <SemanticButton
+            {!recent && !isRuntimeActive && activeViewId !== 'memory' && activeViewId !== 'library' && activeViewId !== 'weixin' ? <SemanticButton
               type="button"
               className={`btn btn-toolbar${folderToolbarActive ? ' is-active' : ''}`}
               id="btn-toggle-file-panel"
@@ -791,6 +811,7 @@ export function AppShellWorkspace({
           /> : null}
           {recent && <RecentReader key={recent.key} row={recent} onClose={onCloseRecent} />}
           {showProjectApp && <ProjectAppHome
+            navigationId={navigationId} publishMenu={publishMenu}
             project={activeProject}
             entryUrl={peerTarget?.projectId === activeProject.id ? peerTarget.url : undefined}
             onPeer={(projectId, url) => {
@@ -801,6 +822,7 @@ export function AppShellWorkspace({
             onSettings={onProjectSettings}
           />}
           <ChatPage
+            submitBlockedReason={!activeThread && !allowsChat(activeProject) ? t('sidebar.chatDisabled') : undefined}
             ref={chatRef}
             hidden={Boolean(recent) || activeViewId !== 'home' || isRuntimeActive || showProjectApp}
             activeProject={activeProject}
@@ -858,6 +880,16 @@ export function AppShellWorkspace({
             onRunProjectSkill={onRunProjectSkill}
             onStopProjectSkillRun={onStopProjectSkillRun}
           />
+          {activeViewId === 'library' && <LibraryPage
+            projectId={canQuoteLibrary ? activeProject.id : undefined}
+            initialTarget={libraryTarget}
+            onAsk={async ref => {
+              if (!canQuoteLibrary) return false
+              const inserted = await chatRef.current?.insertLibraryReference(ref, activeProject.id)
+              if (inserted && window.location.hash === '#library') onReturnToChat()
+              return !!inserted
+            }}
+          />}
           {activeViewId === 'memory' && <MemoryPage key={memoryRequest?.id} initialTarget={memoryRequest?.target} onPrivateThread={onPrivateThread} />}
           {activeViewId === 'weixin' && <WeixinPage />}
           {!isRuntimeActive ? <DocsPage hidden={activeViewId !== 'docs'} /> : null}
@@ -874,9 +906,7 @@ export function AppShellWorkspace({
                 }}
                 activeProject={activeProject}
                 projects={projects}
-                showWorkbenchInSidebar={showWorkbenchInSidebar}
                 showProjectSkillsInSidebar={showProjectSkillsInSidebar}
-                onShowWorkbenchInSidebarChange={onShowWorkbenchInSidebarChange}
                 onShowProjectSkillsInSidebarChange={onShowProjectSkillsInSidebarChange}
                 onOpenAgentSettings={openAgentSettings}
               />
@@ -912,7 +942,7 @@ export function AppShellWorkspace({
               if (discussionTab === 'btw') setSidePanel({ open: false, tab: 'btw' })
               onSelectThread(id)
             }}/>}
-          open={activeViewId !== 'memory' && activeViewId !== 'weixin' && !recent && sidePanel.open}
+          open={activeViewId !== 'memory' && activeViewId !== 'library' && activeViewId !== 'weixin' && !recent && sidePanel.open}
           activeTab={sidePanel.tab}
           onActiveTabChange={(tab) => setSidePanel((prev) => ({ ...prev, open: true, tab }))}
           onClose={() => setSidePanel((prev) => ({ ...prev, open: false }))}

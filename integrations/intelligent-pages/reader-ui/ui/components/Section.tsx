@@ -31,6 +31,7 @@ export function Subnav({ kind, q = '' }: { kind: string; q?: string }) {
         onClick={() => goBack()}>← {back}</button>}
       <a data-mm-label="日报与周刊" aria-current={kind === 'report' ? 'page' : undefined} href={href('/library/report', { q })}>日报与周刊</a>
       <a data-mm-label="今日主线" aria-current={kind === 'thread' ? 'page' : undefined} href={href('/library/thread', { q })}>今日主线</a>
+      <a href="/monthly">月度分析</a>
       <a data-mm-label="核对交付" className="r-nav-jump" aria-current={pathname === '/research' ? 'page' : undefined}
         href={'/research?view=methods' + (day ? '&day=' + encodeURIComponent(day) : '')}>核对交付 ↗</a>
       <a href="/desk?view=saved" data-mm-label="我的书桌"><Bookmark size={14}/>{deskName(host)}</a>

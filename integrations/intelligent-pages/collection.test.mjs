@@ -59,11 +59,11 @@ function setup(t, slugs = ['desk', 'reports', 'hci', 'ontology', 'writing']) {
   return { members, projects, libraries, requests }
 }
 
-test('only the twenty official two-file entries can join, including the original calendar and reports', async t => {
+test('only the 24 official two-file entries can join, including the original calendar and reports', async t => {
   const { members, requests, projects, libraries } = setup(t, COLLECTION_ITEMS.map(x => x.slug))
   const before = JSON.stringify(projects)
   const start = members.get('desk').start()
-  assert.equal((await start.session()).count, 20)
+  assert.equal((await start.session()).count, 24)
   assert.equal((await start.session()).linked, false)
   assert.equal((await start.session()).folders.length, 2)
   assert.equal(await start.toggle(true), true)

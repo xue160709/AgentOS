@@ -1,6 +1,8 @@
 # 在 AgentOS 使用 19 个阅读栏目与写作
 
-20 个入口都是 AgentOS 主窗口内的 React 页面。原版界面和查询实现来自 IntelligentOS-APP 的 `agentos/` 和 `writing/`，保留 [MIT 许可](LICENSE)。不需要启动另一套桌面应用、网站、本地 HTTP 服务或上游采集任务。
+侧栏的「情报中心」展开后显示已导入的阅读栏目，完整合集共 19 栏。「写作」独立显示。已有项目无需重新导入，历史对话、授权和阅读记录沿用原项目。
+
+20 个页面都在 AgentOS 主窗口内运行。原版界面和查询实现来自 IntelligentOS-APP 的 `agentos/` 和 `writing/`，保留 [MIT 许可](LICENSE)。不需要启动另一套桌面应用、网站、本地 HTTP 服务或上游采集任务。
 
 [查看 20 个项目的操作和资料范围](columns.md)
 

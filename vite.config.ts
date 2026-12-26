@@ -24,12 +24,17 @@ export default defineConfig({
     electron({
       main: {
         // 等价于 `build.lib.entry` / Shortcut for `build.lib.entry`.
-        entry: { main: 'electron/main.ts', 'activity-worker': 'electron/activity/worker.ts' },
+        entry: {
+          main: 'electron/main.ts',
+          'activity-worker': 'electron/activity/worker.ts',
+          'library-pdf-worker': 'electron/library/pdf-worker.ts',
+        },
         vite: {
           plugins: [buildProjectAppRuntime(__dirname)],
           build: {
             rollupOptions: {
-              external: ['electron-updater', 'ws'],
+              // PDF.js resolves a sibling worker and local font/CMap tables at runtime.
+              external: ['electron-updater', 'ws', /^pdfjs-dist\//],
             },
           },
         },

@@ -19,6 +19,10 @@ export const pages = [
   { slug: 'desk', name: '书桌', library: 'agent', initialUrl: '/desk' },
   { slug: 'decisions', name: '我的判断', library: 'agent', initialUrl: '/decisions' },
   { slug: 'followers', name: '粉丝看板', library: 'agent', initialUrl: '/followers' },
+  { slug: 'people', name: '人物', library: 'agent', initialUrl: '/people' },
+  { slug: 'deep', name: '深读原文库', library: 'agent', initialUrl: '/deep' },
+  { slug: 'monthly', name: '月度分析', library: 'agent', initialUrl: '/monthly' },
+  { slug: 'inspiration', name: '创意库', library: 'agent', initialUrl: '/library/inspiration' },
   { slug: 'writing', name: '写作', library: 'agent' },
 ]
 

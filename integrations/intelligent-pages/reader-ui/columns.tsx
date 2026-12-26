@@ -2,6 +2,9 @@ import { lazy, type ComponentType, type ReactElement } from "react";
 
 type ColumnComponent = ComponentType<{ url: URL }>;
 
+const PeopleColumn = lazy<ColumnComponent>(() => import("./columns/web/people"));
+const DeepColumn = lazy<ColumnComponent>(() => import("./columns/web/deep"));
+const MonthlyColumn = lazy<ColumnComponent>(() => import("./columns/web/monthly"));
 const PitchColumn = lazy<ColumnComponent>(() => import("./columns/pitches/index"));
 const LibraryColumn = lazy<ColumnComponent>(() => import("./columns/library/index"));
 const ResearchColumn = lazy<ColumnComponent>(() => import("./columns/research/index"));
@@ -54,6 +57,9 @@ function isResearchRoute(url: URL, board: boolean): boolean {
 export function columnRoute(url: URL, board = false): ReactElement | null {
   const { pathname } = url;
 
+  if (matchesPrefix(pathname, "/people")) return renderColumn(PeopleColumn, url);
+  if (matchesPrefix(pathname, "/deep")) return renderColumn(DeepColumn, url);
+  if (matchesPrefix(pathname, "/monthly")) return renderColumn(MonthlyColumn, url);
   if (matchesPrefix(pathname, "/pitches")) return renderColumn(PitchColumn, url);
   if (/^\/library\/(interview|voice|opinion|check|novelty)(?:\/|$)/.test(pathname)) {
     return renderColumn(SocialColumn, url);

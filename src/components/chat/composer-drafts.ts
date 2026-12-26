@@ -3,7 +3,7 @@ import type { ComposerDraft, DraftPort, DraftReference } from '../../composer-dr
 import { folderLabel } from '../../project-folder-files'
 import type { ThreadMetadata, WorkspaceProject } from '../types'
 import type { ChatBridge } from './chat-bridge'
-import { draftReference, quoteChat, quoteFile, rankChats, referenceMessages } from './composer-references'
+import { draftReference, quoteChat, quoteFile, quoteLibrary, rankChats, referenceMessages } from './composer-references'
 import { threadChatStore } from './thread-chat-state-store'
 
 type File = ClaudeChatAttachment
@@ -20,6 +20,17 @@ type Entry = { draft: ComposerDraft; files: File[]; byReference: (File | undefin
 export type DraftToken = { target: Target; version: string }
 export const draftKey = (projectId: string, threadId?: string) => JSON.stringify([projectId, threadId ?? null])
 
+// 未恢复的资料仍属于草稿。只有从资料库重新选中相同对象，才会占用它之前的名额。
+function missingSources(entry: Entry | undefined, references: DraftReference[]) {
+  if (!entry?.missing) return []
+  return entry.draft.references.flatMap((ref, index) => {
+    if (ref.kind !== 'library' || entry.byReference[index]) return []
+    const restored = references.some(item => item.kind === 'library'
+      && item.ref.kind === ref.ref.kind && item.ref.id === ref.ref.id)
+    return restored ? [] : [{ ref, index }]
+  })
+}
+
 /** 窗口只持有当前编辑与临时附件。输入框的赋值、发送回执、文件读取都先核对所属版本。 */
 export class ComposerDrafts {
   private readonly entries = new Map<string, Entry>()
@@ -27,6 +38,21 @@ export class ComposerDrafts {
   private loading = false
 
   has(key: string) { return this.entries.has(key) }
+  missingLibraryReference() {
+    return this.reservedLibrarySlots([]) > 0
+  }
+  reservedLibrarySlots(files: File[]) {
+    const entry = this.active && this.entries.get(this.active.key)
+    return entry?.missing ? missingSources(entry, files.map(draftReference)).length : 0
+  }
+  discardMissingReferences() {
+    const target = this.active
+    if (!target || this.loading) return false
+    const entry = this.entries.get(target.key)
+    if (!entry?.missing) return false
+    this.replace(target, entry.draft.text, entry.files)
+    return true
+  }
   snapshot(): DraftToken | undefined {
     const target = this.active
     if (!target || this.loading) return
@@ -87,12 +113,27 @@ export class ComposerDrafts {
     if (!target || this.loading) return
     const before = this.entries.get(target.key)
     if ((before?.draft.text ?? '') === text && (before ? before.files === files : !files.length)) return
-    const missing = !!text && !!before?.missing && before.files === files
-    const references = missing ? before.draft.references : files.map(draftReference)
+    return this.replace(target, text, files, before)
+  }
+
+  private replace(target: Target, text: string, files: File[], before?: Entry) {
+    let references = files.map(draftReference)
+    let byReference: (File | undefined)[] = [...files]
+    if (before?.missing) {
+      if (before.files === files) {
+        // 编辑文字（包括清空）不会改变任何已选来源或其顺序。
+        references = before.draft.references
+        byReference = before.byReference
+      } else {
+        for (const { ref, index } of missingSources(before, references)) {
+          references.splice(index, 0, ref)
+          byReference.splice(index, 0, undefined)
+        }
+      }
+    }
+    const missing = references.length > files.length
     const draft = { text, references, version: crypto.randomUUID() }
-    if (text || references.length) this.entries.set(target.key, {
-      draft, files, missing, byReference: missing ? before.byReference : files,
-    })
+    if (text || references.length) this.entries.set(target.key, { draft, files, missing, byReference })
     else this.entries.delete(target.key)
     void this.save(target, draft)
     return { missing }
@@ -128,12 +169,18 @@ export class ComposerDrafts {
   }
 }
 
-type Sources = { bridge?: ChatBridge; scoped: boolean; project: WorkspaceProject; threadId?: string;
+type Sources = { bridge?: ChatBridge; scoped: boolean; libraryEnabled?: boolean; project: WorkspaceProject; threadId?: string;
   projects: WorkspaceProject[]; threads: ThreadMetadata[]; lang: 'zh' | 'en' }
 
 export async function restoreReference(ref: DraftReference, origin: Sources): Promise<File | undefined> {
   const { bridge, scoped, project, threadId, projects, threads, lang } = origin
   if (ref.kind === 'reselect') return
+  if (ref.kind === 'library') {
+    if (!origin.libraryEnabled || scoped || bridge?.kind === 'runtime') return
+    const matches = await window.desktop?.library?.mentions(project.id, '', [ref.ref])
+    const match = matches?.find(item => item.kind === ref.ref.kind && item.id === ref.ref.id)
+    return match && quoteLibrary(match, lang)
+  }
   if (ref.kind === 'file') {
     const result = await bridge?.readReferences?.({
       ...(ref.folderId ? { folderId: ref.folderId } : {}), relativePaths: [ref.relativePath], allowImages: true,

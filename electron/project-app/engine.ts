@@ -42,6 +42,7 @@ type EngineOptions = {
   pages?: (options: PageHostContext) => PageService
 }
 type Session = {
+  navigationId?: string
   id: string
   project: WorkspaceProject
   snapshot: SourceSnapshot
@@ -363,7 +364,7 @@ export class ProjectAppEngine {
     }
   }
 
-  private async mount(id: string, resume: boolean, warning?: string): Promise<AppResponse> {
+  private async mount(id: string, resume: boolean, warning?: string, navigationId?: string): Promise<AppResponse> {
     this.invalidateMount(id)
     const { project, binding, store, check } = this.context(id)
     const state = store.read()
@@ -407,6 +408,7 @@ export class ProjectAppEngine {
         return allowed
       }
       session = {
+        navigationId: snapshot.manifest.navigation?.find(item => item.id === navigationId)?.id,
         id: token, project, snapshot, store, version, check: active, ready: false, pending: 0, abort: new AbortController(),
         data: new AppData({ directory: store.data, protectedRoot: this.opts.protectedRoot ?? this.opts.base, folders: binding.folders, confirm, check: active }),
         tasks: this.opts.tasks(project, confirm),
@@ -509,7 +511,7 @@ export class ProjectAppEngine {
     if (permission && !manifest.permissions.includes(permission)) throw new Error('未获得权限 ' + permission)
     if (method === 'project.get') {
       const { folders } = appBinding(session.project)
-      return { name: session.project.name, locale: this.opts.locale(), theme: this.opts.theme?.() ?? 'light', permissions: manifest.permissions,
+      return { ...(session.navigationId && { navigationId: session.navigationId }), name: session.project.name, locale: this.opts.locale(), theme: this.opts.theme?.() ?? 'light', permissions: manifest.permissions,
         folders: folders.map((folder, index) => ({ ...folder, primary: !index, available: folderAvailable(folder.path) })) }
     }
     if (permission === undefined) throw new Error('未开放此宿主能力')
@@ -604,7 +606,7 @@ export class ProjectAppEngine {
       }
       if ('projectId' in command) {
         const id = command.projectId
-        if (command.op === 'open') return await this.mount(id, command.resume === true)
+        if (command.op === 'open') return await this.mount(id, command.resume === true, undefined, command.navigationId)
         if (command.op === 'update' || command.op === 'rollback') await this.publish(id, undefined, command.op === 'rollback')
         else if (command.op === 'revoke' || command.op === 'stop') {
           const { store } = this.context(id)

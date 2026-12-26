@@ -16,6 +16,7 @@ export const DESKTOP_STATIC_CAPABILITIES = [
 ] as const satisfies readonly DesktopStaticCapability[]
 
 export const DESKTOP_INVOKE_CHANNELS = {
+  library: 'desktop:library',
   projectApp: 'desktop:project-app',
   pickProjectDirectory: 'desktop:pick-project-directory',
   pickChatAttachments: 'desktop:pick-chat-attachments',
@@ -85,10 +86,6 @@ export const DESKTOP_INVOKE_CHANNELS = {
   closeLocalAppPreview: 'desktop:runtime-preview:close',
   inspectRuntimeDirectory: 'desktop:runtime:inspect',
   trustRuntimeDirectory: 'desktop:runtime:trust',
-  createWorkspaceTab: 'desktop:workspace-tab:create',
-  openWorkspaceTab: 'desktop:workspace-tab:open',
-  closeWorkspaceTab: 'desktop:workspace-tab:close',
-  renameWorkspaceTab: 'desktop:workspace-tab:rename',
   relocateRuntime: 'desktop:runtime:relocate',
   revokeRuntimeTrust: 'desktop:runtime:revoke-trust',
   getRuntime: 'desktop:runtime:get',

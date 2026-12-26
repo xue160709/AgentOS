@@ -10,14 +10,12 @@ import { IconInline } from '../../icon-inline'
 import { getInitialLocale, LOCALE_STORAGE_KEY, useI18n, type AppLocale } from '../../i18n/i18n'
 
 type ProjectSkillsSettingsPageProps = {
-  showWorkbench: boolean
-  onShowWorkbenchChange: (enabled: boolean) => void
   enabled: boolean
   onEnabledChange: (enabled: boolean) => void
 }
 
 /** `#settings/skills` 视图 / General settings route */
-export function ProjectSkillsSettingsPage({ showWorkbench, onShowWorkbenchChange, enabled, onEnabledChange }: ProjectSkillsSettingsPageProps) {
+export function ProjectSkillsSettingsPage({ enabled, onEnabledChange }: ProjectSkillsSettingsPageProps) {
   const { locale: sessionLocale, t } = useI18n()
   const [pickerLocale, setPickerLocale] = useState<AppLocale>(() => getInitialLocale())
   const [languageRestartDialogOpen, setLanguageRestartDialogOpen] = useState(false)
@@ -305,29 +303,6 @@ export function ProjectSkillsSettingsPage({ showWorkbench, onShowWorkbenchChange
             {t('settings.general.sidebarHeading')}
           </h2>
           <div className="settings-group">
-            <label className="settings-switch-row">
-              <span className="settings-field-row__meta">
-                <span className="settings-field-row__label">
-                  <IconInline name="laptop" />
-                  {t('settings.general.showWorkbench')}
-                </span>
-                <span className="settings-field-row__hint">{t('settings.general.showWorkbenchHint')}</span>
-              </span>
-              <span className="settings-switch-control">
-                <input
-                  type="checkbox"
-                  className="settings-switch-input"
-                  checked={showWorkbench}
-                  data-mm-label={t('settings.general.showWorkbench')}
-                  data-mm-aliases={t('settings.general.showWorkbenchHint')}
-                  data-mm-exposure="value"
-                  onChange={(event) => onShowWorkbenchChange(event.target.checked)}
-                />
-                <span className="settings-switch-track" aria-hidden="true">
-                  <span className="settings-switch-thumb" />
-                </span>
-              </span>
-            </label>
             <label className="settings-switch-row">
               <span className="settings-field-row__meta">
                 <span className="settings-field-row__label">

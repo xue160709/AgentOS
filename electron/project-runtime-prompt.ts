@@ -34,7 +34,7 @@ ${runtimeRoot}
 
 当任务需要创建或修改项目 Runtime 时，必须遵守以下要求：
 1. 先读取并分析当前项目文件夹中已有的文档、数据、代码和其他内容，识别真实可用的信息与数据源；Runtime 必须基于这些现有内容构建，不能脱离项目上下文制作通用示例。
-2. 必须构建一个数据可视化工作台，使用清晰的指标、图表、列表和必要的交互来呈现当前项目内容。
+2. 必须构建一个数据可视化页面，使用清晰的指标、图表、列表和必要的交互来呈现当前项目内容。
 3. 必须使用 Next.js、React 和 TypeScript 实现。必须在 next.config 中配置 output: 'export' 静态导出，使 npm run build 在 out/ 目录下产出可直接打开的 index.html，并提供可执行的 dev 与 build 脚本。
 4. 不得使用 Python、Flask、Streamlit 或其他 Python 方案作为 Runtime 的实现、服务或启动入口，也不要创建 Python 脚本来替代 Next.js 应用。
 5. Runtime 的网页、组件、样式、脚本、资源、依赖和构建配置必须全部位于上述 .agentos 目录内。

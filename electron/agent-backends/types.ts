@@ -55,7 +55,9 @@ export type AgentBackendRuntimeMutationCheck = {
 }
 
 export type AgentBackendTurnContext = {
+  /** Host-only read capability. Reissued for an authorized turn and never persisted. */
   projectLookup?: import('../project-awareness-turn').ProjectLookup
+  libraryDispatch?: import('../library/turn').LibraryDispatch
   /** Explicit private or isolated turns must not start user-configured Claude hooks. */
   isolateSettings?: boolean
   /** 仅限主进程隔离的文本请求；不继承会话、工具、技能或项目目录。 */
@@ -76,6 +78,8 @@ export type AgentBackendTurnContext = {
   sessionId?: string
   /** 原始用户提交载荷（供 Claude Code Adapter 兼容现有提示词与上下文处理） */
   payload: ClaudeChatSubmitPayload
+  /** Only set for an explicit /goal in the submitted user message. */
+  goalRequested?: boolean
   /** 宿主解析后的最终提示词（已含 handoffContext / slash skill 展开） */
   prompt: string
   /** 恢复失败后才使用，绝不追加到已恢复的会话。 */

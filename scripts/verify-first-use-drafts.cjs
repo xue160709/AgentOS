@@ -33,7 +33,7 @@ const drafts = {
   a: '晚间场增加一盏灯',
   b: '只检查插座',
   fresh: '新对话只整理桌布颜色',
-  otherSite: '另一工作台只核对早餐',
+  otherSite: '另一项目网页只核对早餐',
 }
 const answer = '离线检查已完成。'
 
@@ -84,9 +84,16 @@ function seed(dir) {
       })) },
   }))
   write(join(profile, 'chat-workspace.json'), {
+    runtimeDefinitions: [site, otherSite].map((name, index) => ({
+      id: 'site-' + index, name, owner: { kind: 'workspace' }, rootPath: join(home, name),
+      canonicalRoot: join(home, name), autoStart: true, trustStatus: 'trusted', createdAt: now, updatedAt: now,
+    })),
     activeProjectId: 'p0', activeThreadId: 't0', projects: rows, threads,
     sidebarPrefs: { collapsed: false, collapsedProjectIds: [], projectOrderIds: ['p0', 'p1'] },
   })
+  write(join(profile, 'local-app-trust.json'), [site, otherSite].map(name => ({
+    canonicalRoot: join(home, name), trustStatus: 'trusted', grantedAt: now,
+  })))
   const cli = join(dir, 'codex.cjs')
   fs.writeFileSync(cli, '#!' + process.execPath + '\n(' + codexFixture.toString() + ')(...' + json([drafts, answer, ...projects]) + ')\n',
     { mode: 0o700 })
@@ -172,6 +179,7 @@ async function desktop() {
   const schemes = [
     { scheme: 'agentos-static', privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: false, stream: true } },
     { scheme: 'agentos', privileges: { standard: true, secure: true } },
+    { scheme: 'agentos-app', privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true, stream: true } },
   ]
   protocol.registerSchemesAsPrivileged(schemes)
   protocol.registerSchemesAsPrivileged = next => assert.deepEqual(next, schemes)
@@ -504,26 +512,17 @@ async function desktop() {
     }, 'native test page')
     return target
   }
-  const addSite = async name => {
-    win = main
-    chosen = join(home, name)
-    await click(by('runtime-new-tab'))
-    await wait(async () => !chosen || await js(visible(by('runtime-choose-new'))), 'choose website')
-    if (chosen) await click(by('runtime-choose-new'))
-    await click(by('runtime-trust-confirm'))
-    await page(name)
-  }
   const showSite = async name => {
     win = main
-    const tab = all('[data-runtime-tab-id]') + '.find(el=>el.innerText.includes(' + json(name) + '))'
-    await wait('!!' + tab, 'site ' + name)
-    await js(tab + '.click()')
-    await wait('!!' + tab + '?.closest(".runtime-tab-row.is-active")', 'active ' + name)
+    const project = all('.app-project-select') + '.find(el=>el.querySelector(".app-project-name")?.textContent===' + json(name) + ')'
+    await wait('!!' + project, 'project ' + name)
+    await js(project + '.click()')
     await page(name)
   }
-  async function workbench() {
-    if (phase === 'write') await addSite(site)
-    else await showSite(site)
+  async function projectPages() {
+    assert.equal(await js('document.querySelectorAll("[data-testid=runtime-new-tab],[data-testid=runtime-tab]").length'), 0)
+    await showSite(site)
+    pass('历史网页直接从项目首页打开，侧栏没有独立网页分组')
     const originalPage = await page()
     await originalPage.executeJavaScript('document.querySelector("#lamp").click()')
     await openEditor()
@@ -579,7 +578,7 @@ async function desktop() {
       assertNoSend()
       pass('UX-04 修改 A、B 和新对话快速往返，文字各自独立，无模型请求')
       const original = win
-      await addSite(otherSite)
+      await showSite(otherSite)
       await openEditor(otherSite)
       const another = win
       await expectDraft('')
@@ -661,7 +660,7 @@ async function desktop() {
     nativeTheme.themeSource = 'light'
     await ready('#btn-footer-settings')
     if (suite === 'chat') await ordinary()
-    else await workbench()
+    else await projectPages()
     assert.deepEqual(errors, [])
     app.once('will-quit', () => {
       const sent = phase === 'restore' ? 1 : 0

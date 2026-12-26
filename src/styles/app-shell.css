@@ -209,8 +209,7 @@ html[data-window-effects='mac-vibrancy'] .app-sidebar {
   background: var(--color-token-list-hover-background);
 }
 
-.app-sidebar-new-thread,
-.app-sidebar-search {
+.app-sidebar-new-thread {
   display: flex;
   align-items: center;
   justify-content: flex-start;
@@ -239,7 +238,12 @@ html[data-window-effects='mac-vibrancy'] .app-sidebar {
 }
 
 .app-sidebar-search {
-  margin-bottom: calc(var(--spacing) * 2.5);
+  position: absolute;
+  right: var(--spacing);
+  top: calc((var(--height-toolbar-pane) - var(--size-chrome-control)) / 2);
+}
+html[data-windows-titlebar-overlay='true'] .app-sidebar-search {
+  top: calc((var(--spacing-token-safe-header-top) - var(--size-chrome-control)) / 2);
 }
 
 .app-sidebar-footer-settings {
@@ -273,7 +277,6 @@ html[data-window-effects='mac-vibrancy'] .app-sidebar {
 }
 
 .app-sidebar-new-thread > span:not(:last-child),
-.app-sidebar-search > span:not(:last-child),
 .app-sidebar-footer-settings > span:not(:last-child) {
   display: inline-flex;
   align-items: center;
@@ -1169,6 +1172,23 @@ html[data-window-effects='mac-vibrancy'] .app-sidebar {
 .sidebar-project-heading > .app-sidebar-section-label {
   flex: none;
 }
+.project-submenu {
+  flex: none;
+  min-width: 0;
+  margin-inline-start: 13px;
+  padding-inline-start: 5px;
+  border-inline-start: 1px solid var(--color-token-border-light);
+}
+.project-submenu > .app-project-select {
+  min-height: 30px;
+  border-radius: var(--radius-md);
+}
+.project-submenu > .app-project-select:hover { background: var(--color-token-list-hover-background); }
+.project-submenu > .app-project-select[aria-current],
+.sidebar-collection-toggle[data-active="true"][aria-expanded="false"] {
+  background: var(--color-token-list-active-selection-background);
+}
+.sidebar-action-pair .app-sidebar-new-thread:disabled { opacity: .5; cursor: default; }
 .sidebar-collection-toggle {
   flex: none;
   text-align: start;
@@ -1177,8 +1197,8 @@ html[data-window-effects='mac-vibrancy'] .app-sidebar {
   min-width: 0;
   align-items: center;
   gap: var(--spacing);
-  min-height: 28px;
-  padding: 0 calc(var(--spacing) * 1.5);
+  min-height: 32px;
+  padding: 0 calc(var(--spacing) * 2);
   font: inherit;
   font-size: var(--text-sm);
   border: 0;

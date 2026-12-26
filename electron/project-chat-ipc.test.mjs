@@ -1290,3 +1290,27 @@ test('AC-APP-032 the native Composer retains its attachment menu while app text-
   assert.doesNotMatch(bot,/id="btn-send"[^>]*disabled/)
   assert.match(bot, /aria-description="仅支持文字.*8000.*新建对话/)
 })
+
+test('library selections are opaque, bounded and restricted to the authenticated main window', async () => {
+  const h = makeHarness()
+  h.capabilities.registerMainWindow(1)
+  h.capabilities.registerProjectWindow(7, 'project-1', 3)
+  const input = { projectId:'project-1', threadId:'thread-1', text:'查阅' }
+  const refs = [{kind:'document', id:'doc_1'}, {kind:'group', id:'group-1'}]
+  const wrongWindow = await h.router.submitRun(event(7), { ...input, libraryRefs:refs, mainWindow:true })
+  assert.equal(wrongWindow.ok, false)
+  assert.equal(wrongWindow.error.code, 'sender-not-authorized')
+  for (const libraryRefs of [
+    null, {}, ['doc'], [{kind:'folder', id:'group-1'}], [{kind:'group', id:'/tmp/test'}],
+    [{kind:'group', id:'g', path:'/private/test'}], [refs[0], refs[0]], [{kind:'document', id:'x'.repeat(129)}],
+    Array.from({length:9}, (_,i) => ({kind:'group', id:String(i)})),
+  ]) {
+    const result = await h.router.submitRun(event(1), { ...input, libraryRefs })
+    assert.equal(result.ok, false)
+    assert.equal(result.error.code, 'invalid-argument')
+  }
+  assert.equal(h.broker.calls.length, 0)
+  assert.equal((await h.router.submitRun(event(1), { ...input, libraryRefs:refs, libraryTurn:true })).ok, true)
+  assert.deepEqual(h.broker.calls[0][1].libraryRefs, refs)
+  assert.equal(h.broker.calls[0][1].libraryTurn, undefined)
+})

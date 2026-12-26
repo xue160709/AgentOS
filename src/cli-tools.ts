@@ -25,6 +25,9 @@ export type ToolAction =
   | 'website'
   | 'releaseNotes'
   | 'node'
+  | 'installGit'
+  | 'cancelGit'
+  | 'inspectGit'
 export type ToolPhase =
   | 'idle'
   | 'checking'
@@ -79,5 +82,9 @@ export type ToolState = {
   notice?: 'installed' | 'updated' | 'signedIn' | 'cancelled'
   operation?: 'install' | 'update' | 'login'
 }
-export type ToolsSnapshot = { sequence: number; tools: Partial<Record<CliAgentBackendId, ToolState>> }
+export type GitState = Pick<ToolState, 'path' | 'version' | 'phase' | 'percent' | 'problem'> & {
+  managed?: boolean
+  installing?: boolean
+}
+export type ToolsSnapshot = { git?: GitState; sequence: number; tools: Partial<Record<CliAgentBackendId, ToolState>> }
 export type ToolCommand = { action: ToolAction; id?: CliAgentBackendId }

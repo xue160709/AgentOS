@@ -414,6 +414,8 @@ export class AntigravityBackendAdapter implements AgentBackendAdapter {
         plugins: [],
       })
 
+      const nativeGoal = context.goalRequested && pendingCommands?.sessionId === activeSessionId
+        && pendingCommands.names.includes('goal')
       const finalPrompt = buildCliTurnPrompt(
         cliMessage(context, resumeSessionId),
         context.appendSystemPrompt,
@@ -432,7 +434,7 @@ export class AntigravityBackendAdapter implements AgentBackendAdapter {
           'session/prompt',
           {
             sessionId: activeSessionId,
-            prompt: [{ type: 'text', text: finalPrompt }],
+            prompt: [{ type: 'text', text: nativeGoal ? '/goal ' + finalPrompt : finalPrompt }],
             ...(effectiveModel ? { model: effectiveModel } : {}),
           },
           { signal: context.abortSignal, timeoutMs: 0 },

@@ -134,7 +134,7 @@ export function AgentBackendsSettingsPage() {
     setUnavailable(false)
   }
   const command = async (action: ToolAction, id?: Id) => {
-    if (action !== 'cancel' && action !== 'account') {
+    if (action !== 'cancel' && action !== 'account' && !action.endsWith('Git')) {
       await autoSave.flush()
       if (autoSave.getState().status === 'error') return
     }
@@ -254,6 +254,8 @@ export function AgentBackendsSettingsPage() {
   }, [])
 
   const noneInstalled = settings && CLI_AGENT_BACKEND_IDS.every((id) => !settings.backends[id].installed)
+  const git = snapshot.git
+  const gitBusy = git && git.phase !== 'idle'
   const checkLabel = t(noneInstalled ? 'settings.tools.inspect' : 'settings.tools.check')
   const checking = Object.values(snapshot.tools).some((state) => state?.phase === 'checking')
   return (
@@ -648,6 +650,46 @@ export function AgentBackendsSettingsPage() {
                     </div>
                   )
                 })}
+              {git && (
+                <div className="model-tool" data-testid="tool-git" data-phase={git.phase}>
+                  <div className="model-tool-heading">
+                    <div className="model-tool-name">
+                      <div className="model-tool-identity">
+                        <strong>Git</strong>
+                        <span className="model-tool-state">{t('settings.tools.gitShared')}</span>
+                      </div>
+                      <span className="model-tool-state" role="status" title={git.path}>
+                        {gitBusy
+                          ? t(`settings.tools.${git.phase}`) + (git.percent == null ? '' : ' ' + git.percent + '%')
+                          : git.version
+                            ? git.version + ' · ' + t(git.managed ? 'settings.tools.gitManaged' : 'settings.tools.gitSystem')
+                            : t('settings.tools.origin.missing')}
+                      </span>
+                    </div>
+                    <div className="model-tool-actions">
+                      {git.installing ? (
+                        <button type="button" className="btn btn-ghost btn-compact"
+                          data-mm-label={t('settings.tools.cancel') + ' Git'}
+                          onClick={() => void command('cancelGit')}>{t('settings.tools.cancel')}</button>
+                      ) : (
+                        <>
+                          {!git.path && !gitBusy && (
+                            <button type="button" className="btn btn-secondary btn-compact"
+                              data-mm-label={t('settings.tools.install') + ' Git'}
+                              onClick={() => void command('installGit')}>{t('settings.tools.install')}</button>
+                          )}
+                          <button type="button" className="btn btn-ghost btn-compact" disabled={gitBusy}
+                            data-mm-label={t('settings.tools.inspect') + ' Git'}
+                            onClick={() => void command('inspectGit')}>{t('settings.tools.inspect')}</button>
+                        </>
+                      )}
+                    </div>
+                  </div>
+                  {git.problem && <div className="model-tool-notice" role="alert">
+                    {t(git.problem === 'network' ? 'settings.tools.gitNetwork' : `settings.tools.error.${git.problem}`)}
+                  </div>}
+                </div>
+              )}
             </div>
           </section>
           <dialog

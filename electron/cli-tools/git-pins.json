@@ -1,0 +1,26 @@
+{
+  "darwin-arm64": {
+    "url": "https://api.github.com/repos/desktop/dugite-native/releases/assets/880575534",
+    "digest": "50d3cc0c2370304a137f52083912607b458fd05b2e1fed323379a8d264b5582a"
+  },
+  "darwin-x64": {
+    "url": "https://api.github.com/repos/desktop/dugite-native/releases/assets/880575601",
+    "digest": "4522e2bdcc52c8f205f5fe561d337a24fa0a16d190ac47eb85fcc09a5fdb9da4"
+  },
+  "linux-arm64": {
+    "url": "https://api.github.com/repos/desktop/dugite-native/releases/assets/880575911",
+    "digest": "6b6ee4dd181bc513d4a5b63be9ddfd11c629c870a6bcd4fa5485ab9348f6e8be"
+  },
+  "linux-x64": {
+    "url": "https://api.github.com/repos/desktop/dugite-native/releases/assets/880576001",
+    "digest": "ec5d29407d0cf0a0cbd00bbd89b79a91a8213c03581893fcc5e3709387c9ca19"
+  },
+  "win32-arm64": {
+    "url": "https://api.github.com/repos/desktop/dugite-native/releases/assets/880576216",
+    "digest": "81ca7b488dd09fa1a6d034130ed567f9ab59f3bfbf3006a0f383f43d37641a09"
+  },
+  "win32-x64": {
+    "url": "https://api.github.com/repos/desktop/dugite-native/releases/assets/880576326",
+    "digest": "1f5d4b9bea63233fdf76edd66b5b9555da12e5ca6769fc5bed2937a7d9bd4725"
+  }
+}

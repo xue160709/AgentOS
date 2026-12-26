@@ -1,9 +1,10 @@
+import { validNavigation, type NavigationItem, type NavigationPreferences } from './navigation'
 import type { AppExtensions, WebBounds } from './extensions'
 /** The first folder is the default cwd. Positions never identify a folder. */
 export type ProjectFolder = { id: string; path: string; name: string }
 export type HomeBinding = { root: string; appId: string; enabled: boolean }
-export type ProjectSpace = { folders: ProjectFolder[]; home?: HomeBinding }
-export type ConfigureProject = {
+export type ProjectSpace = NavigationPreferences & { navigation?: NavigationItem[]; folders: ProjectFolder[]; home?: HomeBinding }
+export type ConfigureProject = NavigationPreferences & {
   type: 'project.configure'
   projectId?: string
   name: string
@@ -11,6 +12,7 @@ export type ConfigureProject = {
   /** Explicit relocation only, aligned with paths. null uses canonical path identity. */
   folderIds?: (string | null)[]
   home: 'default' | 'create' | 'use' | 'import' | 'detach'
+  webPageId?: string
   source?: string
   collectionRoot?: string
 }
@@ -31,6 +33,10 @@ export function normalizeProjectSpace(value: unknown, primary: string): ProjectS
       /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,79}$/.test(home.appId) && typeof home.enabled === 'boolean') {
     result.home = { root: home.root, appId: home.appId, enabled: home.enabled }
   }
+  const prefs = value as ProjectSpace
+  if (typeof prefs.showInNavigation === 'boolean') result.showInNavigation = prefs.showInNavigation
+  if (typeof prefs.allowNewChat === 'boolean') result.allowNewChat = prefs.allowNewChat
+  if (validNavigation(prefs.navigation)) result.navigation = prefs.navigation
   return result
 }
 
@@ -59,6 +65,7 @@ export const PROJECT_APP_METHODS = {
   'agent.cancel': 'agent',
   'agent.retry': 'agent',
   'agent.open': 'agent',
+  'agent.openBotDraft': 'agent',
   'agent.pickThread': 'agent',
   'agent.history': 'history',
   'agent.followup': 'agent',
@@ -68,7 +75,7 @@ export const PROJECT_APP_METHODS = {
   'writing.call': 'writing',
 } as const satisfies Record<string, AppCapability | null>
 export type ProjectAppMethod = keyof typeof PROJECT_APP_METHODS
-export type AppManifest = { id: string; name: string; version: string; api: 1 | 2; permissions: AppCapability[] } & AppExtensions
+export type AppManifest = { navigation?: NavigationItem[]; id: string; name: string; version: string; api: 1 | 2; permissions: AppCapability[] } & AppExtensions
 export type AppMount = {
   session: string
   manifest: AppManifest
@@ -80,7 +87,7 @@ export type AppMount = {
   warning?: string
 }
 export type AppCommand =
-  | { op: 'open'; projectId: string; resume?: boolean }
+  | { op: 'open'; navigationId?: string; projectId: string; resume?: boolean }
   | { op: 'ready' | 'failed'; session: string; message?: string }
   | { op: 'update' | 'rollback' | 'revoke' | 'stop'; projectId: string }
   | { op: 'close'; session: string }

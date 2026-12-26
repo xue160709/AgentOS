@@ -33,6 +33,10 @@ run(async ({ base, profile, write }) => {
   assert.equal(await js('document.querySelector(".project-app-native main").ownerDocument===document'),true)
   assert.equal(await js('!!document.querySelector(".project-app-home iframe,.project-app-home webview")'),false)
   await snap('02-calendar')
+  await click('#btn-sidebar-search')
+  await wait(() => js('!!document.querySelector("#app-search-input")'), 'global search opens')
+  await js('document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }))')
+  await wait(() => js('!document.querySelector("#app-search-input")'), 'global search closes')
   // Check the native drag region independently from DOM hit testing.
   const chrome = () => js(`(() => {
     const workspace = document.querySelector('.app-workspace:has(.project-app-home)')
@@ -59,7 +63,19 @@ run(async ({ base, profile, write }) => {
         const r = button.getBoundingClientRect()
         return { top: r.top, hit: button.contains(document.elementFromPoint(r.x + r.width/2, r.y + r.height/2)) }
       })`)
-      assert.equal(buttons.length, 4)
+      assert.equal(buttons.length, 3)
+      const search = await js(`(() => {
+        const button = document.querySelector('#btn-sidebar-search')
+        const r = button.getBoundingClientRect()
+        const toggle = document.querySelector('#btn-toggle-sidebar').getBoundingClientRect()
+        return {
+          gap: document.querySelector('.app-sidebar').getBoundingClientRect().right - r.right,
+          aligned: Math.abs(r.top + r.height/2 - toggle.top - toggle.height/2) < 1,
+          hit: button.contains(document.elementFromPoint(r.x + r.width/2, r.y + r.height/2)),
+          region: getComputedStyle(button).webkitAppRegion
+        }
+      })()`)
+      assert.ok(search.gap >= 3 && search.gap <= 8 && search.aligned && search.hit && search.region === 'no-drag', JSON.stringify(search))
       assert.ok(buttons.every(button => button.hit && button.top === buttons[0].top))
     }
   }

@@ -44,7 +44,7 @@ test('project Runtime prompt injects the canonical absolute .agentos root', asyn
   assert.match(rendered, /<agentos_project_runtime>/)
   assert.match(rendered, new RegExp(resolve(realpathSync(root), '.agentos').replace(/[.*+?^${}()|[\]\\]/g, '\\$&')))
   assert.match(rendered, /读取并分析当前项目文件夹中已有的文档、数据、代码和其他内容/)
-  assert.match(rendered, /必须构建一个数据可视化工作台/)
+  assert.match(rendered, /必须构建一个数据可视化页面/)
   assert.match(rendered, /必须使用 Next\.js、React 和 TypeScript 实现/)
   assert.match(rendered, /out\/index\.html/)
   assert.match(rendered, /不得使用 Python、Flask、Streamlit/)
@@ -60,7 +60,7 @@ test('project Runtime prompt is absent without a projectId or when the project p
   assert.equal(await prompt.resolveProjectAgentRuntimeContext('project-1', resolve(root, 'missing')), null)
 })
 
-test('Runtime creation copy requires a Next.js data-visualization workbench from project content', () => {
+test('Runtime creation copy requires a Next.js data-visualization page from project content', () => {
   for (const locale of ['zh', 'en']) {
     const copy = JSON.parse(readFileSync(resolve(testDir, `../src/locales/${locale}.json`), 'utf8')).runtime.createPrompt
     assert.match(copy, /Next\.js/)
@@ -72,10 +72,10 @@ test('Runtime creation copy requires a Next.js data-visualization workbench from
   }
   const zhCopy = JSON.parse(readFileSync(resolve(testDir, '../src/locales/zh.json'), 'utf8')).runtime.createPrompt
   assert.match(zhCopy, /当前项目文件夹中的已有内容和数据/)
-  assert.match(zhCopy, /数据可视化工作台/)
+  assert.match(zhCopy, /数据可视化页面/)
   const enCopy = JSON.parse(readFileSync(resolve(testDir, '../src/locales/en.json'), 'utf8')).runtime.createPrompt
   assert.match(enCopy, /existing content and data in the current project folder/)
-  assert.match(enCopy, /data-visualization workbench/)
+  assert.match(enCopy, /data-visualization page/)
 })
 
 test('Claude runner appends the project Runtime prompt only for an eligible Runtime-scoped request', () => {

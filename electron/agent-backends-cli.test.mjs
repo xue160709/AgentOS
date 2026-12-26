@@ -185,6 +185,7 @@ test('AC-BACKEND-008 & AC-BACKEND-010: AntigravityBackendAdapter handles ACP ses
             update:{sessionUpdate:'available_commands_update',availableCommands:[{name:'goal'},{name:'/goal'},{name:'grill-me'},{name:'bad command'}]}} });
           send({ jsonrpc: '2.0', id: msg.id, result: { sessionId: 'agy-sess-1' } });
         } else if (msg.method === 'session/prompt') {
+          if (!msg.params.prompt[0].text.startsWith('/goal <host_system_instructions>')) throw Error('goal prefix lost');
           promptReqId = msg.id;
           send({ jsonrpc:'2.0', method:'session/update', params:{sessionId:'agy-sess-1',
             update:{sessionUpdate:'available_commands_update',availableCommands:[{name:'goal'},{name:'learn'}]}} });
@@ -204,7 +205,7 @@ test('AC-BACKEND-008 & AC-BACKEND-010: AntigravityBackendAdapter handles ACP ses
       models: ['gemini-3-pro'],
     }))
 
-    const { context, events, approvals } = makeTurnContext({ permissionDecision: { behavior: 'deny', message: 'no' } })
+    const { context, events, approvals } = makeTurnContext({ goalRequested: true, permissionDecision: { behavior: 'deny', message: 'no' } })
     await adapter.runTurn(context)
 
     assert.equal(approvals.length, 1)
@@ -243,7 +244,7 @@ test('AC-BACKEND-018: StdioJsonRpcClient cleans up child processes on crash and 
 })
 
 // 真正经 stdio 传送请求，检查适配器最终写出的字段、先后顺序和终态。
-async function exercise(Adapter, server, overrides = {}, verify = () => {}) {
+async function exercise(Adapter, server, overrides = {}, verify = () => {}, handleThreadStart = false) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'harness-rpc-'))
   try {
     const script = writeExecutableScript(dir, 'cli', `
@@ -256,7 +257,7 @@ async function exercise(Adapter, server, overrides = {}, verify = () => {}) {
         require('node:fs').appendFileSync(__dirname + '/wire', line + '\\n')
         const m = JSON.parse(line)
         if (m.method === 'initialize') answer(m.id, {userAgent:'fixture', protocolVersion:1, serverInfo:{name:'deepseek-harness-sdk-runtime'}})
-        else if (m.method === 'thread/start') answer(m.id,{thread:{id:'fresh'}})
+        else if (!${handleThreadStart} && m.method === 'thread/start') answer(m.id,{thread:{id:'fresh'}})
         else if (m.method === 'session/new') answer(m.id,{sessionId:'new'})
         else if (m.method === 'shutdown') answer(m.id,{})
         else receive(m)
@@ -577,6 +578,95 @@ test('AC-PAPP-003 agy acp repeats --add-dir for independent paths, and does not 
       assert.equal(wire.find(row => row.method === 'session/new').params.cwd, process.cwd())
     })
     assert.equal(events.at(-1).type, 'result')
+  }
+})
+
+test('Codex native library tool is scoped to the active turn, including resume, and keeps raw excerpts out of the timeline', async () => {
+  for (const sessionId of [undefined, 'existing']) {
+    const calls = []
+    const events = await exercise(CodexBackendAdapter, () => {
+      let threadId = 'fresh'
+      return m => {
+        if (m.method === 'thread/resume') {
+          threadId = m.params.threadId
+          answer(m.id, {thread:{id:threadId}})
+        }
+        if (m.method === 'turn/start') {
+          answer(m.id, {turn:{id:'this-turn'}})
+          const request = {threadId, turnId:'this-turn', tool:'agentos_library', namespace:null, arguments:{op:'search',query:'synthetic'}}
+          const item = {type:'dynamicToolCall', id:'one', tool:request.tool, arguments:request.arguments}
+          notify('item/started', {threadId, item})
+          for (const [id, patch] of [
+            ['child',{threadId:'subagent'}], ['stale',{turnId:'old'}], ['missing',{turnId:undefined}],
+            ['namespace',{namespace:'other'}], ['unsafe',{arguments:{op:'read',id:'doc',path:'/private'}}],
+            ['malformed',{arguments:{op:'read',id:'doc',start:0}}], ['one',{}],
+          ]) send({ id, method:'item/tool/call', params:{...request,callId:id,...patch} })
+        }
+        if (m.id === 'one') {
+          notify('item/completed', {threadId,item:{type:'dynamicToolCall',id:'one',tool:'agentos_library',contentItems:m.result?.contentItems,success:m.result?.success}})
+          notify('item/agentMessage/delta',{threadId,delta:'answer'})
+          notify('turn/completed',{threadId,turn:{id:'this-turn',status:'completed'}})
+        }
+      }
+    }, {
+      sessionId, libraryDispatch:async command => { calls.push(command); return {snippet:'PRIVATE_RESULT'} },
+    }, (wire,run) => {
+      const thread = wire.find(m => m.method === (sessionId ? 'thread/resume' : 'thread/start'))
+      if (sessionId) assert.equal(thread.params.dynamicTools, undefined)
+      else {
+        assert.deepEqual(thread.params.dynamicTools.map(t=>t.name), ['agentos_library'])
+        assert.doesNotMatch(JSON.stringify(thread.params.dynamicTools), /PRIVATE_RESULT|synthetic|private\//)
+      }
+      for (const id of ['child','stale','missing','namespace','unsafe','malformed']) {
+        assert.equal(wire.find(m => m.id === id)?.result?.success, false, id)
+      }
+      assert.deepEqual(wire.find(m => m.id === 'one').result,
+        {success:true, contentItems:[{type:'inputText',text:'{"snippet":"PRIVATE_RESULT"}'}]})
+      assert.equal(run.approvals.length, 0)
+    })
+    assert.deepEqual(calls, [{op:'search',query:'synthetic'}])
+    assert.equal(events.at(-1).result, 'answer')
+    assert.doesNotMatch(JSON.stringify(events), /PRIVATE_RESULT|synthetic/)
+  }
+})
+
+test('Codex retired library tools deny reads without ending the session, and unsupported tools downgrade before any turn is sent', async () => {
+  for (const state of ['revoked', 'disabled', 'unsupported', 'error']) {
+    let count = 0
+    const events = await exercise(CodexBackendAdapter, () => {
+      let id = 'fresh'
+      return m => {
+        if (m.method === 'thread/resume') {
+          id = m.params.threadId
+          answer(m.id,{thread:{id}})
+        }
+        if (m.method === 'thread/start') {
+          if (m.params.dynamicTools) send({id:m.id,error:{code:-32602,message:'unknown field dynamicTools'}})
+          else answer(m.id,{thread:{id}})
+        }
+        if (m.method === 'turn/start') {
+          answer(m.id,{turn:{id:'t'}})
+          send({id:'denied',method:'item/tool/call',params:{threadId:id,turnId:'t',namespace:null,tool:'agentos_library',callId:'denied',arguments:{op:'list'}}})
+        }
+        if (m.id === 'denied') {
+          notify('item/agentMessage/delta',{threadId:id,delta:'proceed'})
+          notify('turn/completed',{threadId:id,turn:{id:'t',status:'completed'}})
+        }
+      }
+    }, {
+      sessionId:state === 'revoked' || state === 'error' ? 'old' : undefined,
+      libraryDispatch: state === 'revoked' || state === 'disabled' ? undefined : async () => { count++; throw Error('/private/document.md') },
+    }, wire => {
+      const starts = wire.filter(m=>m.method==='thread/start')
+      if (state === 'unsupported') assert.equal(starts.length, 2)
+      if (state === 'disabled') assert.equal(starts[0].params.dynamicTools, undefined)
+      assert.equal(wire.filter(m=>m.method==='turn/start').length, 1)
+      const reply = wire.find(m=>m.id==='denied')?.result
+      assert.equal(reply?.success, false)
+      assert.doesNotMatch(JSON.stringify(reply), /private|document\.md/)
+    }, true)
+    assert.equal(count, state === 'error' ? 1 : 0)
+    assert.equal(events.at(-1).result, 'proceed')
   }
 })
 

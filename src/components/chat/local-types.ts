@@ -40,6 +40,7 @@ export type BuiltInSlashCommand = {
 
 /** Composer 自动完成候选项联合 / Composer suggestion union */
 export type ComposerSuggestion =
+  | { id: string; kind: 'library'; title: string; subtitle: string; insertText: string; item: import('../../library-contract').LibraryMention }
   | { id: string; kind: 'chat'; title: string; subtitle: string; insertText: string; item: import('./composer-references').SourceChat }
   | { id: string; kind: 'category' | 'native'; title: string; subtitle: string; insertText: string }
   | {

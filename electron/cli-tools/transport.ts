@@ -13,6 +13,8 @@ export const cliTransport: typeof fetch = (url, init) =>
       useSessionCookies: false,
     })
     request.setHeader('User-Agent', 'AgentOS-CLI-Manager')
+    const accept = new Headers(init?.headers).get('accept')
+    if (accept) request.setHeader('Accept', accept)
     const cancel = () => {
       request.abort()
       reject(signal?.reason)

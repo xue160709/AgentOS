@@ -1,0 +1,37 @@
+.deepShelf,.deepArticle{max-width:840px;margin:20px auto}
+.deepArticle{max-width:720px}
+.deepArticle h1{margin:32px 0 12px;font-size:clamp(26px,4cqi,40px);line-height:1.27}
+.deepForm,.deepLinks{display:flex;flex-wrap:wrap;align-items:center;gap:12px;margin:22px 0}
+.deepForm input,.deepForm select{padding:8px 12px;border:1px solid var(--stroke);background:var(--paper);border-radius:5px}
+.deepForm input[type=search]{flex:1 1 220px}
+.deepMeta,.deepLinks,.deepForm{font-size:14px;color:var(--soft)}
+.deepRow{border-top:1px solid var(--stroke);padding:24px 0}
+.deepRow h2{margin:6px 0 10px;line-height:1.35;font-size:clamp(21px,3cqi,26px)}
+.deepRow p{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;overflow:hidden;line-height:1.85}
+.deepLinks{gap:20px;margin:14px 0 0;color:var(--olive)}
+.deepLinks button[aria-pressed=true],.deepLead b{color:var(--red)}
+.deepResume,.deepLead[open]{display:block;background:var(--pale);margin:20px 0;padding:16px 20px;border-left:3px solid var(--olive)}
+.deepLead{font-size:17px;line-height:1.95;margin:12px 0 24px;color:var(--soft)}
+.deepLead summary,.deepLead li{margin-top:12px;font-size:15px}
+.deepText{font:19px/1.9 var(--serif);margin:18px 0 40px}
+.deepText :is(p,ul,ol,pre,blockquote,h1,h2,h3){margin:1em 0}
+.deepText a{text-decoration:underline;color:var(--olive)}
+.deepText pre,.deepText table{display:block;max-width:100%;overflow:auto;font:15px/1.7 var(--sans)}
+.deepText td,.deepText th{border:1px solid var(--stroke);padding:6px}
+@container reader (max-width:560px){.deepForm input[type=search]{flex-basis:100%}.deepForm{gap:8px}.deepForm select,.deepForm input{padding:6px}.deepLinks{gap:14px}.deepLead[open]{padding:12px}.deepText{font-size:18px}}
+.deepLayout{display:grid;grid-template-columns:316px minmax(0,1fr);gap:clamp(24px,4cqi,62px);align-items:start}
+.deepLayout .deepShelf{margin:0;width:100%;min-width:0}
+.deepCalendar{position:sticky;top:18px;padding:20px;background:var(--paper);border:1px solid var(--stroke);border-radius:12px;font-variant-numeric:tabular-nums}
+.deepCalendar a{color:var(--olive);font-size:14px}
+.deepMonth{margin:16px 0 10px}
+.deepMonth :is(a,span){background:var(--warm);border-radius:6px;width:32px;text-align:center;font-size:18px}
+.deepMonth span{opacity:.4}
+.deepGrid{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:5px;text-align:center}
+.deepGrid :is(a,span){line-height:34px;border-radius:5px;font-size:13px}
+.deepGrid span{color:var(--soft);background:var(--pale)}
+.deepGrid [aria-current],.deepGrid a:hover{outline:2px solid var(--ink);outline-offset:1px}
+.deepCalendar p,.deepGrid small,.deepDate small{color:var(--soft);font:13px/1.7 var(--sans)}
+.deepCalendar p{margin-top:16px}
+.deepDate{font-size:23px;margin-bottom:14px}
+.deepDate small{margin-left:8px}
+@container reader (max-width:940px){.deepLayout{grid-template-columns:1fr;gap:18px}.deepCalendar{position:static;padding:14px}.deepMonth{margin:6px 0}.deepGrid :is(a,span){line-height:30px}.deepCalendar p{margin-top:10px}}

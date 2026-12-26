@@ -444,6 +444,19 @@
   color: var(--color-token-link);
 }
 
+.library-activity-sources > * {
+  display: block;
+  width: fit-content;
+  max-width: 100%;
+  line-height: 1.9;
+}
+.library-activity-sources a,
+.assistant-markdown__html a[href^="#agentos-library/"] {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  overflow-wrap: anywhere;
+}
+
 .markdown-body .katex {
   font-size: 1.04em;
 }

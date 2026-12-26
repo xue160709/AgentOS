@@ -396,3 +396,21 @@ test('AC-APP-021/022/031 short calls and public progress stay responsive during 
     }),
   )
 })
+
+for (const mode of ['native','web']) test('bot draft SDK forwards only a validated preview in '+mode,async t=>{
+  const f=fixture(t,mode)
+  const make=f.options.agent
+  const opened=[]
+  f.options.agent=(...args)=>({...make(...args),openBotDraft:async (draft,ctx)=>{
+    ctx.check()
+    opened.push(draft)
+    return true
+  }})
+  const session=await f.open()
+  const draft={name:'Reviewer',role:'Review',instructions:'Check sources'}
+  assert.ok((await f.call(session,'agent.capabilities')).features.includes('openBotDraft'))
+  assert.equal(await f.call(session,'agent.openBotDraft',draft),true)
+  const bad=await f.invoke({op:'call',session,method:'agent.openBotDraft',args:[{...draft,id:'existing'}]})
+  assert.equal(bad.ok,false)
+  assert.deepEqual(opened,[draft])
+})

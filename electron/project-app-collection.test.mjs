@@ -131,7 +131,7 @@ function snapshotTree(dir) {
   return out
 }
 
-test('COLLECTION_ITEMS defines the exact 20 ordered reading/writing collection projects', () => {
+test('COLLECTION_ITEMS defines the exact 24 ordered reading/writing collection projects', () => {
   assert.deepEqual(COLLECTION_ITEMS, [
     { slug: 'today', name: '今天', library: 'agent' },
     { slug: 'reports', name: '日报', library: 'agent' },
@@ -152,6 +152,10 @@ test('COLLECTION_ITEMS defines the exact 20 ordered reading/writing collection p
     { slug: 'desk', name: '书桌', library: 'agent' },
     { slug: 'decisions', name: '我的判断', library: 'agent' },
     { slug: 'followers', name: '粉丝看板', library: 'agent' },
+    { slug: 'people', name: '人物', library: 'agent' },
+    { slug: 'deep', name: '深读原文库', library: 'agent' },
+    { slug: 'monthly', name: '月度分析', library: 'agent' },
+    { slug: 'inspiration', name: '创意库', library: 'agent' },
     { slug: 'writing', name: '写作', library: 'agent' },
   ])
   assert.equal(collectionAppId('today'), 'intelligent.today')
@@ -165,7 +169,7 @@ test('COLLECTION_ITEMS defines the exact 20 ordered reading/writing collection p
   }
 })
 
-test('imports all 20 collection projects cleanly without mutating any source directory', () => {
+test('imports all 24 collection projects cleanly without mutating any source directory', () => {
   const { root, collectionRoot, libraries } = createCollectionFixture()
   const beforeTree = snapshotTree(root)
 
@@ -212,7 +216,7 @@ test('imports all 20 collection projects cleanly without mutating any source dir
     state = applied.state
   }
 
-  assert.equal(state.projects.length, 21)
+  assert.equal(state.projects.length, 25)
   const ontologyProject = state.projects.find((project) => project.name === '本体')
   assert.deepEqual(
     ontologyProject.space.folders.map((folder) => folder.path),
@@ -225,7 +229,7 @@ test('imports all 20 collection projects cleanly without mutating any source dir
   assert.deepEqual(snapshotTree(root), beforeTree)
 })
 
-test('UX-16 imports 19, fills only HCI and then imports nothing, with all sources unchanged', () => {
+test('UX-16 imports 23, fills only HCI and then imports nothing, with all sources unchanged', () => {
   const { root, collectionRoot, libraries } = createCollectionFixture()
   for (const folder of Object.values(libraries)) writeFileSync(join(folder, 'private.txt'), 'fixture')
   const snapshot = () => snapshotTree(root).map(entry => entry.startsWith('f:')
@@ -254,15 +258,15 @@ test('UX-16 imports 19, fills only HCI and then imports nothing, with all source
   assert.deepEqual(run({ ...all, hci: '' }), COLLECTION_ITEMS.map(item => item.slug).filter(slug => slug !== 'hci'))
   assert.deepEqual(run(all), ['hci'])
   assert.deepEqual(run(all), [])
-  assert.equal(state.projects.length, 20)
+  assert.equal(state.projects.length, 24)
   assert.deepEqual(snapshot(), before)
 })
 
 test('UX-16 checks each dependency, including both ontology folders, and skips duplicates first', () => {
   const all = { collection: '/apps', agent: '/agent', knowledge: '/knowledge', hci: '/hci' }
   for (const [missing, expected] of [
-    [['collection'], 0], [['knowledge'], 18], [['agent'], 2], [['agent', 'knowledge'], 1],
-    [['knowledge', 'hci'], 17], [['agent', 'hci'], 1], [['agent', 'knowledge', 'hci'], 0],
+    [['collection'], 0], [['knowledge'], 22], [['agent'], 2], [['agent', 'knowledge'], 1],
+    [['knowledge', 'hci'], 21], [['agent', 'hci'], 1], [['agent', 'knowledge', 'hci'], 0],
   ]) {
     const roots = { ...all }
     for (const key of missing) roots[key] = ''
@@ -349,6 +353,18 @@ test('parseWorkspaceCommand strictly validates collectionRoot and leaves ordinar
     paths: [libraries.agent],
     home: 'default',
   }
+  for (const showInNavigation of [true, false]) for (const allowNewChat of [true, false]) {
+    const parsed = parseWorkspaceCommand({ ...normalRaw, showInNavigation, allowNewChat })
+    assert.equal(parsed.ok, true)
+    const saved = prepareProjectSpace(parsed.command)
+    const restored = normalizeProjectSpace(JSON.parse(JSON.stringify(saved)), libraries.agent)
+    assert.equal(restored.showInNavigation, showInNavigation)
+    assert.equal(restored.allowNewChat, allowNewChat)
+    const edited = prepareProjectSpace({ ...normalRaw, projectId: 'test' }, { id:'test', space:restored })
+    assert.deepEqual(JSON.parse(JSON.stringify(edited)), restored)
+  }
+  assert.equal(parseWorkspaceCommand({ ...normalRaw, allowNewChat:'false' }).ok, false)
+  assert.equal(parseWorkspaceCommand({ ...normalRaw, showInNavigation:1 }).ok, false)
   const normalParsed = parseWorkspaceCommand(normalRaw)
   assert.equal(normalParsed.ok, true, normalParsed.message)
   assert.equal('collectionRoot' in normalParsed.command, false)

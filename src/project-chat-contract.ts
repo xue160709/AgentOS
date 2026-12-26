@@ -189,7 +189,7 @@ export type ProjectChatFileDiffFile = {
   truncated?: boolean
 }
 export type ProjectChatTranscriptItem =
-  | { type: 'message'; bot?: import('./bot-profiles').BotRef; group?: import('./group-chat').GroupMessage; id: string; role: 'user' | 'assistant'; content: string; status: 'done' | 'streaming' | 'error' | 'cancelled'; createdAt?: number; startedAt?: number; completedAt?: number; durationMs?: number; attachments?: ProjectChatMessageAttachment[] }
+  | { type: 'message'; hadLibraryReferences?: boolean; bot?: import('./bot-profiles').BotRef; group?: import('./group-chat').GroupMessage; id: string; role: 'user' | 'assistant'; content: string; status: 'done' | 'streaming' | 'error' | 'cancelled'; createdAt?: number; startedAt?: number; completedAt?: number; durationMs?: number; attachments?: ProjectChatMessageAttachment[] }
   | import('./components/types').AgentStep
   | import('./components/types').ChatSubagentItem
   | { type: 'activity'; id: string; title: string; status: 'running' | 'done' | 'error' | 'info'; detail?: string; preview?: string }
@@ -263,6 +263,8 @@ export type SubmitProjectRunInput = {
   projectId: string
   threadId: string
   text: string
+  /** Current turn only. The broker validates these references in the main-window project scope. */
+  libraryRefs?: import('./library-contract').LibraryRef[]
   attachments?: ProjectChatAttachment[]
   modelPick?: ChatModelPick
   handoffContext?: string

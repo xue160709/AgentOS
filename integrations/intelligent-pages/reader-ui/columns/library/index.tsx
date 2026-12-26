@@ -16,6 +16,7 @@ import {
   Search,
   X,
 } from 'lucide-react'
+import { rememberPreview } from '../../Opening'
 import { readQuery } from '../../ui/runtime/client-query'
 import { useReaderNavigation } from '../../ui/runtime/client-router'
 import { deskName, useReaderHost } from '../../host'
@@ -176,7 +177,7 @@ const CATALOG_LABELS = labels as Record<string, string>
 const EXTRA_LABELS: Record<string, string> = {
   pitches: '选题',
   need: '痛点库',
-  inspiration: '灵感',
+  inspiration: '创意库',
 }
 
 const VALID_KINDS = new Set([
@@ -207,7 +208,7 @@ const VALID_KINDS = new Set([
 
 const FAMILIES: ColumnTab[][] = [
   [{ kind:'all',label:'全站搜索',path:'/library/all' },{ kind:'archive',label:'历史资料',path:'/library/archive' }],
-  [{ kind:'inspiration',label:'灵感',path:'/library/inspiration' }],
+  [{ kind:'inspiration',label:'创意库',path:'/library/inspiration' }],
   [{ kind: 'quote', label: '金句', path: '/library/quote' }],
   [{ kind: 'note', label: '读书笔记', path: '/library/note' }],
   [
@@ -808,6 +809,11 @@ function LibraryContent({ kind, url }: { kind: string; url: URL }) {
   const { sourceSelector } = host
   const params = useMemo(() => extractParams(url), [url])
   const data = readQuery<BrowseResponse>('columnLibrary.browse', [kind, params])
+  useLayoutEffect(() => {
+    if (host.previewKey) rememberPreview(host.previewKey, data.rows.slice(0, 8).map(row => ({
+      title: truncate(itemTitle(row), 160), lead: truncate(itemSubtitle(row), 180),
+    })))
+  }, [host.previewKey, data])
   const filters = Object.fromEntries(url.searchParams)
   const atlas = kind==='trend' && ['connections','fields'].includes(filters.view)
     ? readQuery<TrendAtlas|null>('columnLibrary.atlas') : null
@@ -1008,6 +1014,10 @@ function LibraryContent({ kind, url }: { kind: string; url: URL }) {
             <a href="/research?view=changes" data-mm-label="判断版本">判断版本 ↗</a>
           </>}
           {['future','judgment'].includes(kind) && <a href="/research?view=missions" data-mm-label="研究任务">研究任务 ↗</a>}
+          {kind==='trend' && <a href="/monthly">月度分析</a>}
+          {['quote','note'].includes(kind) && <a href="/deep">深读原文库</a>}
+          {kind==='opportunity' && <a href="/library/inspiration">创意库</a>}
+          {kind==='inspiration' && <><a href="/library/opportunity">机会</a><a href="/library/innovation">创新侧写</a></>}
           {['opportunity','product','tech'].includes(kind) && <a href="/library/innovation" data-mm-label="创新侧写">创新侧写 ↗</a>}
           {family.some(t=>t.kind==='topic') && <>
             <a href={href('/library/topic',{view:'series',q:effectiveQ})} aria-current={kind==='topic' && filters.view==='series'?'page':undefined} data-mm-label="专题">专题</a>
@@ -1039,6 +1049,7 @@ function LibraryContent({ kind, url }: { kind: string; url: URL }) {
             {kind==='topic' && <p className="notice" role="status">选题底稿与当前版本尚未对齐，暂时按已收录的选题浏览。</p>}
             {kind==='trend' && ['connections','fields'].includes(filters.view) && !atlas &&
               <p className="notice" role="status">趋势图谱缺失或与资料索引不一致，暂时显示趋势列表。<button type="button" onClick={nav.refresh} data-mm-label="重新读取图谱">重新读取</button></p>}
+            {kind==='inspiration' && <p className="muted">灵感库收录虚构道具原型和需求假设，仅供创意启发，不作外部证据。</p>}
             {kind==='innovation' && <InnovationStatus full/>}
             {kind === 'note' && (
               <nav className="r-tabs note-nav" aria-label="浏览读书笔记">

@@ -1,5 +1,5 @@
 import { readFileSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { gt, valid } from 'semver'
 import {
   CLI_AGENT_BACKEND_IDS,
@@ -7,7 +7,7 @@ import {
   type CliAgentBackendConfig,
   type CliAgentBackendSettings,
 } from '../../src/claude-chat-types'
-import type { ToolCommand, ToolProblem, ToolState, ToolsSnapshot } from '../../src/cli-tools'
+import type { GitState, ToolCommand, ToolProblem, ToolState, ToolsSnapshot } from '../../src/cli-tools'
 import { getRelease, mirrorRelease, sites, ToolError } from './releases'
 import {
   recommendedCopy,
@@ -19,7 +19,8 @@ import {
   readAccount,
   accountEnvironment,
 } from './installation'
-import { recommendExecutable } from '../agent-backends/cli-env'
+import { inspectGit, installGit } from './git'
+import { recommendExecutable, setSharedGitDirectory } from '../agent-backends/cli-env'
 import {
   CLI_BACKEND_BINARY_NAMES,
   testCliBackendAvailability,
@@ -44,6 +45,7 @@ type Options = {
   runtime?: Partial<typeof defaults>
 }
 const defaults = {
+  inspectGit, installGit,
   readAccount,
   testCliBackendAvailability,
   discoverCopies,
@@ -75,8 +77,10 @@ export function allowedCommand(value: unknown): value is ToolCommand {
   const { action, id } = value as ToolCommand
   return (
     Object.keys(value).every((k) => k === 'action' || k === 'id') &&
-    actions.includes(action) &&
-    (id === undefined ? action === 'inspect' || action === 'check' : CLI_AGENT_BACKEND_IDS.includes(id))
+    (['inspectGit', 'installGit', 'cancelGit'].includes(action)
+      ? id === undefined
+      : actions.includes(action) &&
+        (id === undefined ? action === 'inspect' || action === 'check' : CLI_AGENT_BACKEND_IDS.includes(id)))
   )
 }
 
@@ -120,7 +124,37 @@ export class CliToolManager {
     }
   }
 
+  private git?: GitState
+  private gitJob?: { controller: AbortController; done: Promise<void> }
+
+  private beginGit(install = false) {
+    if (this.gitJob || this.disposed) return
+    const controller = new AbortController()
+    const { signal } = controller
+    const publish = (state: GitState) => {
+      this.git = state
+      this.sequence++
+      if (!this.disposed) this.options.emit(this.snapshot())
+    }
+    const done = Promise.resolve().then(async () => {
+      let result = await this.runtime.inspectGit(this.options.data, signal)
+      signal.throwIfAborted()
+      if (!result.path && install) {
+        result = await this.runtime.installGit(this.options.data, signal,
+          state => publish({ ...state, installing: true }))
+      }
+      if (this.disposed) return
+      setSharedGitDirectory(result.path ? dirname(result.path) : undefined, result.managed)
+      publish(result)
+    }).catch(error => {
+      publish({ phase: 'idle', problem: signal.aborted ? undefined : problem(error) })
+    }).finally(() => { this.gitJob = undefined })
+    this.gitJob = { controller, done }
+    publish({ phase: 'checking', installing: install })
+  }
+
   start() {
+    this.beginGit()
     const tick = () => {
       for (const id of CLI_AGENT_BACKEND_IDS) {
         const info = this.cache[id]
@@ -140,6 +174,7 @@ export class CliToolManager {
   }
   async dispose() {
     this.disposed = true
+    this.gitJob?.controller.abort()
     clearInterval(this.timer)
     for (const timer of this.noticeTimers.values()) clearTimeout(timer)
     for (const job of this.jobs.values()) job.controller.abort()
@@ -147,6 +182,7 @@ export class CliToolManager {
     await this.settled()
   }
   async settled() {
+    await this.gitJob?.done
     while (this.jobs.size) await Promise.all([...this.jobs.values()].map((job) => job.done))
   }
   private fresh(at: number) {
@@ -159,7 +195,7 @@ export class CliToolManager {
       const state = tools[id]
       if (state && state.path === info.path) Object.assign(state, info)
     }
-    return { sequence: this.sequence, tools }
+    return { sequence: this.sequence, tools, git: this.git }
   }
   private publish(state: ToolState) {
     const { id, notice } = state
@@ -260,7 +296,12 @@ export class CliToolManager {
   async command(authorized: boolean, value: unknown) {
     if (!authorized || !allowedCommand(value) || this.disposed) throw new Error('无效的工具管理请求。')
     const { action, id } = value
-    if (action === 'account' && id) {
+    if (!id && (action === 'inspect' || action === 'check')) this.beginGit()
+    if (action === 'installGit' || action === 'inspectGit') {
+      this.beginGit(action === 'installGit')
+    } else if (action === 'cancelGit') {
+      if (this.git?.installing) this.gitJob?.controller.abort()
+    } else if (action === 'account' && id) {
       if (!this.states[id]?.operation) await this.checkConnection(id)
     } else if (id && (action === 'website' || action === 'releaseNotes' || action === 'node')) {
       await this.options.open(

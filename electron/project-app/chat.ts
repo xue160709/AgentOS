@@ -1,3 +1,4 @@
+import { draftSkill } from '../bot-draft-skill'
 import { createHash } from 'node:crypto'
 import { setTimeout as wait } from 'node:timers/promises'
 import { botRef, isBotHome, isBotId, type BotProfile, type BotRef } from '../../src/bot-profiles'
@@ -183,7 +184,7 @@ export class AppChat {
     return this.safe(async () => {
       const o = this.options
       this.project()
-      const skills = (await projectSkills(o.root)).map(({ command, description }) => ({ command, description:redact(description) }))
+      const skills = [draftSkill, ...(await projectSkills(o.root)).filter(s => s.command !== draftSkill.command)].map(({ command, description }) => ({ command, description:redact(description) }))
       const state = this.project()
       const known = new Set(o.allowedThreads?.() ?? [])
       const threads = state.threads.filter(t => this.allowed(t, true) &&
@@ -317,7 +318,7 @@ export class AppChat {
       const promptParts: string[] = []
       if (kind === 'skill') {
         const command = input.skill?.replace(/^\//, '')
-        const skill = command && (await projectSkills(o.root)).find(s => s.command === command)
+        const skill = command === draftSkill.command ? draftSkill : command && (await projectSkills(o.root)).find(s => s.command === command)
         if (!skill) throw new AppChatError(this.tr('项目技能不存在或不可用。', 'Project skill unavailable.'))
         promptParts.push('/' + command, expandAppSkill(skill.body, text, o.locale))
       }

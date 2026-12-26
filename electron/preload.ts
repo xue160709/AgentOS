@@ -54,7 +54,7 @@ import type {
   ClaudeChatAPI,
 } from '../src/claude-chat-types'
 import type { LiveKeyStatus, LiveControl, LiveAck, LiveEvent, LiveRequest, LiveWorkspace } from '../src/live/contract'
-import type { DesktopAPI, LocalAppCloseTabResult, LocalAppCreationResult, LocalAppDefinitionResult, LocalAppOpenTabResult, LocalAppPreviewResult, LocalAppRelocationResult, ProjectRuntimeResult, RuntimeCreationResult, RuntimeDefinitionResult, RuntimeInspectResult, RuntimePreviewHost, RuntimePreviewLayout, RuntimePreviewLayoutSize, RuntimePreviewNavigationState, RuntimePreviewResult, WorkspaceTabCloseResult, WorkspaceTabResult } from '../src/desktop-api'
+import type { DesktopAPI, LocalAppCloseTabResult, LocalAppCreationResult, LocalAppDefinitionResult, LocalAppOpenTabResult, LocalAppPreviewResult, LocalAppRelocationResult, ProjectRuntimeResult, RuntimeDefinitionResult, RuntimeInspectResult, RuntimePreviewHost, RuntimePreviewLayout, RuntimePreviewLayoutSize, RuntimePreviewNavigationState, RuntimePreviewResult } from '../src/desktop-api'
 import type { LocalAppRuntimeEvent, LocalAppRuntimeSnapshot, RuntimeEvent, RuntimeSnapshot } from '../src/components/types'
 import type { WorkspaceCommand, WorkspaceCommandResult } from '../src/workspace-commands'
 import { DESKTOP_EVENT_CHANNELS, DESKTOP_INVOKE_CHANNELS } from '../src/desktop-seam'
@@ -92,6 +92,22 @@ let settingsReturnToken: string | undefined
 // --- Desktop bridge / 桌面通用 API ---
 
 const desktopAdapter = {
+  library: {
+    describe: (request, group, documents) => ipcRenderer.invoke(DESKTOP_INVOKE_CHANNELS.library, 'describe', request, group, documents),
+    cancelDescription: request => ipcRenderer.invoke(DESKTOP_INVOKE_CHANNELS.library, 'cancelDescription', request),
+    snapshot: refresh => ipcRenderer.invoke(DESKTOP_INVOKE_CHANNELS.library, 'snapshot', refresh),
+    edit: change => ipcRenderer.invoke(DESKTOP_INVOKE_CHANNELS.library, 'edit', change),
+    pick: (kind, single) => ipcRenderer.invoke(DESKTOP_INVOKE_CHANNELS.library, 'pick', kind, single),
+    search: (query, groupId) => ipcRenderer.invoke(DESKTOP_INVOKE_CHANNELS.library, 'search', query, groupId),
+    preview: target => ipcRenderer.invoke(DESKTOP_INVOKE_CHANNELS.library, 'preview', target),
+    reveal: id => ipcRenderer.invoke(DESKTOP_INVOKE_CHANNELS.library, 'reveal', id),
+    mentions: (projectId, query, refs) => ipcRenderer.invoke(DESKTOP_INVOKE_CHANNELS.library, 'mentions', projectId, query, refs),
+    onChanged(callback) {
+      const listener = () => callback()
+      ipcRenderer.on('library:changed', listener)
+      return () => { ipcRenderer.off('library:changed', listener) }
+    },
+  },
   platform: process.platform,
   isDevRuntime: process.env.AGENTOS_DEV_RUNTIME === '1' || Boolean(process.env.VITE_DEV_SERVER_URL),
   windowEffects: {
@@ -330,18 +346,6 @@ const desktopAdapter = {
   },
   trustRuntimeDirectory(rootPath: string) {
     return ipcRenderer.invoke(DESKTOP_INVOKE_CHANNELS.trustRuntimeDirectory, rootPath) as Promise<RuntimeDefinitionResult>
-  },
-  createWorkspaceTab(rootPath: string, expectedRevision?: number, title?: string) {
-    return ipcRenderer.invoke(DESKTOP_INVOKE_CHANNELS.createWorkspaceTab, rootPath, expectedRevision, title) as Promise<RuntimeCreationResult>
-  },
-  openWorkspaceTab(runtimeDefinitionId: string, expectedRevision?: number) {
-    return ipcRenderer.invoke(DESKTOP_INVOKE_CHANNELS.openWorkspaceTab, runtimeDefinitionId, expectedRevision) as Promise<WorkspaceTabResult>
-  },
-  closeWorkspaceTab(tabId: string, expectedRevision?: number) {
-    return ipcRenderer.invoke(DESKTOP_INVOKE_CHANNELS.closeWorkspaceTab, tabId, expectedRevision) as Promise<WorkspaceTabCloseResult>
-  },
-  renameWorkspaceTab(tabId: string, title: string, expectedRevision?: number) {
-    return ipcRenderer.invoke(DESKTOP_INVOKE_CHANNELS.renameWorkspaceTab, tabId, title, expectedRevision) as Promise<WorkspaceTabResult>
   },
   relocateRuntime(runtimeDefinitionId: string, rootPath: string, expectedRevision?: number) {
     return ipcRenderer.invoke(DESKTOP_INVOKE_CHANNELS.relocateRuntime, runtimeDefinitionId, rootPath, expectedRevision) as Promise<LocalAppRelocationResult>
@@ -868,6 +872,13 @@ if (isRuntimeDevelopmentWindowProfile()) {
   contextBridge.exposeInMainWorld('projectChat', projectChatAdapter)
   contextBridge.exposeInMainWorld('botProfiles', {
     invoke: command => ipcRenderer.invoke(BOT_CHANNEL, command),
+    draft: (...args) => ipcRenderer.invoke('bots:draft', ...args),
+    stopDraft: id => void ipcRenderer.invoke('bots:stop-draft', id),
+    onDraft: callback => {
+      const listen = (_: Electron.IpcRendererEvent, draft: import('../src/bot-draft').BotSuggestion) => callback(draft)
+      ipcRenderer.on('bots:open-draft', listen)
+      return () => { ipcRenderer.removeListener('bots:open-draft', listen) }
+    },
   } satisfies BotBridge)
   contextBridge.exposeInMainWorld('agentMemory', {
     invoke: (action, input = {}) => ipcRenderer.invoke('memory:action', action, input),

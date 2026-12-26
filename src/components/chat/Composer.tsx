@@ -29,6 +29,7 @@ import { useI18n } from '../../i18n/i18n'
 import { SemanticButton, semanticAliases, useSemanticNodeRef } from '../../multimodal/semantic-controls'
 import { ContextUsageView } from '../AppAgentStatusPopover'
 import { ComposerReferenceDialog } from './ComposerReferenceDialog'
+import { draftReference, mentionQuery } from './composer-references'
 import { AttachmentThumb } from './AttachmentThumb'
 import { formatBytes } from './format'
 import type { ChatModelMenuRow, ComposerSuggestion, ComposerTrigger, PermissionModeRow } from './local-types'
@@ -41,6 +42,8 @@ type PopoverBox = {
 }
 
 type ComposerProps = {
+  libraryEnabled?: boolean
+  libraryError?: boolean
   draftNotice?: React.ReactNode
   blockAddReason?: string
   groupControls?: React.ReactNode
@@ -132,7 +135,7 @@ export function Composer({
   noTools, switchOptions, permissionForRow, backendOptionLabel,
   onBackendChange,
   backendOptions, onConfigure, submitting, submitError, onReload,
-  botControls,fixedBotModel,groupControls,onInvite,onBranch,draftNotice,blockAddReason,
+  botControls,fixedBotModel,groupControls,onInvite,onBranch,draftNotice,blockAddReason,libraryEnabled,libraryError,
   inputValue,
   isRunning,
   disabled = false,
@@ -220,6 +223,8 @@ export function Composer({
   const [dragDepth, setDragDepth] = useState(0)
   const hasSendText = inputValue.trim().length > 0
   const hasComposerAttachments = pendingAttachments.length > 0
+  const hasLibrary = pendingAttachments.some(file => draftReference(file).kind === 'library')
+  const libraryLookup = activeComposerTrigger?.kind === 'mention' && mentionQuery(activeComposerTrigger.query).filter === 'library'
   const hasUnsupportedImageAttachment =
     !activeModelSupportsImages && pendingAttachments.some((attachment) => attachment.kind === 'image')
   const speechRecognitionActive =
@@ -337,6 +342,7 @@ export function Composer({
               <ComposerAttachmentPreview
                 key={attachment.id}
                 attachment={attachment}
+                removingDisabled={submitting}
                 onPreview={() => setPreview(attachment)}
                 onRemove={() => onRemoveComposerAttachment(attachment.id)}
               />
@@ -386,7 +392,8 @@ export function Composer({
                 }}
               >
                 {!composerSuggestions.length && <div className="composer-model-empty" role="status">
-                  {t(searching ? 'chat.searchingReferences' : 'chat.noMentions')}
+                  {t(searching ? 'chat.searchingReferences' : !libraryLookup ? 'chat.noMentions'
+                    : !libraryEnabled || libraryError ? 'chat.libraryUnavailable' : 'chat.libraryEmpty')}
                 </div>}
                 {composerSuggestions.map((suggestion, index) => (
                   <button
@@ -408,6 +415,8 @@ export function Composer({
                     <IconInline
                       name={
                         suggestion.kind === 'chat' || suggestion.id === 'chat' ? 'message'
+                          : suggestion.id === 'library' ? 'database'
+                          : suggestion.kind === 'library' ? suggestion.item.kind === 'group' ? 'folder' : 'file'
                           : suggestion.id === 'file' ? 'file'
                           : suggestion.id === 'agent' ? 'branch'
                           : suggestion.kind === 'file'
@@ -450,13 +459,16 @@ export function Composer({
             {showHandoff && <span>{t('chat.handoffNotice')}</span>}
           </div>
         )}
+        {hasLibrary && <div className="composer-notices" role="status" data-testid="library-reference-notice">
+          <span>{t('chat.libraryNotice')}</span>
+        </div>}
         {draftNotice}
         <div className="composer-footer">
           <div className="composer-actions">
             {blockAddReason
               ? <button type="button" className="composer-icon-button composer-add" disabled
                   data-mm-label={t('chat.addContext')} title={blockAddReason} aria-label={blockAddReason}><IconInline name="plus" /></button>
-              : <ComposerAddMenu onInvite={onInvite} onBranch={onBranch} disabled={isRunning || disabled || submitting}
+              : <ComposerAddMenu onInvite={onInvite} onBranch={onBranch} libraryEnabled={libraryEnabled} disabled={isRunning || disabled || submitting}
                   images={activeModelSupportsImages} onAttach={onAddComposerAttachments} onLookup={startLookup} />}
             {botControls}
             <div className="composer-model-picker" ref={modelPickerRef}>
@@ -937,17 +949,20 @@ function contextMeterColor(percentage: number): string {
 
 function ComposerAttachmentPreview({
   attachment,
+  removingDisabled,
   onPreview,
   onRemove,
 }: {
   attachment: ClaudeChatAttachment
+  removingDisabled: boolean
   onPreview: () => void
   onRemove: () => void
 }) {
   const { t } = useI18n()
   const chat = attachment.id.startsWith('chat-ref-')
   const file = attachment.id.startsWith('file-ref-')
-  const label = chat || file ? '' : attachment.kind === 'image' ? t('chat.attachmentImage') : t('chat.attachmentText')
+  const library = draftReference(attachment).kind === 'library'
+  const label = chat || file || library ? '' : attachment.kind === 'image' ? t('chat.attachmentImage') : t('chat.attachmentText')
   const name = chat ? attachment.name.replace(/\.txt$/, '') : file ? attachment.preview?.split('/').pop() : attachment.name
   const copy = <>
     <span>{name}</span>
@@ -955,17 +970,18 @@ function ComposerAttachmentPreview({
   </>
 
   return (
-    <div className={`composer-attachment composer-attachment--${attachment.kind}`}>
-      {chat ? <span className="attachment-thumb"><IconInline name="message" /></span> : <AttachmentThumb attachment={attachment} />}
+    <div className={`composer-attachment composer-attachment--${attachment.kind}`} data-testid={library ? 'library-reference' : undefined}>
+      {chat || library ? <span className="attachment-thumb"><IconInline name={library ? 'database' : 'message'} /></span> : <AttachmentThumb attachment={attachment} />}
       {attachment.kind === 'text' && attachment.text ?
         <button type="button" className="composer-attachment__copy" data-mm-label={t('chat.referencePreview')} onClick={onPreview}
           title={t('chat.referencePreview') + ' · ' + name}>{copy}</button> :
-        <span className="composer-attachment__copy">{copy}</span>}
+        <span className="composer-attachment__copy" title={library ? name : undefined}>{copy}</span>}
       <button
         type="button"
         className="composer-attachment__remove"
+        disabled={removingDisabled}
         title={t('chat.removeAttachment')}
-        aria-label={t('chat.removeAttachment')}
+        aria-label={library ? t('chat.removeLibraryReference', { name: attachment.name }) : t('chat.removeAttachment')}
         data-mm-label={t('chat.removeAttachment')}
         data-mm-aliases={attachment.name}
         onClick={onRemove}
@@ -975,7 +991,8 @@ function ComposerAttachmentPreview({
     </div>
   )
 }
-function ComposerAddMenu({ disabled, images, onAttach, onLookup,onInvite,onBranch }: {
+function ComposerAddMenu({ disabled, images, onAttach, onLookup,onInvite,onBranch,libraryEnabled }: {
+  libraryEnabled?: boolean
   onInvite?:()=>void
   onBranch?:()=>void
   disabled: boolean
@@ -1042,7 +1059,8 @@ function ComposerAddMenu({ disabled, images, onAttach, onLookup,onInvite,onBranc
         <IconInline name="agent"/>{labels('groupChat')}</button>}
       {onBranch&&<button type="button" role="menuitem" data-mm-label={labels('branch')} data-testid="branch-thread" onClick={()=>choose(onBranch)}>
         <IconInline name="fork"/>{labels('branch')}</button>}
-      {([['file', '@file:', 'mention_file'], ['message', '@chat:', 'mention_chat'], ['chip', '/', 'browseCommands']] as const)
+      {([['file', '@file:', 'mention_file'], ['database', '@library:', 'mention_library'], ['message', '@chat:', 'mention_chat'], ['chip', '/', 'browseCommands']] as const)
+        .filter(([,prefix]) => prefix !== '@library:' || libraryEnabled)
         .map(([icon, prefix, key]) => <button type="button" role="menuitem" key={prefix}
           data-prefix={prefix} data-mm-label={t(`chat.${key}`)} onClick={() => choose(() => onLookup(prefix))}>
           <IconInline name={icon} />{t(`chat.${key}`)}<span>{prefix}</span>

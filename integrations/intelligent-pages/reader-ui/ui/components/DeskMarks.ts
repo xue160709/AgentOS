@@ -17,6 +17,7 @@ const pagePath = /^\/(?:today|decisions|runs|pitches|novelty|followers|worldStat
 export function directURL(item: Attributes) {
   const { id, url } = item
   if (typeof id !== 'string') return ''
+  if (/^deep-[a-f0-9]{64}$/.test(id)) return route(id)
   if (id.startsWith('local:') && id.length > 6 && !/[\\\x00-\x1f]/.test(id) &&
       id.slice(6).split('/').every(part => !!part && !part.startsWith('.')))
     return href('/library/report', { view: 'local', issue: id.slice(6) })

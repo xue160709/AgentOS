@@ -29,7 +29,7 @@ const out = buildSync({
   stdin: {
     resolveDir: process.cwd(),
     contents:
-      ['manager', 'usage', 'installation', 'releases']
+      ['manager', 'usage', 'installation', 'releases', 'git']
         .map((s) => "export * from './electron/cli-tools/" + s + "'")
         .join('\n') +
       "\nexport * from './electron/agent-backend-settings'\nexport * from './electron/agent-backends/cli-env'",
@@ -96,6 +96,7 @@ function fixture(t, data = home(t), runtime = {}) {
     },
     catalogChanged: () => state.catalog++,
     runtime: {
+      inspectGit: async () => ({ phase: 'idle' }),
       readAccount: async () => 'unknown',
       locate: (id, path) =>
         state.files[id] && (!path || state.files[id].path === path)
@@ -806,4 +807,91 @@ test('AC-AUTH-005 visible cached and live Codex models reach the public menu wit
   assert.deepEqual(normalizeCliAgentBackendSettings(live).backends.codex.models, ['pinned'])
   assert.equal(normalizeCliAgentBackendSettings(live).backends.codex.discoveredModels, undefined)
   updateDiscoveredModels('codex', path)
+})
+
+test('shared Git checks locally, deduplicates installs and never registers a model backend', async t => {
+  const data = home(t)
+  const dir = join(data, 'shared-git', 'bin')
+  let installs = 0
+  t.after(() => mod.exports.setSharedGitDirectory())
+  const f = fixture(t, data, {
+    inspectGit: (root, signal) => mod.exports.inspectGit(root, signal, ''),
+    installGit: async () => {
+      installs++
+      mkdirSync(dir, { recursive: true })
+      writeFileSync(join(dir, 'git'), '#!/bin/sh\necho "git version 2.52.0"\n', { mode: 0o755 })
+      return { phase: 'idle', path: join(dir, 'git'), version: '2.52.0', managed: true }
+    },
+  })
+  await assert.rejects(f.manager.command(false, { action: 'installGit' }))
+  await assert.rejects(f.manager.command(true, { action: 'installGit', id: 'codex' }))
+  await assert.rejects(f.manager.command(true, { action: 'installGit', url: 'other' }))
+  await f.run('inspectGit')
+  assert.equal(f.events.at(-1).git.path, undefined)
+  await Promise.all([f.run('installGit'), f.run('installGit')])
+  assert.equal(installs, 1)
+  assert.equal(f.events.at(-1).tools.git, undefined)
+  assert.equal(f.commits.length, 0)
+  if (process.platform === 'win32') return
+  await f.run('installGit')
+  assert.equal(installs, 1)
+  assert.equal(f.events.at(-1).git.version, '2.52.0')
+  const original = process.env.PATH
+  for (const id of ids) {
+    const env = mod.exports.buildCliExecutableEnv({ PATH: '/fixture/' + id })
+    assert.equal(execFileSync('git', ['--version'], { env, encoding: 'utf8' }).trim(), 'git version 2.52.0')
+    assert.ok(env.PATH.startsWith('/fixture/' + id + ':'))
+  }
+  assert.equal(process.env.PATH, original)
+  const system = await mod.exports.inspectGit(data, signal(), dir)
+  assert.equal(system.managed, false)
+})
+
+test('shared Git cancellation and corrupt download leave a retryable empty installation', async t => {
+  const data = home(t)
+  const f = fixture(t, data, {
+    installGit: async (_root, signal, publish) => {
+      publish({ phase: 'downloading' })
+      await new Promise((_, reject) => signal.addEventListener('abort', () => reject(signal.reason)))
+    },
+  })
+  await f.manager.command(true, { action: 'installGit' })
+  await tick()
+  await f.run('cancelGit')
+  assert.deepEqual(f.events.at(-1).git, { phase: 'idle', problem: undefined })
+  fakeFetch(t, async (_url, init) => {
+    assert.equal(init.headers.accept, 'application/octet-stream')
+    return new Response('invalid archive')
+  })
+  const retry = fixture(t, data)
+  await retry.run('installGit')
+  assert.equal(retry.events.at(-1).git.problem, 'integrity')
+  assert.deepEqual(readdirSync(data), [])
+})
+
+if (process.env.AGENTOS_TEST_GIT_ARCHIVE) test('portable Git installs, survives restart and creates a worktree', async t => {
+  const data = home(t)
+  t.after(() => mod.exports.setSharedGitDirectory())
+  fakeFetch(t, async () => new Response(readFileSync(process.env.AGENTOS_TEST_GIT_ARCHIVE)))
+  const options = { inspectGit: (root, signal) => mod.exports.inspectGit(root, signal, '') }
+  const f = fixture(t, data, options)
+  await f.run('installGit')
+  const installed = f.events.at(-1).git
+  assert.ok(installed.managed, JSON.stringify(installed))
+  await f.manager.dispose()
+  mod.exports.setSharedGitDirectory()
+  const next = fixture(t, data, options)
+  await next.run('inspectGit')
+  assert.deepEqual(next.events.at(-1).git, installed)
+  const env = mod.exports.buildCliExecutableEnv({ PATH: '', HOME: data, GIT_CONFIG_NOSYSTEM: '1' })
+  const git = (...args) => execFileSync('git', args, { cwd: data, env, encoding: 'utf8' })
+  assert.ok(git('--version').includes(installed.version))
+  if (process.platform !== 'win32') assert.ok(existsSync(join(git('--exec-path').trim(), 'git-remote-https')))
+  git('init', '-q', 'repo')
+  assert.ok(existsSync(join(data, 'repo', '.git', 'description')))
+  git('-C', 'repo', '-c', 'user.name=Test', '-c', 'user.email=test@example.org', 'commit', '-qm', 'base', '--allow-empty')
+  git('-C', 'repo', 'worktree', 'add', '-q', '--detach', '../second', 'HEAD')
+  assert.equal(git('-C', 'repo', 'rev-parse', 'HEAD'), git('-C', 'second', 'rev-parse', 'HEAD'))
+  git('-C', 'repo', 'worktree', 'remove', '../second')
+  assert.equal(existsSync(join(data, 'second')), false)
 })

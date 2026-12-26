@@ -282,3 +282,31 @@ test('AC-APP-013/014 no caller-only subject fields, bounded entries and progress
   assert.equal((await f.call('events', index.at(-1))).length, 64)
   await assert.rejects(f.call('get', first.id))
 })
+
+test('bot draft requests only accept three profile fields under agent permission',async t=>{
+  const seen=[]
+  const {call}=fixture(t,{openBotDraft:async d=>{seen.push(d);return true}})
+  const draft={name:'Reviewer',role:'Review',instructions:'Check sources'}
+  for(const patch of [{id:'other'},{modelPick:{}},{name:'@all'},{role:' '},{instructions:'x'.repeat(8001)}]){
+    await assert.rejects(call('openBotDraft',{...draft,...patch}))
+  }
+  assert.equal(await call('openBotDraft',draft),true)
+  const blocked=fixture(t,{permissions:[],openBotDraft:async d=>seen.push(d)})
+  await assert.rejects(blocked.call('openBotDraft',draft))
+  assert.deepEqual(seen,[draft])
+})
+test('a bot draft followup stays a tool-free skill with the same subject and no thread',async t=>{
+  const {call,work}=fixture(t)
+  const first=await call('run',{kind:'skill',key:'draft',skill:'bot-draft',text:'assistant',subject:base.subject})
+  await tick()
+  work[0].resolve({text:'{"question":"Which role?"}'})
+  await tick()
+  await call('followup',first.id,'editor','edit')
+  await tick()
+  assert.equal(work[1].input.skill,'bot-draft')
+  assert.equal(work[1].input.kind,'skill')
+  assert.equal(work[1].input.threadId,undefined)
+  assert.deepEqual(work[1].input.subject,base.subject)
+  assert.match(work[1].input.text,/Which role/)
+  assert.match(work[1].input.text,/editor/)
+})

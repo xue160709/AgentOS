@@ -1,3 +1,5 @@
+import { BotDraftEntry } from './BotDraftEntry'
+import type { BotSuggestion } from '../../bot-draft'
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { botMemoryView, type BotDraft, type BotMemoryView, type BotProfile, type BotStoreCommand, type BotStoreResult } from '../../bot-profiles'
 import { IconInline } from '../../icon-inline'
@@ -14,6 +16,7 @@ export type BotManagerProps = {
   profiles: BotProfile[]
   projects: WorkspaceProject[]
   threads: ThreadMetadata[]
+  initialDraft?: BotSuggestion
   initialId?: string
   initialTab?: 'profile' | 'memory' | 'new'
   memoryQuery?: string
@@ -24,7 +27,7 @@ export type BotManagerProps = {
   onOpenThread: (id: string) => void
 }
 type Confirm = { message: string; action: string; apply: () => void }
-type Page = { id?: string; previousId?: string; copy?: BotProfile; memory?: boolean; suggestion?: MemoryDraft }
+type Page = { draft?: BotSuggestion; id?: string; previousId?: string; copy?: BotProfile; memory?: boolean; suggestion?: MemoryDraft }
 export type EditorActions = {
   tr: (zh: string, en: string) => string
   busy: boolean
@@ -59,7 +62,7 @@ function ConfirmAction({ request, close }: { request: Confirm; close: () => void
 }
 
 export function BotManager({
-  profiles, projects, threads, initialId, initialTab, suggestion, memoryQuery, onClose, onChat, onProfiles, onOpenThread,
+  profiles, projects, threads, initialDraft, initialId, initialTab, suggestion, memoryQuery, onClose, onChat, onProfiles, onOpenThread,
 }: BotManagerProps) {
   const { locale } = useI18n()
   const tr = (zh: string, en: string) => locale === 'zh' ? zh : en
@@ -69,10 +72,11 @@ export function BotManager({
     botMemoryView(projects.find(p => !p.pathMissing && p.id === activeProjectId)?.id))
   const [search, setSearch] = useState(memoryQuery ?? '')
   const [page, setPage] = useState<Page>(() => ({
+    draft: initialDraft,
     id: initialTab === 'new' ? undefined : initialId ?? (suggestion || initialTab === 'memory' ? undefined : profiles.find(p => !p.archived)?.id),
     memory: initialTab === 'memory' || !!suggestion, suggestion,
   }))
-  const [dirty, setDirty] = useState(false)
+  const [dirty, setDirty] = useState(!!initialDraft)
   const [busy, setBusy] = useState(false)
   const [question, confirm] = useState<Confirm>()
   const [error, setError] = useState('')
@@ -210,7 +214,7 @@ export function BotManager({
                 view={memoryScope} setView={setMemoryScope} query={search} setQuery={setSearch}
                 openThread={id => guard(() => { onClose(); onOpenThread(id) })} />
             ) : (
-              <ProfileForm {...actions} bot={bot} copy={page.copy} profiles={profiles}
+              <ProfileForm {...actions} initialDraft={page.draft} projectId={activeProjectId} bot={bot} copy={page.copy} profiles={profiles}
                 saved={id => show({ id })}
                 duplicate={source => guard(() => show({ copy: source }))}
                 cancel={() => guard(() => {
@@ -233,6 +237,8 @@ export function BotManager({
 }
 
 type ProfileProps = EditorActions & {
+  initialDraft?:BotSuggestion
+  projectId?:string
   bot?: BotProfile
   profiles: BotProfile[]
   copy?: BotProfile
@@ -242,15 +248,20 @@ type ProfileProps = EditorActions & {
   chat: (id: string) => void
 }
 
-function ProfileForm({ bot, profiles, copy, saved, duplicate, cancel, chat, tr, run, confirm, busy, change }: ProfileProps) {
+function ProfileForm({ initialDraft, projectId, bot, profiles, copy, saved, duplicate, cancel, chat, tr, run, confirm, busy, change }: ProfileProps) {
   const [source] = useState(bot)
-  const [draft, set] = useState<BotDraft>(() => draftOf(bot ?? copy, !!copy))
+  const [draft, set] = useState<BotDraft>(() => initialDraft ?? draftOf(bot ?? copy, !!copy))
   const [fixed, setFixed] = useState(!!draft.modelPick)
   const [error, setError] = useState('')
   const nameInput = useRef<HTMLInputElement>(null)
   useEffect(() => {
-    if (!bot) requestAnimationFrame(() => nameInput.current?.focus())
-  }, [bot])
+    if (!bot) requestAnimationFrame(() => {
+      const input = nameInput.current
+      if (!input) return
+      const request = input.form?.querySelector<HTMLInputElement>('#bot-request')
+      ;(request && !initialDraft ? request : input).focus()
+    })
+  }, [bot, initialDraft])
   const catalog = useCatalog(true)
   const rows = catalog?.rows ?? []
   const options = modelOptions(rows, draft.modelPick)
@@ -306,6 +317,7 @@ function ProfileForm({ bot, profiles, copy, saved, duplicate, cancel, chat, tr, 
         {copy && <p>{tr('只复制角色和模型设置，聊天和记忆保持独立。', 'Copies only the profile and model preference. Chats and memories stay separate.')}</p>}
         {bot?.archived && <p>{tr('已归档。恢复后即可继续聊天或编辑。', 'Archived. Restore to edit this bot or start a chat.')}</p>}
         <fieldset disabled={busy || bot?.archived}>
+          {!bot && !copy && <BotDraftEntry draft={draft} projectId={projectId} apply={update} tr={tr} />}
           <div className="bot-columns">
             <label>{tr('名字', 'Name')}
               <input data-testid="bot-name"

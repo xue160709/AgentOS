@@ -1,9 +1,7 @@
-import { COLLECTION_ITEMS, collectionAppId } from '../project-app/collection'
+import { readerMenu, inNavigation, isReader } from '../project-app/collection'
 import type { ProjectHomeRuntimeContext } from './chat/ChatStartView'
 import { sortProjectsForSidebar } from './project-order'
 import type { AppSearchScope, WorkspaceProject } from './types'
-
-const collectionApps = new Set(COLLECTION_ITEMS.map(({ slug }) => collectionAppId(slug)))
 
 /** Fold a view of the registered apps without changing project order, pins or per-project expansion. */
 export function sidebarProjects(
@@ -13,14 +11,17 @@ export function sidebarProjects(
   expanded?: boolean,
 ) {
   const sorted = sortProjectsForSidebar(projects, order)
-  const collectionIds = new Set(sorted.filter(project => collectionApps.has(project.space?.home?.appId ?? '')).map(p => p.id))
-  // Individually added apps remain visible. A large import should not push ordinary projects off screen.
-  const collectionExpanded = expanded ?? collectionIds.size <= 5
+  const navigation = sorted.filter(inNavigation)
+  const readers = navigation.filter(isReader)
+  const children = readerMenu.flatMap(item => readers.filter(p => p.space?.home?.appId === item.id)
+    .map(project => ({ ...item, id: project.id, label: project.name, project })))
+  const collectionIds = new Set(children.map(item => item.id))
   return {
     current: sorted.find(project => project.id === currentId),
-    collectionIds,
-    collectionExpanded,
-    rows: collectionExpanded ? sorted : sorted.filter(project => !collectionIds.has(project.id)),
+    collectionIds, children,
+    collectionExpanded: expanded ?? (collectionIds.size <= 5 || collectionIds.has(currentId)),
+    navigation: navigation.filter(project => !collectionIds.has(project.id)),
+    rows: sorted.filter(project => !inNavigation(project)),
   }
 }
 

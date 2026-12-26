@@ -1,0 +1,4 @@
+interface:
+  display_name: "起草 Bot"
+  short_description: "从一句需求生成可修改的 Bot 名称、职责和工作说明"
+  default_prompt: "使用 $bot-draft 根据我的描述起草一位 Bot。"

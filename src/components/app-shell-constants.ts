@@ -9,7 +9,6 @@ import type { AppViewId, SettingsCategoryId } from './types'
 /** localStorage：侧栏像素宽度 / localStorage key for sidebar width px */
 export const SIDEBAR_WIDTH_STORAGE_KEY = 'CodeX-UI-Template-sidebar-width-px'
 
-export const SIDEBAR_WORKBENCH_STORAGE_KEY = 'CodeX-UI-Template-sidebar-workbench-v1'
 
 /** localStorage：侧栏项目技能展开状态 / Sidebar project skills expansion blob */
 export const SIDEBAR_PROJECT_SKILLS_STORAGE_KEY = 'CodeX-UI-Template-sidebar-project-skills-v1'
@@ -68,6 +67,7 @@ export const VIEW_HEADING_KEYS: Record<Exclude<AppViewId, 'settings'>, string> =
   home: 'shell.viewHome',
   docs: 'shell.viewDocs',
   weixin: 'wx.title',
+  library: 'shell.viewLibrary',
   memory: 'shell.viewMemory',
 }
 
@@ -96,7 +96,7 @@ export const NAV_VIEW_IDS = ['home', 'docs'] as const
 /** 将任意 hash 头部规范为主视图 / Normalize hash head to primary AppViewId */
 export function normalizeViewId(value: string): AppViewId {
   const head = value.split('/')[0] ?? ''
-  return head === 'memory' || head === 'weixin' || head === 'docs' || head === 'settings' ? head : 'home'
+  return head === 'library' || head === 'memory' || head === 'weixin' || head === 'docs' || head === 'settings' ? head : 'home'
 }
 
 /** 读取当前 location hash 对应视图 / Read AppViewId from window.location.hash */

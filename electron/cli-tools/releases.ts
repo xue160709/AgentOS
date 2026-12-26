@@ -61,7 +61,11 @@ async function get(url: string, signal: AbortSignal) {
     const result = await transport(address, {
       signal,
       redirect: 'manual',
-      headers: { 'user-agent': 'AgentOS-CLI-Manager' },
+      headers: {
+        'user-agent': 'AgentOS-CLI-Manager',
+        ...(address.href.startsWith('https://api.github.com/repos/desktop/dugite-native/releases/assets/')
+          ? { accept: 'application/octet-stream' } : {}),
+      },
     }).catch(() => {
       throw new ToolError('network')
     })
@@ -80,7 +84,7 @@ async function get(url: string, signal: AbortSignal) {
           ['registry.npmmirror.com', 'npmmirror.com'].includes(address.hostname) &&
           next.hostname === 'cdn.npmmirror.com'
         ) &&
-        !(address.hostname === 'github.com' && next.hostname === 'release-assets.githubusercontent.com'))
+        !(['github.com', 'api.github.com'].includes(address.hostname) && next.hostname === 'release-assets.githubusercontent.com'))
     ) {
       throw new ToolError('integrity')
     }

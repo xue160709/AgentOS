@@ -35,7 +35,7 @@ const markers = {instruction,secondInstruction,globalNote,localNote,suggestion,b
 const caseLabel = 'Bot profiles · production Electron, isolated local CLI doubles (offline)'
 // --first-use runs only the offline UX-07/08 journey with fresh settings.
 const firstUseOnly = process.argv.includes('--first-use') || process.argv[2] === 'first-use'
-const phases = firstUseOnly ? ['first-use'] : ['create','restore','group']
+const phases = (process.argv.includes('--draft-only') || process.argv[2]==='draft') ? ['draft'] : firstUseOnly ? ['first-use'] : ['create','restore','group']
 
 // This runs in a temporary executable, never as a replacement for an installed CLI.
 // Only record known fixture markers, not prompts or credentials.
@@ -60,6 +60,8 @@ function fixtureCLI(markers) {
     if (text.includes('POST_GROUP_PRIVATE')) event.postGroupPrivate = true
     if (text.includes('NEW_PUBLIC_TOPIC')) event.newTopic = true
     appendFileSync(join(__dirname,'calls.jsonl'), JSON.stringify(event) + '\n')
+    if (text.includes('给我创建一位校对助手')) return ['```bot-draft',JSON.stringify({name:'校对助手',role:'校对',instructions:'逐条列出错别字。'}),'```'].join('\n')
+    if (text.includes('DRAFT_WEEKLY')) return JSON.stringify({name:'周报审稿人',role:'审阅周报',instructions:'逐项核对依据。'})
     if (moderator) return JSON.stringify({ criteria:'Review the proposal', tasks:['Check facts','Check risks'] })
     if (review) return JSON.stringify({action:'finish', summary:'Ready for review.', evidence:'Facts and risks checked.'})
     if (guest) return event.first ? 'Checked the research sources.' : 'Checked the implementation cost.'
@@ -219,7 +221,7 @@ async function inElectron() {
   app.setLoginItemSettings=()=>{}
   globalShortcut.register=()=>false
   // main.js is loaded via import after Electron initialization; register its schemes up front.
-  const schemes=[{scheme:'agentos-static',privileges:{standard:true,secure:true,supportFetchAPI:true,corsEnabled:false,stream:true}},{scheme:'agentos',privileges:{standard:true,secure:true}}]
+  const schemes=[{scheme:'agentos-static',privileges:{standard:true,secure:true,supportFetchAPI:true,corsEnabled:false,stream:true}},{scheme:'agentos',privileges:{standard:true,secure:true}},{scheme:'agentos-app',privileges:{standard:true,secure:true,supportFetchAPI:true,corsEnabled:true,stream:true}}]
   protocol.registerSchemesAsPrivileged(schemes)
   protocol.registerSchemesAsPrivileged=s=>assert.deepEqual(s,schemes)
   app.whenReady().then(()=>session.defaultSession.webRequest.onBeforeRequest({urls:['http://*/*','https://*/*']},(_,cb)=>cb({cancel:true})))
@@ -393,6 +395,12 @@ async function inElectron() {
     await press('bot-manage')
     await ready(by('bot-manager'))
     assert.match(await text(by('bot-manager')),/Bot 管理/)
+    await set('bot-request','DRAFT_WEEKLY')
+    await press('bot-generate')
+    await wait(q(by('bot-name'))+'.value==="周报审稿人"','draft from local CLI')
+    assert.equal(await value(by('bot-role')),'审阅周报')
+    assert.equal(await value(by('bot-instructions')),'逐项核对依据。')
+    pass('AC-1 · model draft fills editable fields')
     await set('bot-name',firstName)
     await set('bot-role','用户研究')
     await set('bot-instructions',instruction)
@@ -1071,7 +1079,35 @@ async function inElectron() {
 
   try {
     await load()
-    if (phase==='first-use') await firstUseGroups()
+    if (phase==='draft') {
+      await wait('document.body.innerText.includes("Existing answer")')
+      await submit('给我创建一位校对助手')
+      await ready('.bot-draft-card button')
+      await snap('chat-draft')
+      await click('.bot-draft-card button')
+      await ready(by('bot-manager'))
+      assert.equal(await value(by('bot-name')),'校对助手')
+      assert.equal((await profiles()).length,0)
+      await set('bot-request','DRAFT_WEEKLY')
+      await press('bot-generate')
+      await set('bot-name','保留手改')
+      await ready('.bot-manager .bot-draft-card button')
+      assert.equal(await value(by('bot-name')),'保留手改')
+      await click('.bot-manager .bot-draft-card button')
+      assert.equal(await value(by('bot-name')),'周报审稿人')
+      await press('bot-close')
+      await press('bot-confirm')
+      await wait('!'+q(by('bot-manager')))
+      assert.equal((await profiles()).length,0)
+      pass('AC-2 · chat preview, manual edits, explicit adoption and discard')
+      win.webContents.send('bots:open-draft',{name:'SDK 草稿',role:'检查',instructions:'检查来源'})
+      await ready(by('bot-manager'))
+      assert.equal(await value(by('bot-name')),'SDK 草稿')
+      assert.equal((await profiles()).length,0)
+      await saveAs('SDK 草稿')
+      assert.equal((await profiles()).length,1)
+      pass('AC-3 · host event opens editable draft and saves only once')
+    } else if (phase==='first-use') await firstUseGroups()
     else if(phase==='create')await create()
     else if(phase==='restore')await restore()
     else await sidebarGroup()

@@ -7,14 +7,24 @@
 
 ## §1 项目概览
 
+- [~] [网页归入项目](prd/local-app-runtime/project-pages.md) · 独立入口和设置已移除。已有网页迁入项目，保留原目录、修改会话与草稿。开发自检通过，未做独立正式验收。
+
+- [x] [CLI 共用 Git](changes/active/chg-20261226-shared-git/TODO.md) · 自动检测与一键安装，开发自检通过。
+
 - [x] [项目认知与对话检索](changes/archive/2026/chg-20261226-project-awareness/view.html) · 主窗口普通对话自动加载项目目录，按授权检索及协作。工作区 206 项、隔离副本 182 项开发自检通过，未独立验收。
 
+- [x] [情报中心与项目导航](changes/active/chg-20261226-project-navigation/TODO.md) · 19 栏收纳，写作独立。支持自定义二级菜单、导航位置和新建对话开关。开发自检完成。[开发接口](src/project-app/navigation.md)
+
+- [x] [本地资料库](changes/archive/2026/chg-20261226-library/view.html) · 已开发自检并归档。链接原件、分组授权、AI 主动查阅与原文回查。已支持图片预览、缩放与看图提问。[使用说明](prd/file-context/README.md) · [自检记录](changes/archive/2026/chg-20261226-library/verification.md)
+
 - 工具形态：Electron 桌面应用（macOS 优先）+ Vite 5 + React 19 + TypeScript。
-- 产品名称：AgentOS —— 面向本地项目与长期任务的桌面 Agent 工作台。
+- 产品名称：AgentOS —— 面向本地项目与长期任务的桌面 Agent 应用。
 - 2026-07-05 模块验收快照：11 个 prd 模块、124 个验收场景中 115 ✅ / 0 ❌ / 9 ⚠️ / 0 ⬜（`desktop-shell-settings-release` 的真实托盘/macOS 语音权限人工项；`multimodal-voice-control` 的 live Provider、真实语音悬浮窗、helper 异常恢复、真实打开应用与默认浏览器打开人工项）。
 - 本节主线为 **omni-ui 多模态组件融合和语音命令窗口**。第一阶段可靠性修复见 [验收记录](changes/archive/2026/chg-20261217-voice-reliability/verification.md) 和 [540 句口语报告](changes/archive/2026/chg-20261217-voice-reliability/view.html)。这批增量检查与原模块的人工项分开计数。
 
 ## 持久化 Bot 与聊天
+
+- [x] [自然语言添加 Bot](proposal/bot-creation/README.md) 已接入添加页、聊天和项目应用 SDK。开发自检通过，模型使用模拟 CLI，真实意图识别未验收。
 
 - [x] 持久化 Bot、独立记忆、私聊、项目角色切换和群聊已完成。修订 1 正式验收 10/10 通过，已归档。[实测界面](changes/archive/2026/chg-20261226-bot-profiles/view.html) · [系统关联](changes/archive/2026/chg-20261226-bot-profiles/design.md) · [验收结果](changes/archive/2026/chg-20261226-bot-profiles/verification.md)
 
@@ -112,7 +122,7 @@
 - [~] **MCP 工具连接 P0 + P1** 11 项均已实现并完成开发自检。推荐、链接、JSON 与手动配置均已接入，默认仅当前项目可用。4 个免登录服务实查成功。已补齐[当前聊天连接状态和列表重测](changes/active/chg-20261224-mcp/verification.md#mcp-current-connection)，待独立验收。[11 项 TODO](changes/active/chg-20261224-mcp/TODO.md) · [实机体验](changes/active/chg-20261224-mcp/view.html) · [验证记录](changes/active/chg-20261224-mcp/verification.md)
 
 - [x] 侧栏「项目」标题行统一移除定位图标和重复的当前项目名，保留添加按钮和项目行选中高亮。普通项目、合集展开和折叠均已做渲染测试。
-- [x] 项目首页展开和收起侧栏时均保留顶部拖动区。搜索、记忆、Bot 管理、微信聊天移至侧栏顶部单排。后台 Electron 自检覆盖展开、收起、再展开，核对拖动区样式、按钮命中和日历交互。未用系统鼠标实拖。
+- [x] 项目首页展开和收起侧栏时均保留顶部拖动区。搜索图标放在侧栏标题栏最右侧，与折叠按钮对齐。下方单排保留记忆、Bot 管理和微信聊天。后台 Electron 自检覆盖展开、收起、再展开，核对拖动区样式、按钮命中、搜索打开与关闭和日历交互。未用系统鼠标实拖。
 - [x] 修复项目页收起侧栏后左上角菜单被窗口拖动区覆盖的问题。macOS 写作页已用鼠标坐标验证展开、收起、再展开。
 - [ ] 最近会话按 CLI 和时间组织，优化侧栏响应。已实现并自检，待独立验收。[任务](changes/active/chg-20261224-recent-navigation/TODO.md)
 - [x] 项目列表下方的最近主对话、聊天内子代理与全局设置首页 Token 用量，以及四个 CLI 的思考强度选择与执行。[6 项验收与四工具实测](changes/archive/2026/chg-20261224-recent-usage/verification.md)
@@ -324,11 +334,11 @@
 - 2026-07-07：本轮调整命令窗口视觉材质：独立命令窗口优先使用 macOS `vibrancy: 'hud'` 与 Windows `backgroundMaterial: 'acrylic'`，渲染层改为透明玻璃表面与半透明控件兜底；仅改变外观材质，不改 §2 功能完成状态。
 - 验证类别：Codex 自检。`npm run typecheck` ✅；`node --test electron/omni-intent-voice.test.mjs` ✅（18/18）；`git diff --check` ✅。
 
-## 项目聊天与工作台任务
+## 项目聊天与网页首页任务
 
-- [~] **工作台新手流程 P0 / P1**（2026-12-24）｜添加与信任、点击即打开、故障恢复与 AI 修改、后台提示、更新失败保留可用版本均已实现。V2 开发自检通过 301 项测试、18 条桌面场景和 4 项最小窗口检查。文件选择和 AI 使用测试替身，真实新手试用及独立验收未执行。[体验与验证](changes/active/chg-20260818-agent-command-channel/view.html) · [R6 清单](changes/active/chg-20260818-agent-command-channel/TODO.md)
+> 已被项目网页迁移取代。**工作台新手流程 P0 / P1**（2026-12-24）｜添加与信任、点击即打开、故障恢复与 AI 修改、后台提示、更新失败保留可用版本均已实现。V2 开发自检通过 301 项测试、18 条桌面场景和 4 项最小窗口检查。文件选择和 AI 使用测试替身，真实新手试用及独立验收未执行。[体验与验证](changes/active/chg-20260818-agent-command-channel/view.html) · [R6 清单](changes/active/chg-20260818-agent-command-channel/TODO.md)
 
-- [~] 全局设置 → 常规 → 侧边栏增加「显示工作台」，默认开启。类型检查和隔离 Electron 窗口自检通过，重新加载后保留开关状态，重新开启可见原工作台标签。
+> 已被项目网页迁移取代。全局设置 → 常规 → 侧边栏增加「显示工作台」，默认开启。类型检查和隔离 Electron 窗口自检通过，重新加载后保留开关状态，重新开启可见原工作台标签。
 
 > 继续开发入口。产品验收契约只在对应 `prd/<module>/acceptance.md` 定义；TODO 不复制 GWT 场景，也不因代码自检自动勾选。
 >
@@ -476,9 +486,11 @@ P0 共 2 项，P1 共 6 项，P2 共 10 项，P3 共 2 项。使用 macOS 隔离
 
 ## 新发现
 
+- [~] **输入框通用指令**（2026-12-26）｜主聊天 `/` 首位固定 `/goal`，其次为 `/btw`，新对话提示旁聊条件。项目和 Runtime 保留作用域。Claude 透传目标命令，agy 按会话声明启用，Codex 与 DSH 先使用目标提示。类型检查和 67 项开发测试通过。四端原生跨轮续跑未验收。
+
 - [x] **输入框与 Runtime 权限**（2026-12-24）｜收纳 CLI、模型和思考强度。权限常用三档，保留高级选项。主窗口支持跨项目和本机 CLI 对话引用，独立窗口保留原作用域。四个 CLI 的 `/compact` 均完成真实压缩续聊。757 项回归通过，权限按协议自检，未做独立正式验收。[实测界面](changes/archive/2026/chg-20261224-composer-runtime/view.html) · [验证记录](changes/archive/2026/chg-20261224-composer-runtime/verification.md)
 
-- [~] 唯一工作台的「关闭工作台」点击失效（2026-12-24）｜侧栏菜单覆盖窗口拖拽区，已将菜单整体设为 no-drag。Vite 构建及 window-chrome、desktop-seam、chat-workspace-store 共 38 项测试通过。隔离 Electron 验证右键与「…」菜单的计算样式，从「…」点击后界面与主进程均为 0 个工作台。自动点击绕过系统拖拽判定，已安装应用的原生鼠标操作待复核。
+> 已被项目网页迁移取代。唯一工作台的「关闭工作台」点击失效（2026-12-24）｜侧栏菜单覆盖窗口拖拽区，已将菜单整体设为 no-drag。Vite 构建及 window-chrome、desktop-seam、chat-workspace-store 共 38 项测试通过。隔离 Electron 验证右键与「…」菜单的计算样式，从「…」点击后界面与主进程均为 0 个工作台。自动点击绕过系统拖拽判定，已安装应用的原生鼠标操作待复核。
 
 - [~] Runtime 开发窗口销毁异常（2026-11-18）｜清理时改用预存的窗口内容 ID，避免访问已销毁的 BrowserWindow；窗口生命周期回归及相关自动化测试通过，原项目的真实桌面点击路径尚待复核。截图中的“缺少 package.json”原因尚未确认，当前该文件存在。
 
@@ -489,7 +501,7 @@ P0 共 2 项，P1 共 6 项，P2 共 10 项，P3 共 2 项。使用 macOS 隔离
 - [x] 网站连接设置页优化（2026-12-24，开发自检）｜补齐首次连接引导、网站和项目核对、配对确认、打开项目对话、断开确认与失败重试。修复项目对话关闭时访问已销毁窗口的异常。覆盖 `ATDD-PAIR-201/202/203`、`ATDD-UX-201` 和 `ATDD-A11Y-201` 的网站连接场景，保留原授权、回执和已有对话。基于 `1493afc` 加本次改动，`npm run typecheck`、Vite 构建、`npm run test:electron`（631/631）、`electron scripts/verify-voice-window.cjs --website-bindings`（10/10）及 Markdown Reader 本地配对联调（4/4）均退出 0。本地差异、截图和日志在 `test-results/website-connections/`，未签发整包验收。
   - [ ] 现行回执包含会话编号、任务进度和回复内容，与 Revision 2 早期约定有差异。界面已按实际行为告知，协议与文档仍待单独核对。
 
-## 1. 项目聊天与工作台变更
+## 1. 项目聊天与网页首页变更
 
 ### 1.1 Agent 指令通道与独立项目 Chat 窗口（Revision 2）— 实现已落盘，缺陷收口中
 
@@ -593,7 +605,7 @@ P0 共 2 项，P1 共 6 项，P2 共 10 项，P3 共 2 项。使用 macOS 隔离
 - [ ] `LATER-03`｜确定并实现生产级跨平台 Sandbox Provider；完成项目外文件、网络、环境变量和子进程逃逸验证后再声明强隔离。
 - [ ] `PERF-P2-PID-REUSE-001`（P2）｜测试 fixture 的异常兜底在极窄窗口按刚写入的裸 PID 发 TERM/KILL，理论上存在 PID 复用误杀。生产 Runtime 清理路径不受影响。来源：`chg-20260825-local-app-tabs-runtime` PERF 轮质量检查。
 - [ ] `GUI-REG-01`｜补 `R-UI-HEIGHT-01` / `R-UI-FLOW-01` 的 Electron GUI smoke：Workspace Runtime 全高预览、Overview/Runtime 常规与窄宽度布局。首页布局返工 attempt 3 至今只有 typecheck 覆盖。
-- [ ] `GUI-REG-02`｜复验网页工作台打开时侧栏菜单的右键与“…”入口，确认菜单完整显示、操作可点击，并检查窄侧栏；已调整菜单位置，尚缺 Electron GUI 实测。
+> 已被项目网页迁移取代。`GUI-REG-02`｜复验网页工作台打开时侧栏菜单的右键与“…”入口，确认菜单完整显示、操作可点击，并检查窄侧栏；已调整菜单位置，尚缺 Electron GUI 实测。
 
 > `LATER-01` 已被 Revision 2 的“项目首页独立 Runtime 页”取代，不再跟踪。
 

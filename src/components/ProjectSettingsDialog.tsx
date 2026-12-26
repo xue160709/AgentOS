@@ -3,6 +3,8 @@ import type { ChatModelPick } from '../claude-chat-types'
 import { backendDisplayName, isNativeRow, modelPickFromRow, modelRowForPick, projectModelDraft } from '../model-pick'
 import { useModelSettings } from './useModelSettings'
 import type { WorkspaceProject } from './types'
+import { inNavigation } from '../project-app/collection'
+import { allowsChat } from '../project-app/navigation'
 import type { ConfigureProject } from '../project-app/contract'
 import { useI18n } from '../i18n/i18n'
 import { IconInline } from '../icon-inline'
@@ -20,6 +22,8 @@ export type ProjectSettingsDraft = {
 }
 
 type Props = ProjectSettingsDraft & {
+  pages?: { id: string; title: string }[]
+  pageMode?: string
   projects?: readonly WorkspaceProject[]
   onClose: () => void
   onSave: (command: ConfigureProject, develop: boolean, modelChange?: { pick?: ChatModelPick }) => Promise<void>
@@ -30,9 +34,11 @@ type Props = ProjectSettingsDraft & {
 const basename = (path: string) => path.split(/[\\/]/).filter(Boolean).pop() || path
 
 /** Keep the entire draft local until Main has validated every folder and accepted the binding. */
-export function ProjectSettingsDialog({ project, develop, initialPath, projects, onClose, onSave, onImportItem, canDevelop }: Props) {
+export function ProjectSettingsDialog({ pages = [], pageMode, project, develop, initialPath, projects, onClose, onSave, onImportItem, canDevelop }: Props) {
   const { t, locale } = useI18n()
   const en = locale === 'en'
+  const [showInNavigation, setShow] = useState(project ? inNavigation(project) : false)
+  const [allowNewChat, setChat] = useState(project ? allowsChat(project) : true)
   const binding = project?.space?.home
   const [folders, setFolders] = useState<DraftFolder[]>(() => {
     if (!project) return initialPath ? [{ path: initialPath }] : []
@@ -46,8 +52,8 @@ export function ProjectSettingsDialog({ project, develop, initialPath, projects,
     setFolders(ordered.map(path => folders[paths.indexOf(path)]))
   }
   const [name, setName] = useState(project?.name ?? (initialPath ? basename(initialPath) : ''))
-  const [home, setHome] = useState<ConfigureProject['home']>(
-    develop ? binding ? 'use' : 'create' : binding?.enabled ? 'use' : 'default',
+  const [home, setHome] = useState<ConfigureProject['home'] | `web:${string}`>(
+    develop ? binding ? 'use' : 'create' : binding?.enabled ? 'use' : pages.some(p => 'web:' + p.id === pageMode) ? pageMode as `web:${string}` : 'default',
   )
   const [source, setSource] = useState('')
   const [error, setError] = useState('')
@@ -155,7 +161,8 @@ export function ProjectSettingsDialog({ project, develop, initialPath, projects,
       <form aria-busy={busy} onSubmit={event => {
         event.preventDefault()
         if (canSave) void run(() => onSave({
-          type: 'project.configure', ...(project && { projectId: project.id }), name: name.trim(), paths, home,
+          type: 'project.configure', ...(project && { projectId: project.id }), name: name.trim(), paths, showInNavigation, allowNewChat,
+          ...(home.startsWith('web:') ? { home: 'default' as const, webPageId: home.slice(4) } : { home: home as ConfigureProject['home'] }),
           ...(reconnecting && { folderIds }),
           ...(home === 'import' && { source }),
         }, openEditor, modelChange))
@@ -211,6 +218,12 @@ export function ProjectSettingsDialog({ project, develop, initialPath, projects,
               <input value={name} maxLength={120} required data-mm-label={nameLabel} data-testid="project-name"
                 onChange={event => setName(event.currentTarget.value)} placeholder={en ? 'Defaults to the folder name' : '默认使用文件夹名称'} />
             </label>
+            <div className="project-navigation-options">
+              <label><input type="checkbox" data-mm-label={en ? 'Show in navigation' : '显示在导航栏'} checked={showInNavigation} onChange={e => setShow(e.target.checked)} />
+                {en ? 'Show in navigation' : '显示在导航栏'}</label>
+              <label><input type="checkbox" data-mm-label={en ? 'Allow new chats' : '允许添加对话'} checked={allowNewChat} onChange={e => setChat(e.target.checked)} />
+                {en ? 'Allow new chats' : '允许添加对话'}</label>
+            </div>
             {typeof window !== 'undefined' && window.desktop?.saveAgentModeSettings && <label>
               <strong>{t('workspace.agentSettingsProjectModel')}</strong>
               <select data-testid="project-default-model" data-mm-label={t('workspace.agentSettingsProjectModel')}
@@ -242,6 +255,7 @@ export function ProjectSettingsDialog({ project, develop, initialPath, projects,
               <select value={home} data-mm-label={homeLabel} data-testid="project-home"
                 onChange={event => { setHome(event.currentTarget.value as ConfigureProject['home']); setError(''); setNotice('') }}>
                 <option value="default">{en ? 'Default home' : '默认首页'}</option>
+                {pages.map(page => <option key={page.id} value={'web:' + page.id}>{en ? 'Web page' : '网页'} · {page.title}</option>)}
                 {binding
                   ? <option value="use">{en ? 'Use linked app' : '使用已绑定应用'}</option>
                   : <option value="create" disabled={!canDevelop}>{en ? 'Create with AI' : '用 AI 创建界面'}</option>}

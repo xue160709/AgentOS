@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import type { ProjectFileSearchItem } from '../../claude-chat-types'
+import type { LibraryMention } from '../../library-contract'
 import { projectContent } from '../../project-content'
 import type { ThreadMetadata, WorkspaceProject } from '../types'
 import type { ChatBridge } from './chat-bridge'
@@ -15,16 +16,18 @@ type Props = {
   projects: WorkspaceProject[]
   bridge?: ChatBridge
   scoped: boolean
+  libraryEnabled?: boolean
 }
-type Results = { files: ProjectFileSearchItem[]; chats: SourceChat[]; pending: boolean }
-const empty = { files: [], chats: [], pending: false }
+type Results = { files: ProjectFileSearchItem[]; chats: SourceChat[]; library: LibraryMention[]; pending: boolean; libraryError?: boolean }
+const empty: Results = { files: [], chats: [], library: [], pending: false }
 
 // Use only the bridge bound to this window for files. App-wide history and the
 // native CLI index are capabilities of the main window alone.
-export function useComposerMentions({ trigger, project, threadId, threads, projects, bridge, scoped }: Props): Results {
+export function useComposerMentions({ trigger, project, threadId, threads, projects, bridge, scoped, libraryEnabled }: Props): Results {
   const raw = trigger?.kind === 'mention' ? trigger.query : undefined
   const { filter, term } = mentionQuery(raw ?? '')
-  const key = raw === undefined || filter === 'agent' ? '' : JSON.stringify([project.id, project.space?.folders, threadId, raw, scoped])
+  const key = raw === undefined || filter === 'agent' || (filter === 'library' && (!libraryEnabled || scoped))
+    ? '' : JSON.stringify([project.id, project.space?.folders, threadId, raw, scoped, libraryEnabled])
   const [result, setResult] = useState<Results & { key: string }>({ ...empty, key: '' })
   const projectId = project.id
   const searchProjectId = project.space ? projectId : undefined
@@ -34,11 +37,13 @@ export function useComposerMentions({ trigger, project, threadId, threads, proje
     let active = true
     let retry = 0
     const files = filter === 'file' || (filter === 'all' && Boolean(term))
-    const chats = filter !== 'file'
+    const chats = filter === 'all' || filter === 'chat'
     const filesSession = files && !bridge ? projectContent.createSearchSession() : undefined
     const desktop = scoped ? undefined : window.desktop
     const visibleProjects = scoped ? projects.filter(item => item.id === projectId) : projects
-    let waiting = Number(files) + Number(chats)
+    const library = libraryEnabled && (filter === 'library' || (filter === 'all' && term)) ? desktop?.library : undefined
+    let waiting = Number(files) + Number(chats) + Number(Boolean(library))
+    if (!waiting) return
     let latest: Results = { ...empty, pending: true }
     function finish(partial: Partial<Results>) {
       if (!active) return
@@ -82,6 +87,10 @@ export function useComposerMentions({ trigger, project, threadId, threads, proje
     const timer = window.setTimeout(() => {
       if (files) searchFiles()
       if (chats) void searchChats()
+      if (library) {
+        void library.mentions(projectId, term).then(items => finish({ library: items }))
+          .catch(() => finish({ libraryError: true }))
+      }
     }, term ? 110 : 0)
     return () => {
       active = false
@@ -89,6 +98,6 @@ export function useComposerMentions({ trigger, project, threadId, threads, proje
       window.clearTimeout(retry)
       filesSession?.dispose()
     }
-  }, [key, projectId, searchProjectId, rootPath, threadId, threads, projects, bridge, scoped, term, filter])
+  }, [key, projectId, searchProjectId, rootPath, threadId, threads, projects, bridge, scoped, libraryEnabled, term, filter])
   return !key ? empty : key === result.key ? result : { ...empty, pending: true }
 }

@@ -46,6 +46,7 @@ export class ClaudeAgentRunner {
     memoryTurn?: import('./agent-runner').AgentRunnerOptions['memoryTurn'],
     memoryIsolated?: import('./agent-runner').AgentRunnerOptions['memoryIsolated'],
     botSessionOwner?: import('./agent-runner').AgentRunnerOptions['botSessionOwner'],
+    libraryTurn?: import('./agent-runner').AgentRunnerOptions['libraryTurn'],
     awarenessTurn?: import('./project-awareness-turn').AwarenessTurn,
   ) {
     const registry = new AgentBackendRegistry()
@@ -73,6 +74,7 @@ export class ClaudeAgentRunner {
       memoryTurn,
       memoryIsolated,
       botSessionOwner,
+      libraryTurn,
       awarenessTurn,
     })
   }

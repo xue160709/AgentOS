@@ -1,6 +1,6 @@
 import { hasExtraSource, readerDatabases, type SourceRole } from '../reader-service/extra-sources.mjs'
 import { execFile, spawn } from 'node:child_process'
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { lstatSync, readFileSync, realpathSync, renameSync, unlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
@@ -8,7 +8,7 @@ import { resolveCliExecutablePath } from '../../../electron/agent-backends/cli-e
 import { captureWal, SnapshotChanged, walPlan, type Snapshot } from './snapshots'
 
 import { directoryIdentity, inside, marker, slots, sourceCatalog, type Folder, type Slot, type Target } from './grants'
-type Options = { folders: Folder[]; preferredSource?: SourceRole; directory: string; runtime: string; check: () => void }
+type Options = { projectId?: string; folders: Folder[]; preferredSource?: SourceRole; directory: string; runtime: string; check: () => void }
 type Pending = { resolve: (value: unknown) => void; reject: (error: Error) => void; timer: NodeJS.Timeout }
 const maxInput = 256 * 1024
 const maxOutput = 24 * 1024 * 1024
@@ -290,8 +290,12 @@ export function createReaderService(options: Options) {
   function catalog() {
     const result = grants.list(selected ?? loadChoice(options))
     if (selected === undefined && result.selectedId) selected = result.selectedId
-    if (binding && binding !== JSON.stringify(grants.target(selected))) reset(changed)
-    return result
+    const target = result.selectedId ? grants.target(selected) : undefined
+    if (binding && binding !== JSON.stringify(target)) reset(changed)
+    // Only restore a preview after rechecking the actual directory identities.
+    const previewScope = target && createHash('sha256')
+      .update(JSON.stringify([options.directory, options.projectId, target])).digest('hex')
+    return { ...result, previewScope }
   }
   async function call(method: string, args: unknown[]): Promise<unknown> {
     check()

@@ -16,7 +16,8 @@ import {
   type RefObject,
 } from 'react'
 import { MultimodalGroup } from '@xue160709/omni-ui-react'
-import { BookOpen } from 'lucide-react'
+import { allowsChat, type NavigationItem } from '../project-app/navigation'
+import { BookOpen, Library, CalendarDays, ChartNoAxesColumn, FileText, House, Plus } from 'lucide-react'
 import { IconInline } from '../icon-inline'
 import { SemanticButton, semanticAliases } from '../multimodal/semantic-controls'
 import type { RecentChat } from '../cli-activity'
@@ -39,14 +40,12 @@ import type {
   ThreadRunState,
   WorkspaceProject,
   ThreadMetadata,
-  RuntimeSnapshot,
   WorkspaceTab,
 } from './types'
 import { getSettingsSidebarNav } from './app-shell-constants.ts'
 import { sidebarProjects } from './sidebar-navigation'
-import { projectRuntimeScopeId, workspaceRuntimeScopeId, type RuntimeDevelopmentSnapshot } from '../runtime-development-contract'
-import { WorkbenchNotice } from './WorkbenchNotice'
-import { runtimeDevelopmentStatus, runtimeNeedsTroubleshooting, workbenchToolbar, type WorkbenchNotices } from './runtime-event-state'
+import { runtimeDevelopmentStatus } from './runtime-event-state'
+import { projectRuntimeScopeId, type RuntimeDevelopmentSnapshot } from '../runtime-development-contract'
 
 /** 侧栏单区块预览条数（超过则显示「展开显示」）/ Max items before "show more" in sidebar sections */
 const SIDEBAR_SECTION_PREVIEW_LIMIT = 5
@@ -69,7 +68,18 @@ type ContextMenuState = {
 }
 
 import { useWeixinVisible } from './WeixinPage'
+const menuIcons = { book: BookOpen, calendar: CalendarDays, chart: ChartNoAxesColumn, file: FileText, home: House }
+
+function Submenu<T extends NavigationItem>({ items, label, renderItem }: {
+  items: readonly T[]
+  label: string
+  renderItem: (item: T, index: number) => React.ReactNode
+}) {
+  return <div className="project-submenu" role="group" aria-label={label}>{items.map(renderItem)}</div>
+}
+
 type AppShellSidebarProps = {
+  onOpenLibrary: () => void
   onOpenMemory: () => void
   onOpenWeixin: () => void
   recent?: RecentChat
@@ -84,7 +94,6 @@ type AppShellSidebarProps = {
   activeProjectId: string
   activeThreadId: string
   collapsedProjectIds: readonly string[]
-  showWorkbench: boolean
   showProjectSkills: boolean
   projectSkillStates: Record<string, ProjectSkillListState>
   selectedProjectSkill: SelectedProjectSkill | null
@@ -95,15 +104,8 @@ type AppShellSidebarProps = {
   onGoForward: () => void
   onCreateProject: (mode: 'scratch' | 'existing') => void | Promise<void>
   workspaceTabs: WorkspaceTab[]
-  activeWorkspaceTabId: string
-  workbenchNotices: WorkbenchNotices
-  runtimeStates: Record<string, RuntimeSnapshot>
   runtimeDevelopmentStates: Record<string, RuntimeDevelopmentSnapshot>
-  onNewRuntime: (event?: ReactMouseEvent<HTMLElement>) => void | Promise<void>
   onSelectWorkspaceTab: (tabId: string) => void
-  onCloseWorkspaceTab: (tabId: string) => void
-  onRenameWorkspaceTab?: (tabId: string, title: string) => void | Promise<boolean>
-  onRuntimeDevelopmentAction?: (tab: WorkspaceTab, snapshot?: RuntimeDevelopmentSnapshot) => void
   onViewWorkspaceRuntime: (tab: WorkspaceTab) => void
   onOpenSearch: () => void
   onOpenSettingsCategory: (category: SettingsCategoryId) => void
@@ -111,7 +113,9 @@ type AppShellSidebarProps = {
   onNewProjectChat: (projectId: string) => void
   onProjectSettings: (project: WorkspaceProject) => void
   onDevelopProjectApp?: (project: WorkspaceProject, finish: boolean) => void
-  onSelectProject: (projectId: string) => void
+  menuTarget?: { projectId: string; id: string }
+  applicationMenus?: Record<string, NavigationItem[]>
+  onSelectProject: (projectId: string, navigationId?: string) => void
   onSelectThread: (threadId: string) => void
   onSelectProjectSkill: (projectId: string, skill: Omit<SelectedProjectSkill, 'projectId'>) => void
   onRunProjectSkill: (projectId: string, skill: ProjectSkillRunRequest) => void
@@ -134,6 +138,7 @@ type AppShellSidebarProps = {
 
 /** 可拖拽分割的可折叠侧栏 / Resizable collapsible sidebar with splitter affordance */
 export function AppShellSidebar({
+  onOpenLibrary,
   onOpenMemory,
   onOpenWeixin,
   recent,
@@ -148,7 +153,6 @@ export function AppShellSidebar({
   activeProjectId,
   activeThreadId,
   collapsedProjectIds,
-  showWorkbench,
   showProjectSkills,
   projectSkillStates,
   selectedProjectSkill,
@@ -159,15 +163,8 @@ export function AppShellSidebar({
   onGoForward,
   onCreateProject,
   workspaceTabs,
-  activeWorkspaceTabId,
-  runtimeStates,
-  workbenchNotices,
   runtimeDevelopmentStates,
-  onNewRuntime,
   onSelectWorkspaceTab,
-  onCloseWorkspaceTab,
-  onRenameWorkspaceTab,
-  onRuntimeDevelopmentAction,
   onViewWorkspaceRuntime,
   onOpenSearch,
   onOpenSettingsCategory,
@@ -175,7 +172,7 @@ export function AppShellSidebar({
   onNewProjectChat,
   onProjectSettings,
   onDevelopProjectApp,
-  onSelectProject,
+  onSelectProject, menuTarget, applicationMenus,
   onSelectThread,
   onSelectProjectSkill,
   onRunProjectSkill,
@@ -203,9 +200,6 @@ export function AppShellSidebar({
   const isSettingsSidebar = activeViewId === 'settings'
   const [confirmingArchiveThreadId, setConfirmingArchiveThreadId] = useState<string | null>(null)
   const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null)
-  const [editingRuntimeTabId, setEditingRuntimeTabId] = useState<string | null>(null)
-  const [editingRuntimeTabTitle, setEditingRuntimeTabTitle] = useState('')
-  const [runtimeTabRenameError, setRuntimeTabRenameError] = useState('')
   const collapsedProjectIdSet = useMemo(() => new Set(collapsedProjectIds), [collapsedProjectIds])
   const [skillTip, setSkillTip] = useState<{
     text: string
@@ -237,11 +231,11 @@ export function AppShellSidebar({
       return stored === '1' ? true : stored === '0' ? false : undefined
     } catch { return undefined }
   })
-  const { current: currentProject, collectionIds, collectionExpanded, rows: sortedProjects } = useMemo(
+  const { current: currentProject, collectionIds, collectionExpanded, children, navigation, rows: sortedProjects } = useMemo(
     () => sidebarProjects(projects, projectOrderIds, activeProjectId, collectionPreference),
     [projects, projectOrderIds, activeProjectId, collectionPreference],
   )
-  const isProjectHome = activeViewId === 'home' && !recent && !activeWorkspaceTabId && !activeThreadId &&
+  const isProjectHome = activeViewId === 'home' && !recent && !activeThreadId &&
     !!currentProject?.space?.home?.enabled
   const changeCollection = (expanded: boolean) => {
     setCollectionPreference(expanded)
@@ -257,60 +251,6 @@ export function AppShellSidebar({
   const openRuntimeMenu = (target: HTMLElement, next: ContextMenuState) => {
     contextMenuReturnRef.current = target
     setContextMenu(next)
-  }
-
-  const beginRuntimeTabRename = (tab: WorkspaceTab) => {
-    closeContextMenu()
-    setRuntimeTabRenameError('')
-    setEditingRuntimeTabId(tab.id)
-    setEditingRuntimeTabTitle(tab.title)
-  }
-
-  const commitRuntimeTabRename = async (tab: WorkspaceTab) => {
-    const title = editingRuntimeTabTitle.trim()
-    if (title.length < 1 || title.length > 64) {
-      setRuntimeTabRenameError(t('runtime.invalidTitle'))
-      return
-    }
-    if (!onRenameWorkspaceTab) {
-      setEditingRuntimeTabId(null)
-      return
-    }
-    const result = await onRenameWorkspaceTab(tab.id, title)
-    if (result === false) {
-      setRuntimeTabRenameError(t('runtime.renameFailed'))
-      return
-    }
-    setEditingRuntimeTabId(null)
-    setRuntimeTabRenameError('')
-  }
-
-  const openRuntimeTabMenu = (event: ReactMouseEvent | React.KeyboardEvent, tab: WorkspaceTab) => {
-    event.preventDefault()
-    event.stopPropagation()
-    const rect = event.currentTarget.getBoundingClientRect()
-    const runtime = runtimeStates[tab.runtimeDefinitionId]
-    const development = runtimeDevelopmentStates[workspaceRuntimeScopeId(tab.runtimeDefinitionId)]
-    const developmentUi = runtimeDevelopmentStatus(t, development)
-    // 将进程操作收进详情。故障时让排查入口更靠前，正常时不打扰首选动作。
-    const troubleshoot = runtimeNeedsTroubleshooting(runtime)
-    const details = { id: 'runtime-tab-view-runtime', label: t('runtime.viewRuntime'), onSelect: () => { closeContextMenu(); onViewWorkspaceRuntime(tab) } }
-    const troubleshootItems: ContextMenuItem[] = troubleshoot ? [details] : []
-    openRuntimeMenu(event.currentTarget as HTMLElement, {
-      x: ('clientX' in event && event.clientX) || rect.left,
-      y: ('clientY' in event && event.clientY) || rect.bottom,
-      items: [
-        { id: 'runtime-tab-open', label: t('runtime.openWorkbench'), onSelect: () => { closeContextMenu(); onSelectWorkspaceTab(tab.id) } },
-        ...(onRuntimeDevelopmentAction && workbenchToolbar(runtime, development).edit ? [{
-          id: 'runtime-tab-development', label: developmentUi.actionLabel, accent: developmentUi.action === 'open',
-          disabled: developmentUi.actionDisabled, onSelect: () => { closeContextMenu(); onRuntimeDevelopmentAction(tab, development) },
-        }] : []),
-        ...troubleshootItems,
-        { id: 'runtime-tab-rename', label: t('runtime.rename'), separatorBefore: true, onSelect: () => beginRuntimeTabRename(tab) },
-        { id: 'runtime-tab-close', label: t('runtime.close'), danger: true, onSelect: () => { closeContextMenu(); onCloseWorkspaceTab(tab.id) } },
-        ...(!troubleshoot ? [details] : []),
-      ],
-    })
   }
 
   const clearProjectDragState = () => {
@@ -558,6 +498,15 @@ export function AppShellSidebar({
     const development = runtimeDevelopmentStates[projectRuntimeScopeId(project.id)]
     const rect = event.currentTarget.getBoundingClientRect()
     const actions: ContextMenuItem[] = []
+    for (const page of workspaceTabs.filter(t => t.projectId === project.id)) {
+      actions.push({
+        id: 'project-page-' + page.id, label: (en ? 'Open page · ' : '打开网页 · ') + page.title,
+        onSelect: () => { closeContextMenu(); onSelectWorkspaceTab(page.id) },
+      }, {
+        id: 'project-page-details-' + page.id, label: t('runtime.viewRuntime') + ' · ' + page.title,
+        onSelect: () => { closeContextMenu(); onViewWorkspaceRuntime(page) },
+      })
+    }
     if (window.desktop?.projectApp) {
       actions.push({
         id: 'project-settings-open', label: en ? 'Project settings' : '项目设置',
@@ -686,6 +635,548 @@ export function AppShellSidebar({
     })
   }
 
+  const renderProject = (project: WorkspaceProject, projectIndex: number) => {
+    const projectThreads = threadsByProject.get(project.id) ?? []
+    const projectActive = activeProjectId === project.id
+    const appEnabled = !!project.space?.home?.enabled
+    const newChatLabel = `${project.name} · ${t('sidebar.newThread')}`
+    const menuLabel = `${project.name} · ${t('sidebar.contextMenuAria')}`
+    const menu = appEnabled ? applicationMenus?.[project.id] ?? project.space?.navigation : undefined
+    const projectExpanded = !collapsedProjectIdSet.has(project.id)
+    const projectSkillState = projectSkillStates[project.id]
+    const projectSkills = projectSkillState?.skills ?? []
+    const hiddenPaths = new Set(hiddenSkillPathsByProject[project.id] ?? [])
+    const visibleSkills = projectSkills.filter((skill) => !hiddenPaths.has(skill.path))
+    const showSkillsSection = Boolean(projectSkillState?.loading) || visibleSkills.length > 0
+    const showToggle = !!menu?.length || projectThreads.length > 0 || (showProjectSkills && showSkillsSection)
+    const showThreadHistoryDivider = showProjectSkills && showSkillsSection && projectThreads.length > 0
+    const skillsListOverflow = visibleSkills.length > SIDEBAR_SECTION_PREVIEW_LIMIT
+    const skillsListFullyExpanded = expandedSkillListByProject[project.id] ?? false
+    const displayedSkills =
+      skillsListOverflow && !skillsListFullyExpanded
+        ? visibleSkills.slice(0, SIDEBAR_SECTION_PREVIEW_LIMIT)
+        : visibleSkills
+    const threadsListOverflow = projectThreads.length > SIDEBAR_SECTION_PREVIEW_LIMIT
+    const threadsListFullyExpanded = expandedThreadListByProject[project.id] ?? projectThreads.slice(SIDEBAR_SECTION_PREVIEW_LIMIT).some(r=>r.thread.id===activeThreadId)
+    const displayedThreads =
+      threadsListOverflow && !threadsListFullyExpanded
+        ? projectThreads.slice(0, SIDEBAR_SECTION_PREVIEW_LIMIT)
+        : projectThreads
+    const projectDropPosition =
+      projectDropTarget?.projectId === project.id ? projectDropTarget.position : null
+    return (
+      <MultimodalGroup
+        key={project.id}
+        id={`agentos.project.${project.id}`}
+        role="list_item"
+        label={project.name}
+        aliases={[project.path]}
+        entity={{ type: 'project', id: project.id }}
+        state={{ index: projectIndex + 1, active: projectActive, pathMissing: Boolean(project.pathMissing) }}
+        indexBy="visible_order"
+        className={`app-project-group${projectActive ? ' is-active' : ''}${project.pinnedAt ? ' is-pinned' : ''}${draggingProjectId === project.id ? ' is-dragging' : ''}${projectDropPosition ? ` is-drop-${projectDropPosition}` : ''}`}
+      >
+        <div
+          className={`app-project-row${appEnabled ? ' has-project-app' : ''}`}
+          data-project-id={project.id}
+          draggable
+          onContextMenu={(event) => openProjectMenu(event, project)}
+          onDragStart={(event) => startProjectDrag(event, project.id)}
+          onDragOver={(event) => updateProjectDropTarget(event, project.id)}
+          onDragLeave={(event) => {
+            const related = event.relatedTarget
+            if (related instanceof Node && event.currentTarget.contains(related)) return
+            setProjectDropTarget((current) => (current?.projectId === project.id ? null : current))
+          }}
+          onDrop={(event) => dropProject(event, project.id)}
+          onDragEnd={clearProjectDragState}
+        >
+          <SemanticButton
+            type="button"
+            className="app-project-select"
+            title={project.name}
+            aria-current={projectActive && (!appEnabled || (isProjectHome && menuTarget?.projectId !== project.id)) ? 'true' : undefined}
+            semantic={{
+              id: `agentos.control.project.${project.id}.select`,
+              role: 'button',
+              label: t('omni.controls.projectSelect', { name: project.name }),
+              actions: ['press'],
+              state: {
+                active: projectActive,
+                pathMissing: Boolean(project.pathMissing),
+                projectId: project.id,
+              },
+              hint: { aliases: [project.name, project.path].filter(Boolean) },
+            }}
+            onClick={() => {
+              setConfirmingArchiveThreadId(null)
+              onSelectProject(project.id)
+            }}
+          >
+            {collectionIds.has(project.id)
+              ? <span><BookOpen size={16} strokeWidth={1.65} aria-hidden="true" /></span>
+              : <IconInline name="folder" />}
+            <span className="app-project-copy">
+              <span className="app-project-name">{project.name}</span>
+              {project.pathMissing ? (
+                <span className="app-project-path-missing">{t('sidebar.projectPathMissingBadge')}</span>
+              ) : null}
+            </span>
+          </SemanticButton>
+          {allowsChat(project) && <SemanticButton
+            type="button"
+            className="app-project-toggle project-chat-trigger"
+            data-testid="project-new-chat"
+            title={newChatLabel}
+            aria-label={newChatLabel}
+            semantic={{
+              id: `agentos.control.project.${project.id}.newThread`, role: 'button',
+              label: newChatLabel, actions: ['press'],
+              state: { projectId: project.id },
+            }}
+            onClick={() => { setConfirmingArchiveThreadId(null); onNewProjectChat(project.id) }}
+          ><Plus size={16} strokeWidth={1.8} aria-hidden="true" /></SemanticButton>}
+          {window.desktop?.projectApp && <button
+            type="button"
+            className="app-project-toggle project-menu-trigger"
+            data-testid="project-menu"
+            title={menuLabel}
+            aria-label={menuLabel}
+            aria-haspopup="menu"
+            data-mm-label={menuLabel}
+            onClick={event => openProjectMenu(event, project)}
+          ><IconInline name="moreHorizontal" /></button>}
+          {showToggle && <SemanticButton
+            type="button"
+            className={`app-project-toggle${projectExpanded ? ' is-expanded' : ' is-collapsed'}`}
+            title={projectExpanded ? t('sidebar.collapseProject') : t('sidebar.expandProject')}
+            aria-label={
+              projectExpanded
+                ? t('sidebar.collapseProjectAria', { name: project.name })
+                : t('sidebar.expandProjectAria', { name: project.name })
+            }
+            aria-expanded={projectExpanded}
+            semantic={{
+              id: `agentos.control.project.${project.id}.toggle`,
+              role: 'button',
+              label: projectExpanded
+                ? t('sidebar.collapseProjectAria', { name: project.name })
+                : t('sidebar.expandProjectAria', { name: project.name }),
+              actions: ['press'],
+              state: { expanded: projectExpanded, projectId: project.id },
+              hint: { aliases: [project.name] },
+            }}
+            onClick={(event) => {
+              event.stopPropagation()
+              setConfirmingArchiveThreadId(null)
+              onToggleSidebarProjectCollapsed(project.id)
+            }}
+          >
+            <IconInline name="chevron" />
+          </SemanticButton>}
+        </div>
+        {projectExpanded && menu?.length ? <Submenu items={menu} label={project.name} renderItem={item => {
+          const Icon = menuIcons[item.icon ?? 'file']
+          return <button key={item.id} type="button" className="app-project-select" data-mm-label={item.label}
+            aria-current={projectActive && isProjectHome && menuTarget?.projectId === project.id && menuTarget.id === item.id ? 'page' : undefined}
+            onClick={() => onSelectProject(project.id, item.id)}>
+            <span><Icon size={15} strokeWidth={1.65} aria-hidden="true" /></span>
+            <span className="app-project-name">{item.label}</span>
+          </button>
+        }} /> : null}
+        {projectExpanded && (projectThreads.length > 0 || (showProjectSkills && showSkillsSection)) ? (
+          <div className="app-project-content">
+            {showProjectSkills && showSkillsSection ? (
+              <div className="app-project-skill-block" aria-label={`${project.name} Skills`}>
+                <div className="app-sidebar-divider">
+                  <span>{t('sidebar.skillsDivider')}</span>
+                </div>
+                <div className="app-skill-list">
+                  {projectSkillState?.loading ? (
+                    <div className="app-skill-empty">{t('sidebar.scanning')}</div>
+                  ) : (
+                    <>
+                      {displayedSkills.map((skill) => {
+                      const tipText = skill.description.trim()
+                      const tipActive = Boolean(tipText) && skillTip?.skillPath === skill.path
+                      const skillActive =
+                        selectedProjectSkill?.projectId === project.id &&
+                        selectedProjectSkill.path === skill.path
+                      return (
+                        <div
+                          key={skill.path}
+                          className={`app-skill-row-wrap${skillActive ? ' is-active' : ''}`}
+                          role="presentation"
+                          onPointerEnter={(event) => {
+                            if (!tipText) return
+                            const r = event.currentTarget.getBoundingClientRect()
+                            setSkillTip({
+                              text: tipText,
+                              skillPath: skill.path,
+                              anchor: { left: r.left, top: r.top, width: r.width, height: r.height },
+                            })
+                          }}
+                          onPointerLeave={() => {
+                            setSkillTip((prev) => (prev?.skillPath === skill.path ? null : prev))
+                          }}
+                          onContextMenu={(event) => openSkillMenu(event, project.id, skill)}
+                        >
+                          <span className="app-skill-lead" aria-hidden="true">
+                            <span className="app-skill-icon">
+                              <IconInline name="chip" />
+                            </span>
+                          </span>
+                          <SemanticButton
+                            type="button"
+                            className="app-skill-select"
+                            title={tipText ? undefined : skill.relativePath}
+                            aria-current={skillActive ? 'page' : undefined}
+                            aria-describedby={tipActive ? 'app-sidebar-skill-tip' : undefined}
+                            semantic={{
+                              id: `agentos.control.skill.${stableSemanticId(skill.path)}.select`,
+                              role: 'button',
+                              label: t('omni.controls.skillSelect', { title: skill.title }),
+                              actions: ['press'],
+                              state: {
+                                active: skillActive,
+                                projectId: project.id,
+                                command: skill.command,
+                                relativePath: skill.relativePath,
+                              },
+                              hint: {
+                                aliases: [skill.title, skill.command, skill.relativePath, skill.description].filter(Boolean),
+                              },
+                            }}
+                            onClick={() => {
+                              setConfirmingArchiveThreadId(null)
+                              if (skillActive) {
+                                setSkillTip(null)
+                                onRunProjectSkill(project.id, skill)
+                                return
+                              }
+                              onSelectProjectSkill(project.id, {
+                                title: skill.title,
+                                description: skill.description,
+                                path: skill.path,
+                                relativePath: skill.relativePath,
+                                argumentHint: skill.argumentHint,
+                              })
+                            }}
+                          >
+                            <span className="app-skill-title">{skill.title}</span>
+                          </SemanticButton>
+                          <div className="app-skill-trailing">
+                            {skillActive ? (
+                              <SemanticButton
+                                type="button"
+                                className="app-skill-run"
+                                title={t('sidebar.menuRunSkill')}
+                                aria-label={t('sidebar.runSkillAria', { title: skill.title })}
+                                semantic={{
+                                  id: `agentos.control.skill.${stableSemanticId(skill.path)}.run`,
+                                  role: 'button',
+                                  label: t('omni.controls.skillRun', { title: skill.title }),
+                                  actions: ['press'],
+                                  state: {
+                                    active: skillActive,
+                                    projectId: project.id,
+                                    command: skill.command,
+                                    relativePath: skill.relativePath,
+                                  },
+                                  hint: {
+                                    aliases: [
+                                      ...semanticAliases(t, 'omni.aliases.skillRun'),
+                                      skill.title,
+                                      skill.command,
+                                      skill.relativePath,
+                                    ].filter(Boolean),
+                                  },
+                                }}
+                                onClick={(event) => {
+                                  event.stopPropagation()
+                                  setSkillTip(null)
+                                  setConfirmingArchiveThreadId(null)
+                                  onRunProjectSkill(project.id, skill)
+                                }}
+                              >
+                                <span>{t('sidebar.menuRunSkill')}</span>
+                              </SemanticButton>
+                            ) : null}
+                          </div>
+                        </div>
+                      )
+                    })}
+                      {skillsListOverflow && !skillsListFullyExpanded ? (
+                        <SemanticButton
+                          type="button"
+                          className="app-sidebar-expand-section"
+                          aria-label={t('sidebar.expandListShowAria', { section: t('sidebar.skillsDivider') })}
+                          semantic={{
+                            id: `agentos.control.project.${project.id}.skills.expand`,
+                            role: 'button',
+                            label: t('sidebar.expandListShowAria', { section: t('sidebar.skillsDivider') }),
+                            actions: ['press'],
+                            state: { projectId: project.id, expanded: false },
+                          }}
+                          onClick={() => {
+                            setConfirmingArchiveThreadId(null)
+                            setExpandedSkillListByProject((prev) => ({ ...prev, [project.id]: true }))
+                          }}
+                        >
+                          {t('sidebar.expandListShow')}
+                        </SemanticButton>
+                      ) : null}
+                      {skillsListOverflow && skillsListFullyExpanded ? (
+                        <SemanticButton
+                          type="button"
+                          className="app-sidebar-expand-section"
+                          aria-label={t('sidebar.collapseListShowAria', { section: t('sidebar.skillsDivider') })}
+                          semantic={{
+                            id: `agentos.control.project.${project.id}.skills.collapse`,
+                            role: 'button',
+                            label: t('sidebar.collapseListShowAria', { section: t('sidebar.skillsDivider') }),
+                            actions: ['press'],
+                            state: { projectId: project.id, expanded: true },
+                          }}
+                          onClick={() => {
+                            setConfirmingArchiveThreadId(null)
+                            setSkillTip(null)
+                            setExpandedSkillListByProject((prev) => ({ ...prev, [project.id]: false }))
+                          }}
+                        >
+                          {t('sidebar.collapseListShow')}
+                        </SemanticButton>
+                      ) : null}
+                    </>
+                  )}
+                </div>
+              </div>
+            ) : null}
+            {showThreadHistoryDivider ? (
+              <div className="app-sidebar-divider app-sidebar-divider--threads">
+                <span>{t('sidebar.threadHistory')}</span>
+              </div>
+            ) : null}
+            <div className="app-thread-list" aria-label={t('sidebar.threadsForProjectAria', { name: project.name })}>
+              {projectThreads.length === 0 && projectActive ? (
+                <div className="app-thread-empty">{t('sidebar.noThreadHistory')}</div>
+              ) : null}
+              {displayedThreads.map(({thread,depth}, threadIndex) => {
+                const isThreadActive = activeViewId !== 'weixin' && activeViewId !== 'memory' && activeViewId !== 'library' && !recent && activeThreadId === thread.id
+                const isConfirming = confirmingArchiveThreadId === thread.id
+                const isPinned = Boolean(thread.pinnedAt)
+                const isHomePluginThread =
+                  thread.purpose === 'home-plugin-customization' || thread.purpose === 'home-plugin-card-customization'
+                const isTaskRunThread = thread.purpose === 'task-run'
+                const isSkillRunThread = thread.purpose === 'skill-run'
+                const runState = threadRunStates[thread.id]
+                const isThreadRunning = Boolean(runState)
+                const showCompletionDot = Boolean(threadCompletionStates[thread.id] && !isThreadActive && !runState)
+                const timeLabel = formatThreadTime(thread.updatedAt, locale, t)
+                return (
+                  <MultimodalGroup
+                    key={thread.id}
+                    id={`agentos.thread.${thread.id}`}
+                    role="list_item"
+                    label={thread.title}
+                    entity={{ type: 'thread', id: thread.id }}
+                    state={{
+                      index: threadIndex + 1,
+                      active: isThreadActive,
+                      projectId: thread.projectId,
+                      archived: Boolean(thread.archivedAt),
+                      running: isThreadRunning,
+                    }}
+                    indexBy="visible_order"
+                    style={depth?{marginInlineStart:Math.min(depth,4)*12}:undefined}
+                    className={`app-thread-row${isThreadActive ? ' is-active' : ''}${isPinned ? ' is-pinned' : ''}${isThreadRunning ? ' is-running' : ''}${isConfirming ? ' is-confirming-archive' : ''}`}
+                    onContextMenu={(event) => openThreadMenu(event, thread)}
+                  >
+                    <SemanticButton
+                      type="button"
+                      className={`app-thread-pin${isPinned ? ' is-pinned' : ''}`}
+                      title={isPinned ? t('sidebar.unpin') : t('sidebar.pin')}
+                      aria-label={
+                        isPinned
+                          ? t('sidebar.unpinThreadAria', { title: thread.title })
+                          : t('sidebar.pinThreadAria', { title: thread.title })
+                      }
+                      aria-pressed={isPinned}
+                      semantic={{
+                        id: `agentos.control.thread.${thread.id}.pin`,
+                        role: 'button',
+                        label: isPinned
+                          ? t('sidebar.unpinThreadAria', { title: thread.title })
+                          : t('sidebar.pinThreadAria', { title: thread.title }),
+                        actions: ['press'],
+                        state: {
+                          pinned: isPinned,
+                          active: isThreadActive,
+                          running: isThreadRunning,
+                          threadId: thread.id,
+                          projectId: thread.projectId,
+                        },
+                        hint: { aliases: [thread.title] },
+                      }}
+                      onClick={(event) => {
+                        event.stopPropagation()
+                        setConfirmingArchiveThreadId(null)
+                        onToggleThreadPinned(thread.id)
+                      }}
+                    >
+                      <IconInline name="pin" />
+                    </SemanticButton>
+                    <SemanticButton
+                      type="button"
+                      className="app-thread-select"
+                      aria-current={isThreadActive ? 'page' : undefined}
+                      semantic={{
+                        id: `agentos.control.thread.${thread.id}.select`,
+                        role: 'button',
+                        label: t('omni.controls.threadSelect', { title: thread.title }),
+                        actions: ['press'],
+                        state: {
+                          active: isThreadActive,
+                          pinned: isPinned,
+                          running: isThreadRunning,
+                          threadId: thread.id,
+                          projectId: thread.projectId,
+                        },
+                        hint: { aliases: [thread.title] },
+                      }}
+                      onClick={() => {
+                        setConfirmingArchiveThreadId(null)
+                        onSelectThread(thread.id)
+                      }}
+                    >
+                      {depth>0&&<span className="family-branch" data-testid="child-thread" title={collaborationLabel('branch')} aria-hidden="true">↳</span>}
+                      <ThreadIdentity thread={thread} />
+                      <span className="app-thread-title">{thread.title}</span>
+                      {unreadThreads.has(thread.id) && (
+                        <span className="app-thread-completed-dot" data-testid="collaboration-unread"
+                          title={collaborationLabel('unread')} aria-label={collaborationLabel('unread')} />
+                      )}
+                      {isHomePluginThread || isTaskRunThread || isSkillRunThread ? (
+                        <IconInline name={isTaskRunThread ? 'play' : isSkillRunThread ? 'chip' : 'agent'} className="app-thread-purpose-icon" />
+                      ) : null}
+                    </SemanticButton>
+                    <div className="app-thread-trailing">
+                      {runState?.status === 'asking' ? (
+                        <span
+                          className="app-thread-ask-tag"
+                          title={t('sidebar.threadAsking')}
+                          aria-label={t('sidebar.threadAsking')}
+                        >
+                          {t('sidebar.threadAskingTag')}
+                        </span>
+                      ) : runState ? (
+                        <span
+                          className={`app-thread-running${runState.status === 'waiting' ? ' is-waiting' : ''}`}
+                          title={
+                            runState.status === 'waiting'
+                              ? t('sidebar.threadWaiting')
+                              : t('sidebar.threadRunning')
+                          }
+                          aria-label={
+                            runState.status === 'waiting'
+                              ? t('sidebar.threadWaiting')
+                              : t('sidebar.threadRunning')
+                          }
+                        />
+                      ) : showCompletionDot ? (
+                        <span
+                          className="app-thread-completed-dot"
+                          title={t('sidebar.threadCompleted')}
+                          aria-label={t('sidebar.threadCompleted')}
+                        />
+                      ) : (
+                        <span className="app-thread-time" aria-label={t('sidebar.lastChatAria', { time: timeLabel })}>
+                          {timeLabel}
+                        </span>
+                      )}
+                      <SemanticButton
+                        type="button"
+                        className={`app-thread-archive${isConfirming ? ' is-confirming' : ''}`}
+                        title={isConfirming ? t('sidebar.confirmArchive') : t('sidebar.archive')}
+                        aria-label={
+                          isConfirming
+                            ? t('sidebar.confirmArchiveAria', { title: thread.title })
+                            : t('sidebar.archiveAria', { title: thread.title })
+                        }
+                        semantic={{
+                          id: `agentos.control.thread.${thread.id}.archive`,
+                          role: 'button',
+                          label: isConfirming
+                            ? t('sidebar.confirmArchiveAria', { title: thread.title })
+                            : t('sidebar.archiveAria', { title: thread.title }),
+                          actions: ['press'],
+                          state: {
+                            confirming: isConfirming,
+                            active: isThreadActive,
+                            running: isThreadRunning,
+                            threadId: thread.id,
+                            projectId: thread.projectId,
+                          },
+                          hint: { aliases: [thread.title] },
+                        }}
+                        onClick={(event) => {
+                          event.stopPropagation()
+                          requestArchive(thread, 'button')
+                        }}
+                      >
+                        {isConfirming ? <span>{t('sidebar.confirm')}</span> : <IconInline name="trash" />}
+                      </SemanticButton>
+                    </div>
+                  </MultimodalGroup>
+                )
+              })}
+              {threadsListOverflow && !threadsListFullyExpanded ? (
+                <SemanticButton
+                  type="button"
+                  className="app-sidebar-expand-section"
+                  aria-label={t('sidebar.expandListShowAria', { section: t('sidebar.threadHistory') })}
+                  semantic={{
+                    id: `agentos.control.project.${project.id}.threads.expand`,
+                    role: 'button',
+                    label: t('sidebar.expandListShowAria', { section: t('sidebar.threadHistory') }),
+                    actions: ['press'],
+                    state: { projectId: project.id, expanded: false },
+                  }}
+                  onClick={() => {
+                    setConfirmingArchiveThreadId(null)
+                    setExpandedThreadListByProject((prev) => ({ ...prev, [project.id]: true }))
+                  }}
+                >
+                  {t('sidebar.expandListShow')}
+                </SemanticButton>
+              ) : null}
+              {threadsListOverflow && threadsListFullyExpanded ? (
+                <SemanticButton
+                  type="button"
+                  className="app-sidebar-expand-section"
+                  aria-label={t('sidebar.collapseListShowAria', { section: t('sidebar.threadHistory') })}
+                  semantic={{
+                    id: `agentos.control.project.${project.id}.threads.collapse`,
+                    role: 'button',
+                    label: t('sidebar.collapseListShowAria', { section: t('sidebar.threadHistory') }),
+                    actions: ['press'],
+                    state: { projectId: project.id, expanded: true },
+                  }}
+                  onClick={() => {
+                    setConfirmingArchiveThreadId(null)
+                    setExpandedThreadListByProject((prev) => ({ ...prev, [project.id]: false }))
+                  }}
+                >
+                  {t('sidebar.collapseListShow')}
+                </SemanticButton>
+              ) : null}
+            </div>
+          </div>
+        ) : null}
+      </MultimodalGroup>
+    )
+  }
+
   // --- Render: settings vs app rail, window toolbar (after sidebar so no-drag wins), portal menus / 渲染：侧栏、左上角窗口工具条（置于侧栏之后防止拖拽区吞点击）、传送门菜单 ---
 
   return (
@@ -745,32 +1236,37 @@ export function AppShellSidebar({
               </>
             ) : (
               <>
+                <SemanticButton
+                  type="button"
+                  className="btn btn-toolbar app-sidebar-search no-drag"
+                  aria-label={t('omni.controls.globalSearch')}
+                  id="btn-sidebar-search"
+                  title={t('omni.controls.globalSearch')}
+                  semantic={{
+                    id: 'agentos.control.sidebar.search',
+                    role: 'button',
+                    label: t('omni.controls.globalSearch'),
+                    actions: ['press'],
+                    hint: { aliases: semanticAliases(t, 'omni.aliases.globalSearch') },
+                  }}
+                  onClick={onOpenSearch}
+                >
+                  <IconInline name="search" />
+                </SemanticButton>
                 <nav className="sidebar-shortcuts no-drag" aria-label={t('sidebar.toolsSection')}>
-                  <SemanticButton
-                    type="button"
-                    className="app-sidebar-search"
-                    id="btn-sidebar-search"
-                    title={t('omni.controls.globalSearch')}
-                    semantic={{
-                      id: 'agentos.control.sidebar.search',
-                      role: 'button',
-                      label: t('omni.controls.globalSearch'),
-                      actions: ['press'],
-                      hint: { aliases: semanticAliases(t, 'omni.aliases.globalSearch') },
-                    }}
-                    onClick={onOpenSearch}
-                  >
-                    <IconInline name="search" />
-                    <span>{t('search.open')}</span>
-                  </SemanticButton>
                   <button type="button" data-testid="memory-nav" title={t('shell.viewMemory')} data-mm-label={t('shell.viewMemory')} onClick={onOpenMemory}
                     aria-current={activeViewId === 'memory' ? 'page' : undefined}
                     className={`app-nav-item${activeViewId === 'memory' ? ' is-active' : ''}`}>
                     <BookOpen size={16} strokeWidth={1.65} /><span>{t('shell.viewMemory')}</span>
                   </button>
+                  <button type="button" data-testid="library-nav" title={t('shell.viewLibrary')} data-mm-label={t('shell.viewLibrary')} onClick={onOpenLibrary}
+                    aria-current={activeViewId === 'library' ? 'page' : undefined}
+                    className={`app-nav-item${activeViewId === 'library' ? ' is-active' : ''}`}>
+                    <Library size={16} strokeWidth={1.65} aria-hidden="true" /><span>{t('shell.viewLibrary')}</span>
+                  </button>
                   <BotManageButton />
                   {visibleWeixin && <button data-mm-label={t('wx.title')} type="button" data-testid="weixin-nav" title={t('wx.title')} onClick={onOpenWeixin}
-                    aria-current={activeViewId === 'weixin' ? 'page' : undefined}
+                    aria-current={activeViewId === 'weixin' || activeViewId === 'library' || activeViewId === 'memory' ? 'page' : undefined}
                     className={`app-nav-item${activeViewId === 'weixin' ? ' is-active' : ''}`}>
                     <IconInline name="weixin" /><span>{t('wx.title')}</span>
                   </button>}
@@ -782,6 +1278,7 @@ export function AppShellSidebar({
                       type="button"
                       className="app-sidebar-new-thread"
                       id="btn-sidebar-new-thread"
+                      disabled={!!currentProject && !allowsChat(currentProject)}
                       semantic={{
                         id: 'agentos.control.sidebar.newThread',
                         role: 'button',
@@ -789,7 +1286,7 @@ export function AppShellSidebar({
                         actions: ['press'],
                         hint: { aliases: semanticAliases(t, 'omni.aliases.newThread') },
                       }}
-                      title={currentProject ? t('sidebar.newThreadInProjectAria', { name: currentProject.name }) : t('sidebar.newThread')}
+                      title={currentProject && !allowsChat(currentProject) ? t('sidebar.chatDisabled') : currentProject ? t('sidebar.newThreadInProjectAria', { name: currentProject.name }) : t('sidebar.newThread')}
                       onClick={() => currentProject?.space?.home?.enabled ? onNewProjectChat(activeProjectId) : onSelectProject(activeProjectId)}
                     >
                       <IconInline name="message" />
@@ -798,628 +1295,49 @@ export function AppShellSidebar({
                     <NewGroupChatButton />
                   </div>
                 </section>
-                <div className="app-sidebar-section-heading sidebar-project-heading">
-                  <h2 className="app-sidebar-section-label" id="sidebar-projects">{t('sidebar.projectsSection')}</h2>
-                  <SemanticButton
-                    type="button"
-                    className="app-sidebar-section-action"
-                    data-testid="project-add"
-                    title={t('sidebar.addProject')}
-                    aria-label={t('sidebar.addProject')}
-                    semantic={{
-                      id: 'agentos.control.sidebar.addProject',
-                      role: 'button',
-                      label: t('sidebar.addProject'),
-                      actions: ['press'],
-                      hint: { aliases: semanticAliases(t, 'omni.aliases.addProject') },
-                    }}
-                    onClick={() => void onCreateProject('existing')}
-                  >
-                    <IconInline name="plus" />
-                  </SemanticButton>
-                </div>
-                {collectionIds.size > 0 && <button type="button" className="sidebar-collection-toggle"
-                  data-testid="sidebar-collection-toggle" data-mm-label={t('sidebar.collection')}
-                  aria-expanded={collectionExpanded} onClick={() => changeCollection(!collectionExpanded)}>
-                  <IconInline name="chevron" />
-                  <span>{t('sidebar.collection')}</span>
-                  <small>{collectionIds.size}</small>
-                </button>}
-                <div className="app-project-list" role="group" aria-labelledby="sidebar-projects">
-                  {sortedProjects.map((project, projectIndex) => {
-                    const projectThreads = threadsByProject.get(project.id) ?? []
-                    const projectActive = activeProjectId === project.id
-                    const appEnabled = !!project.space?.home?.enabled
-                    const newChatLabel = `${project.name} · ${t('sidebar.newThread')}`
-                    const menuLabel = `${project.name} · ${t('sidebar.contextMenuAria')}`
-                    const projectExpanded = !collapsedProjectIdSet.has(project.id)
-                    const projectSkillState = projectSkillStates[project.id]
-                    const projectSkills = projectSkillState?.skills ?? []
-                    const hiddenPaths = new Set(hiddenSkillPathsByProject[project.id] ?? [])
-                    const visibleSkills = projectSkills.filter((skill) => !hiddenPaths.has(skill.path))
-                    const showSkillsSection = Boolean(projectSkillState?.loading) || visibleSkills.length > 0
-                    const showThreadHistoryDivider = showProjectSkills && showSkillsSection && projectThreads.length > 0
-                    const skillsListOverflow = visibleSkills.length > SIDEBAR_SECTION_PREVIEW_LIMIT
-                    const skillsListFullyExpanded = expandedSkillListByProject[project.id] ?? false
-                    const displayedSkills =
-                      skillsListOverflow && !skillsListFullyExpanded
-                        ? visibleSkills.slice(0, SIDEBAR_SECTION_PREVIEW_LIMIT)
-                        : visibleSkills
-                    const threadsListOverflow = projectThreads.length > SIDEBAR_SECTION_PREVIEW_LIMIT
-                    const threadsListFullyExpanded = expandedThreadListByProject[project.id] ?? projectThreads.slice(SIDEBAR_SECTION_PREVIEW_LIMIT).some(r=>r.thread.id===activeThreadId)
-                    const displayedThreads =
-                      threadsListOverflow && !threadsListFullyExpanded
-                        ? projectThreads.slice(0, SIDEBAR_SECTION_PREVIEW_LIMIT)
-                        : projectThreads
-                    const projectDropPosition =
-                      projectDropTarget?.projectId === project.id ? projectDropTarget.position : null
-                    return (
-                      <MultimodalGroup
-                        key={project.id}
-                        id={`agentos.project.${project.id}`}
-                        role="list_item"
-                        label={project.name}
-                        aliases={[project.path]}
-                        entity={{ type: 'project', id: project.id }}
-                        state={{ index: projectIndex + 1, active: projectActive, pathMissing: Boolean(project.pathMissing) }}
-                        indexBy="visible_order"
-                        className={`app-project-group${projectActive ? ' is-active' : ''}${project.pinnedAt ? ' is-pinned' : ''}${draggingProjectId === project.id ? ' is-dragging' : ''}${projectDropPosition ? ` is-drop-${projectDropPosition}` : ''}`}
-                      >
-                        <div
-                          className={`app-project-row${appEnabled ? ' has-project-app' : ''}`}
-                          data-project-id={project.id}
-                          draggable
-                          onContextMenu={(event) => openProjectMenu(event, project)}
-                          onDragStart={(event) => startProjectDrag(event, project.id)}
-                          onDragOver={(event) => updateProjectDropTarget(event, project.id)}
-                          onDragLeave={(event) => {
-                            const related = event.relatedTarget
-                            if (related instanceof Node && event.currentTarget.contains(related)) return
-                            setProjectDropTarget((current) => (current?.projectId === project.id ? null : current))
-                          }}
-                          onDrop={(event) => dropProject(event, project.id)}
-                          onDragEnd={clearProjectDragState}
-                        >
-                          <SemanticButton
-                            type="button"
-                            className="app-project-select"
-                            title={project.name}
-                            aria-current={projectActive && (!appEnabled || !activeThreadId) ? 'true' : undefined}
-                            semantic={{
-                              id: `agentos.control.project.${project.id}.select`,
-                              role: 'button',
-                              label: t('omni.controls.projectSelect', { name: project.name }),
-                              actions: ['press'],
-                              state: {
-                                active: projectActive,
-                                pathMissing: Boolean(project.pathMissing),
-                                projectId: project.id,
-                              },
-                              hint: { aliases: [project.name, project.path].filter(Boolean) },
-                            }}
-                            onClick={() => {
-                              setConfirmingArchiveThreadId(null)
-                              onSelectProject(project.id)
-                            }}
-                          >
-                            {collectionIds.has(project.id)
-                              ? <span><BookOpen size={16} strokeWidth={1.65} aria-hidden="true" /></span>
-                              : <IconInline name="folder" />}
-                            <span className="app-project-copy">
-                              <span className="app-project-name">{project.name}</span>
-                              {project.pathMissing ? (
-                                <span className="app-project-path-missing">{t('sidebar.projectPathMissingBadge')}</span>
-                              ) : null}
-                            </span>
-                          </SemanticButton>
-                          {appEnabled && <SemanticButton
-                            type="button"
-                            className="app-project-toggle project-chat-trigger"
-                            data-testid="project-new-chat"
-                            title={newChatLabel}
-                            aria-label={newChatLabel}
-                            semantic={{
-                              id: `agentos.control.project.${project.id}.newThread`, role: 'button',
-                              label: newChatLabel, actions: ['press'],
-                              state: { projectId: project.id },
-                            }}
-                            onClick={() => { setConfirmingArchiveThreadId(null); onNewProjectChat(project.id) }}
-                          ><IconInline name="plus" /></SemanticButton>}
-                          {window.desktop?.projectApp && <button
-                            type="button"
-                            className="app-project-toggle project-menu-trigger"
-                            data-testid="project-menu"
-                            title={menuLabel}
-                            aria-label={menuLabel}
-                            aria-haspopup="menu"
-                            data-mm-label={menuLabel}
-                            onClick={event => openProjectMenu(event, project)}
-                          ><IconInline name="moreHorizontal" /></button>}
-                          <SemanticButton
-                            type="button"
-                            className={`app-project-toggle${projectExpanded ? ' is-expanded' : ' is-collapsed'}`}
-                            title={projectExpanded ? t('sidebar.collapseProject') : t('sidebar.expandProject')}
-                            aria-label={
-                              projectExpanded
-                                ? t('sidebar.collapseProjectAria', { name: project.name })
-                                : t('sidebar.expandProjectAria', { name: project.name })
-                            }
-                            aria-expanded={projectExpanded}
-                            semantic={{
-                              id: `agentos.control.project.${project.id}.toggle`,
-                              role: 'button',
-                              label: projectExpanded
-                                ? t('sidebar.collapseProjectAria', { name: project.name })
-                                : t('sidebar.expandProjectAria', { name: project.name }),
-                              actions: ['press'],
-                              state: { expanded: projectExpanded, projectId: project.id },
-                              hint: { aliases: [project.name] },
-                            }}
-                            onClick={(event) => {
-                              event.stopPropagation()
-                              setConfirmingArchiveThreadId(null)
-                              onToggleSidebarProjectCollapsed(project.id)
-                            }}
-                          >
-                            <IconInline name="chevron" />
-                          </SemanticButton>
-                        </div>
-                        {projectExpanded ? (
-                          <div className="app-project-content">
-                            {showProjectSkills && showSkillsSection ? (
-                              <div className="app-project-skill-block" aria-label={`${project.name} Skills`}>
-                                <div className="app-sidebar-divider">
-                                  <span>{t('sidebar.skillsDivider')}</span>
-                                </div>
-                                <div className="app-skill-list">
-                                  {projectSkillState?.loading ? (
-                                    <div className="app-skill-empty">{t('sidebar.scanning')}</div>
-                                  ) : (
-                                    <>
-                                      {displayedSkills.map((skill) => {
-                                      const tipText = skill.description.trim()
-                                      const tipActive = Boolean(tipText) && skillTip?.skillPath === skill.path
-                                      const skillActive =
-                                        selectedProjectSkill?.projectId === project.id &&
-                                        selectedProjectSkill.path === skill.path
-                                      return (
-                                        <div
-                                          key={skill.path}
-                                          className={`app-skill-row-wrap${skillActive ? ' is-active' : ''}`}
-                                          role="presentation"
-                                          onPointerEnter={(event) => {
-                                            if (!tipText) return
-                                            const r = event.currentTarget.getBoundingClientRect()
-                                            setSkillTip({
-                                              text: tipText,
-                                              skillPath: skill.path,
-                                              anchor: { left: r.left, top: r.top, width: r.width, height: r.height },
-                                            })
-                                          }}
-                                          onPointerLeave={() => {
-                                            setSkillTip((prev) => (prev?.skillPath === skill.path ? null : prev))
-                                          }}
-                                          onContextMenu={(event) => openSkillMenu(event, project.id, skill)}
-                                        >
-                                          <span className="app-skill-lead" aria-hidden="true">
-                                            <span className="app-skill-icon">
-                                              <IconInline name="chip" />
-                                            </span>
-                                          </span>
-                                          <SemanticButton
-                                            type="button"
-                                            className="app-skill-select"
-                                            title={tipText ? undefined : skill.relativePath}
-                                            aria-current={skillActive ? 'page' : undefined}
-                                            aria-describedby={tipActive ? 'app-sidebar-skill-tip' : undefined}
-                                            semantic={{
-                                              id: `agentos.control.skill.${stableSemanticId(skill.path)}.select`,
-                                              role: 'button',
-                                              label: t('omni.controls.skillSelect', { title: skill.title }),
-                                              actions: ['press'],
-                                              state: {
-                                                active: skillActive,
-                                                projectId: project.id,
-                                                command: skill.command,
-                                                relativePath: skill.relativePath,
-                                              },
-                                              hint: {
-                                                aliases: [skill.title, skill.command, skill.relativePath, skill.description].filter(Boolean),
-                                              },
-                                            }}
-                                            onClick={() => {
-                                              setConfirmingArchiveThreadId(null)
-                                              if (skillActive) {
-                                                setSkillTip(null)
-                                                onRunProjectSkill(project.id, skill)
-                                                return
-                                              }
-                                              onSelectProjectSkill(project.id, {
-                                                title: skill.title,
-                                                description: skill.description,
-                                                path: skill.path,
-                                                relativePath: skill.relativePath,
-                                                argumentHint: skill.argumentHint,
-                                              })
-                                            }}
-                                          >
-                                            <span className="app-skill-title">{skill.title}</span>
-                                          </SemanticButton>
-                                          <div className="app-skill-trailing">
-                                            {skillActive ? (
-                                              <SemanticButton
-                                                type="button"
-                                                className="app-skill-run"
-                                                title={t('sidebar.menuRunSkill')}
-                                                aria-label={t('sidebar.runSkillAria', { title: skill.title })}
-                                                semantic={{
-                                                  id: `agentos.control.skill.${stableSemanticId(skill.path)}.run`,
-                                                  role: 'button',
-                                                  label: t('omni.controls.skillRun', { title: skill.title }),
-                                                  actions: ['press'],
-                                                  state: {
-                                                    active: skillActive,
-                                                    projectId: project.id,
-                                                    command: skill.command,
-                                                    relativePath: skill.relativePath,
-                                                  },
-                                                  hint: {
-                                                    aliases: [
-                                                      ...semanticAliases(t, 'omni.aliases.skillRun'),
-                                                      skill.title,
-                                                      skill.command,
-                                                      skill.relativePath,
-                                                    ].filter(Boolean),
-                                                  },
-                                                }}
-                                                onClick={(event) => {
-                                                  event.stopPropagation()
-                                                  setSkillTip(null)
-                                                  setConfirmingArchiveThreadId(null)
-                                                  onRunProjectSkill(project.id, skill)
-                                                }}
-                                              >
-                                                <span>{t('sidebar.menuRunSkill')}</span>
-                                              </SemanticButton>
-                                            ) : null}
-                                          </div>
-                                        </div>
-                                      )
-                                    })}
-                                      {skillsListOverflow && !skillsListFullyExpanded ? (
-                                        <SemanticButton
-                                          type="button"
-                                          className="app-sidebar-expand-section"
-                                          aria-label={t('sidebar.expandListShowAria', { section: t('sidebar.skillsDivider') })}
-                                          semantic={{
-                                            id: `agentos.control.project.${project.id}.skills.expand`,
-                                            role: 'button',
-                                            label: t('sidebar.expandListShowAria', { section: t('sidebar.skillsDivider') }),
-                                            actions: ['press'],
-                                            state: { projectId: project.id, expanded: false },
-                                          }}
-                                          onClick={() => {
-                                            setConfirmingArchiveThreadId(null)
-                                            setExpandedSkillListByProject((prev) => ({ ...prev, [project.id]: true }))
-                                          }}
-                                        >
-                                          {t('sidebar.expandListShow')}
-                                        </SemanticButton>
-                                      ) : null}
-                                      {skillsListOverflow && skillsListFullyExpanded ? (
-                                        <SemanticButton
-                                          type="button"
-                                          className="app-sidebar-expand-section"
-                                          aria-label={t('sidebar.collapseListShowAria', { section: t('sidebar.skillsDivider') })}
-                                          semantic={{
-                                            id: `agentos.control.project.${project.id}.skills.collapse`,
-                                            role: 'button',
-                                            label: t('sidebar.collapseListShowAria', { section: t('sidebar.skillsDivider') }),
-                                            actions: ['press'],
-                                            state: { projectId: project.id, expanded: true },
-                                          }}
-                                          onClick={() => {
-                                            setConfirmingArchiveThreadId(null)
-                                            setSkillTip(null)
-                                            setExpandedSkillListByProject((prev) => ({ ...prev, [project.id]: false }))
-                                          }}
-                                        >
-                                          {t('sidebar.collapseListShow')}
-                                        </SemanticButton>
-                                      ) : null}
-                                    </>
-                                  )}
-                                </div>
-                              </div>
-                            ) : null}
-                            {showThreadHistoryDivider ? (
-                              <div className="app-sidebar-divider app-sidebar-divider--threads">
-                                <span>{t('sidebar.threadHistory')}</span>
-                              </div>
-                            ) : null}
-                            <div className="app-thread-list" aria-label={t('sidebar.threadsForProjectAria', { name: project.name })}>
-                              {projectThreads.length === 0 && projectActive ? (
-                                <div className="app-thread-empty">{t('sidebar.noThreadHistory')}</div>
-                              ) : null}
-                              {displayedThreads.map(({thread,depth}, threadIndex) => {
-                                const isThreadActive = activeViewId !== 'weixin' && activeViewId !== 'memory' && !recent && activeThreadId === thread.id
-                                const isConfirming = confirmingArchiveThreadId === thread.id
-                                const isPinned = Boolean(thread.pinnedAt)
-                                const isHomePluginThread =
-                                  thread.purpose === 'home-plugin-customization' || thread.purpose === 'home-plugin-card-customization'
-                                const isTaskRunThread = thread.purpose === 'task-run'
-                                const isSkillRunThread = thread.purpose === 'skill-run'
-                                const runState = threadRunStates[thread.id]
-                                const isThreadRunning = Boolean(runState)
-                                const showCompletionDot = Boolean(threadCompletionStates[thread.id] && !isThreadActive && !runState)
-                                const timeLabel = formatThreadTime(thread.updatedAt, locale, t)
-                                return (
-                                  <MultimodalGroup
-                                    key={thread.id}
-                                    id={`agentos.thread.${thread.id}`}
-                                    role="list_item"
-                                    label={thread.title}
-                                    entity={{ type: 'thread', id: thread.id }}
-                                    state={{
-                                      index: threadIndex + 1,
-                                      active: isThreadActive,
-                                      projectId: thread.projectId,
-                                      archived: Boolean(thread.archivedAt),
-                                      running: isThreadRunning,
-                                    }}
-                                    indexBy="visible_order"
-                                    style={depth?{marginInlineStart:Math.min(depth,4)*12}:undefined}
-                                    className={`app-thread-row${isThreadActive ? ' is-active' : ''}${isPinned ? ' is-pinned' : ''}${isThreadRunning ? ' is-running' : ''}${isConfirming ? ' is-confirming-archive' : ''}`}
-                                    onContextMenu={(event) => openThreadMenu(event, thread)}
-                                  >
-                                    <SemanticButton
-                                      type="button"
-                                      className={`app-thread-pin${isPinned ? ' is-pinned' : ''}`}
-                                      title={isPinned ? t('sidebar.unpin') : t('sidebar.pin')}
-                                      aria-label={
-                                        isPinned
-                                          ? t('sidebar.unpinThreadAria', { title: thread.title })
-                                          : t('sidebar.pinThreadAria', { title: thread.title })
-                                      }
-                                      aria-pressed={isPinned}
-                                      semantic={{
-                                        id: `agentos.control.thread.${thread.id}.pin`,
-                                        role: 'button',
-                                        label: isPinned
-                                          ? t('sidebar.unpinThreadAria', { title: thread.title })
-                                          : t('sidebar.pinThreadAria', { title: thread.title }),
-                                        actions: ['press'],
-                                        state: {
-                                          pinned: isPinned,
-                                          active: isThreadActive,
-                                          running: isThreadRunning,
-                                          threadId: thread.id,
-                                          projectId: thread.projectId,
-                                        },
-                                        hint: { aliases: [thread.title] },
-                                      }}
-                                      onClick={(event) => {
-                                        event.stopPropagation()
-                                        setConfirmingArchiveThreadId(null)
-                                        onToggleThreadPinned(thread.id)
-                                      }}
-                                    >
-                                      <IconInline name="pin" />
-                                    </SemanticButton>
-                                    <SemanticButton
-                                      type="button"
-                                      className="app-thread-select"
-                                      aria-current={isThreadActive ? 'page' : undefined}
-                                      semantic={{
-                                        id: `agentos.control.thread.${thread.id}.select`,
-                                        role: 'button',
-                                        label: t('omni.controls.threadSelect', { title: thread.title }),
-                                        actions: ['press'],
-                                        state: {
-                                          active: isThreadActive,
-                                          pinned: isPinned,
-                                          running: isThreadRunning,
-                                          threadId: thread.id,
-                                          projectId: thread.projectId,
-                                        },
-                                        hint: { aliases: [thread.title] },
-                                      }}
-                                      onClick={() => {
-                                        setConfirmingArchiveThreadId(null)
-                                        onSelectThread(thread.id)
-                                      }}
-                                    >
-                                      {depth>0&&<span className="family-branch" data-testid="child-thread" title={collaborationLabel('branch')} aria-hidden="true">↳</span>}
-                                      <ThreadIdentity thread={thread} />
-                                      <span className="app-thread-title">{thread.title}</span>
-                                      {unreadThreads.has(thread.id) && (
-                                        <span className="app-thread-completed-dot" data-testid="collaboration-unread"
-                                          title={collaborationLabel('unread')} aria-label={collaborationLabel('unread')} />
-                                      )}
-                                      {isHomePluginThread || isTaskRunThread || isSkillRunThread ? (
-                                        <IconInline name={isTaskRunThread ? 'play' : isSkillRunThread ? 'chip' : 'agent'} className="app-thread-purpose-icon" />
-                                      ) : null}
-                                    </SemanticButton>
-                                    <div className="app-thread-trailing">
-                                      {runState?.status === 'asking' ? (
-                                        <span
-                                          className="app-thread-ask-tag"
-                                          title={t('sidebar.threadAsking')}
-                                          aria-label={t('sidebar.threadAsking')}
-                                        >
-                                          {t('sidebar.threadAskingTag')}
-                                        </span>
-                                      ) : runState ? (
-                                        <span
-                                          className={`app-thread-running${runState.status === 'waiting' ? ' is-waiting' : ''}`}
-                                          title={
-                                            runState.status === 'waiting'
-                                              ? t('sidebar.threadWaiting')
-                                              : t('sidebar.threadRunning')
-                                          }
-                                          aria-label={
-                                            runState.status === 'waiting'
-                                              ? t('sidebar.threadWaiting')
-                                              : t('sidebar.threadRunning')
-                                          }
-                                        />
-                                      ) : showCompletionDot ? (
-                                        <span
-                                          className="app-thread-completed-dot"
-                                          title={t('sidebar.threadCompleted')}
-                                          aria-label={t('sidebar.threadCompleted')}
-                                        />
-                                      ) : (
-                                        <span className="app-thread-time" aria-label={t('sidebar.lastChatAria', { time: timeLabel })}>
-                                          {timeLabel}
-                                        </span>
-                                      )}
-                                      <SemanticButton
-                                        type="button"
-                                        className={`app-thread-archive${isConfirming ? ' is-confirming' : ''}`}
-                                        title={isConfirming ? t('sidebar.confirmArchive') : t('sidebar.archive')}
-                                        aria-label={
-                                          isConfirming
-                                            ? t('sidebar.confirmArchiveAria', { title: thread.title })
-                                            : t('sidebar.archiveAria', { title: thread.title })
-                                        }
-                                        semantic={{
-                                          id: `agentos.control.thread.${thread.id}.archive`,
-                                          role: 'button',
-                                          label: isConfirming
-                                            ? t('sidebar.confirmArchiveAria', { title: thread.title })
-                                            : t('sidebar.archiveAria', { title: thread.title }),
-                                          actions: ['press'],
-                                          state: {
-                                            confirming: isConfirming,
-                                            active: isThreadActive,
-                                            running: isThreadRunning,
-                                            threadId: thread.id,
-                                            projectId: thread.projectId,
-                                          },
-                                          hint: { aliases: [thread.title] },
-                                        }}
-                                        onClick={(event) => {
-                                          event.stopPropagation()
-                                          requestArchive(thread, 'button')
-                                        }}
-                                      >
-                                        {isConfirming ? <span>{t('sidebar.confirm')}</span> : <IconInline name="trash" />}
-                                      </SemanticButton>
-                                    </div>
-                                  </MultimodalGroup>
-                                )
-                              })}
-                              {threadsListOverflow && !threadsListFullyExpanded ? (
-                                <SemanticButton
-                                  type="button"
-                                  className="app-sidebar-expand-section"
-                                  aria-label={t('sidebar.expandListShowAria', { section: t('sidebar.threadHistory') })}
-                                  semantic={{
-                                    id: `agentos.control.project.${project.id}.threads.expand`,
-                                    role: 'button',
-                                    label: t('sidebar.expandListShowAria', { section: t('sidebar.threadHistory') }),
-                                    actions: ['press'],
-                                    state: { projectId: project.id, expanded: false },
-                                  }}
-                                  onClick={() => {
-                                    setConfirmingArchiveThreadId(null)
-                                    setExpandedThreadListByProject((prev) => ({ ...prev, [project.id]: true }))
-                                  }}
-                                >
-                                  {t('sidebar.expandListShow')}
-                                </SemanticButton>
-                              ) : null}
-                              {threadsListOverflow && threadsListFullyExpanded ? (
-                                <SemanticButton
-                                  type="button"
-                                  className="app-sidebar-expand-section"
-                                  aria-label={t('sidebar.collapseListShowAria', { section: t('sidebar.threadHistory') })}
-                                  semantic={{
-                                    id: `agentos.control.project.${project.id}.threads.collapse`,
-                                    role: 'button',
-                                    label: t('sidebar.collapseListShowAria', { section: t('sidebar.threadHistory') }),
-                                    actions: ['press'],
-                                    state: { projectId: project.id, expanded: true },
-                                  }}
-                                  onClick={() => {
-                                    setConfirmingArchiveThreadId(null)
-                                    setExpandedThreadListByProject((prev) => ({ ...prev, [project.id]: false }))
-                                  }}
-                                >
-                                  {t('sidebar.collapseListShow')}
-                                </SemanticButton>
-                              ) : null}
-                            </div>
-                          </div>
-                        ) : null}
-                      </MultimodalGroup>
-                    )
-                  })}
+                <div className="app-project-list">
+                  {collectionIds.size > 0 && <>
+                    <button type="button" className="sidebar-collection-toggle"
+                      data-active={collectionIds.has(activeProjectId)} data-testid="sidebar-collection-toggle" data-mm-label={t('sidebar.collection')}
+                      aria-expanded={collectionExpanded} onClick={() => changeCollection(!collectionExpanded)}>
+                      <IconInline name="chevron" />
+                      <span>{t('sidebar.collection')}</span>
+                      <small>{collectionIds.size}</small>
+                    </button>
+                    {collectionExpanded && <Submenu items={children} label={t('sidebar.collection')}
+                      renderItem={(item, index) => renderProject(item.project, index)} />}
+                  </>}
+                  {navigation.map(renderProject)}
+                  <div className="app-sidebar-section-heading sidebar-project-heading">
+                    <h2 className="app-sidebar-section-label" id="sidebar-projects">{t('sidebar.projectsSection')}</h2>
+                    <SemanticButton
+                      type="button"
+                      className="app-sidebar-section-action"
+                      data-testid="project-add"
+                      title={t('sidebar.addProject')}
+                      aria-label={t('sidebar.addProject')}
+                      semantic={{
+                        id: 'agentos.control.sidebar.addProject',
+                        role: 'button',
+                        label: t('sidebar.addProject'),
+                        actions: ['press'],
+                        hint: { aliases: semanticAliases(t, 'omni.aliases.addProject') },
+                      }}
+                      onClick={() => void onCreateProject('existing')}
+                    >
+                      <Plus size={16} strokeWidth={1.8} aria-hidden="true" />
+                    </SemanticButton>
+                  </div>
+                  {sortedProjects.map(renderProject)}
                   <BotRail active={activeViewId === 'home' && !recent ? activeThreadId : undefined}
                     confirming={confirmingArchiveThreadId} onArchive={thread=>requestArchive(thread,'button')} onPin={onToggleThreadPinned} />
                   <RecentChats
                     threads={threads}
-                    current={activeViewId === 'weixin' ? undefined : recent?.key ?? (activeThreadId ? 'app:' + activeThreadId : undefined)}
+                    current={activeViewId === 'weixin' || activeViewId === 'library' || activeViewId === 'memory' ? undefined : recent?.key ?? (activeThreadId ? 'app:' + activeThreadId : undefined)}
                     onOpen={openRecent}
                     formatTime={recentTime}
                   />
                 </div>
-                {showWorkbench && (
-                  <div className="sidebar-secondary no-drag">
-                    <div className="app-sidebar-section runtime-tabs-section" data-testid="runtime-tabs-section">
-                      <div className="app-sidebar-section-heading">
-                        <div className="app-sidebar-section-label">{t('runtime.section')}</div>
-                        <button data-mm-label={t('runtime.newTab')} data-mm-aliases="Runtime|运行时|Workbench" type="button" className="app-sidebar-section-action" data-testid="runtime-new-tab" aria-label={t('runtime.newTab')} title={t('runtime.newTab')} onClick={onNewRuntime}>
-                          <IconInline name="plus" />
-                        </button>
-                      </div>
-                      {workspaceTabs.length > 0 ? (
-                        <div className="local-app-sidebar-list runtime-tabs-list" aria-label={t('runtime.section')}>
-                          {workspaceTabs.map((tab) => {
-                            const editing = editingRuntimeTabId === tab.id
-                            return <div className={`local-app-sidebar-row runtime-tab-row${activeWorkspaceTabId === tab.id ? ' is-active' : ''}`} key={tab.id} data-testid="runtime-tab">
-                              {editing ? <input data-mm-label={t('runtime.rename')}
-                                autoFocus
-                                className="runtime-tab-title-input"
-                                data-testid="runtime-tab-title-input"
-                                value={editingRuntimeTabTitle}
-                                maxLength={64}
-                                onChange={(event) => setEditingRuntimeTabTitle(event.target.value)}
-                                onKeyDown={(event) => {
-                                  if (event.key === 'Enter') { event.preventDefault(); void commitRuntimeTabRename(tab) }
-                                  if (event.key === 'Escape') { event.preventDefault(); setEditingRuntimeTabId(null); setRuntimeTabRenameError('') }
-                                }}
-                                aria-label={t('runtime.rename')}
-                              /> : <button data-mm-label={tab.title}
-                                type="button"
-                                className="local-app-sidebar-select runtime-tab-select"
-                                data-runtime-tab-id={tab.id}
-                                aria-current={activeWorkspaceTabId === tab.id ? 'page' : undefined}
-                                onClick={() => onSelectWorkspaceTab(tab.id)}
-                                onContextMenu={(event) => openRuntimeTabMenu(event, tab)}
-                                onKeyDown={(event) => {
-                                  if (event.key === 'ContextMenu' || (event.key === 'F10' && event.shiftKey)) {
-                                    event.preventDefault()
-                                    openRuntimeTabMenu(event, tab)
-                                  }
-                                }}
-                              >
-                                <IconInline name="laptop" />
-                                <span>{tab.title}</span>
-                                <WorkbenchNotice notice={workbenchNotices[tab.id]} />
-                              </button>}
-                              {!editing ? <button data-mm-label={t('runtime.workbenchMenu', { title: tab.title })} type="button" className="runtime-tab-menu-trigger" aria-label={t('runtime.workbenchMenu', { title: tab.title })} title={t('runtime.workbenchMenu', { title: tab.title })} onClick={(event) => openRuntimeTabMenu(event, tab)}><IconInline name="moreHorizontal" /></button> : null}
-                              {editing && runtimeTabRenameError ? <small className="runtime-tab-rename-error">{runtimeTabRenameError}</small> : null}
-                            </div>
-                          })}
-                        </div>
-                      ) : <button type="button" data-mm-label={t('runtime.empty')} className="local-app-sidebar-empty workbench-add-empty" data-testid="workbench-add-empty" onClick={onNewRuntime}>
-                        <IconInline name="folder" />{t('runtime.empty')}
-                      </button>}
-                    </div>
-                  </div>
-                )}
               </>
             )}
           </div>
@@ -1543,7 +1461,6 @@ export function AppShellSidebar({
         <div
           ref={menuPanelRef}
           className="app-sidebar-context-menu"
-          data-testid={contextMenu.items.some((item) => item.id.startsWith('runtime-tab-')) ? 'runtime-tab-menu' : undefined}
           role="menu"
           aria-label={t('sidebar.contextMenuAria')}
           style={{ left: contextMenu.x, top: contextMenu.y }}
@@ -1555,7 +1472,7 @@ export function AppShellSidebar({
               role="menuitem"
               disabled={item.disabled}
               className={`app-sidebar-context-menu__item${item.danger ? ' is-danger' : ''}${item.accent ? ' is-accent' : ''}${item.separatorBefore ? ' has-separator' : ''}`}
-              data-testid={item.id === 'runtime-tab-rename' ? 'runtime-tab-menu-rename' : item.id === 'runtime-tab-close' ? 'runtime-tab-menu-close' : item.id === 'runtime-tab-view-runtime' ? 'runtime-tab-menu-details' : item.id.startsWith('project-') ? item.id : undefined}
+              data-testid={item.id.startsWith('project-') ? item.id : undefined}
               data-mm-label={item.label}
               data-mm-aliases={t('sidebar.contextMenuAria')}
               onClick={(event) => {

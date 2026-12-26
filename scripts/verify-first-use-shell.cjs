@@ -55,6 +55,21 @@ async function run() {
   for (const phase of phases) {
     if (phase !== 'initial' && phase !== 'restore') {
       const rows = phase === 'navigation' ? [...projects, ...collection] : projects
+      if (phase === 'navigation') {
+        const root = join(projects[1].path, '.agentos')
+        const navigation = [{ id:'day', label:'日视图', icon:'calendar' }, { id:'week', label:'周视图', icon:'chart' }]
+        fs.mkdirSync(join(root,'client'), { recursive:true })
+        fs.writeFileSync(join(root,'agentos.json'), json({ id:'sample', name:'测试菜单', version:'1.0.0', api:1, permissions:[], navigation }))
+        fs.writeFileSync(join(root,'client','App.tsx'), `import { useState, useEffect } from 'react'
+import { project } from '@agentos/sdk'
+import { Page } from '@agentos/ui'
+export default function App() {
+  const [route,setRoute] = useState('loading')
+  useEffect(() => { project.get().then(p => setRoute(p.navigationId || 'index')) }, [])
+  return <Page title={'Route-' + route} />
+}`)
+        rows[1].space = { folders:[{ id:'demo', name:'Demo', path:projects[1].path }], home:{ root, appId:'sample', enabled:true }, showInNavigation:true }
+      }
       if (phase === 'legacy') for (const project of projects) {
         fs.mkdirSync(join(project.path, '资料'))
         fs.writeFileSync(join(project.path, '资料', '提醒.txt'), project.name + ' 带上投影线')
@@ -111,9 +126,14 @@ async function desktop() {
   app.setLoginItemSettings = () => {}
   globalShortcut.register = () => false
   dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [folder] })
+  if (phase === 'navigation') dialog.showMessageBox = async (_, opts) => {
+    assert.match(opts.detail, /测试菜单|小店海报/)
+    return { response: 1 }
+  }
   const schemes = [
     {scheme:'agentos-static', privileges:{standard:true,secure:true,supportFetchAPI:true,corsEnabled:false,stream:true}},
     {scheme:'agentos', privileges:{standard:true,secure:true}},
+    {scheme:'agentos-app', privileges:{standard:true,secure:true,supportFetchAPI:true,corsEnabled:true,stream:true}},
   ]
   protocol.registerSchemesAsPrivileged(schemes)
   protocol.registerSchemesAsPrivileged = value => assert.deepEqual(value, schemes)
@@ -261,24 +281,54 @@ async function desktop() {
       const target = '[data-project-id="writing"] .app-project-select'
       await present(collection)
       assert.equal(await evaluate(q(collection) + '.getAttribute("aria-expanded")'),'false')
-      assert.equal(await evaluate(q(collection) + '.querySelector("small").innerText'),'20')
-      await gone(target)
+      assert.equal(await evaluate(q(collection) + '.querySelector("small").innerText'),'19')
+      await present(target)
+      await gone('[data-project-id="today"]')
       await click(collection)
+      assert.equal(await evaluate('document.querySelectorAll(".project-submenu [data-project-id]").length'), 19)
+      await shot('07-reader-navigation')
       await click(target)
       const selected = '.app-project-group.is-active ' + target
       await present(selected)
       await gone(id('locate-current-project'))
       await click(collection)
-      await gone(target)
+      await present(target)
+      await gone('[data-project-id="today"]')
       await shot('08-collapsed')
       await click(collection)
       await present(selected)
       await shot('09-reopened')
       await click(collection)
-      await gone(target)
+      await present(target)
+      await gone('[data-project-id="today"]')
       await until(q('.app-thread-select') + '?.innerText.includes("准备投影线")', 'thread from ordinary project')
       await click('.app-thread-select')
       await until(q('#chat-transcript') + '?.innerText.includes("记下会议要求")', 'ordinary chat selected')
+      const project = '[data-project-id="p0"] '
+      const editNavigation = async () => {
+        await click(project + id('project-menu'))
+        await click(id('project-settings-open'))
+        await click('.project-navigation-options label:first-child input')
+        await click('.project-navigation-options label:last-child input')
+        await shot('11-project-settings')
+        await click(id('project-save'))
+        await gone(id('project-settings'))
+      }
+      await editNavigation()
+      await gone(project + id('project-new-chat'))
+      await present('.app-thread-select')
+      assert.equal(await evaluate(q(project.trim())+'.compareDocumentPosition('+q('#sidebar-projects')+') & 4'), 4)
+      await editNavigation()
+      await present(project + id('project-new-chat'))
+      await click('[data-project-id="p1"] .app-project-select')
+      for (const [label, route] of [['', 'index'], ['周视图', 'week'], ['日视图', 'day']]) {
+        if (label) await click('.project-submenu button[data-mm-label="' + label + '"]')
+        await until('document.body.innerText.includes(' + json('Route-' + route) + ')', 'custom menu ' + route)
+        if (label) await present('.project-submenu button[aria-current="page"][data-mm-label="' + label + '"]')
+      }
+      await shot('12-custom-menu')
+      await click('.app-thread-select')
+      await until(q('#chat-transcript') + '?.innerText.includes("记下会议要求")', 'restored chat after settings')
       const windows = BrowserWindow.getAllWindows().map(w => w.id)
       await click('.app-sidebar-search')
       await change('#app-search-input', 'Runtime')

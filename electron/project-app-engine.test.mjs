@@ -726,7 +726,7 @@ test('AC-COL-01 all shipped projects reuse the exact checked script and still re
   const f = pageFixture(t)
   const runtime = f.options.runtime
   const scripts = bundledApps(runtime)
-  assert.equal(scripts.size, 20)
+  assert.equal(scripts.size, 24)
   // A template must never depend on a fresh compiler, even after cycling through the custom cache.
   const fastOnly = join(f.store.root, 'runtime')
   mkdirSync(join(fastOnly, 'lib'), { recursive: true })
@@ -761,7 +761,7 @@ test('AC-COL-01 all shipped projects reuse the exact checked script and still re
     success(await f.command({ op: 'close', session: mount.session }))
   }
   await f.ready(await f.open('today'))
-  assert.equal(f.prompts.length, 20)
+  assert.equal(f.prompts.length, 24)
 })
 
 test('AC-COL-01 edits, extra sources and permission changes still pass through the regular compiler', async t => {
@@ -801,7 +801,23 @@ test('AC-COL-01 edits, extra sources and permission changes still pass through t
   index.today.script = index.writing.script
   mkdirSync(join(f.store.root,'lib'))
   writeFileSync(join(f.store.root, 'lib/columns.json'), JSON.stringify(index))
-  assert.equal(bundledApps(f.store.root).size, 19)
+  assert.equal(bundledApps(f.store.root).size, 23)
   writeFileSync(f.entry, files['client/App.tsx'])
   assert.equal(bundledApps(f.store.root).has(snapshotApp(f.root).revision), false)
+})
+
+test('declared submenu routes reach project.get only in the matching app session', async t => {
+  const f = fixture(t)
+  const navigation = [{ id: 'day', label: '每日', icon: 'calendar' }, { id: 'week', label: '每周' }]
+  const manifest = JSON.parse(read(f.manifest))
+  writeFileSync(f.manifest, JSON.stringify({ ...manifest, navigation: [navigation[0], navigation[0]] }))
+  assert.throws(() => snapshotApp(f.root), /二级菜单/)
+  writeFileSync(f.manifest, JSON.stringify({ ...manifest, navigation }))
+  const first = await f.open(undefined, { navigationId: 'week' })
+  await f.ready(first)
+  assert.deepEqual(first.manifest.navigation, navigation)
+  assert.equal(success(await f.call(first, 'project.get')).value.navigationId, 'week')
+  const next = await f.open(undefined, { navigationId: 'other' })
+  await f.ready(next)
+  assert.equal(success(await f.call(next, 'project.get')).value.navigationId, undefined)
 })

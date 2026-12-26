@@ -39,7 +39,7 @@ export const agentOsMultimodalConfig = defineMultimodalConfig({
     },
     {
       id: 'app.navigate.home',
-      patterns: ['打开首页', '回到首页', '打开项目首页', '回到项目首页', '打开主页面', '返回工作台', 'open home', 'go home', 'open project home', 'back to home', 'open workspace'],
+      patterns: ['打开首页', '回到首页', '打开项目首页', '回到项目首页', '打开主页面', '返回项目首页', 'open home', 'go home', 'open project home', 'back to home'],
       target: 'page.current',
       actionId: appNavigateAction.id,
       params: { view: 'home' },

@@ -783,3 +783,38 @@ test('AC-BOT-007 a Bot only present in a group role still protects the thread fr
   assert.equal(publicBotWorkspace(state).threads[0].chatState.sessionId, undefined)
   assert.equal(chat.sessionId, 'ordinary-cli')
 })
+
+test('project pages preserve legacy site identities, titles, trust, threads and home choices across restarts', async () => {
+  const { migrateProjectWebPages } = loadTsModule(resolve(testDir, './project-web-migration.ts'))
+  const { ChatWorkspaceStore } = loadChatWorkspaceStore()
+  await withTempUserData(async dir => {
+    const store = new ChatWorkspaceStore(dir)
+    const site = (id, rootPath) => ({ id, rootPath, name: id, trustStatus: 'trusted', createdAt: 1, updatedAt: 2 })
+    await store.save({
+      ...createWorkspaceState(), activeThreadId: '', activeWorkspaceTabId: 'page',
+      runtimeDefinitions: [site('linked', '/project'), site('site', join(dir, 'missing')), { ...site('closed', dir), trustStatus: 'revoked' }],
+      workspaceTabs: [{ id: 'page', title: 'My page', runtimeDefinitionId: 'site' },
+        { id: 'other', title: 'Linked', runtimeDefinitionId: 'linked' }],
+      projectHomeViewModes: { 'project-1': 'runtime' },
+    })
+    await migrateProjectWebPages(store, dir)
+    const state = new ChatWorkspaceStore(dir).read()
+    assert.equal(state.projects.length, 3)
+    assert.equal(state.workspaceTabs.length, 3)
+    assert.equal(state.threads[0].id, 'thread-old')
+    assert.equal(state.workspaceTabs.find(p => p.id === 'other').projectId, 'project-1')
+    assert.equal(state.projectHomeViewModes['project-1'], 'runtime')
+    assert.equal(state.projectHomeViewModes[state.activeProjectId], 'web:page')
+    assert.equal(state.projects.find(p => p.id === state.activeProjectId).name, 'My page')
+    assert.equal(state.runtimeDefinitions.find(d => d.id === 'closed').trustStatus, 'revoked')
+    assert.equal(state.workspaceTabs.find(p => p.id === 'page').runtimeDefinitionId, 'site')
+    await migrateProjectWebPages(new ChatWorkspaceStore(dir), dir)
+    assert.deepEqual(new ChatWorkspaceStore(dir).read(), state)
+    if (hasSqlite()) {
+      await rm(join(dir, 'chat-workspace.json'))
+      const sql = new ChatWorkspaceStore(dir).read()
+      assert.deepEqual(sql.workspaceTabs, state.workspaceTabs)
+      assert.deepEqual(sql.projectHomeViewModes, state.projectHomeViewModes)
+    }
+  })
+})

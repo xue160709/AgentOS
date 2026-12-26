@@ -368,6 +368,8 @@ export function CollectionImportView({
         <fieldset disabled={busy}>
           <div className="project-collection-summary" role="status" data-testid="collection-summary">
             <p>{summaryText}</p>
+            <p>{en ? 'Reading sections appear in Intelligence Center. Writing has its own entry.'
+              : '阅读栏目统一显示在「情报中心」，「写作」保留独立入口。'}</p>
             {progress && <progress max={progress.total} value={progress.done} aria-label={summaryText} />}
             {!busy && missingRows.length > 0 && (
               <p>{!roots.collection

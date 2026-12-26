@@ -1,0 +1,129 @@
+.monthly-mast,.monthly-sectionName,.monthly-periods,.monthly-jump,.monthly-turn,.monthly-feature,.monthly-filters,.monthly-return,.monthly-reviewRow,.monthly-inline,.monthly-bar{display:flex;align-items:center}
+.monthly-mast{justify-content:space-between;gap:18px 34px;flex-wrap:wrap;border-bottom:1px solid var(--stroke);padding-bottom:18px;margin-bottom:42px}
+.monthly-sectionName{gap:14px}
+.monthly-sectionName a{font:800 25px var(--serif)}
+.monthly-sectionName span{color:var(--soft);font:14px var(--sans);font-variant-numeric:tabular-nums}
+.monthly-periods,.monthly-filters{gap:4px;flex-wrap:wrap;font-size:14px}
+.monthly-periods a,.monthly-filters a{padding:5px 10px;border-radius:4px;white-space:nowrap;line-height:1.55}
+.monthly-periods b{font-weight:500}
+.monthly-periods a:last-child{margin-left:6px;color:var(--red)}
+.monthly-periods a:hover,.monthly-filters a:hover{background:var(--warm)}
+.monthly-periods a[aria-current],.monthly-filters a[aria-current]{background:var(--olive);color:var(--paper)}
+.monthly-cols{display:grid;grid-template-columns:minmax(0,2.24fr) minmax(265px,1fr);gap:clamp(40px,6.5cqi,96px)}
+.monthly-story,.monthly-aside{min-width:0}
+.monthly-kicker,.monthly-tagline{color:var(--red);font:550 14px/1.7 var(--sans);margin-bottom:12px;font-variant-numeric:tabular-nums}
+.monthly-story h1{font-size:clamp(30px,3cqi,41px);letter-spacing:-.02em;line-height:1.4;text-wrap:balance}
+.monthly-story p,.monthly-origin p{font-size:17px;line-height:1.96;margin-top:13px;text-wrap:pretty}
+.monthly-story .monthly-lead,.monthly-lead p{font-size:19px;line-height:1.92;color:var(--ink);margin-top:20px}
+.monthly-jump,.monthly-turn,.monthly-return{gap:20px;flex-wrap:wrap;font-size:14px;font-weight:550;color:var(--olive);margin-top:24px}
+.monthly-jump a,.monthly-inline{display:inline-flex;align-items:center;gap:5px}
+.monthly-essay{border-top:1px solid var(--stroke);margin-top:36px;padding-top:29px}
+.monthly-essay h2{font-size:clamp(22px,2cqi,27px);letter-spacing:-.01em}
+.monthly-essay h2 span{font:italic 20px Georgia,serif;color:var(--red);padding-right:14px}
+.monthly-inline{font-size:14px;line-height:1.7;color:var(--olive);font-weight:550;margin-top:14px}
+.monthly-cite{font:500 11.5px/1.25 var(--sans);color:var(--olive);margin:0 3px;white-space:nowrap;vertical-align:super;letter-spacing:.01em;border-bottom:1px solid #a5bfb2}
+.monthly-cite:hover{border-color:var(--red)}
+.monthly-aside{font-size:14px;line-height:1.85;color:var(--soft)}
+.monthly-aside section{border-top:1px solid var(--stroke);padding-top:19px;margin-bottom:32px}
+.monthly-aside section:first-child{border-top:2px solid var(--olive)}
+.monthly-aside h3{font-size:20px;color:var(--ink)}
+.monthly-aside p{margin-top:12px}
+.monthly-metrics,.monthly-details{margin:14px 0 18px}
+.monthly-metrics div,.monthly-feature{display:flex;gap:12px;align-items:center;justify-content:space-between;padding:9px 0;border-bottom:1px solid var(--stroke)}
+.monthly-metrics dd{margin:0;color:var(--olive);font:normal 22px/1.25 Georgia,var(--serif);font-variant-numeric:tabular-nums}
+.monthly-feature{color:var(--olive);font-weight:550;font-size:14px;padding:13px 0}
+.monthly-details dt{color:var(--soft);font-size:13px}
+.monthly-details dd{margin:1px 0 14px;color:var(--ink);font-size:15px}
+.monthly-index{margin-top:52px;border-top:2px solid var(--olive);padding-top:24px}
+.monthly-index>p,.monthly-sources>p,.monthly-origin .monthly-muted{font-size:14px;line-height:1.8;color:var(--soft);margin:10px 0 20px}
+.monthly-monthRow,.monthly-headRow{display:grid;grid-template-columns:68px minmax(0,1fr) 145px 178px 18px;gap:16px;align-items:center;border-bottom:1px solid var(--stroke);padding:16px 0}
+.monthly-headRow{font-size:13px;color:var(--soft);padding:8px 0}
+.monthly-monthRow strong{color:var(--olive);font:600 18px var(--serif)}
+.monthly-monthRow>span:nth-child(2){font-weight:500;font-size:16px}
+.monthly-bar{gap:8px}
+.monthly-bar i{display:block;height:6px;background:#71978a}
+.monthly-bar b,.monthly-days{white-space:nowrap;font-weight:400;color:var(--soft);font-size:14px;font-variant-numeric:tabular-nums}
+.monthly-bar b{margin-left:auto}
+.monthly-note,.monthly-mobileNote{padding:17px 20px;background:var(--pale);border-left:3px solid var(--olive);margin:22px 0 14px}
+.monthly-note b{font-size:14px;color:var(--olive)}
+.monthly-note p,.monthly-mobileNote p{margin:5px 0 0;font-size:16px;line-height:1.9}
+.monthly-mobileNote{display:none}
+.monthly-question{margin-top:22px;padding:4px 0}
+.monthly-question+.monthly-question{border-top:1px dashed var(--stroke);padding-top:21px}
+.monthly-tagline{font-size:13px;margin-bottom:5px}
+.monthly-question:target,.monthly-fact:target,.monthly-entry:target,.monthly-reviewRow:target{outline:5px solid var(--warm);background:var(--warm)}
+.monthly-fold{font-size:14px;margin:18px 0}
+.monthly-fold summary{color:var(--olive);font-weight:550;padding:8px 0}
+.monthly-fold summary::before{content:'＋';display:inline-block;width:23px}
+.monthly-fold[open] summary::before{content:'－'}
+.monthly-fold p{font-size:15px;margin:9px 0 16px;color:var(--soft)}
+.monthly-turn,.monthly-return{border-block:1px solid var(--stroke);padding:18px 0;justify-content:space-between;margin:34px 0}
+.monthly-sources h2{font-size:23px}
+.monthly-entry{display:block;font-size:15px;padding:14px 0;border-top:1px solid var(--stroke)}
+.monthly-entry span{display:block;color:var(--soft);font-size:13px;margin-bottom:3px}
+.monthly-filters{margin:22px 0 6px;gap:6px}
+.monthly-filters a{background:var(--warm);font-size:13px}
+.monthly-reviewRow{justify-content:space-between;gap:16px;padding:21px 0;border-bottom:1px solid var(--stroke)}
+.monthly-reviewRow h3{font-size:22px}
+.monthly-reviewRow p{margin:4px 0 0;color:var(--soft);font-size:14px}
+.monthly-reviewRow svg{color:var(--olive)}
+.monthly-back{display:inline-block;font-size:14px;color:var(--olive);margin-bottom:20px}
+.monthly-evidence{margin-top:26px}
+.monthly-evidence h3{font-size:18px;color:var(--olive);padding-bottom:8px;border-bottom:1px solid var(--stroke)}
+.monthly-fact{padding:16px 0}
+.monthly-fact+.monthly-fact{border-top:1px dashed var(--stroke)}
+.monthly-fact p,.monthly-fact a{margin-top:5px}
+.monthly-origin{max-width:840px;margin:auto}
+.monthly-return{margin:0 0 28px;border-top:none;padding-top:0}
+.monthly-origin h1{font:700 clamp(23px,2.2cqi,31px)/1.45 var(--serif)}
+.monthly-origin h2{font-size:22px;margin:32px 0 10px}
+.monthly-sourceMeta{display:grid;grid-template-columns:80px minmax(0,1fr);font-size:14px;gap:7px 13px;margin:24px 0}
+.monthly-sourceMeta dt,.monthly-pin{color:var(--soft)}
+.monthly-sourceMeta dd,.monthly-sourceMeta a{margin:0}
+.monthly-rawText,.monthly-quoted{padding:20px 23px;background:var(--paper);border:1px solid var(--stroke);margin:18px 0}
+.monthly-rawText,.monthly-quoted p{white-space:pre-wrap;overflow-wrap:anywhere;font:16px/1.9 var(--sans)}
+.monthly-quoted>div{display:grid;grid-template-columns:38px minmax(0,1fr);gap:10px;margin:12px 0}
+.monthly-quoted span{font-size:13px;line-height:2.3;color:var(--red);font-variant-numeric:tabular-nums}
+.monthly-quoted p{margin:0}
+.monthly-pin{font-size:12px;line-height:2;overflow-wrap:anywhere;padding-top:15px;border-top:1px solid var(--stroke);margin-top:24px}
+@container reader (max-width:960px){
+  .monthly-cols{grid-template-columns:minmax(0,1fr)}
+  .monthly-aside{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:20px 32px}
+  .monthly-aside section{margin:0}
+  .monthly-mast{margin-bottom:28px}
+  .monthly-mobileNote{display:block}
+  .monthly-desktopNote{display:none}
+  .monthly-monthRow,.monthly-headRow{grid-template-columns:55px minmax(0,1fr) 114px 130px 16px;gap:10px}
+}
+@container reader (max-width:680px){
+  .monthly-mast{gap:12px;display:block;margin-bottom:24px;padding-bottom:14px}
+  .monthly-sectionName a{font-size:22px}
+  .monthly-periods{display:grid;grid-template-columns:repeat(5,minmax(0,1fr)) minmax(58px,1fr);gap:3px;margin-top:12px}
+  .monthly-periods a{font-size:13px;line-height:1.7;text-align:center;padding:7px 0;white-space:nowrap;letter-spacing:-.03em}
+  .monthly-periods a:last-child{margin:0}
+  .monthly-periods b{display:none}
+  .monthly-cols{gap:32px}
+  .monthly-aside{display:block}
+  .monthly-aside section+section{margin-top:26px}
+  .monthly-story h1{font-size:28px;text-wrap:pretty}
+  .monthly-essay{margin-top:27px;padding-top:21px}
+  .monthly-story p,.monthly-origin p,.monthly-story .monthly-lead,.monthly-story .monthly-lead p{font-size:16px;line-height:1.9}
+  .monthly-story .monthly-lead,.monthly-story .monthly-lead p{font-size:17px;margin-top:14px}
+  .monthly-story .monthly-note p,.monthly-story .monthly-fold p,.monthly-story .monthly-mobileNote p,.monthly-origin .monthly-muted,.monthly-story .monthly-reviewRow p,.monthly-sources>p{font-size:14px}
+  .monthly-note,.monthly-mobileNote{padding:13px 15px}
+  .monthly-reviewRow h3{font-size:19px}
+  .monthly-index{margin-top:34px}
+  .monthly-headRow{display:none}
+  .monthly-monthRow{grid-template-columns:46px minmax(0,1fr) 16px;gap:6px 12px;align-items:baseline}
+  .monthly-monthRow strong{font-size:16px}
+  .monthly-monthRow>span:nth-child(2){font-size:15px}
+  .monthly-days{grid-column:2;font-size:13px}
+  .monthly-bar{display:none}
+  .monthly-monthRow svg{grid-column:3;grid-row:1}
+  .monthly-jump,.monthly-turn{gap:12px}
+  .monthly-rawText,.monthly-quoted{padding:12px}
+  .monthly-quoted>div{grid-template-columns:26px minmax(0,1fr);gap:6px}
+  .monthly-rawText,.monthly-origin .monthly-quoted p{font-size:15px}
+  .monthly-sourceMeta{grid-template-columns:65px minmax(0,1fr)}
+}
+

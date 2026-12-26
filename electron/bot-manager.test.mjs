@@ -92,3 +92,20 @@ test('a relocated project cannot recover a paused note without approval for the 
   assert.equal(memoryCommand(profile, { ...approved, projectId:'b', sourceThreadId:undefined }, projects).allowScopeChange, undefined)
   assert.equal(memoryCommand(profile, loaded.exports.editMemory({ ...note, scopeUnavailable:false }), projects).allowScopeChange, undefined)
 })
+
+test('bundled draft skill matches standalone instructions and accepts only valid suggestions',async()=>{
+  const {readFileSync}=await import('node:fs')
+  function loadDraft(file) {
+    const {outputFiles}=buildSync({entryPoints:[file],bundle:true,platform:'node',format:'cjs',write:false})
+    const mod={exports:{}}
+    Function('module',outputFiles[0].text)(mod)
+    return mod.exports
+  }
+  const {draftSkill}=loadDraft('electron/bot-draft-skill.ts')
+  const {parseDraft}=loadDraft('src/bot-draft.ts')
+  assert.equal(draftSkill.body,readFileSync('proposal/bot-creation/bot-draft/SKILL.md','utf8').split('---')[2].trim())
+  const sample=draftSkill.body.split('\n').at(-1)
+  assert.deepEqual(parseDraft('```bot-draft\n'+sample+'\n```'),JSON.parse(sample))
+  assert.deepEqual(parseDraft('{"question":"用途？"}'),{question:'用途？'})
+  for(const text of [sample.slice(0,-1),'{"question":"a","id":"x"}','{"name":"a"}','null','[1]'])assert.equal(parseDraft(text),undefined)
+})

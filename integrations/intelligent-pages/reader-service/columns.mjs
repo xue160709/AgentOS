@@ -1,3 +1,4 @@
+import { webQueries } from "./columns/web.mjs";
 import { articleReviewQueries } from "./columns/article-review.mjs";
 import { deskQueries } from "./columns/desk.mjs";
 import { pitchQueries } from "./columns/pitches.mjs";
@@ -10,6 +11,7 @@ import { ontologyQueries } from "./columns/ontology.mjs";
 import { hciQueries } from "./columns/hci.mjs";
 
 const COLUMN_QUERY_FACTORIES = [
+  ["web", webQueries],
   ["review", articleReviewQueries],
   ["desk", deskQueries],
   ["pitches", pitchQueries],

@@ -101,6 +101,8 @@ export type CliAgentBackendTestResult = AgentBackendAvailability & {
 /** 用户发送对话的载荷 / Payload when submitting a user chat message */
 export type ClaudeChatSubmitPayload = {
   text: string
+  /** 本次选中的资料 ID。主进程还需独立判定当前对话是否允许查阅。 */
+  libraryRefs?: import('./library-contract').LibraryRef[]
   /** Main-authoritative project identity used by the Project Chat broker. */
   projectId?: string
   /** Main-only capability bit. Legacy/main-window chat payloads are stripped of it. */

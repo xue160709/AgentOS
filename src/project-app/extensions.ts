@@ -109,6 +109,7 @@ export type AppAgentSDK = {
   cancel(id: string): Promise<AppRun>
   retry(id: string, key: string, input?: AppRunInput): Promise<AppRun>
   open(id: string): Promise<{ threadId: string }>
+  openBotDraft(draft: {name:string; role:string; instructions:string}): Promise<boolean>
   pickThread(): Promise<AppTarget | null>
   history(threadId: string): Promise<AppPublicLine[]>
   followup(id: string, text: string, key: string, targetId?: string): Promise<AppRun>

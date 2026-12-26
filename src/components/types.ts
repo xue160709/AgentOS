@@ -16,7 +16,7 @@ import type {
 } from '../claude-chat-types'
 
 /** 顶部主导航视图 / Primary shell view id */
-export type AppViewId = 'memory' | 'weixin' | 'home' | 'docs' | 'settings'
+export type AppViewId = 'library' | 'memory' | 'weixin' | 'home' | 'docs' | 'settings'
 
 /** Runtime directory trust state / Runtime 目录信任状态 */
 export type RuntimeTrustStatus = 'trusted' | 'revoked'
@@ -78,7 +78,7 @@ export type RuntimeDefinition = {
 export type WorkspaceTab = {
   id: string
   runtimeDefinitionId: string
-  /** @deprecated Revision 2 compatibility only; new Workspace Runtime entries never write or follow this link. */
+  /** Owning project for imported web pages. */
   projectId?: string
   title: string
   createdAt: number
@@ -195,7 +195,7 @@ export type LocalAppRuntimeStatus = RuntimeStatus
 export type LocalAppPreviewStatus = PreviewStatus
 
 /** Project-home page preference; deliberately not part of Runtime state. */
-export type ProjectHomeViewMode = 'overview' | 'runtime'
+export type ProjectHomeViewMode = 'overview' | 'runtime' | `web:${string}`
 
 /** 设置页侧栏路由 `#settings/<id>` / Settings sidebar route fragment `#settings/<id>` */
 export type SettingsCategoryId = 'weixin' | 'general' | 'search' | 'mcp' | 'skills' | 'updates' | 'agent' | 'website-bindings' | 'developer'
@@ -220,6 +220,7 @@ export type ThreadRunStatus = 'running' | 'waiting' | 'asking'
 
 /** 会话中的一条用户或助手消息 / Transcript user or assistant message */
 export type ChatMessageItem = {
+  hadLibraryReferences?: boolean
   bot?: import('../bot-profiles').BotRef
   group?: import('../group-chat').GroupMessage
   type: 'message'

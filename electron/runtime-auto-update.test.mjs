@@ -267,15 +267,15 @@ test('refresh starts through the serve ladder when nothing is viewable, and forc
 })
 
 // `DI-RSM-501`: no entry decides static versus server on its own.
-test('build, update and new-workbench entries never hardcode static mode', () => {
+test('build, update and imported project pages never hardcode static mode', () => {
   const main = readFileSync(resolve(testDir, 'main.ts'), 'utf8')
   const buildHandler = main.slice(main.indexOf('ipcMain.handle(DESKTOP_INVOKE_CHANNELS.buildRuntime'), main.indexOf('ipcMain.handle(DESKTOP_INVOKE_CHANNELS.cancelRuntimeBuild'))
   assert.match(buildHandler, /localAppRuntimeManager\.refresh\(id\)/)
   assert.doesNotMatch(buildHandler, /mode: 'static'/)
   assert.doesNotMatch(buildHandler, /static-runtime-required/)
   const appShell = readFileSync(resolve(testDir, '../src/components/AppShell.tsx'), 'utf8')
-  const createFlow = appShell.slice(appShell.indexOf('const trustAndCreateLocalApp'), appShell.indexOf('const openExistingLocalApp'))
-  assert.match(createFlow, /startLocalApp\(result.definition.id, 'user'/)
+  const createFlow = appShell.slice(appShell.indexOf('const selectWorkspaceTab'), appShell.indexOf('const busyDialog'))
+  assert.match(createFlow, /startLocalApp\(definition.id, 'user', tab.id/)
   assert.doesNotMatch(createFlow, /buildRuntime/, 'a user start already builds when it must')
 })
 

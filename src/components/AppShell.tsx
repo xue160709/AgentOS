@@ -28,7 +28,6 @@ import {
 import { workspaceRevisionOf } from '../workspace-snapshot-resolution'
 import {
   SIDEBAR_HIDDEN_SKILLS_STORAGE_KEY,
-  SIDEBAR_WORKBENCH_STORAGE_KEY,
   SIDEBAR_PROJECT_SKILLS_STORAGE_KEY,
   SIDEBAR_WIDTH_STORAGE_KEY,
   SIDEBAR_MAX_RATIO,
@@ -49,7 +48,7 @@ import { CHAT_WORKSPACE_CLEARED_EVENT, CLAUDE_AGENT_MODEL_CATALOG_CHANGED_EVENT,
 import { defaultThreadTitleSet, getInitialLocale, translate, useI18n } from '../i18n/i18n'
 import { IconInline } from '../icon-inline'
 import type { DesktopPreferences, HomePluginRunItem, HomePluginTaskEvent } from '../desktop-types'
-import type { EditorReturnResult, RuntimeCreationResult, RuntimeInspectResult, WorkspaceTabResult, RuntimeRelocationResult } from '../desktop-api'
+import type { EditorReturnResult, RuntimeInspectResult, RuntimeRelocationResult } from '../desktop-api'
 import type { ChatModelPick, ClaudeAgentModelProvider, ClaudeAgentProviderAuthMode, ClaudeAgentSettingsSnapshot, ClaudePermissionMode } from '../claude-chat-types'
 import {
   LOCAL_PROVIDER_PRESET_CATALOG,
@@ -75,15 +74,16 @@ import type {
   ThreadRunState,
   WorkspaceProject,
   RuntimeSnapshot,
-  WorkspaceTab,
   RuntimeDefinition,
   RuntimeEvent,
 } from './types'
 import type { RecentChat } from '../cli-activity'
 import { BotWorkspace } from './bots/BotWorkspace'
 import { isBotHome } from '../bot-profiles'
+import { LibraryPage } from './library/LibraryPage'
 import { MemoryPage } from './memory/MemoryPage'
 import { AppShellSidebar } from './AppShellSidebar'
+import { allowsChat, type NavigationItem } from '../project-app/navigation'
 import { ProjectSettingsDialog, type ProjectSettingsDraft } from './ProjectSettingsDialog'
 import type { ConfigureProject } from '../project-app/contract'
 import { AppShellWorkspace, GeneralSettings, WorkbenchToolSettings } from './AppShellWorkspace'
@@ -103,12 +103,10 @@ import {
 import { BrokerSnapshotStore } from './chat/broker-snapshot-source'
 import { watchDirectory, workspaceThreadSink } from './chat/thread-directory'
 import type { ProjectChatSnapshot } from '../project-chat-contract'
-import { WorkbenchNotice } from './WorkbenchNotice'
 import { RuntimeOnboardingDialog } from './RuntimeOnboardingDialog'
 import { AgentOSPairingDialog } from './AgentOSPairingDialog'
-import { RuntimeWorkspace } from './RuntimeWorkspace'
 import { RuntimeDetailsDialog } from './RuntimeDetailsDialog'
-import { runtimeDevelopmentErrorMessageKey, applyRuntimeDevelopmentSnapshot, applyRuntimeEvents, isStaleRuntimeSnapshot, runtimeDevelopmentStatus, runtimePreviewReady, RuntimeEventBatcher, nextWorkbenchNotices, workbenchOpenAction, type WorkbenchNotices } from './runtime-event-state'
+import { runtimeDevelopmentErrorMessageKey, applyRuntimeDevelopmentSnapshot, applyRuntimeEvents, isStaleRuntimeSnapshot, runtimeDevelopmentStatus, runtimePreviewReady, RuntimeEventBatcher, workbenchOpenAction } from './runtime-event-state'
 import { projectContent } from '../project-content'
 import {
   projectRuntimeScopeId,
@@ -228,97 +226,6 @@ function RuntimeDevelopmentConflictNotice({ conflict, onFocus }: { conflict: Run
   </div>
 }
 
-function RuntimeOnlySidebar({
-  tabs,
-  notices,
-  activeTabId,
-  onNew,
-  onAddProject,
-  onDetails,
-  onSelect,
-  onClose,
-  onRename,
-}: {
-  tabs: WorkspaceTab[]
-  notices: WorkbenchNotices
-  activeTabId: string
-  onNew: () => void
-  onAddProject: () => void
-  onDetails: (id: string) => void
-  onSelect: (tabId: string) => void
-  onClose: (tabId: string) => void
-  onRename: (tabId: string, title: string) => void | Promise<boolean>
-}) {
-  const { t } = useI18n()
-  const [menu, setMenu] = useState<{ tabId: string; x: number; y: number } | null>(null)
-  const [editingId, setEditingId] = useState<string | null>(null)
-  const [editingTitle, setEditingTitle] = useState('')
-  const menuRef = useRef<HTMLDivElement>(null)
-  const returnFocusRef = useRef<HTMLElement | null>(null)
-  const openMenu = (event: ReactMouseEvent<HTMLElement>, tab: WorkspaceTab) => {
-    event.preventDefault()
-    const rect = event.currentTarget.getBoundingClientRect()
-    returnFocusRef.current = event.currentTarget
-    setMenu({ tabId: tab.id, x: event.clientX || rect.left, y: event.clientY || rect.bottom })
-  }
-  useEffect(() => {
-    if (!menu) return
-    const closeOnOutside = (event: MouseEvent) => {
-      if (!menuRef.current?.contains(event.target as Node)) setMenu(null)
-    }
-    const onKeyDown = (event: KeyboardEvent) => {
-      const items = [...(menuRef.current?.querySelectorAll<HTMLButtonElement>('[role="menuitem"]') ?? [])]
-      if (event.key === 'Escape') {
-        event.preventDefault()
-        setMenu(null)
-        requestAnimationFrame(() => returnFocusRef.current?.focus())
-      } else if (items.length && ['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) {
-        event.preventDefault()
-        const index = Math.max(0, items.indexOf(document.activeElement as HTMLButtonElement))
-        const next = event.key === 'Home' ? 0 : event.key === 'End' ? items.length - 1 : (index + (event.key === 'ArrowUp' ? -1 : 1) + items.length) % items.length
-        items[next]?.focus()
-      }
-    }
-    document.addEventListener('mousedown', closeOnOutside)
-    document.addEventListener('keydown', onKeyDown)
-    const frame = requestAnimationFrame(() => menuRef.current?.querySelector<HTMLButtonElement>('[role="menuitem"]')?.focus())
-    return () => {
-      cancelAnimationFrame(frame)
-      document.removeEventListener('mousedown', closeOnOutside)
-      document.removeEventListener('keydown', onKeyDown)
-    }
-  }, [menu])
-  const tab = menu ? tabs.find((item) => item.id === menu.tabId) : undefined
-  const submitRename = async () => {
-    if (!tab) return
-    const title = editingTitle.trim()
-    if (title.length < 1 || title.length > 64) return
-    if (await onRename(tab.id, title) !== false) setEditingId(null)
-  }
-  return <aside className="app-sidebar local-app-only-sidebar draggable" aria-label={t('runtime.section')}>
-    <div className="app-sidebar-inner">
-      <button data-mm-label={t('runtime.newTab')} type="button" className="app-sidebar-new-thread" data-testid="runtime-new-tab" onClick={onNew}><IconInline name="plus" /><span>{t('runtime.newTab')}</span></button>
-      <div className="local-app-sidebar-list runtime-tabs-list">
-        {tabs.map((item) => <div key={item.id} className={`local-app-sidebar-row runtime-tab-row${item.id === activeTabId ? ' is-active' : ''}`} data-testid="runtime-tab">
-          {editingId === item.id ? <input data-mm-label={t('runtime.rename')} autoFocus data-testid="runtime-tab-title-input" className="runtime-tab-title-input" value={editingTitle} maxLength={64} onChange={(event) => setEditingTitle(event.target.value)} onKeyDown={(event) => { if (event.key === 'Enter') { event.preventDefault(); void submitRename() } if (event.key === 'Escape') { event.preventDefault(); setEditingId(null) } }} /> : <button data-mm-label={item.title} type="button" className="local-app-sidebar-select runtime-tab-select" data-runtime-tab-id={item.id} aria-current={item.id === activeTabId ? 'page' : undefined} onClick={() => onSelect(item.id)} onContextMenu={(event) => openMenu(event, item)} onKeyDown={(event) => { if (event.key === 'ContextMenu' || (event.key === 'F10' && event.shiftKey)) { event.preventDefault(); const rect = event.currentTarget.getBoundingClientRect(); returnFocusRef.current = event.currentTarget; setMenu({ tabId: item.id, x: rect.left, y: rect.bottom }) } }}><IconInline name="folder" /><span><strong>{item.title}</strong></span><WorkbenchNotice notice={notices[item.id]} /></button>}
-          {editingId !== item.id && <button type="button" className="runtime-tab-menu-trigger"
-            data-mm-label={t('runtime.workbenchMenu', { title: item.title })} aria-label={t('runtime.workbenchMenu', { title: item.title })}
-            aria-haspopup="menu" aria-expanded={menu?.tabId === item.id} onClick={event => openMenu(event, item)}>
-            <IconInline name="moreHorizontal" />
-          </button>}
-        </div>)}
-      </div>
-      <button data-mm-label={t('shell.emptyWorkspaceAction')} type="button" className="app-sidebar-new-thread" data-testid="workbench-add-project" onClick={onAddProject}>
-        <IconInline name="folder" /><span>{t('shell.emptyWorkspaceAction')}</span>
-      </button>
-    </div>
-    {menu && tab ? <div ref={menuRef} className="app-sidebar-context-menu" data-testid="runtime-tab-menu" role="menu" style={{ left: menu.x, top: menu.y }}>
-      <button data-mm-label={t('runtime.viewRuntime')} type="button" role="menuitem" data-testid="runtime-tab-menu-details" className="app-sidebar-context-menu__item" onClick={() => { setMenu(null); onDetails(tab.id) }}>{t('runtime.viewRuntime')}</button>
-      <button data-mm-label={t('runtime.rename')} type="button" role="menuitem" data-testid="runtime-tab-menu-rename" className="app-sidebar-context-menu__item" onClick={() => { setEditingId(tab.id); setEditingTitle(tab.title); setMenu(null) }}>{t('runtime.rename')}</button>
-      <button data-mm-label={t('runtime.close')} type="button" role="menuitem" data-testid="runtime-tab-menu-close" className="app-sidebar-context-menu__item is-danger" onClick={() => { setMenu(null); onClose(tab.id) }}>{t('runtime.close')}</button>
-    </div> : null}
-  </aside>
-}
 const EYE_COMFORT_CLASS = 'is-eye-comfort'
 
 type InitialModelFormState = {
@@ -363,11 +270,9 @@ export function AppShell() {
   const [projectSettings, setProjectSettings] = useState<ProjectSettingsDraft>()
   const [pendingDeveloper, setPendingDeveloper] = useState<string>()
   const [localAppInspect, setLocalAppInspect] = useState<RuntimeInspectResult | null>(null)
-  const [localAppChooserOpen, setLocalAppChooserOpen] = useState(false)
   const [relocatingId, setRelocatingId] = useState<string | null>(null)
   const localAppBusyRef = useRef(false)
   const pendingLaunches = useRef(new Map<string, { requested: boolean }>())
-  const [workbenchNotices, setWorkbenchNotices] = useState<WorkbenchNotices>({})
   const [localAppDialogBusy, setLocalAppDialogBusy] = useState(false)
   const [localAppDialogError, setLocalAppDialogError] = useState('')
   const [workspaceSaveError, setWorkspaceSaveError] = useState('')
@@ -381,12 +286,8 @@ export function AppShell() {
   const restoredLocalAppsRef = useRef<Set<string>>(new Set())
   const localAppDialogOpenRef = useRef(false)
   const localAppEntryRef = useRef<HTMLElement | null>(null)
-  const localAppFocusTabIdRef = useRef<string | null>(null)
   const localAppVisibilitySeqRef = useRef(0)
   const projectRuntimeRequestRef = useRef(0)
-  const [showWorkbenchInSidebar, setShowWorkbenchInSidebar] = useState(() =>
-    readStoredBoolean(SIDEBAR_WORKBENCH_STORAGE_KEY, true),
-  )
   const [showProjectSkillsInSidebar, setShowProjectSkillsInSidebar] = useState(() =>
     readStoredBoolean(SIDEBAR_PROJECT_SKILLS_STORAGE_KEY, true),
   )
@@ -414,6 +315,11 @@ export function AppShell() {
   const [hiddenSkillPathsByProject, setHiddenSkillPathsByProject] = useState<Record<string, string[]>>(() =>
     readHiddenSkillPathsMap(),
   )
+  const [menuTarget, setMenuTarget] = useState<{ projectId: string; id: string }>()
+  const [applicationMenus, setApplicationMenus] = useState<Record<string, NavigationItem[]>>({})
+  const publishMenu = useCallback((projectId: string, items: NavigationItem[]) => {
+    setApplicationMenus(old => ({ ...old, [projectId]: items }))
+  }, [])
   const [homeModeResetKey, setHomeModeResetKey] = useState(0)
   const [initialModelForm, setInitialModelForm] = useState<InitialModelFormState>(() => createInitialModelFormState())
   const [initialModelEnabled, setInitialModelEnabled] = useState(false)
@@ -599,11 +505,6 @@ export function AppShell() {
     workspaceCommandClient.dispose()
   }, [workspaceCommandClient])
 
-  const updateShowWorkbenchInSidebar = useCallback((enabled: boolean) => {
-    setShowWorkbenchInSidebar(enabled)
-    writeStoredBoolean(SIDEBAR_WORKBENCH_STORAGE_KEY, enabled)
-  }, [])
-
   const updateShowProjectSkillsInSidebar = useCallback((enabled: boolean) => {
     setShowProjectSkillsInSidebar(enabled)
     writeStoredBoolean(SIDEBAR_PROJECT_SKILLS_STORAGE_KEY, enabled)
@@ -687,15 +588,17 @@ export function AppShell() {
   const projectDefaultStatus = !activeProject || isBotHome(activeProject.id) || !window.desktop?.getAgentModeSettings
     ? undefined : !loadedDefault ? 'loading' : loadedDefault.failed ? 'error' : undefined
   const activeThread = activeWorkspace.thread
-  const activeWorkspaceTab = activeWorkspace.workspaceTab
-  const activeRuntimeDefinition = activeWorkspace.runtimeDefinition
+  const homePreference = activeProject && !activeProject.space?.home?.enabled
+    ? chatWorkspace?.projectHomeViewModes[activeProject.id] : undefined
+  const savedPage = activeProject && !activeThread && homePreference?.startsWith('web:')
+    ? chatWorkspace?.workspaceTabs.find(page => page.projectId === activeProject.id && page.id === homePreference.slice(4))
+    : undefined
+  const activeWorkspaceTab = activeWorkspace.workspaceTab ?? savedPage
+  const activeRuntimeDefinition = activeWorkspace.runtimeDefinition ?? (savedPage
+    ? chatWorkspace?.runtimeDefinitions.find(d => d.id === savedPage.runtimeDefinitionId) : undefined)
   useEffect(() => { ++returnRequest.current; setEditorNotice(undefined) }, [activeProject?.id, activeWorkspaceTab?.id])
   const visibleWorkbenchId = activeViewId === 'home' && !recent ? activeWorkspaceTab?.id : undefined
   useEffect(() => { setEditFailure(undefined) }, [visibleWorkbenchId, activeProject?.id])
-  useEffect(() => {
-    setWorkbenchNotices(previous => nextWorkbenchNotices(previous, chatWorkspace?.workspaceTabs ?? [], runtimeStates, visibleWorkbenchId))
-  }, [chatWorkspace?.workspaceTabs, runtimeStates, visibleWorkbenchId])
-
   const activeWorkspaceRuntimeDevelopment = activeRuntimeDefinition
     ? runtimeDevelopmentStates[workspaceRuntimeScopeId(activeRuntimeDefinition.id)]
     : undefined
@@ -717,9 +620,7 @@ export function AppShell() {
     if (activeProject && !activeThread?.bot && !isBotHome(activeProject.id)) void window.weixin?.invoke({ type: 'model', pick: wxPick }).catch(() => {})
   }, [activeProject?.id, activeThread?.bot, wxPick, activeViewId, settingsCategory])
   // A linked app never starts the legacy Runtime, even if an old preview preference remains.
-  const projectHomeViewMode = activeProject && !activeProject.space?.home?.enabled
-    ? chatWorkspace?.projectHomeViewModes[activeProject.id] ?? 'overview'
-    : 'overview'
+  const projectHomeViewMode = !activeWorkspaceTab && homePreference === 'runtime' ? 'runtime' : 'overview'
   const projectRuntimeMountId = useMemo(
     () => activeProject ? createId('project-mount') : '',
     [activeProject?.id, activeProject?.path],
@@ -808,7 +709,7 @@ export function AppShell() {
     void refreshProjectChatSnapshot(activeProject.id)
   }, [activeProject?.id, refreshProjectChatSnapshot])
 
-  // 工作台可以先于第一个普通项目添加。用不需要项目身份的只读通道确认新版 Chat 可用。
+  // 创建首个项目时，用不需要项目身份的只读通道确认新版 Chat 可用。
   useEffect(() => {
     const api = window.projectChat
     if (!api || activeProject || (!activeWorkspaceTab && !projectSettings) || projectChatReadiness !== 'probing') return
@@ -1138,22 +1039,16 @@ export function AppShell() {
 
 
   useEffect(() => {
-    const open = Boolean(localAppInspect || localAppChooserOpen || runtimeDetailsTab)
+    const open = Boolean(localAppInspect || runtimeDetailsTab)
     const wasOpen = localAppDialogOpenRef.current
     localAppDialogOpenRef.current = open
     if (open !== wasOpen) window.dispatchEvent(new CustomEvent(RUNTIME_PREVIEW_MODAL_EVENT, { detail: { active: open } }))
     if (wasOpen && !open) {
       requestAnimationFrame(() => {
-        const focusTabId = localAppFocusTabIdRef.current
-        localAppFocusTabIdRef.current = null
-        const tab = focusTabId
-          ? [...document.querySelectorAll<HTMLElement>('[data-runtime-tab-id]')]
-              .find((element) => element.dataset.runtimeTabId === focusTabId)
-          : null
-        ;(tab ?? (localAppEntryRef.current?.isConnected ? localAppEntryRef.current : null) ?? document.querySelector<HTMLElement>('[data-testid="runtime-new-tab"]'))?.focus()
+        if (localAppEntryRef.current?.isConnected) localAppEntryRef.current.focus()
       })
     }
-  }, [localAppChooserOpen, localAppInspect, runtimeDetailsTab])
+  }, [localAppInspect, runtimeDetailsTab])
 
   const loadProjectDefaultModelPick = useCallback(async (project = activeProject) => {
     const request = ++defaultLoad.current
@@ -1595,6 +1490,11 @@ export function AppShell() {
 
   const createThreadInProject = useCallback(
     (projectId?: string, options: CreateWorkspaceThreadOptions = {}) => {
+      const target = chatWorkspaceRef.current?.projects.find(p => p.id === (projectId ?? activeProject?.id))
+      if (target && !allowsChat(target)) {
+        setHeaderStatus(t('sidebar.chatDisabled'))
+        return
+      }
       const activate = options.activate !== false
       if (projectChatEnabled) {
         const targetProjectId = regularProject(projectId ?? activeProject?.id)
@@ -1900,8 +1800,9 @@ export function AppShell() {
   }, [createBrokerThread, createThreadInProject, projectChatEnabled])
 
   const selectProject = useCallback(
-    (requested: string) => {
+    (requested: string, navigationId?: string) => {
       const projectId = regularProject(requested)
+      setMenuTarget(projectId && navigationId ? { projectId, id: navigationId } : undefined)
       if (!projectId) return
       chatIntent.current++
       void hideActiveLocalAppPreview()
@@ -2038,13 +1939,13 @@ export function AppShell() {
     if (action === 'locate' && !runtimeStates[definition.id]) reportWorkbenchFailure(definition.id, 'local-app-trust-required')
     if (activeWorkspaceTab?.id !== tabId) void hideActiveLocalAppPreview()
     setSelectedProjectSkill(null)
-    // Workspace selection is view state only. Legacy tab.projectId remains
-    // readable for rollback, but the Revision 3 entry never follows it.
-    updateChatWorkspace((prev) => prev.workspaceTabs.some((tab) => tab.id === tabId)
-      ? { ...prev, activeWorkspaceTabId: tabId, activeLocalAppTabId: tabId, activeThreadId: '' }
-      : prev)
+    if (!tab.projectId) return
+    updateChatWorkspace(prev => ({
+      ...workspaceSession.selectProject(prev, tab.projectId!),
+      activeWorkspaceTabId: tabId, activeLocalAppTabId: tabId,
+    }))
     goHome()
-  }, [activeWorkspaceTab?.id, goHome, reportWorkbenchFailure, runtimeDevelopmentStates, runtimeStates, hideActiveLocalAppPreview, startLocalApp, updateChatWorkspace])
+  }, [activeWorkspaceTab?.id, goHome, reportWorkbenchFailure, runtimeDevelopmentStates, runtimeStates, hideActiveLocalAppPreview, startLocalApp, updateChatWorkspace, workspaceSession])
 
   const busyDialog = useCallback(async (operation: () => Promise<void>) => {
     if (localAppBusyRef.current) return
@@ -2075,19 +1976,10 @@ export function AppShell() {
     })
   }, [busyDialog, t])
 
-  const openLocalAppEntry = useCallback(async (event?: ReactMouseEvent<HTMLElement>) => {
-    setRelocatingId(null)
-    localAppEntryRef.current = event?.currentTarget ?? (document.activeElement instanceof HTMLElement ? document.activeElement : null)
-    setLocalAppDialogError('')
-    // 首次添加也先展示支持的项目结构，确认选择后才打开系统文件夹选择器。
-    await hideActiveLocalAppPreview()
-    setLocalAppChooserOpen(true)
-  }, [hideActiveLocalAppPreview])
-
-  const trustAndCreateLocalApp = useCallback(async (draft: Pick<RuntimeDefinition, 'rootPath' | 'name'>) => {
+  const confirmPageRelocation = useCallback(async (draft: Pick<RuntimeDefinition, 'rootPath' | 'name'>) => {
     await busyDialog(async () => {
       const desktop = window.desktop
-      if (!desktop?.getChatWorkspace || !desktop.createWorkspaceTab) throw new Error('runtime-unavailable')
+      if (!desktop?.getChatWorkspace || !relocatingId) throw new Error('runtime-unavailable')
       // 先保存其余工作区修改。只在主进程持久化并读回后发布，取消时不授权。
       await workspaceSession.flush()
       const authoritative = await desktop.getChatWorkspace()
@@ -2100,75 +1992,16 @@ export function AppShell() {
         flushSync(() => {
           adoptAuthoritativeSnapshot(result.workspace)
           setLocalAppInspect(null)
-          setLocalAppChooserOpen(false)
           setRelocatingId(null)
         })
         persistChatWorkspaceStateToLocalStorage(result.workspace)
-        if (!result.workspace.workspaceTabs.some(tab => tab.runtimeDefinitionId === relocatingId)) {
-          const reopened = await desktop.openWorkspaceTab?.(relocatingId, workspaceRevisionOf(result.workspace))
-          if (!reopened?.ok) { setWorkspaceSaveError(t('runtime.workspaceSaveFailed')); return }
-          restoredLocalAppsRef.current.add(reopened.tab.id)
-          flushSync(() => { adoptAuthoritativeSnapshot(reopened.workspace); goHome() })
-          persistChatWorkspaceStateToLocalStorage(reopened.workspace)
-          void startLocalApp(relocatingId, 'user', reopened.tab.id)
-        } else if (result.runtime) setRuntimeStates(previous => mergeAcceptedRuntime(previous, result.runtime!))
+        if (result.runtime) setRuntimeStates(previous => mergeAcceptedRuntime(previous, result.runtime!))
         else reportWorkbenchFailure(relocatingId, result.warning)
         if (result.warning) setWorkspaceSaveError(result.warning)
         return
       }
-      const result: RuntimeCreationResult = await desktop.createWorkspaceTab(draft.rootPath, revision, draft.name)
-      if (!result.ok) { setLocalAppDialogError(t('runtime.addFailed')); return }
-      setWorkspaceSaveError('')
-      localAppFocusTabIdRef.current = result.tab.id
-      restoredLocalAppsRef.current.add(result.tab.id)
-      flushSync(() => {
-        adoptAuthoritativeSnapshot(result.workspace)
-        setLocalAppInspect(null)
-        setLocalAppChooserOpen(false)
-        goHome()
-      })
-      persistChatWorkspaceStateToLocalStorage(result.workspace)
-      // 保存完成就释放弹窗，后续准备在后台进行，不阻止继续添加。
-      void startLocalApp(result.definition.id, 'user', result.tab.id)
     })
-  }, [adoptAuthoritativeSnapshot, busyDialog, goHome, relocatingId, reportWorkbenchFailure, startLocalApp, t, workspaceSession])
-
-  const openExistingLocalApp = useCallback(async (definition: RuntimeDefinition) => {
-    if (!chatWorkspace) return
-    const existingWorkbench = chatWorkspace.workspaceTabs.find((item) => item.runtimeDefinitionId === definition.id)
-    if (existingWorkbench) {
-      localAppFocusTabIdRef.current = existingWorkbench.id
-      setLocalAppChooserOpen(false)
-      setLocalAppInspect(null)
-      selectWorkspaceTab(existingWorkbench.id)
-      return
-    }
-    if (!window.desktop?.openWorkspaceTab || !window.desktop?.getChatWorkspace) {
-      setLocalAppDialogError(t('runtime.workspaceSaveFailed'))
-      return
-    }
-    await workspaceSession.flush()
-    const authoritative = await window.desktop.getChatWorkspace()
-    if (!authoritative) throw new Error('workspace-unavailable')
-    const result: WorkspaceTabResult = await window.desktop.openWorkspaceTab(definition.id, workspaceRevisionOf(authoritative))
-    if (!result.ok) {
-      if (result.code === 'trust-required') {
-        setRelocatingId(definition.id)
-        setLocalAppInspect({ ok: false, rootPath: definition.rootPath, code: 'path-missing', message: result.message })
-      } else setLocalAppDialogError(t('runtime.workspaceSaveFailed'))
-      return
-    }
-    localAppFocusTabIdRef.current = result.tab.id
-    restoredLocalAppsRef.current.add(result.tab.id)
-    flushSync(() => {
-      adoptAuthoritativeSnapshot(result.workspace)
-      goHome()
-      setLocalAppChooserOpen(false)
-      setLocalAppInspect(null)
-    })
-    persistChatWorkspaceStateToLocalStorage(result.workspace)
-    void startLocalApp(result.definition.id, 'user', result.tab.id)
-  }, [adoptAuthoritativeSnapshot, chatWorkspace, goHome, selectWorkspaceTab, startLocalApp, t, workspaceSession])
+  }, [adoptAuthoritativeSnapshot, busyDialog, relocatingId, reportWorkbenchFailure, t, workspaceSession])
 
   const stopLocalApp = useCallback((localAppId: string) => {
     const request = window.desktop?.stopRuntime?.(localAppId, 'user')
@@ -2207,66 +2040,6 @@ export function AppShell() {
     }).catch(() => undefined)
   }, [])
 
-  const closeLocalAppTab = useCallback(async (tabId: string) => {
-    const current = chatWorkspace
-    const tab = current?.workspaceTabs.find((item) => item.id === tabId)
-    if (!tab || !window.desktop?.closeWorkspaceTab || !window.desktop?.getChatWorkspace) return
-
-    try {
-      // Renderer state may include a pending chat/project update.  Flush it
-      // first, then ask Main for its authoritative revision so a close cannot
-      // overwrite a concurrent durable workspace change.
-      await workspaceSession.flush()
-      const authoritative = await window.desktop.getChatWorkspace()
-      if (!authoritative) throw new Error(t('runtime.workspaceSaveFailed'))
-      const result = await window.desktop.closeWorkspaceTab(tabId, workspaceRevisionOf(authoritative))
-      if (!result.ok) {
-        setWorkspaceSaveError(result.message)
-        return
-      }
-
-      // Only publish the authoritative post-commit snapshot.  Main closes the
-      // Preview and releases the Runtime consumer after this durable commit;
-      // there is intentionally no optimistic renderer deletion/release path.
-      flushSync(() => adoptAuthoritativeSnapshot(result.workspace))
-      persistChatWorkspaceStateToLocalStorage(result.workspace)
-      setWorkspaceSaveError(result.warning ?? '')
-      setRuntimeStates((current) => {
-        if (result.runtime) return mergeAcceptedRuntime(current, result.runtime)
-        const next = { ...current }
-        delete next[result.runtimeDefinitionId]
-        return next
-      })
-      requestAnimationFrame(() => {
-        const activeTabId = result.workspace.activeWorkspaceTabId
-        const runtimeTabButtons = [...document.querySelectorAll<HTMLElement>('[data-runtime-tab-id]')]
-        const active = runtimeTabButtons.find((element) => element.dataset.runtimeTabId === activeTabId)
-        ;(active ?? document.querySelector<HTMLElement>('[data-testid="runtime-new-tab"]'))?.focus()
-      })
-    } catch (error) {
-      setWorkspaceSaveError(error instanceof Error && error.message ? error.message : t('runtime.workspaceSaveFailed'))
-    }
-  }, [chatWorkspace, setChatWorkspace, t, workspaceSession])
-
-  const renameLocalAppTab = useCallback(async (tabId: string, title: string): Promise<boolean> => {
-    if (!window.desktop?.renameWorkspaceTab || !window.desktop.getChatWorkspace) return false
-    try {
-      const authoritative = await window.desktop.getChatWorkspace()
-      if (!authoritative) return false
-      const result = await window.desktop.renameWorkspaceTab(tabId, title, workspaceRevisionOf(authoritative))
-      if (!result.ok) {
-        setWorkspaceSaveError(result.message)
-        return false
-      }
-      flushSync(() => adoptAuthoritativeSnapshot(result.workspace))
-      persistChatWorkspaceStateToLocalStorage(result.workspace)
-      return true
-    } catch (error) {
-      setWorkspaceSaveError(error instanceof Error ? error.message : t('runtime.renameFailed'))
-      return false
-    }
-  }, [setChatWorkspace, t])
-
   const reloadLocalAppPreview = useCallback((tabId: string, localAppId: string) => {
     // `C-RSM-503`: ↻ means "show me the latest". Ask Main first: a rebuild
     // replaces the Preview with a new generation, and reloading before it
@@ -2299,26 +2072,11 @@ export function AppShell() {
   }, [inspectLocalApp])
 
   useEffect(() => {
-    if (!chatWorkspace || !window.desktop?.startRuntime) return
-    const pending: Array<{ definitionId: string; tabId: string }> = []
-    for (const definition of chatWorkspace.runtimeDefinitions) {
-      if (!definition.autoStart || definition.trustStatus !== 'trusted') continue
-      for (const tab of chatWorkspace.workspaceTabs.filter((item) => item.runtimeDefinitionId === definition.id)) {
-        if (restoredLocalAppsRef.current.has(tab.id)) continue
-        restoredLocalAppsRef.current.add(tab.id)
-        pending.push({ definitionId: definition.id, tabId: tab.id })
-      }
-    }
-    // Starting several npm processes at once makes the active tab slower and
-    // can saturate disk/CPU. Restore the visible tab first, then warm the rest
-    // sequentially in the background.
-    pending.sort((left, right) => Number(right.tabId === chatWorkspace.activeWorkspaceTabId) - Number(left.tabId === chatWorkspace.activeWorkspaceTabId))
-    void (async () => {
-      for (const item of pending) {
-        if (!pendingLaunches.current.has(item.tabId)) await startLocalApp(item.definitionId, 'restore', item.tabId)
-      }
-    })()
-  }, [chatWorkspace, startLocalApp])
+    if (!activeWorkspaceTab || !activeRuntimeDefinition || activeViewId !== 'home' || recent) return
+    if (activeRuntimeDefinition.trustStatus !== 'trusted' || restoredLocalAppsRef.current.has(activeWorkspaceTab.id)) return
+    restoredLocalAppsRef.current.add(activeWorkspaceTab.id)
+    void startLocalApp(activeRuntimeDefinition.id, 'restore', activeWorkspaceTab.id)
+  }, [activeWorkspaceTab, activeRuntimeDefinition, activeViewId, recent, startLocalApp])
 
   const updateInitialModelField = useCallback(
     <K extends keyof InitialModelFormState>(field: K, value: InitialModelFormState[K]) => {
@@ -2854,11 +2612,11 @@ export function AppShell() {
     [],
   )
 
-  // --- 应用内视图导航历史（支撑左上角前进/后退键在项目、对话、技能、工作台标签与设置间切换）---
+  // --- 应用内视图导航历史（支撑左上角前进/后退键在项目、对话、技能、项目网页与设置间切换）---
 
   const isNavigationEntryValid = useCallback(
     (entry: AppNavigationEntry): boolean => {
-      if (entry.kind === 'settings' || entry.kind === 'memory' || entry.kind === 'weixin') return true
+      if (entry.kind === 'settings' || entry.kind === 'library' || entry.kind === 'memory' || entry.kind === 'weixin') return true
       const workspace = chatWorkspace
       if (!workspace) return false
       if (entry.kind === 'workspace-tab') {
@@ -2879,6 +2637,7 @@ export function AppShell() {
 
   const currentNavigationEntry = useMemo<AppNavigationEntry | null>(() => {
     if (!chatWorkspace) return null
+    if (activeViewId === 'library') return { kind: 'library' }
     if (activeViewId === 'memory') return { kind: 'memory' }
     if (activeViewId === 'weixin') return { kind: 'weixin' }
     if (activeViewId === 'settings') {
@@ -2920,6 +2679,7 @@ export function AppShell() {
 
   const applyNavigationEntry = useCallback(
     (entry: AppNavigationEntry) => {
+      if (entry.kind === 'library') { navigateAppView('library'); return }
       if (entry.kind === 'memory') { navigateAppView('memory'); return }
       if (entry.kind === 'weixin') { navigateAppView('weixin'); return }
       if (entry.kind === 'settings') {
@@ -2932,7 +2692,7 @@ export function AppShell() {
         setSelectedProjectSkill(null)
         updateChatWorkspace((prev) =>
           prev.workspaceTabs.some((tab) => tab.id === entry.tabId)
-            ? { ...prev, activeWorkspaceTabId: entry.tabId, activeLocalAppTabId: entry.tabId, activeThreadId: '' }
+            ? { ...prev, activeProjectId: prev.workspaceTabs.find(t => t.id === entry.tabId)?.projectId ?? prev.activeProjectId, activeWorkspaceTabId: entry.tabId, activeLocalAppTabId: entry.tabId, activeThreadId: '' }
             : prev,
         )
         goHome()
@@ -3079,7 +2839,7 @@ export function AppShell() {
         <button className="btn btn-ghost" type="button" data-mm-label={t('sidebar.backToApp')}
           onClick={() => navigateAppView('home')}>{t('sidebar.backToApp')}</button>
         <Suspense fallback={null}>
-          <GeneralSettings showWorkbench={showWorkbenchInSidebar} onShowWorkbenchChange={updateShowWorkbenchInSidebar}
+          <GeneralSettings
             enabled={showProjectSkillsInSidebar} onEnabledChange={updateShowProjectSkillsInSidebar} />
         </Suspense>
       </div>
@@ -3181,6 +2941,8 @@ export function AppShell() {
   const workbenchDialogs = <>
     {projectSettings && <ProjectSettingsDialog
       {...projectSettings}
+      pages={projectSettings.project ? chatWorkspace.workspaceTabs.filter(t => t.projectId === projectSettings.project?.id) : []}
+      pageMode={projectSettings.project && chatWorkspace.projectHomeViewModes[projectSettings.project.id]}
       projects={userProjects}
       canDevelop={runtimeDevelopmentEnabled}
       onClose={() => setProjectSettings(undefined)}
@@ -3189,15 +2951,12 @@ export function AppShell() {
     />}
     <RuntimeOnboardingDialog
       inspect={localAppInspect}
-      chooserOpen={localAppChooserOpen}
       relocating={Boolean(relocatingId)}
-      existingDefinitions={chatWorkspace.runtimeDefinitions.filter((definition) => definition.owner.kind === 'workspace')}
       busy={localAppDialogBusy}
       error={localAppDialogError}
-      onCancel={() => { setLocalAppInspect(null); setLocalAppChooserOpen(false); setRelocatingId(null); setLocalAppDialogError('') }}
+      onCancel={() => { setLocalAppInspect(null); setRelocatingId(null); setLocalAppDialogError('') }}
       onChooseNew={() => { void inspectLocalApp() }}
-      onOpenExisting={(definition) => void busyDialog(() => openExistingLocalApp(definition))}
-      onTrust={(definition) => void trustAndCreateLocalApp(definition)}
+      onTrust={(definition) => void confirmPageRelocation(definition)}
     />
     {runtimeDetailsTab && runtimeDetailsDefinition ? <RuntimeDetailsDialog
       tab={runtimeDetailsTab}
@@ -3219,11 +2978,11 @@ export function AppShell() {
     /> : null}
   </>
 
-  if (!activeProject && activeViewId === 'memory') {
+  if (!activeProject && (activeViewId === 'memory' || activeViewId === 'library')) {
     return <div className="app-shell" id="app-shell"><main className="memory-standalone">
       <button className="btn btn-ghost no-drag" type="button" data-mm-label={t('sidebar.backToApp')}
         onClick={() => navigateAppView('home')}>{t('sidebar.backToApp')}</button>
-      <MemoryPage />
+      {activeViewId === 'library' ? <LibraryPage onAsk={async () => false} /> : <MemoryPage />}
     </main></div>
   }
   const openingMcp = activeViewId === 'settings' && settingsCategory === 'mcp'
@@ -3238,7 +2997,7 @@ export function AppShell() {
       </main>
     </div>
   }
-  if (chatWorkspace.projects.length === 0 && chatWorkspace.workspaceTabs.length === 0 && !openingMcp) {
+  if (chatWorkspace.projects.length === 0 && !openingMcp) {
     return (
       <div className="app-shell app-shell-empty" id="app-shell">
         {pairingDialog}
@@ -3249,11 +3008,8 @@ export function AppShell() {
             <h1>{t('shell.emptyWorkspaceHeading')}</h1>
             <p>{t('shell.emptyWorkspaceBody')}</p>
             <div className="app-shell-empty__shortcuts">
-              <button type="button" data-mm-label={t('runtime.firstOpen')} data-testid="workbench-first-open"
-                className="btn btn-ghost workbench-first-open" disabled={localAppDialogBusy || initialModelBusy} onClick={openLocalAppEntry}>
-                <IconInline name="folder" />{t('runtime.firstOpen')}
-              </button>
               <button type="button" className="btn btn-ghost" data-mm-label={t('shell.viewMemory')} onClick={() => navigateAppView('memory')}>{t('shell.viewMemory')}</button>
+              <button type="button" data-testid="library-nav" className="btn btn-ghost" data-mm-label={t('shell.viewLibrary')} onClick={() => navigateAppView('library')}>{t('shell.viewLibrary')}</button>
             </div>
           </header>
 
@@ -3529,49 +3285,6 @@ export function AppShell() {
         </main>
       </div>
     }
-    if (activeWorkspaceTab && activeRuntimeDefinition && activeViewId === 'home') {
-      const localTabs = chatWorkspace.workspaceTabs
-      return (
-        <div className={`app-shell${isWindows ? ' is-platform-win32' : ''}`} id="app-shell">
-          {pairingDialog}
-          <div className="app-body">
-            <WorkspaceSaveErrorNotice error={workspaceSaveError} retrying={workspaceSaveRetrying} onRetry={() => void retryWorkspaceSave()} retryLabel={t('runtime.retryWorkspaceSave')} />
-            {runtimeFeedback}
-            <RuntimeOnlySidebar
-              tabs={localTabs}
-              notices={workbenchNotices}
-              activeTabId={activeWorkspaceTab.id}
-              onNew={() => { void openLocalAppEntry() }}
-              onAddProject={() => void createProject('existing')}
-              onDetails={setRuntimeDetailsTabId}
-              onSelect={selectWorkspaceTab}
-              onClose={(tabId) => { void closeLocalAppTab(tabId) }}
-              onRename={renameLocalAppTab}
-            />
-            <main className="app-main local-app-only-main" role="main">
-              <RuntimeWorkspace
-                tab={activeWorkspaceTab}
-                definition={activeRuntimeDefinition}
-                runtime={runtimeStates[activeRuntimeDefinition.id] ?? null}
-                onRetry={() => startLocalApp(activeRuntimeDefinition.id)}
-                onRestart={() => restartLocalApp(activeRuntimeDefinition.id)}
-                onStop={() => stopLocalApp(activeRuntimeDefinition.id)}
-                onReload={() => reloadLocalAppPreview(activeWorkspaceTab.id, activeRuntimeDefinition.id)}
-                onRelocate={() => relocateLocalApp(activeRuntimeDefinition.id)}
-                onBuild={() => buildLocalApp(activeRuntimeDefinition.id)}
-                onCancelBuild={() => cancelLocalAppBuild(activeRuntimeDefinition.id, runtimeStates[activeRuntimeDefinition.id]?.buildId)}
-                runtimeDevelopment={activeWorkspaceRuntimeDevelopment}
-                onResumeDevelopment={runtimeDevelopmentEnabled ? () => resumeEditor({ kind: 'workspace-runtime', workspaceTabId: activeWorkspaceTab.id }) : undefined}
-                onRepair={runtimeDevelopmentEnabled ? kind => runRuntimeDevelopmentAction({ kind: 'workspace-runtime', workspaceTabId: activeWorkspaceTab.id }, undefined, kind) : undefined}
-                onDevelopmentAction={runtimeDevelopmentEnabled ? () => void runRuntimeDevelopmentAction({ kind: 'workspace-runtime', workspaceTabId: activeWorkspaceTab.id }, activeWorkspaceRuntimeDevelopment) : undefined}
-              />
-            </main>
-          </div>
-          {editorFeedback}
-          {workbenchDialogs}
-        </div>
-      )
-    }
     if (activeViewId === 'settings' && settingsCategory === 'mcp') {
       return (
         <div className={`app-shell${isWindows ? ' is-platform-win32' : ''} is-shell-settings`} id="app-shell">
@@ -3617,7 +3330,7 @@ export function AppShell() {
   // --- Primary layout once a project exists: sidebar rail + workspace stack / 存在项目后的主布局：侧栏轨道 + 工作区堆叠 ---
   // 首页、对话和本地应用共用路由，但在语音上下文里是不同的操作范围。
   const homeScope = activeRuntimeDefinition ? 'runtime' : activeThread ? 'chat' : 'home'
-  const multimodalPageId = activeViewId === 'memory' ? 'agentos.page.memory' : activeViewId === 'weixin' ? 'agentos.page.weixin' :
+  const multimodalPageId = activeViewId === 'library' ? 'agentos.page.library' : activeViewId === 'memory' ? 'agentos.page.memory' : activeViewId === 'weixin' ? 'agentos.page.weixin' :
     activeViewId === 'settings'
       ? `agentos.page.settings.${settingsCategory}`
       : activeViewId === 'docs'
@@ -3628,13 +3341,13 @@ export function AppShell() {
     chat: t('nav.home'),
     runtime: t('localApp.section'),
   }
-  const multimodalPageTitle = activeViewId === 'memory' ? t('shell.viewMemory') : activeViewId === 'weixin' ? t('wx.title') :
+  const multimodalPageTitle = activeViewId === 'library' ? t('shell.viewLibrary') : activeViewId === 'memory' ? t('shell.viewMemory') : activeViewId === 'weixin' ? t('wx.title') :
     activeViewId === 'settings'
       ? t(settingsWorkspaceTitleKey(settingsCategory))
       : activeViewId === 'docs'
         ? t(VIEW_HEADING_KEYS.docs)
         : homeTitle[homeScope]
-  const multimodalPageRoute = activeViewId === 'memory' ? '#memory' : activeViewId === 'weixin' ? '#weixin' :
+  const multimodalPageRoute = activeViewId === 'library' ? '#library' : activeViewId === 'memory' ? '#memory' : activeViewId === 'weixin' ? '#weixin' :
     activeViewId === 'settings'
       ? `#settings/${settingsCategory}`
       : activeViewId === 'docs'
@@ -3678,6 +3391,12 @@ export function AppShell() {
           <WorkspaceSaveErrorNotice error={workspaceSaveError} retrying={workspaceSaveRetrying} onRetry={() => void retryWorkspaceSave()} retryLabel={t('runtime.retryWorkspaceSave')} />
           {runtimeFeedback}
           <AppShellSidebar
+            menuTarget={menuTarget}
+            applicationMenus={applicationMenus}
+            onOpenLibrary={() => {
+              void hideActiveLocalAppPreview()
+              navigateAppView('library')
+            }}
             onOpenMemory={() => {
               void hideActiveLocalAppPreview()
               navigateAppView('memory')
@@ -3704,7 +3423,6 @@ export function AppShell() {
             activeProjectId={chatWorkspace.activeProjectId}
             activeThreadId={chatWorkspace.activeThreadId}
             collapsedProjectIds={chatWorkspace.sidebarPrefs.collapsedProjectIds}
-            showWorkbench={showWorkbenchInSidebar}
             showProjectSkills={showProjectSkillsInSidebar}
             projectSkillStates={projectSkillStates}
             selectedProjectSkill={selectedProjectSkill}
@@ -3715,17 +3433,8 @@ export function AppShell() {
             onGoForward={goForward}
             onCreateProject={createProject}
             workspaceTabs={chatWorkspace.workspaceTabs}
-            activeWorkspaceTabId={chatWorkspace.activeWorkspaceTabId}
-            workbenchNotices={workbenchNotices}
-            runtimeStates={runtimeStates}
             runtimeDevelopmentStates={runtimeDevelopmentStates}
-            onNewRuntime={openLocalAppEntry}
             onSelectWorkspaceTab={selectWorkspaceTab}
-            onCloseWorkspaceTab={closeLocalAppTab}
-            onRenameWorkspaceTab={renameLocalAppTab}
-            onRuntimeDevelopmentAction={runtimeDevelopmentEnabled ? (tab, snapshot) => {
-              void runRuntimeDevelopmentAction({ kind: 'workspace-runtime', workspaceTabId: tab.id }, snapshot)
-            } : undefined}
             onViewWorkspaceRuntime={(tab) => setRuntimeDetailsTabId(tab.id)}
             onOpenSearch={() => window.dispatchEvent(new CustomEvent('agentos:open-search', { detail: { scope: 'all' } }))}
             onOpenSettingsCategory={openSettingsCategory}
@@ -3753,6 +3462,13 @@ export function AppShell() {
             onSplitterPointerDown={handleSidebarPointerDown}
           />
           <AppShellWorkspace
+            navigationId={menuTarget?.projectId === activeProject.id ? menuTarget.id : undefined}
+            publishMenu={publishMenu}
+            onReturnToChat={() => navigateAppView('home')}
+            onOpenLibrary={() => {
+              void hideActiveLocalAppPreview()
+              navigateAppView('library')
+            }}
             onOpenMemory={() => {
               void hideActiveLocalAppPreview()
               navigateAppView('memory')
@@ -3768,7 +3484,7 @@ export function AppShell() {
             activeWorkspaceTab={activeWorkspaceTab}
             activeRuntimeDefinition={activeRuntimeDefinition}
             activeRuntime={activeRuntimeDefinition ? runtimeStates[activeRuntimeDefinition.id] ?? null : null}
-            onRetryRuntime={activeRuntimeDefinition ? () => startLocalApp(activeRuntimeDefinition.id) : undefined}
+            onRetryRuntime={activeRuntimeDefinition ? () => startLocalApp(activeRuntimeDefinition.id, 'user', activeWorkspaceTab?.id) : undefined}
             onRestartRuntime={activeRuntimeDefinition ? () => restartLocalApp(activeRuntimeDefinition.id) : undefined}
             onStopRuntime={activeRuntimeDefinition ? () => stopLocalApp(activeRuntimeDefinition.id) : undefined}
             onReloadRuntime={activeWorkspaceTab && activeRuntimeDefinition ? () => reloadLocalAppPreview(activeWorkspaceTab.id, activeRuntimeDefinition.id) : undefined}
@@ -3827,9 +3543,7 @@ export function AppShell() {
             projectSkills={projectSkillStates[activeProject.id]?.skills ?? []}
             onRunProjectSkill={runProjectSkill}
             onStopProjectSkillRun={stopProjectSkillRun}
-            showWorkbenchInSidebar={showWorkbenchInSidebar}
             showProjectSkillsInSidebar={showProjectSkillsInSidebar}
-            onShowWorkbenchInSidebarChange={updateShowWorkbenchInSidebar}
             onShowProjectSkillsInSidebarChange={updateShowProjectSkillsInSidebar}
           />
           {workbenchDialogs}

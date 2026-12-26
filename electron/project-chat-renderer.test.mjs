@@ -202,7 +202,7 @@ test('Runtime rollback gates every allowlisted development entry while preservin
   assert.match(runtimeWorkspace, /\{onDevelopmentAction && controls\.edit \? <>/)
   assert.match(workspace, /isRuntimeActive && workbenchControls\.edit && onRuntimeDevelopmentAction \? <button/)
   assert.match(shell, /onRepairRuntime=\{activeWorkspaceTab && runtimeDevelopmentEnabled \?/)
-  assert.match(shell, /onRepair=\{runtimeDevelopmentEnabled \?/)
+  assert.match(workspace, /onRepair=\{onRepairRuntime\}/)
   assert.match(projectHome, /controller\.onDevelopmentAction \? <button/)
   assert.match(projectHome, /controller\.onCreate \? <button/)
   assert.match(shell, /const projectChatEnabled = projectChatReadiness !== 'legacy'/)

@@ -1,5 +1,7 @@
 import type { ClaudeChatAttachment } from '../../claude-chat-types'
 import type { DraftReference } from '../../composer-draft'
+import type { LibraryMention, LibraryRef } from '../../library-contract'
+import { isBotHome } from '../../bot-profiles'
 import type { ProjectChatAttachment } from '../../project-chat-contract'
 import { sourcePath } from '../../project-folder-files'
 import { HANDOFF_MAX_CHARS, HANDOFF_MAX_MESSAGES } from '../../chat-handoff'
@@ -11,6 +13,38 @@ import { backendDisplayName } from '../../model-pick'
 const sources = new WeakMap<ClaudeChatAttachment, DraftReference>()
 export function draftReference(file: ClaudeChatAttachment): DraftReference {
   return sources.get(file) ?? { kind: 'reselect' }
+}
+
+// 这里只控制主窗口展示。IPC 与运行时仍会分别复核来源、当前项目和本轮权限。
+export function libraryThreadAllowed(projectId: string, thread?: ThreadMetadata) {
+  if (!projectId || isBotHome(projectId)) return false
+  if (!thread) return true
+  const source = thread.creationSource
+  return thread.projectId === projectId && !thread.bot && !thread.purpose && !thread.archivedAt
+    && source?.kind === 'user' && !source.parentThreadId && !source.originThreadId
+}
+
+// 只复用现有的草稿标签、排序和删除操作。资料从不伪装成文本附件外发。
+export function quoteLibrary(item: LibraryMention, lang: 'zh' | 'en'): ClaudeChatAttachment {
+  const { kind, id, name } = item
+  const preview = kind === 'group' ? (lang === 'zh' ? '资料库分组' : 'Library group')
+    : (lang === 'zh' ? '资料库文件' : 'Library file')
+  const chip: ClaudeChatAttachment = {
+    id: 'library-ref-' + kind + '-' + id, kind: 'text', path: '', name, mimeType: 'text/plain', size: 0, preview,
+  }
+  sources.set(chip, { kind: 'library', ref: { kind, id } })
+  return chip
+}
+
+export function splitComposerReferences(files: ClaudeChatAttachment[]) {
+  const attachments: ClaudeChatAttachment[] = []
+  const libraryRefs: LibraryRef[] = []
+  for (const file of files) {
+    const source = sources.get(file)
+    if (source?.kind === 'library') libraryRefs.push(source.ref)
+    else attachments.push(file)
+  }
+  return { attachments, libraryRefs }
 }
 
 export function quoteFile(attachment: ProjectChatAttachment, ref: { folderId?: string; folderLabel?: string; relativePath: string }) {
@@ -51,8 +85,9 @@ export function referenceMessages(items: TranscriptItem[]) {
 }
 
 export function mentionQuery(raw: string) {
-  const prefix = /^(chat|conversation|对话|file|文件|agent|助手)[:：]/i.exec(raw)
+  const prefix = /^(chat|conversation|对话|file|文件|agent|助手|library|资料库)[:：]/i.exec(raw)
   const filter = !prefix ? 'all' : /^(file|文件)$/i.test(prefix[1]) ? 'file'
+    : /^(library|资料库)$/i.test(prefix[1]) ? 'library'
     : /^(agent|助手)$/i.test(prefix[1]) ? 'agent' : 'chat'
   return { filter, term: raw.slice(prefix?.[0].length ?? 0).trim() }
 }

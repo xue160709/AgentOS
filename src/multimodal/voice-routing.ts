@@ -3,7 +3,7 @@ export type VoiceAutoRoute = 'command' | 'agent_task' | 'answer'
 const INTERNAL_COMMAND_PATTERNS = [
   /^(新建|创建|再开|开一个).*(对话|聊天)$/i,
   /^(new|create|start).*(thread|chat)$/i,
-  /^(打开|回到|返回|进入).*(首页|项目首页|主页面|工作台|文档页|文档|帮助文档)$/i,
+  /^(打开|回到|返回|进入).*(首页|项目首页|主页面|文档页|文档|帮助文档)$/i,
   /^(open|go|back).*(home|workspace|docs|documentation)$/i,
   /^(打开|进入|配置|检查).*(模型设置|搜索设置|websearch|mcp|技能设置|skills|agent mode|agent 设置|智能体设置|更新设置|版本更新|开发者设置|调试设置)$/i,
   /^(open|configure|check).*(settings|model settings|search settings|websearch|mcp|skills|agent settings|updates|developer|debug)$/i,
@@ -145,7 +145,7 @@ export function normalizeVoiceCommand(value: string): string {
 function normalizeNavigation(text: string) {
   return text
     .replace(/^(?:再|重新)?(?:开|建|来|创建|新建|新开|另起|另开)(?:个|一个|一条|条)?新?(?:的)?(?:对话|聊天|会话|聊天窗口|聊天框|对话框)$/, '新建对话')
-    .replace(/^(?:带我)?(?:回|回到|返回|去|到|切回|切换到|跳转到|打开)(?:项目)?(?:主页|首页|主界面|工作台)$/, '回到首页')
+    .replace(/^(?:带我)?(?:回|回到|返回|去|到|切回|切换到|跳转到|打开)(?:项目)?(?:主页|首页|主界面)$/, '回到首页')
     .replace(/^(打开|切换到)(第[一二三四五六七八九十两0-9]+条)聊天记录$/, '$1$2对话')
     .replace(/^(?:把|将)?左边的栏(收起|展开)$/, '$1侧栏')
     .replace(/^收起左边的栏$/, '收起侧栏')

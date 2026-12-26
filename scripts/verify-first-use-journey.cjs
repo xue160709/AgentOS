@@ -240,7 +240,7 @@ async function desktop() {
       for (const [id, text] of Object.entries({ chats: '聊天', projects: '项目' })) {
         await see('#sidebar-' + id, text)
       }
-      await see('.sidebar-shortcuts', '搜索')
+      await ready('#btn-sidebar-search')
       await fill('#chat-input', question)
       await see('.bot-picker-current', '通用助手')
       await ready('#composer-model-trigger[data-backend=codex]')

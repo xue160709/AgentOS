@@ -64,7 +64,7 @@ const MAX_COLLAPSED_IDS = 2_000
 /** Allowed keys per variant. Anything else is rejected, never ignored. */
 const COMMAND_KEYS: Record<WorkspaceCommandType, readonly string[]> = {
   'project.create': ['type', 'name', 'path'],
-  'project.configure': ['type', 'projectId', 'name', 'paths', 'folderIds', 'home', 'source', 'collectionRoot'],
+  'project.configure': ['type', 'projectId', 'name', 'paths', 'folderIds', 'webPageId', 'home', 'source', 'collectionRoot', 'allowNewChat', 'showInNavigation'],
   'project.remove': ['type', 'projectId'],
   'project.relocate': ['type', 'projectId', 'path'],
   'project.setPinned': ['type', 'projectId', 'pinned'],
@@ -109,12 +109,16 @@ export function parseWorkspaceCommand(
 
   if (type === 'project.configure') {
     const { name, paths, home, source, projectId, folderIds, collectionRoot } = value
+    const { showInNavigation, allowNewChat } = value
+    if ([showInNavigation, allowNewChat].some(v => v !== undefined && typeof v !== 'boolean')) return invalid('导航和对话设置无效')
     const validPath = (path: unknown): path is string => typeof path === 'string' && !!path.trim() && path.length <= MAX_PATH_LENGTH && !path.includes('\0')
     if (typeof name !== 'string' || !name.trim() || name.length > MAX_NAME_LENGTH ||
         !Array.isArray(paths) || !paths.length || paths.length > 32 || ![...paths].every(validPath) ||
         (projectId !== undefined && !readId(projectId, '项目').ok) ||
         (home !== 'default' && home !== 'use' && home !== 'create' && home !== 'import' && home !== 'detach') ||
         (home === 'import' ? !validPath(source) : source !== undefined)) return invalid('项目目录或应用设置无效')
+    const webPageId = value.webPageId
+    if (webPageId !== undefined && (!projectId || home !== 'default' || typeof webPageId !== 'string' || !readId(webPageId, '网页').ok)) return invalid('项目网页设置无效')
     const trimmedName = name.trim()
     let validatedCollectionRoot: string | undefined
     if (collectionRoot !== undefined) {
@@ -143,6 +147,9 @@ export function parseWorkspaceCommand(
     }
     return { ok: true, command: {
       type, projectId: projectId as string | undefined, name: trimmedName, paths: [...paths], home, source: source as string | undefined,
+      ...(typeof showInNavigation === 'boolean' && { showInNavigation }),
+      ...(typeof allowNewChat === 'boolean' && { allowNewChat }),
+      ...(webPageId && { webPageId }),
       ...(folderIds && { folderIds: [...folderIds] }),
       ...(validatedCollectionRoot !== undefined && { collectionRoot: validatedCollectionRoot }),
     } }
@@ -277,12 +284,15 @@ export function removeWorkspaceProject<S extends WorkspaceMetadataState>(state: 
   const projects = state.projects.filter((project) => project.id !== projectId)
   const projectHomeViewModes = { ...(state.projectHomeViewModes ?? {}) }
   delete projectHomeViewModes[projectId]
+  const removed = new Set((state.workspaceTabs ?? []).filter(t => t.projectId === projectId).map(t => t.runtimeDefinitionId))
+  const workspaceTabs = (state.workspaceTabs ?? []).filter(t => t.projectId !== projectId)
+  const selected = workspaceTabs.some(t => t.id === state.activeWorkspaceTabId) ? state.activeWorkspaceTabId : ''
   return {
-    ...state,
+    ...state, workspaceTabs, localAppTabs: workspaceTabs, activeWorkspaceTabId: selected, activeLocalAppTabId: selected,
     projects,
     threads: state.threads.filter((thread) => thread.projectId !== projectId),
     runtimeDefinitions: (state.runtimeDefinitions ?? []).filter(
-      (definition) => definition.owner?.kind !== 'project' || definition.owner.projectId !== projectId,
+      (definition) => !removed.has(definition.id) && (definition.owner?.kind !== 'project' || definition.owner.projectId !== projectId),
     ),
     projectHomeViewModes,
     activeProjectId: state.activeProjectId === projectId ? projects.find(project => !isBotHome(project.id))?.id ?? '' : state.activeProjectId,
@@ -486,7 +496,10 @@ export function applyWorkspaceCommand(
     const projects = base.projects.map(p => p.id !== projectId ? p : {
       ...p, path, name: command.name, space, pathMissing: undefined, updatedAt: context.now,
     })
-    const projectHomeViewModes = { ...base.projectHomeViewModes, [projectId]: 'overview' as const }
+    if (command.webPageId && !base.workspaceTabs.some(page => page.projectId === projectId && page.id === command.webPageId)) return invalid('该网页不属于此项目')
+    const projectHomeViewModes: Record<string, ProjectHomeViewMode> = {
+      ...base.projectHomeViewModes, [projectId]: command.webPageId ? `web:${command.webPageId}` : 'overview',
+    }
     return { ok: true, changed: true, projectId, state: withActiveWorkspaceTab({
       ...base, projects, threads, projectHomeViewModes, activeProjectId: projectId, activeThreadId: '',
     }, '') }
@@ -552,6 +565,7 @@ export function workspaceCommandApplied(
     case 'project.configure':
       return persisted.projects.some(p => p.id === projectId && p.name === command.name &&
         p.space?.folders.length === command.paths.length && p.path === p.space.folders[0].path &&
+        (!command.webPageId || persisted.projectHomeViewModes[p.id] === `web:${command.webPageId}`) &&
         Boolean(p.space.home?.enabled) === ['use', 'create', 'import'].includes(command.home))
     case 'project.create':
       return Boolean(projectId) && persisted.projects.some((project) => project.id === projectId)

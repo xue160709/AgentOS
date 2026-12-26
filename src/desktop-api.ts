@@ -20,7 +20,6 @@ import type {
   RuntimeServeOverride,
   RuntimeSnapshot,
   RuntimeStaticDeclaration,
-  WorkspaceTab,
   ProjectFilePreviewResult,
 } from './components/types'
 import type { WorkspaceCommand, WorkspaceCommandResult } from './workspace-commands'
@@ -137,14 +136,7 @@ export type RuntimeInspectResult =
 export type RuntimeDefinitionResult =
   | { ok: true; definition: RuntimeDefinition }
   | { ok: false; message: string; code?: string }
-export type RuntimeCreationResult =
-  | { ok: true; workspace: ChatWorkspaceState; definition: RuntimeDefinition; tab: WorkspaceTab }
-  | { ok: false; message: string; code?: string }
-export type WorkspaceTabResult = RuntimeCreationResult
 export type RuntimeRelocationResult = LocalAppRelocationResult
-export type WorkspaceTabCloseResult =
-  | { ok: true; workspace: ChatWorkspaceState; tabId: string; runtimeDefinitionId: string; runtime: RuntimeSnapshot | null; warning?: string }
-  | { ok: false; message: string; code?: string }
 export type RuntimePreviewHost =
   | { kind: 'workspace-tab'; workspaceTabId: string; runtimeDefinitionId: string }
   | { kind: 'project-home'; projectId: string; mountId: string; runtimeDefinitionId: string }
@@ -169,6 +161,7 @@ export type RuntimeBuildResult =
 
 export type DesktopAPI = import('./collaboration').CollaborationAPI & import('./cli-activity').ActivityAPI & {
   onActivityChanged?: (callback: () => void) => () => void
+  library: import('./library-contract').LibraryApi
   platform: NodeJS.Platform
   isDevRuntime?: boolean
   windowEffects?: {
@@ -283,10 +276,6 @@ export type DesktopAPI = import('./collaboration').CollaborationAPI & import('./
   onLocalAppRuntimeEvent?: (handler: (event: LocalAppRuntimeEvent) => void) => () => void
   inspectRuntimeDirectory?: (rootPath: string) => Promise<RuntimeInspectResult>
   trustRuntimeDirectory?: (rootPath: string) => Promise<RuntimeDefinitionResult>
-  createWorkspaceTab?: (rootPath: string, expectedRevision?: number, title?: string) => Promise<RuntimeCreationResult>
-  openWorkspaceTab?: (runtimeDefinitionId: string, expectedRevision?: number) => Promise<WorkspaceTabResult>
-  closeWorkspaceTab?: (tabId: string, expectedRevision?: number) => Promise<WorkspaceTabCloseResult>
-  renameWorkspaceTab?: (tabId: string, title: string, expectedRevision?: number) => Promise<WorkspaceTabResult>
   relocateRuntime?: (runtimeDefinitionId: string, rootPath: string, expectedRevision?: number) => Promise<LocalAppRelocationResult>
   revokeRuntimeTrust?: (canonicalRoot: string) => Promise<void>
   getRuntime?: (runtimeDefinitionId: string) => Promise<RuntimeSnapshot | null>

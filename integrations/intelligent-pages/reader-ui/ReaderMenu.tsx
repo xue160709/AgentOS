@@ -55,6 +55,11 @@ export function ReaderMenu({ collection, names, home, busy, toggle }: {
       <button type="button" data-mm-label="我的书桌" onClick={() => choose(() => nav.push('/desk?view=saved'))}><Bookmark size={15}/>{deskName(host)}</button>
       <button type="button" onClick={() => choose(() => nav.push('/library/all'))}><FileSearch size={15}/>搜索全部资料</button>
       <button type="button" onClick={() => choose(() => nav.push('/status'))}><Library size={15}/>收录与更新</button>
+      <hr/>
+      {Object.entries({ '/people': '人物', '/deep': '深读原文库', '/monthly': '月度分析', '/library/inspiration': '创意库' })
+        .filter(([path]) => path !== home).map(([path, label]) =>
+          <button key={path} type="button" onClick={() => choose(() => nav.push(path))}><Library size={15}/>{label}</button>)}
+      <hr/>
       <button type="button" onClick={() => choose(nav.refresh)}><RotateCw size={15}/>重新读取资料</button>
       <hr/>
       {!!sourceSelector && <label>当前资料{sourceSelector}</label>}

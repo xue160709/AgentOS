@@ -71,7 +71,7 @@ test('AC-APP-001 only exposes capability labels and app-authorized project threa
   const f=await fixture(t)
   const caps=await f.api.capabilities()
   assert.deepEqual(caps.bots,[{id:'researcher',name:'研究员'}])
-  assert.deepEqual(caps.skills,[{command:'audit',description:'check notes'}])
+  assert.deepEqual(caps.skills,[{command:'bot-draft',description:'根据需求创建或完善未保存的 Bot 草稿 / Draft a reusable assistant'},{command:'audit',description:'check notes'}])
   assert.deepEqual(caps.threads,[{id:'known',name:'Private-known'}])
   assert.equal(caps.models.length,2)
   assert.doesNotMatch(JSON.stringify(caps),/private-role|secret-key|old-public|hidden-notes|unlisted|archived|\/private\/CLI/)
@@ -431,4 +431,13 @@ test('AC-APP-015/021 Bot followup uses Bot identity, enables native cancellation
   assert.equal((await f.broker.cancelRun({projectId:'p',threadId:current.threadId,requestId:current.requestId,routeGeneration:current.routeGeneration})).ok,true)
   assert.equal((await done(c.id)).status,'cancelled')
   assert.equal(f.state().threads.length,7)
+})
+
+test('built-in bot draft runs with approval and only returns text',async t=>{
+  const f=await fixture(t)
+  await f.api.run({key:'draft',kind:'skill',skill:'bot-draft',text:'design an editor'},f.ctx)
+  assert.match(f.calls[0].prompt,/design an editor/)
+  assert.match(f.calls[0].prompt,/name、role、instructions/)
+  assert.ok(f.decisions[0].body.includes(f.calls[0].prompt))
+  assert.equal(f.submitted.length,0)
 })

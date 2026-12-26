@@ -26,6 +26,7 @@ import { initializeCli } from '../cli-handshake'
 import { textOnlyArgs, textOnlyOptions, textOnlyReady } from './text-only'
 import { StdioJsonRpcClient, StdioJsonRpcError } from '../stdio-jsonrpc'
 import { answerProjectRequest, projectTool } from './project-tool'
+import { answerLibraryRequest, libraryTool } from './library-tool'
 import {
   resolveCliPermissionPolicy,
   type AgentBackendAdapter,
@@ -142,6 +143,8 @@ export class CodexBackendAdapter implements AgentBackendAdapter {
     let activeTurnId = ''
     let admission: Promise<void> | undefined
     let projects = context.textOnly || context.runtimeRoot || context.isolateSettings ? undefined : context.projectLookup
+    const libraryEnabled = !context.textOnly && !context.runtimeRoot && !context.isolateSettings && !!context.libraryDispatch
+    let lookup = libraryEnabled ? context.libraryDispatch : undefined
     let accepting = false
     const timeline = new CodexTimeline({ ...context, emit(event) {
       didEmitOutput = true
@@ -214,7 +217,7 @@ export class CodexBackendAdapter implements AgentBackendAdapter {
       onServerRequest: async (method, params) => {
         if (context.textOnly) throw new Error('Tools disabled')
         const rec = asRecord(params)
-        if (method === 'item/tool/call' && rec.tool === projectTool.name) {
+        if (method === 'item/tool/call' && (rec.tool === libraryTool.name || rec.tool === projectTool.name)) {
           // The turn/start response and a server request can share one stdout
           // chunk. Bind the tool to the acknowledged turn, never to a subagent.
           didEmitOutput = true
@@ -222,7 +225,7 @@ export class CodexBackendAdapter implements AgentBackendAdapter {
           const current = () => accepting && !didEmitTerminal && !context.abortSignal.aborted
             && !!activeThreadId && activeThreadId === rec.threadId && (!resumeSessionId || activeThreadId === resumeSessionId)
             && !!activeTurnId && activeTurnId === rec.turnId
-          return answerProjectRequest(rec, projects, current)
+          return rec.tool === projectTool.name ? answerProjectRequest(rec, projects, current) : answerLibraryRequest(rec, lookup, current)
         }
         const itemId = readString(rec, 'itemId', 'callId', 'id') || `approval-${Date.now()}`
         didEmitOutput = true
@@ -344,7 +347,7 @@ export class CodexBackendAdapter implements AgentBackendAdapter {
           sandbox: policy.codexSandboxMode,
         }
         const start = () => client.request('thread/start', {
-          ...options, ...(projects ? { dynamicTools: [projectTool] } : {}),
+          ...options, ...(lookup || projects ? { dynamicTools: [...(lookup ? [libraryTool] : []), ...(projects ? [projectTool] : [])] } : {}),
         }, { signal: context.abortSignal })
         let started: Record<string, unknown>
         try {
@@ -352,13 +355,14 @@ export class CodexBackendAdapter implements AgentBackendAdapter {
         } catch (error) {
           // Older servers can reject experimental tool declarations. Only
           // retry rejected thread setup, never a submitted user turn.
-          if (!projects || context.abortSignal.aborted || !(error instanceof StdioJsonRpcError)
+          if ((!lookup && !projects) || context.abortSignal.aborted || !(error instanceof StdioJsonRpcError)
               || error.code !== -32602) throw error
+          lookup = undefined
           projects = undefined
           started = asRecord(await start())
         }
         const issuedId = readString(asRecord(started.thread), 'id') || readString(started, 'threadId')
-        if (!issuedId) projects = undefined
+        if (!issuedId) { lookup = undefined; projects = undefined }
         activeThreadId = issuedId || `codex-${context.requestId}`
         if (context.textOnly) await textOnlyReady(client, activeThreadId, context.abortSignal)
       }
@@ -393,7 +397,12 @@ export class CodexBackendAdapter implements AgentBackendAdapter {
           threadId: activeThreadId,
           // 请求模型支持的公开摘要。自定义上游保留原本的能力协商。
           ...(launch ? {} : { summary: 'auto' }),
-          input: [{ type: 'text', text: finalPrompt }],
+          input: [
+            { type: 'text', text: finalPrompt },
+            ...(!libraryEnabled ? [] : (context.attachments ?? [])
+              .filter(file => file.kind === 'image' && file.base64)
+              .map(file => ({ type: 'image', url: 'data:' + file.mimeType + ';base64,' + file.base64 }))),
+          ],
           ...(model ? { model } : {}),
           ...(context.modelPick?.reasoningEffort ? { effort: context.modelPick.reasoningEffort } : {}),
           cwd: context.cwd,

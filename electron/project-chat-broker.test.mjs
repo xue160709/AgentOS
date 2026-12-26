@@ -1386,3 +1386,65 @@ test('AC-BOT-007 队列中重新核对 Bot 身份，副窗口不能审批、终�
   assert.equal(h.runner.responses.length, 1)
   assert.deepEqual(h.runner.cancelled, [requestId])
 })
+
+test('library authority originates in Main, is ephemeral and requires reselection on edit', async () => {
+  const h = makeHarness()
+  const threadId = await createThread(h, '资料')
+  const route = { projectId:'project-1', threadId, text:'查阅' }
+  const refs = [{kind:'document', id:'doc_1'}]
+  const submitted = await h.broker.submitRun({ ...route, libraryRefs:refs }, mainWindow)
+  assert.equal(submitted.ok, true)
+  const payload = h.runner.submitted[0]
+  const authority = Object.getOwnPropertySymbols(payload).find(key => key.description === "library-turn")
+  assert.ok(authority)
+  assert.equal(payload[authority], true)
+  assert.deepEqual(payload.libraryRefs, refs)
+  assert.doesNotMatch(JSON.stringify(h.state()), /doc_1|libraryRefs/)
+  h.broker.publish({ type:'result', requestId:submitted.value.requestId, result:'已阅', sessionId:'old' })
+  await h.broker.idle()
+  const edit = await h.broker.editAndSubmitRun({ ...route, routeGeneration:1, messageId:h.state().threads[0].chatState.items[0].id, text:'改问' }, mainWindow)
+  assert.equal(edit.ok, false)
+  assert.equal(h.state().threads[0].chatState.items[0].hadLibraryReferences, true)
+  assert.equal(h.runner.submitted.length, 1)
+  const ordinary = await h.broker.submitRun({ ...route, text:'普通问题' }, mainWindow)
+  h.broker.publish({type:'result',requestId:ordinary.value.requestId,result:'完成'})
+  await h.broker.idle()
+  const message = h.state().threads[0].chatState.items.find(item=>item.content==='普通问题')
+  const revised = await h.broker.editAndSubmitRun({ ...route,routeGeneration:1,messageId:message.id,text:'改问' }, mainWindow)
+  assert.equal(revised.ok,true)
+  assert.equal(h.runner.submitted[2][authority],true)
+  assert.equal(h.runner.submitted[2].libraryRefs,undefined)
+})
+
+test('untrusted callers, sibling contexts and explicit opt-out cannot attach a library', async () => {
+  const user = { kind:'user' }
+  const libraryRefs = [{ kind:'group', id:'g' }]
+  for (const [context, source, patch, text='查阅'] of [
+    [{},user,{}], [{projectRuntimePrompt:true},user,{}], [mainWindow,{kind:'app-command'},{}],
+    [mainWindow,{kind:'website',bindingId:'task',receivedAt:1},{}],
+    [mainWindow,{kind:'user',parentThreadId:'other'},{}], [mainWindow,{kind:'user',originThreadId:'other'},{}],
+    [mainWindow,user,{purpose:'skill-run'}], [mainWindow,user,{bot:{participants:[]}}],
+    [mainWindow,user,{},'不要查资料库'], [mainWindow,user,{},'/plan'],
+  ]) {
+    const h = makeHarness(workspace([{id:'t', projectId:'project-1', title:'test', createdAt:1, updatedAt:1,
+      creationSource:source, chatState:{model:'Claude',items:[]}, ...patch}]))
+    const route = {projectId:'project-1',threadId:'t',text}
+    const rejected = await h.broker.submitRun({ ...route, libraryRefs, mainWindow:true }, context)
+    assert.equal(rejected.ok, false, JSON.stringify([source,patch,text]))
+    assert.match(rejected.error.message, /资料/)
+    assert.equal(h.runner.submitted.length, 0)
+    assert.equal(h.state().threads[0].chatState.items.length, 0)
+    assert.equal((await h.broker.submitRun(route, context)).ok, true)
+    const expected = text === '不要查资料库' ? ['project-awareness'] : []
+    assert.deepEqual(Object.getOwnPropertySymbols(h.runner.submitted[0]).map(key=>key.description), expected,JSON.stringify([context,source,patch,text]))
+  }
+})
+
+test('disabling new project chats preserves existing history and refuses creation', async () => {
+  const h = makeHarness()
+  const original = await createThread(h, 'Existing')
+  h.state().projects[0].space = { folders: [{ id:'root', name:'Root', path:'/project' }], allowNewChat: false }
+  const result = await h.broker.createThread({ projectId:'project-1', source:'user', title:'Blocked' })
+  assert.equal(result.ok, false)
+  assert.deepEqual(h.state().threads.map(row => row.id), [original])
+})

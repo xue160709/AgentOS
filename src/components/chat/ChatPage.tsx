@@ -7,6 +7,8 @@ import { BotPicker } from '../bots/BotPicker'
 import { BotAvatar } from '../bots/BotRail'
 import { useBots } from '../bots/BotWorkspace'
 import { groupBotPicks, groupHost } from '../../group-members'
+import { lastGroup } from '../../group-chat'
+import type { LibraryRef } from '../../library-contract'
 import { isBotHome } from '../../bot-profiles'
 import { GroupComposer, type GroupHandle } from '../collaboration/GroupComposer'
 import { agyVariant, availableEfforts, effortField, type ReasoningEffort } from '../../reasoning-effort'
@@ -91,7 +93,7 @@ import { writeClipboardText } from './clipboard'
 import { Composer } from './Composer'
 import type { WindowFollowup } from './use-app-window-followup'
 import { ComposerReferenceDialog } from './ComposerReferenceDialog'
-import { quoteFile, referenceMessages, type ReferenceDraft } from './composer-references'
+import { libraryThreadAllowed, mentionQuery, quoteFile, quoteLibrary, referenceMessages, splitComposerReferences, type ReferenceDraft } from './composer-references'
 import { ComposerDrafts, draftKey, restoreReference, type DraftToken } from './composer-drafts'
 import { groupIntent } from '../../group-intent'
 import { buildComposerSuggestions, commandName, composerAction, getComposerTrigger, isComposerSuggestionAlreadyApplied, type ComposerAction } from './composer-suggestions'
@@ -236,6 +238,7 @@ function readFileAsDataUrl(file: File): Promise<string> {
 function mergeComposerAttachments(
   current: ClaudeChatAttachment[],
   incoming: ClaudeChatAttachment[],
+  drafts: ComposerDrafts,
 ): { attachments: ClaudeChatAttachment[]; skipped: Array<{ name: string; reason: string }> } {
   // 受限窗口不暴露绝对路径，多个附件不能共用空字符串作为标识。
   const key = (item: ClaudeChatAttachment) => item.path || item.id
@@ -248,7 +251,7 @@ function mergeComposerAttachments(
       ? [...byPath.values()].map((item) => (key(item) === key(attachment) ? attachment : item))
       : [...byPath.values(), attachment]
 
-    if (!existing && byPath.size >= MAX_COMPOSER_ATTACHMENTS) {
+    if (!existing && nextAttachments.length + drafts.reservedLibrarySlots(nextAttachments) > MAX_COMPOSER_ATTACHMENTS) {
       skipped.push({ name: attachment.name, reason: `一次最多添加 ${MAX_COMPOSER_ATTACHMENTS} 个文件` })
       continue
     }
@@ -274,6 +277,7 @@ export type ChatPageHandle = {
   startNewThread: () => Promise<void>
   focusComposer: () => void
   insertComposerText: (text: string) => void
+  insertLibraryReference: (ref: LibraryRef, projectId: string) => Promise<boolean>
   setComposerText: (text: string) => void
   submitComposerDraft: () => Promise<boolean>
   preserveDraftForThread: (threadId: string) => void
@@ -745,6 +749,9 @@ export const ChatPage = forwardRef<ChatPageHandle, ChatPageProps>(function ChatP
     lastSpeechAppliedValueRef.current = null
   }, [])
   const botEnabled = !!botWorkspace && projectChatEnabled && !projectWindow && chatBridge?.kind !== 'runtime'
+  const groupActive = useThreadChatSelector(activeThread?.id, state => Boolean(lastGroup(state.items)))
+  const libraryEnabled = Boolean(window.desktop?.library && projectChatEnabled && !submitBlockedReason && !projectWindow && chatBridge?.kind === 'project'
+    && !groupActive && homeComposerMode === 'normal' && !activeProject.pathMissing && libraryThreadAllowed(activeProject.id, activeThread))
   const composerScope = draftKey(activeProject.id, activeThread?.id)
   const drafts = useMemo(() => new ComposerDrafts(), [])
   const [draftLoading, setDraftLoading] = useState(false)
@@ -762,7 +769,7 @@ export const ChatPage = forwardRef<ChatPageHandle, ChatPageProps>(function ChatP
     keepDraftForThreadRef.current = undefined
     const threadId = activeThread?.id
     activeThreadIdRef.current = threadId ?? ''
-    const target = { bridge: chatBridge, scoped: !!projectWindow, project: activeProject, threadId, projects, threads, lang: locale }
+    const target = { bridge: chatBridge, scoped: !!projectWindow, libraryEnabled, project: activeProject, threadId, projects, threads, lang: locale }
     void drafts.open({
       key: composerScope, threadId, port: chatBridge?.bindDrafts?.() ?? (
         !projectChatEnabled && !projectWindow ? bindProjectDrafts(activeProject.id) : undefined
@@ -779,7 +786,7 @@ export const ChatPage = forwardRef<ChatPageHandle, ChatPageProps>(function ChatP
       failed: setDraftError,
     }, threadId && transfer?.threadId === threadId ? transfer.token : undefined)
     return () => drafts.close()
-  }, [composerScope, drafts, chatBridge, projectChatEnabled, projectWindow, clearSpeechDraft, setComposerDraftValue, retryDraft])
+  }, [composerScope, drafts, chatBridge, projectChatEnabled, projectWindow, libraryEnabled, clearSpeechDraft, setComposerDraftValue, retryDraft])
 
   useLayoutEffect(() => {
     // 切换时上一个渲染周期的 state 仍在，只有已经归属本次输入框的值才能写入。
@@ -1201,8 +1208,12 @@ export const ChatPage = forwardRef<ChatPageHandle, ChatPageProps>(function ChatP
     : pickerError || (missingModel ? unavailableMessage
       : pendingBackend || applyingPick ? t('chat.chooseModel') : ''))
   const inputIssue = (text: string, files: ClaudeChatAttachment[], row?: ChatModelMenuRow) => {
+    if (text.trim().toLowerCase() === '/goal') return t('chat.goalRequired')
     if (isCompactCommand(text) && files.length) return t('chat.compactAttachments')
-    const issue = attachmentIssue(files, Boolean(row?.supportsImages))
+    const { libraryRefs, attachments } = splitComposerReferences(files)
+    if (libraryRefs.length && !libraryEnabled) return t('chat.libraryUnavailable')
+    if (libraryRefs.length && !text.trim()) return t('chat.libraryQuestion')
+    const issue = attachmentIssue(attachments, Boolean(row?.supportsImages))
     return issue ? issue.name + ' · ' + t(`chat.${issue.reason}`) : ''
   }
   const focusDraft = useCallback(() => {
@@ -1257,6 +1268,7 @@ export const ChatPage = forwardRef<ChatPageHandle, ChatPageProps>(function ChatP
       allowGroup &&
       trigger?.kind === 'mention' &&
       trigger.start === 0 &&
+      mentionQuery(trigger.query).filter !== 'library' &&
       groupIntent(inputValue, [...modelMenuRows.map(modelPickFromRow), ...groupBotPicks(bots,boundPick)], [],
         groupHost(boundPick,activeBot,bots))
     )
@@ -1272,6 +1284,7 @@ export const ChatPage = forwardRef<ChatPageHandle, ChatPageProps>(function ChatP
     trigger: showSuggestions ? activeComposerTrigger : null,
     project: activeProject, threadId: activeThread?.id, threads, projects, bridge: chatBridge,
     scoped: Boolean(projectWindow) || chatBridge?.kind === 'runtime',
+    libraryEnabled,
   })
   // Scoped windows have no access to the global session snapshot. Ask their
   // own broker only when browsing commands and discard late model/thread replies.
@@ -1297,11 +1310,12 @@ export const ChatPage = forwardRef<ChatPageHandle, ChatPageProps>(function ChatP
       && agentStatusSnapshot.backendId === boundBackend && agentStatusSnapshot.sessionId === activeThreadSessionId
       ? agentStatusSnapshot : undefined
   const nativeCommands = currentStatus?.slashCommands
-  const canOpenAside = Boolean(onOpenAside)
+  const aside = onOpenAside ? true : !activeThread && !privateChat && !projectWindow && chatBridge?.kind !== 'runtime'
+    ? 'needs-thread' as const : false
   const composerSuggestions = useMemo(
     () => buildComposerSuggestions(activeComposerTrigger, agentContext, mentions.files, mentions.chats, t,
-      { recent: recentCommands, native: nativeCommands, aside: canOpenAside }),
-    [activeComposerTrigger, agentContext, mentions.files, mentions.chats, t, recentCommands, nativeCommands, canOpenAside],
+      { recent: recentCommands, native: nativeCommands, aside }, libraryEnabled ? mentions.library : undefined),
+    [activeComposerTrigger, agentContext, mentions.files, mentions.chats, t, recentCommands, nativeCommands, aside, libraryEnabled, mentions.library],
   )
   // A browser prefix is not a prompt. Esc dismisses the lookup and leaves the
   // token available as literal text. Ordinary slash commands can still be sent.
@@ -1881,18 +1895,31 @@ export const ChatPage = forwardRef<ChatPageHandle, ChatPageProps>(function ChatP
       }
       let threadId = target?.threadId ?? activeThread?.id
       const createdHere = !threadId
+      const { attachments, libraryRefs } = splitComposerReferences(attachmentsForSubmit)
+      if (libraryRefs.length) {
+        if (!libraryEnabled || differentThread || projectForSubmit.id !== activeProject.id || !drafts.current(submittedDraft)) return false
+        // 在创建对话之前发现已移除的资料。最终授权始终由主进程执行。
+        const current = await window.desktop?.library?.mentions(projectForSubmit.id, '', libraryRefs).catch(() => undefined)
+        if (!drafts.current(submittedDraft)) return false
+        if (!current || !libraryRefs.every(ref => current.some(item => item.kind === ref.kind && item.id === ref.id))) {
+          setComposerHint(t('chat.libraryUnavailable'))
+          return false
+        }
+      }
       const modelPickForSubmit = requestedPick ?? (differentThread || legacyClaude || !row ? undefined : modelPickFromRow(row))
       if (!threadId) {
         const created = await chatBridge.createThread({ title: '新对话' })
         if (!created?.ok) { onStatusChange(created?.error.message ?? t('chat.errorGeneric')); return false }
         if (brokerScopeIdRef.current !== projectForSubmit.id) return false
+        if (libraryRefs.length && !drafts.current(submittedDraft)) return false
         threadId = created.value.threadId
       }
       // 快照不含 sessionId，恢复与历史交接由 Broker 判定。
       const result = await chatBridge.submitRun({
         threadId,
         text,
-        attachments: attachmentsForSubmit.map(projectChatAttachmentFromComposer),
+        attachments: attachments.map(projectChatAttachmentFromComposer),
+        ...(libraryRefs.length ? { libraryRefs } : {}),
         modelPick: modelPickForSubmit,
       })
       if (!result?.ok) {
@@ -2029,12 +2056,29 @@ export const ChatPage = forwardRef<ChatPageHandle, ChatPageProps>(function ChatP
   )
 
   const editUserMessage = (messageId: string, text: string) => {
-    if (isRunningRef.current) return
+    if (isRunningRef.current || submittingRef.current) return
     const nextText = text.trim()
     if (!nextText) return
 
     const threadId = activeThreadIdRef.current
     if (!threadId) return
+
+    const original = threadChatStore.read(threadId).items.find((item): item is ChatMessageItem =>
+      item.type === 'message' && item.role === 'user' && item.id === messageId)
+    if (!original) return
+    if (original.hadLibraryReferences) {
+      // 历史只保存是否引用过资料。编辑不能在丢失原授权后直接改用自动检索。
+      if (draftLoading || draftError === 'read') {
+        onStatusChange(t('chat.draftReadFailed'))
+        return
+      }
+      const current = inputValueRef.current
+      clearSpeechDraft()
+      setComposerDraftValue(current.trim() && current.trim() !== nextText ? current + '\n\n' + nextText : nextText)
+      setComposerHint(t('chat.libraryReselect'))
+      requestAnimationFrame(focusDraft)
+      return
+    }
 
     if (selectionIssue || !currentRow) {
       onStatusChange(selectionIssue || t('chat.modelUnavailable'))
@@ -2049,9 +2093,6 @@ export const ChatPage = forwardRef<ChatPageHandle, ChatPageProps>(function ChatP
 
     const projectForSubmit =
       activeThread ? projects.find((project) => project.id === activeThread.projectId) ?? activeProject : activeProject
-
-    const currentItems = threadChatStore.read(threadId).items
-    if (!currentItems.some((item) => item.type === 'message' && item.role === 'user' && item.id === messageId)) return
 
     const editedAt = Date.now()
     setThreadChatState(threadId, (prev) => {
@@ -2136,6 +2177,25 @@ export const ChatPage = forwardRef<ChatPageHandle, ChatPageProps>(function ChatP
       },
       focusComposer: () => {
         requestAnimationFrame(() => chatInputRef.current?.focus())
+      },
+      insertLibraryReference: async (reference, projectId) => {
+        const origin = drafts.snapshot()
+        if (projectId !== activeProject.id || !libraryEnabled || !origin || draftError === 'read' || submittingRef.current ||
+          readingReference || referenceDraft || blockAddRef.current || activeDirectoryMissing || submitBlockedReason ||
+          projectSurface(activeProject, activeThread, hasMessages) === 'app') return false
+        const request = ++referenceRequest.current
+        const { kind, id } = reference
+        const results = await window.desktop?.library?.mentions(projectId, '', [{ kind, id }]).catch(() => undefined)
+        const item = results?.find(match => match.kind === kind && match.id === id)
+        if (!item || request !== referenceRequest.current || !drafts.current(origin) || submittingRef.current) return false
+        const merged = mergeComposerAttachments(pendingAttachmentsRef.current, [quoteLibrary(item, locale)], drafts)
+        if (merged.skipped.length) throw Error('library-full')
+        pendingAttachmentsRef.current = merged.attachments
+        setPendingAttachments(merged.attachments)
+        setComposerHint('')
+        setSubmitError('')
+        requestAnimationFrame(focusDraft)
+        return true
       },
       insertComposerText: (text: string) => {
         const next = text.trim()
@@ -2302,7 +2362,7 @@ export const ChatPage = forwardRef<ChatPageHandle, ChatPageProps>(function ChatP
     }
 
     if (result.attachments.length > 0) {
-      const merged = mergeComposerAttachments(pendingAttachmentsRef.current, result.attachments)
+      const merged = mergeComposerAttachments(pendingAttachmentsRef.current, result.attachments, drafts)
       pendingAttachmentsRef.current = merged.attachments
       setPendingAttachments(merged.attachments)
       const first = result.skipped[0] ?? merged.skipped[0]
@@ -2447,6 +2507,11 @@ export const ChatPage = forwardRef<ChatPageHandle, ChatPageProps>(function ChatP
   }
 
   const removeComposerAttachment = (attachmentId: string) => {
+    if (submittingRef.current) return
+    if (attachmentId.startsWith('library-ref-')) {
+      setComposerHint('')
+      setSubmitError('')
+    }
     const next = pendingAttachmentsRef.current.filter((attachment) => attachment.id !== attachmentId)
     pendingAttachmentsRef.current = next
     setPendingAttachments(next)
@@ -2481,7 +2546,11 @@ export const ChatPage = forwardRef<ChatPageHandle, ChatPageProps>(function ChatP
 
   const runComposerAction = async (action: ComposerAction, start: number, end: number) => {
     if (action === 'btw') {
-      if (!onOpenAside) { setComposerHint(t('chat.asideUnavailable')); return false }
+      if (!onOpenAside) {
+        setDismissedAutocompleteKey(activeAutocompleteKey)
+        setComposerHint(t('chat.asideUnavailable'))
+        return false
+      }
       const question = inputValueRef.current.slice(start, end).trim().replace(/^\/btw\b/i, '').trim()
       if (onOpenAside(question) === false) {
         setComposerHint(t('chat.asideTooLong'))
@@ -2547,7 +2616,7 @@ export const ChatPage = forwardRef<ChatPageHandle, ChatPageProps>(function ChatP
   }
 
   const addReference = (attachment: ClaudeChatAttachment, start: number, end: number) => {
-    const merged = mergeComposerAttachments(pendingAttachmentsRef.current, [attachment])
+    const merged = mergeComposerAttachments(pendingAttachmentsRef.current, [attachment], drafts)
     const first = merged.skipped[0]
     if (first) {
       setComposerHint(t('chat.attachmentSkipped', { name: first.name, reason: first.reason }))
@@ -2563,6 +2632,13 @@ export const ChatPage = forwardRef<ChatPageHandle, ChatPageProps>(function ChatP
     if (blockAddRef.current || !activeComposerTrigger || readingReference || submitting) return
     const { start, end } = activeComposerTrigger
     setComposerHint('')
+    if (suggestion.kind === 'library') {
+      if (libraryEnabled) {
+        setSubmitError('')
+        addReference(quoteLibrary(suggestion.item, locale), start, end)
+      }
+      return
+    }
     if (suggestion.kind === 'slash' && suggestion.item.kind === 'built-in') {
       const action = composerAction(suggestion.insertText)
       if (action) { runComposerAction(action, start, end); return }
@@ -2750,6 +2826,10 @@ export const ChatPage = forwardRef<ChatPageHandle, ChatPageProps>(function ChatP
     if (!speechReady || !submittedDraft || submittedDraft.target !== initial?.target) return false
 
     const text = inputValueRef.current
+    if (drafts.missingLibraryReference()) {
+      setComposerHint(t('chat.libraryUnavailable'))
+      return false
+    }
     if (homeComposerMode === 'data-card-draft' && !hasMessages && !activeThread) {
       return submitDataCardDraft(text, submittedDraft)
     }
@@ -2883,7 +2963,7 @@ export const ChatPage = forwardRef<ChatPageHandle, ChatPageProps>(function ChatP
       }
       if (event.key === 'Enter' || event.key === 'Tab') {
         const suggestion = composerSuggestions[composerSuggestionIndex] ?? composerSuggestions[0]
-        if (event.key === 'Enter' && activeComposerTrigger && isComposerSuggestionAlreadyApplied(inputValue, activeComposerTrigger, suggestion)) {
+        if (event.key === 'Enter' && suggestion.id !== 'slash-built-in-goal' && activeComposerTrigger && isComposerSuggestionAlreadyApplied(inputValue, activeComposerTrigger, suggestion)) {
           setDismissedAutocompleteKey(activeAutocompleteKey)
         } else {
           event.preventDefault()
@@ -3095,6 +3175,8 @@ export const ChatPage = forwardRef<ChatPageHandle, ChatPageProps>(function ChatP
       permissionManaged={permissionManaged || Boolean(appFollowup?.send)}
       submitIssue={readingReference ? t('chat.readingReference') : appIssue || (appFollowup?.send ? '' : selectionIssue || inputIssue(inputValue, pendingAttachments, currentRow))}
       hint={composerHint}
+      libraryEnabled={libraryEnabled}
+      libraryError={mentions.libraryError}
       searching={mentions.pending}
       lookupPending={lookupPending}
       submitting={submitting || draftLoading || draftError === 'read'}
@@ -3102,10 +3184,12 @@ export const ChatPage = forwardRef<ChatPageHandle, ChatPageProps>(function ChatP
         <div className="composer-notices" role="alert">
           {draftError && <span>{t(draftError === 'read' ? 'chat.draftReadFailed' : 'chat.draftSaveFailed')}</span>}
           {draftError === 'read' && <button type="button" data-mm-label={t('chat.retryDraft')} onClick={() => setRetryDraft(n => n + 1)}>{t('chat.retryDraft')}</button>}
-          {draftMissing && <><span data-testid="draft-missing-reference">{t('chat.draftMissingReference')}</span>
-            <button type="button" data-mm-label={t('chat.removeMissingReferences')} onClick={() => {
-              pendingAttachmentsRef.current = [...pendingAttachmentsRef.current]
-              setPendingAttachments(pendingAttachmentsRef.current)
+          {draftMissing && <><span data-testid="draft-missing-reference">{t(drafts.missingLibraryReference() ? 'chat.libraryUnavailable' : 'chat.draftMissingReference')}</span>
+            <button type="button" disabled={submitting || draftLoading} data-mm-label={t('chat.removeMissingReferences')} onClick={() => {
+              if (submittingRef.current || !drafts.discardMissingReferences()) return
+              setDraftMissing(false)
+              setDraftError(undefined)
+              setComposerHint('')
             }}>{t('chat.removeMissingReferences')}</button></>}
         </div>
       ) : null}
@@ -3223,6 +3307,7 @@ export const ChatPage = forwardRef<ChatPageHandle, ChatPageProps>(function ChatP
       setPendingAttachments(pendingAttachmentsRef.current)
     }
     clearSpeechDraft()
+    setComposerHint(failedPrompt.hadLibraryReferences ? t('chat.libraryReselect') : '')
     setComposerDraftValue(intent === 'append' && current ? current + '\n\n' + failedPrompt.content : failedPrompt.content)
     requestAnimationFrame(() => {
       if (activeThreadIdRef.current === owner) chatInputRef.current?.focus()

@@ -502,8 +502,7 @@ function normalizeWorkspaceTabs(value: unknown, definitions: Map<string, Runtime
     return [{
       id: item.id,
       runtimeDefinitionId,
-      // Legacy tabs intentionally remain unlinked until Main lazy-backfills
-      // them through the Workspace Tab Chat operation.
+      // Main attaches legacy pages to projects before opening the first window.
       projectId: typeof item.projectId === 'string' && item.projectId.trim() && !isBotHome(item.projectId.trim()) ? item.projectId.trim() : undefined,
       title: typeof item.title === 'string' && item.title.trim() ? item.title.trim() : 'Runtime',
       createdAt: toFiniteNumber(item.createdAt, Date.now()),
@@ -512,11 +511,11 @@ function normalizeWorkspaceTabs(value: unknown, definitions: Map<string, Runtime
   })
 }
 
-function normalizeProjectHomeViewModes(value: unknown): Record<string, 'overview' | 'runtime'> {
+function normalizeProjectHomeViewModes(value: unknown): Record<string, 'overview' | 'runtime' | `web:${string}`> {
   if (!isRecord(value)) return {}
-  const result: Record<string, 'overview' | 'runtime'> = {}
+  const result: Record<string, 'overview' | 'runtime' | `web:${string}`> = {}
   for (const [projectId, mode] of Object.entries(value)) {
-    if (projectId.trim() && !isBotHome(projectId) && (mode === 'overview' || mode === 'runtime')) result[projectId] = mode
+    if (projectId.trim() && !isBotHome(projectId) && (mode === 'overview' || mode === 'runtime' || (typeof mode === 'string' && mode.startsWith('web:')))) result[projectId] = mode as typeof result[string]
   }
   return result
 }
@@ -737,6 +736,7 @@ function normalizeTranscriptItem(value: unknown): ChatState['items'] {
         startedAt: toOptionalFiniteNumber(value.startedAt),
         completedAt: toOptionalFiniteNumber(value.completedAt),
         durationMs: toOptionalFiniteNumber(value.durationMs),
+        ...(value.role === 'user' && value.hadLibraryReferences === true && { hadLibraryReferences:true }),
         attachments: normalizeMessageAttachments(value.attachments),
       },
     ]

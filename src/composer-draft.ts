@@ -1,7 +1,9 @@
 import { normalizeProjectChatRelativePath, type ProjectChatResult } from './project-chat-contract'
+import type { LibraryRef } from './library-contract'
 
 // 仅保存可按当前权限重新解析的来源。粘贴内容和系统文件选择器没有可复用的授权。
 export type DraftReference =
+  | { kind: 'library'; ref: LibraryRef }
   | { kind: 'file'; relativePath: string; folderId?: string }
   | { kind: 'chat'; source: string; messages: string[]; single: boolean }
   | { kind: 'reselect' }
@@ -23,6 +25,10 @@ function id(value: unknown): value is string {
 }
 function reference(raw: unknown): raw is DraftReference {
   if (record(raw, ['kind']) && raw.kind === 'reselect') return true
+  if (record(raw, ['kind', 'ref']) && raw.kind === 'library') {
+    return record(raw.ref, ['kind', 'id']) && (raw.ref.kind === 'document' || raw.ref.kind === 'group')
+      && typeof raw.ref.id === 'string' && /^[A-Za-z0-9_-]{1,128}$/.test(raw.ref.id)
+  }
   if (record(raw, ['kind', 'relativePath', 'folderId']) && raw.kind === 'file') {
     return typeof raw.relativePath === 'string' && raw.relativePath.length <= 4096 &&
       normalizeProjectChatRelativePath(raw.relativePath) === raw.relativePath && (raw.folderId === undefined || id(raw.folderId))

@@ -325,3 +325,18 @@ test('AC-PAPP-003 late catalog and native status replies are dropped after revoc
     await assert.rejects(pending, method === 'stale-native' ? /thread-status-mismatch/ : /project-folder/)
   }
 })
+
+test('slash menu keeps shared commands ahead of recents and explains side chat in an empty main window', () => {
+  const { buildComposerSuggestions } = load(resolve(testDir, '../src/components/chat/composer-suggestions.ts'))
+  const catalog = { skills: ['goal', 'btw', 'fixture'].map(name => ({ title: '/' + name, path: name })) }
+  const lookup = (query, aside) => buildComposerSuggestions({ kind: 'slash', query }, catalog, [], [], key => key, {
+    aside, recent: ['btw', 'goal', 'new', 'fixture'], native: ['goal', '/GOAL', 'btw'],
+  })
+  const rows = lookup('', 'needs-thread')
+  assert.deepEqual(rows.slice(0, 4).map(row => row.insertText), ['/goal ', '/btw ', '/new ', '/fixture '])
+  assert.equal(rows[1].subtitle, 'chat.asideUnavailable')
+  assert.equal(lookup('goal', true).length, 1)
+  assert.equal(lookup('btw', false).length, 0)
+  assert.equal(lookup('btw', true)[0].subtitle, 'chat.slashBtwDesc')
+  assert.equal(lookup('', false)[0].insertText, '/goal ')
+})

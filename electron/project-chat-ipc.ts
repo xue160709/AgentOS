@@ -1,4 +1,5 @@
 import { effortField, isEffort } from '../src/reasoning-effort'
+import { parseLibraryRefs } from './library/turn'
 import { isBotHome } from '../src/bot-profiles'
 import { maxAppText } from '../src/project-app/extensions'
 import { parseDraftRequest, type DraftRequest, type DraftResult } from '../src/composer-draft'
@@ -387,6 +388,9 @@ export function createProjectChatIpcRouter(options: ProjectChatIpcRouterOptions)
       const projectId = recordProjectId(raw)
       const capability = authorize(event, projectId ?? undefined)
       if (!capability.ok) return capability
+      if (isRecord(raw) && raw.libraryRefs !== undefined && capability.value.kind !== 'main-window') {
+        return fail('sender-not-authorized', '请在主窗口的普通项目对话中引用资料。')
+      }
       const input = submitRunInput(raw)
       if (!input) return fail('invalid-argument', 'Run input is invalid.')
       return call(() => options.broker.submitRun(input, senderContext(capability.value)))
@@ -659,7 +663,10 @@ function submitRunInput(raw: unknown): SubmitProjectRunInput | null {
     modelPick = parsedModelPick
   }
   if (raw.handoffContext !== undefined && typeof raw.handoffContext !== 'string') return null
-  return { projectId, threadId, text: raw.text, attachments, modelPick, handoffContext: raw.handoffContext as string | undefined }
+  const refs = raw.libraryRefs === undefined ? [] : parseLibraryRefs(raw.libraryRefs)
+  if (!refs) return null
+  return { projectId, threadId, text: raw.text, attachments, modelPick, handoffContext: raw.handoffContext as string | undefined,
+    ...(refs.length ? { libraryRefs: refs } : {}) }
 }
 
 function cancelRunInput(raw: unknown): CancelProjectRunInput | null {
@@ -710,7 +717,7 @@ function appWindowTarget(raw: ProjectAppWindowTarget | null): ProjectAppWindowTa
 function forkThreadInput(raw: unknown): ForkProjectThreadInput | null { const base = commandBase(raw); const messageId = isRecord(raw) ? validString(raw.messageId) : null; return base && messageId ? { ...base, messageId } : null }
 function editAndSubmitInput(raw: unknown): EditAndSubmitProjectRunInput | null {
   const base = commandBase(raw); const messageId = isRecord(raw) ? validString(raw.messageId) : null
-  if (!base || !messageId || !isRecord(raw) || typeof raw.text !== 'string') return null
+  if (!base || !messageId || !isRecord(raw) || typeof raw.text !== 'string' || raw.libraryRefs !== undefined) return null
   if (raw.modelPick !== undefined && !chatModelPick(raw.modelPick)) return null
   return { ...base, messageId, text: raw.text, ...(raw.modelPick === undefined ? {} : { modelPick: chatModelPick(raw.modelPick)! }) }
 }

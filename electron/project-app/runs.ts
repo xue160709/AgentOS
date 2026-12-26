@@ -1,3 +1,4 @@
+import { suggestion, type BotSuggestion } from '../../src/bot-draft'
 import { createHash, randomUUID } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
@@ -18,6 +19,7 @@ import { redactRuntimeLine } from '../local-app-runtime/child-process'
 export type AgentPort = {
   run(input: AppRunInput, ctx: AppRunContext): Promise<AppUpdate>
   capabilities(): Promise<AppDiscovery>
+  openBotDraft?(draft:BotSuggestion, ctx:AppRunContext): Promise<boolean>
   pickThread(ctx: AppRunContext): Promise<AppTarget | null>
   history(threadId: string, ctx: AppRunContext): Promise<AppPublicLine[]>
   open(run: AppRun & { modelId?: string }, ctx: AppRunContext): Promise<{ threadId: string }>
@@ -33,7 +35,7 @@ type Options = AgentPort & {
 type RecordRow = {
   value: AppRun
   hash: string
-  route: Pick<AppRunInput, 'botId' | 'modelId' | 'tools' | 'candidates' | 'budget' | 'targetId'>
+  route: Pick<AppRunInput, 'skill' | 'botId' | 'modelId' | 'tools' | 'candidates' | 'budget' | 'targetId'>
 }
 type Work = RecordRow & { input?: AppRunInput; controller?: AbortController }
 const terminal: AppRunStatus[] = ['completed', 'partial', 'failed', 'interrupted', 'cancelled']
@@ -324,7 +326,8 @@ export class AppRuns {
     const row: Work = {
       value,
       hash,
-      route: { botId, modelId, tools, candidates, budget, targetId },
+      route: { botId, modelId, tools, candidates, budget, targetId,
+        ...(input.kind === 'skill' && input.skill?.replace(/^\//, '') === 'bot-draft' ? { skill:'bot-draft' } : {}) },
       input,
       controller: new AbortController(),
     }
@@ -416,6 +419,12 @@ export class AppRuns {
         const { lines: _lines, result: _result, events: _events, ...summary } = value
         return clone({ ...summary, text: summary.text.slice(0, 512) })
       })
+    if (method === 'agent.openBotDraft') {
+      const draft = suggestion(id)
+      if (!draft || args.length !== 1 || !this.opts.permissions.includes('agent') || !this.opts.openBotDraft)
+        throw Error('Invalid or unavailable bot draft')
+      return this.opts.openBotDraft(draft, this.context())
+    }
     if (method === 'agent.pickThread') return this.opts.pickThread(this.context())
     if (method === 'agent.history') {
       if (!this.opts.permissions.includes('history')) throw Error('未获准读取历史记录')
@@ -452,12 +461,17 @@ export class AppRuns {
       return this.start({ ...input, key: requireId(arg) }, value, value.followup)
     }
     if (method === 'agent.followup') {
+      if (row.route.skill === 'bot-draft' && value.kind === 'skill' && !row.controller &&
+          value.status === 'completed' && typeof arg === 'string' && arg.trim()) {
+        const text = JSON.stringify({ previous:value.text, request:arg })
+        return this.start({kind:'skill', skill:'bot-draft', key:requireId(key), text, subject:value.subject}, value, true)
+      }
       if (row.controller || !value.threadId || typeof arg !== 'string' || !arg.trim())
         throw Error('请先打开已就绪的对话')
       const kind = value.kind === 'group' ? 'group' : value.kind === 'bot' ? 'bot' : 'chat'
       return this.start(
         {
-          ...row.route,
+          ...row.route, skill:undefined,
           kind,
           threadId: value.threadId,
           text: arg,

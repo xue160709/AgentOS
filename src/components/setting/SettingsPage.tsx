@@ -26,9 +26,7 @@ type SettingsPageProps = {
   settingsCategory: SettingsCategoryId
   activeProject: WorkspaceProject
   projects: WorkspaceProject[]
-  showWorkbenchInSidebar: boolean
   showProjectSkillsInSidebar: boolean
-  onShowWorkbenchInSidebarChange: (enabled: boolean) => void
   onShowProjectSkillsInSidebarChange: (enabled: boolean) => void
   onOpenAgentSettings: (panel: AgentSettingsPanelId) => void
 }
@@ -39,9 +37,7 @@ export function SettingsPage({
   settingsCategory,
   activeProject,
   projects,
-  showWorkbenchInSidebar,
   showProjectSkillsInSidebar,
-  onShowWorkbenchInSidebarChange,
   onShowProjectSkillsInSidebarChange,
   onOpenAgentSettings,
 }: SettingsPageProps) {
@@ -53,8 +49,6 @@ export function SettingsPage({
   if (settingsCategory === 'skills') {
     return (
       <ProjectSkillsSettingsPage
-        showWorkbench={showWorkbenchInSidebar}
-        onShowWorkbenchChange={onShowWorkbenchInSidebarChange}
         enabled={showProjectSkillsInSidebar}
         onEnabledChange={onShowProjectSkillsInSidebarChange}
       />

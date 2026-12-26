@@ -22,3 +22,13 @@ export function collectionLibraries(item: Pick<CollectionItem, 'slug' | 'library
 export function collectionPermissions(slug: string): readonly AppCapability[] {
   return slug === 'writing' ? ['reading', 'writing'] : ['reading']
 }
+
+type Project = { space?: import('./navigation').NavigationPreferences & { home?: { appId: string } } }
+const readers = COLLECTION_ITEMS.filter(item => item.slug !== 'writing')
+export const readerMenu = readers.map(item => ({ id: collectionAppId(item.slug), label: item.name, icon: 'book' as const }))
+export function isReader(project: Project) {
+  return readerMenu.some(item => item.id === project.space?.home?.appId)
+}
+export function inNavigation(project: Project) {
+  return project.space?.showInNavigation ?? (isReader(project) || project.space?.home?.appId === collectionAppId('writing'))
+}

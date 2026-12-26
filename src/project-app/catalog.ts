@@ -83,6 +83,7 @@ declare module '@agentos/sdk' {
     cancel(id: string): Promise<AppRun>
     retry(id: string, key: string, input?: AppRunInput): Promise<AppRun>
     open(id: string): Promise<{ threadId: string }>
+    openBotDraft(draft: {name:string; role:string; instructions:string}): Promise<boolean>
     pickThread(): Promise<AppTarget | null>
     history(threadId: string): Promise<AppPublicLine[]>
     followup(id: string, text: string, key: string, targetId?: string): Promise<AppRun>
@@ -90,7 +91,7 @@ declare module '@agentos/sdk' {
   }
   export const agent: AppAgentSDK
   export type Folder = { id: string; name: string; path: string; primary: boolean; available: boolean }
-  export type Project = { name: string; folders: Folder[]; permissions: string[]; locale: 'zh' | 'en'; theme: 'light' | 'dark' }
+  export type Project = { navigationId?: string; name: string; folders: Folder[]; permissions: string[]; locale: 'zh' | 'en'; theme: 'light' | 'dark' }
   export type Entry = { name: string; path: string; directory: boolean; size: number; mtime: number }
   export type Task = { id: string; state: 'running' | 'completed' | 'failed' | 'cancelled'; text: string }
   export const project: { get(): Promise<Project> }
@@ -170,6 +171,7 @@ description: 在当前应用内开发原生或 Web 界面，使用开源依赖�
 
 ## 任务和聊天
 api: 2 的 agent 和 ChatPanel 需要 agent 权限。先用 agent.capabilities() 查询可用的模型、项目技能、Bot、获准对话、features 和 unavailable，按选择传实际 ID。缺失时说明原因，不猜测、不替换。仅在用户操作时发送所选数据。每次 agent.run 都带 key、kind 和 text。
+- 添加 Bot 时用 ChatPanel 运行 kind: 'skill', skill: 'bot-draft'。仅在 onResult 显式采用后解析三字段 JSON，复核版本后调用 agent.openBotDraft({name,role,instructions})。先检查 features 含 openBotDraft。返回 true 只代表已发送打开请求，仍需用户核对并保存。
 - kind 为 model 可指定 modelId，skill 要传 skill 命令，bot 要传 botId。chat 可传 threadId 续发。通过 agent.pickThread() 让用户选择当前项目的旧对话，取消返回 null，仅返回所选 id 和 name。默认仅返回本次结果，agent.history(threadId) 另需 history，chat 请求 tools: true 另需 tools，分别审批。旧 tasks 权限仍只用于禁工具的文本任务，离页即停。
 - 群聊另需 group。kind: 'group' 传议题 text 和 candidates（2–12 个获准且不同的 Bot ID，不含主持）。主持用项目模型或 botId，自主选择 2–3 位。不共享私聊记忆。budget 可选 50000、120000、250000 Token，默认 50000。点名追问用 agent.followup(id,text,key,targetId)。
 - @agentos/ui 的 ChatPanel 用 direct 显示步骤与采用按钮，sidebar 留在侧栏，inline 绑定选区，floating 临时唤起，window 打开原生窗口。切换展示沿用 runId 和 input。只有显式采用才触发 onResult，回写前复核 subject 的 id 和 version，冲突保留建议。无界面只用 agent，保留宿主审批。
@@ -196,6 +198,7 @@ export function discuss(key: string, text: string, candidates: string[]) {
 同一动作复用 key，追问和显式重试使用新 key。agent.run 返回运行记录，按 id 轮询 agent.get，按 sequence 忽略旧包。用 agent.events(id, after) 补读最近 64 步公开状态，after 是上次收到的序号。群聊问题最多 6000 个字符，其他助手问题最多 8000 个字符。查看 status、progress、lines、text、result 和 error。完成、部分完成、失败、中断、取消时停止轮询。新任务离页默认继续，卸载只清理订阅，提供 agent.cancel(id)。重开从 agent.list() 按 key 或 rootKey 找最新记录，不重发。重启后 needsInput 为真时，只有显式重试且能提供相同原始请求才调用 agent.retry(id, newKey, input)，追问请用户重新输入。agent.open(id) 继续原对话，一次性任务转聊天先确认。
 
 ## 数据与服务
+- 在 agentos.json 的 navigation 数组按顺序声明二级菜单，例如 [{"id":"overview","label":"概览","icon":"home"}]。通过 project.get() 的 navigationId 选择页面，未传入时显示首页。
 - 偏好用 storage.get/set。project.get() 返回 folders，按 id 和相对路径访问。files.read 允许列出和读取，files.write 覆盖时传原文 expected。sqlite.read 只查单句 SELECT，sqlite.write 只更新已有单元格，带 rowid 和原值。文件与数据库写入需用户确认。
 - 后端声明 node 和 server/index.ts，默认导出 async function handle(method: string, input: unknown)，返回可 JSON 化结果。后端接收环境变量 AGENTOS_DATA_DIR 和 AGENTOS_FOLDERS（JSON）。api: 2 支持相对模块和 package.json 的 type: "module"。短调用用 server.call，长任务另需 agent，kind: 'server' 传 method 和 input。
 - 本机服务另需 agent、services。services 清单内 python 的 entry 相对 services/<id>/，requirements 指向同目录 .txt，逐行锁定所有依赖 name==version，只用 wheel。cli 的 entry 是程序名，args 固定。两者默认读标准输入，写标准输出。指定 port 后启动本地 HTTP 服务，监听 PORT 并提供 health 路径（默认 /health）。外接 http 服务用回环 url。kind: 'service' 传 serviceId，HTTP 路径可用 method。大结果用 agent.read(run.id, offset, length) 分块读取。后端和服务有本机执行风险，独立依赖不代表系统隔离。

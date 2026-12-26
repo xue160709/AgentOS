@@ -12,7 +12,6 @@ import type { WorkspaceProject } from '../types'
 import type { DraftPort } from '../../composer-draft'
 import type {
   ProjectChatAgentContext,
-  ProjectChatAttachment,
   ProjectChatAttachmentSelection,
   ProjectChatFileSearchItem,
   ProjectChatModelCatalog,
@@ -21,6 +20,7 @@ import type {
   ProjectChatRunPhase,
   ProjectChatThreadStatus,
   RewindProjectFileDiffResult,
+  SubmitProjectRunInput,
 } from '../../project-chat-contract'
 
 /** preload 缺席时与旧的 `window.projectChat?.x()` 一样返回 undefined，调用方分支不变。 */
@@ -56,7 +56,7 @@ export type ChatBridge = {
   kind: 'project' | 'runtime'
   bindDrafts?(): DraftPort | undefined
   createThread(input: { title: string }): BrokerCall<{ threadId: string }>
-  submitRun(input: ThreadRef & { text: string; attachments?: ProjectChatAttachment[]; modelPick?: ChatModelPick; handoffContext?: string }): BrokerCall<{ requestId: string }>
+  submitRun(input: Omit<SubmitProjectRunInput, 'projectId'>): BrokerCall<{ requestId: string }>
   forkThread(input: ThreadRef & { messageId: string }): BrokerCall<{ threadId: string }>
   editAndSubmitRun(input: ThreadRef & { messageId: string; text: string; modelPick?: ChatModelPick }): BrokerCall<{ requestId: string }>
   setThreadModel(input: ThreadRef & { modelPick: ChatModelPick }): BrokerCall<void>

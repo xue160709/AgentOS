@@ -32,6 +32,7 @@ import { attachmentIssue, isCompactCommand } from '../src/chat-preflight'
 import { normalizeModelPick, resolveBackendId } from '../src/model-pick'
 import type { ClaudeChatEventSink } from '../src/project-chat-contract'
 import { buildRuntimeContext, discoverAgentContext, resolvePromptWithContext } from './agent-context'
+import { declinesLibrary, libraryScope, libraryTurnKey, type LibraryTurn, type LibraryTurnPayload } from './library/turn'
 import { AgentBackendRegistry } from './agent-backends/registry'
 import type {
   AgentBackendAdapter,
@@ -67,8 +68,10 @@ type ActiveHostRequest = {
   backendId: AgentBackendId
   cwd: string
   runtimeRoot?: string
-  awarenessAllowed?: boolean
   projectId?: string
+  awarenessAllowed?: boolean
+  libraryAllowed?: boolean
+  libraryRefs?: ClaudeChatSubmitPayload['libraryRefs']
   projectRuntimePrompt: boolean
   projectApp: boolean
   additionalDirectories?: string[]
@@ -126,6 +129,7 @@ export type AgentRunnerOptions = {
   botSessionOwner?: (sessionId: string) => BotSessionOwner | undefined
   memoryIsolated?: (thread:string) => Promise<boolean>
   awarenessTurn?: AwarenessTurn
+  libraryTurn?: LibraryTurn
   memoryTurn?: (turn: import('./memory-service').MemoryTurn) => Promise<string>
   recordUsage?: (receipt: Receipt) => void
 }
@@ -178,8 +182,8 @@ export class AgentRunner {
     return sessionId ? this.botSessions.get(sessionId) ?? this.options.botSessionOwner?.(sessionId) : undefined
   }
 
-  submit(input: ClaudeChatSubmitPayload & BotTurnPayload & ScopedDigestPayload & AwarenessPayload & { runtimeRoot?: string }): ClaudeChatSubmitResult {
-    const { [botTurnKey]: bot, [scopedDigestKey]: scopedDigest, [awarenessKey]: awarenessAllowed, ...payload } = input
+  submit(input: ClaudeChatSubmitPayload & BotTurnPayload & ScopedDigestPayload & AwarenessPayload & LibraryTurnPayload & { runtimeRoot?: string }): ClaudeChatSubmitResult {
+    const { [botTurnKey]: bot, [scopedDigestKey]: scopedDigest, [awarenessKey]: awarenessAllowed, [libraryTurnKey]: libraryAllowed, libraryRefs, ...payload } = input
     const text = payload.text.trim()
     const attachments = normalizeAttachments(payload.attachments)
     const requestId = randomUUID()
@@ -284,7 +288,7 @@ export class AgentRunner {
       cwd,
       runtimeRoot,
       projectId: typeof payload.projectId === 'string' && payload.projectId.trim() ? payload.projectId.trim() : undefined,
-      awarenessAllowed,
+      awarenessAllowed, libraryAllowed, libraryRefs,
       projectRuntimePrompt: payload.projectRuntimePrompt === true,
       projectApp: Boolean(payload.projectApp === true && payload.projectId && runtimeRoot && runtimeRoot === cwd),
       additionalDirectories: boundWorkspace && !runtimeRoot ? payload.additionalDirectories : undefined,
@@ -574,6 +578,7 @@ export class AgentRunner {
     const samples: Sample[] = []
     const { signal } = activeRequest.abortController
     let awareness: Awaited<ReturnType<AwarenessTurn>>
+    let library: ReturnType<typeof libraryScope> | undefined
     let session = '', model = activeRequest.modelPick?.anthropicModel ?? '', resumed = ''
     try {
       // AC-BACKEND-007: 同线程重新提交前等待旧请求/子进程完全退出，防止会话锁竞争
@@ -659,7 +664,13 @@ export class AgentRunner {
       // Reserve /compact before skill expansion. Native adapters own their session.
       const compact = isCompactCommand(prompt)
       const summarize = compact && !(adapter.capabilities.nativeCompact && resumeSessionId)
-      const resolvedPrompt = compact
+      // Reserve /goal before skill expansion. The SDK and app-server prompt
+      // endpoints do not interpret the interactive terminal's slash menu.
+      const goal = /^\/goal(?:\s+([\s\S]+))?$/i.exec(prompt.trim())
+      if (goal && !goal[1]) throw new Error('请在 /goal 后写下目标和完成条件。')
+      const resolvedPrompt = goal
+        ? goal[1]
+        : compact
         ? compactPrompt(prompt, summarize)
         : activeRequest.projectApp
           ? prompt.replace(/^\/agentos-app-builder(?:\s+|$)/, '')
@@ -672,7 +683,7 @@ export class AgentRunner {
           })
       // Keep a project's own skill in charge if the name is taken. The two
       // shared shortcuts are ordinary read-only prompts on every other CLI.
-      const shortcut = resolvedPrompt === prompt ? /^\/(plan|review)(?:\s+([\s\S]*))?$/i.exec(prompt.trim()) : null
+      const shortcut = !goal && resolvedPrompt === prompt ? /^\/(plan|review)(?:\s+([\s\S]*))?$/i.exec(prompt.trim()) : null
       const turnPrompt = shortcut ? [
         shortcut[1].toLowerCase() === 'plan'
           ? 'Prepare an implementation plan. Explain steps, dependencies, risks and how to verify it. Do not make changes.'
@@ -690,12 +701,44 @@ export class AgentRunner {
             thread: activeRequest.threadId, request: activeRequest.requestId } : null
       const extra = memory && handoff ? await handoff({ ...memory, prompt }).catch(() => '') : ''
       if (activeRequest.cancelled || activeRequest.abortController.signal.aborted) return
+      // Refresh the scope on *each* turn, including resumed sessions. The
+      // temporary CLI, catalog and excerpts must never enter the message DTO,
+      // the memory callback or a shared, cached system prompt.
+      const refs = activeRequest.libraryRefs
+      const canUseLibrary = activeRequest.libraryAllowed && !activeRequest.runtimeRoot && !activeRequest.projectApp
+        && !activeRequest.projectRuntimePrompt && !activeRequest.promptMode && !skipMemory && !bot
+        && !compact && !prompt.trimStart().startsWith('/') && !declinesLibrary(prompt)
+      if (refs?.length && !canUseLibrary) throw new Error('当前对话已隔离或本轮禁止查阅资料库，请移除资料后重试。')
+      let references: string | undefined
+      if (canUseLibrary && activeRequest.projectId && this.options.libraryTurn) {
+        const english = this.options.resolveUiLocale() === 'en'
+        library = libraryScope(signal, labels => this.emitActivity(activeRequest, 'library', english
+          ? 'Consulted the library' : '已查阅资料库', 'done',
+          labels.slice(0, 3).map(line => line.replace(/^\[([^\]]+)\]\(#agentos-library\/[^)]+\)$/, '$1')).join(' · '),
+          labels.join('\n')))
+        try {
+          references = await library.open(this.options.libraryTurn, {
+            projectId: activeRequest.projectId, cwd: activeRequest.cwd, thread: activeRequest.threadId,
+            request: activeRequest.requestId, backend: adapter.id, prompt, refs,
+            supportsImages: adapter.id === 'codex' || adapter.capabilities.images,
+          })
+        } catch (error) {
+          library.close()
+          if (error instanceof Error && error.message === 'library-image-unavailable') {
+            throw new Error('请使用支持图片的模型，并选择每张不超过 5 MiB 的图片。')
+          }
+          if (!signal.aborted && !refs?.length) this.emitActivity(activeRequest, 'library', english
+            ? 'Library unavailable. Continuing without references.' : '资料库暂不可用，本轮已跳过。', 'info')
+        }
+        if (signal.aborted || activeRequest.cancelled) return
+      }
+      if (refs?.length && !references) throw new Error('指定资料无法读取或未获授权，请重新选择后再发。')
       if (memory && activeRequest.awarenessAllowed && !activeRequest.projectRuntimePrompt &&
           !process.env.AGENTOS_MEMORY_DISABLED && this.options.awarenessTurn) {
         awareness = await this.options.awarenessTurn({ backend: adapter.id, projectId: memory.projectId, thread: memory.thread, signal }).catch(() => undefined)
         if (signal.aborted || activeRequest.cancelled) return
       }
-      const activePrompt = withHandoffContext(turnPrompt, [extra, awareness?.context].filter(Boolean).join('\n\n'))
+      const activePrompt = withHandoffContext(turnPrompt, [extra, references, awareness?.context].filter(Boolean).join('\n\n'))
       const digest = skipMemory ? undefined : activeRequest.scopedDigest
       const freshPrompt = nativeCompact || skipOnce ? turnPrompt
         : withHandoffContext(activePrompt, digest ?? activeRequest.payload.retryHandoffContext ?? activeRequest.handoffContext)
@@ -708,6 +751,14 @@ export class AgentRunner {
         activePrompt,
         adapter.id !== 'claude-code' ? proposal : undefined,
       ].filter(Boolean).join('\n\n')
+      const formatGoal = (body: string) => {
+        if (!goal) return body
+        if (adapter.id === 'claude-code') return '/goal ' + body
+        return [
+          'Work toward the following goal. Use native goal tracking if available. Verify the completion criteria, correct failures and continue within the current permissions. Report evidence or explain any blocker.',
+          body,
+        ].join('\n\n')
+      }
       let checkpoint: Promise<string> | undefined
 
       if (attachments.length > 0) {
@@ -732,9 +783,18 @@ export class AgentRunner {
       if ((folders || activeRequest.projectApp) && !(await Promise.all([activeRequest.cwd, ...(extras ?? [])].map(isCurrentDirectory))).every(Boolean)) {
         throw new Error('项目文件夹已断开或被重新指向，请检查项目设置后重试。')
       }
+      if (signal.aborted || activeRequest.cancelled) return
+      // Keep library bytes out of the persisted message, handoff and activity log.
+      const visual: ClaudeChatAttachment[] = (library?.images ?? []).map(({id,name,url}) => {
+        const [prefix,base64] = url.split(',')
+        return {id, name, path:'', kind:'image', mimeType:prefix.slice(5,-7), base64, size:Buffer.byteLength(base64,'base64')}
+      })
+      const inputs = [...attachments,...visual]
+      if (visual.length && attachmentIssue(inputs,true)) throw new Error('图片和附件合计最多 8 个、24 MiB，请减少后重试。')
       await adapter.runTurn({
         isolateSettings: Boolean(skipMemory || bot || activeRequest.promptMode || compact),
         ...(adapter.id === 'codex' && awareness?.lookup ? { projectLookup: awareness.lookup } : {}),
+        ...(adapter.id === 'codex' && library?.dispatch ? { libraryDispatch: library.dispatch } : {}),
         requestId: activeRequest.requestId,
         assistantMessageId: activeRequest.assistantMessageId,
         threadId: activeRequest.threadId,
@@ -748,10 +808,11 @@ export class AgentRunner {
         payload: activeRequest.payload,
         // Native slash commands must start at byte zero. The pending discussion
         // remains available for the next normal turn. A generated handoff needs it now.
-        prompt: !resumeSessionId || nativeCompact ? freshPrompt : withHandoffContext(continuedPrompt, activeRequest.payload.discussionDelta),
-        freshPrompt,
+        prompt: formatGoal(!resumeSessionId || nativeCompact ? freshPrompt : withHandoffContext(continuedPrompt, activeRequest.payload.discussionDelta)),
+        freshPrompt: formatGoal(freshPrompt),
+        goalRequested: Boolean(goal),
         appendSystemPrompt,
-        attachments,
+        attachments: inputs,
         agents: runtimeContext.agents,
         agentModeSettings,
         uiLocale: this.options.resolveUiLocale(),
@@ -761,6 +822,7 @@ export class AgentRunner {
           if (event.type === 'result' || event.type === 'error' || event.type === 'cancelled') {
             awareness?.close()
             awareness = undefined
+            library?.close()
           }
           if ((event.type === 'session_start' || event.type === 'result') && event.sessionId) {
             const id = event.sessionId.trim()
@@ -862,6 +924,7 @@ export class AgentRunner {
       }
     } finally {
       awareness?.close()
+      library?.close()
       // 仅保存归属和数字。即使取消或失败也可能已产生消耗；记账不能阻止请求收尾。
       if (this.options.recordUsage && (session || samples.length) && isCliBackendId(adapter.id)) {
         try {

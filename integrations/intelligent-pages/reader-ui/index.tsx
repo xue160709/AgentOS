@@ -1,3 +1,4 @@
+import { Opening, previewKey } from './Opening'
 import { peerLink, sourceDesk } from '../peer-link'
 import { ReaderMenu, type GroupInfo } from './ReaderMenu'
 import { updateShelf } from '../writing-ui/agentos/ui/links/store'
@@ -35,7 +36,7 @@ import './integration.css'
 
 type Props = { page: 'calendar' | 'reports'; call: HostCall; initialUrl?: string; entryUrl?: string; writingAvailable?: boolean }
 type Source = { id: string; name: string; available: boolean; primary: boolean; reports: boolean; reader: boolean; calendar: boolean }
-type Sources = { selectedId: string; folders: Source[]; collection?: GroupInfo; projectName?: string }
+type Sources = { previewScope?: string; selectedId: string; folders: Source[]; collection?: GroupInfo; projectName?: string }
 const base = 'https://reader.invalid'
 const normalize = (source: string) => {
   if (source.length > 4096 || /[\\\x00-\x1f]/.test(source) || source.startsWith('//')) throw Error('本地页面地址无效')
@@ -136,7 +137,7 @@ function Reader({ page, call, initialUrl, entryUrl, writingAvailable = false, so
   const current = history[history.length - 1]
   const url = new URL(current.url, base)
   // 核对原件时不能复用上次进入详情的读取结果。
-  const sourceUrl = /^\/(original\/|read\/[^/]+\/source$)/.test(url.pathname) ? current.url : ''
+  const sourceUrl = /^\/(monthly\/source\/|deep$|original\/|read\/[^/]+\/source$)/.test(url.pathname) ? current.url : ''
   const cache = useMemo(() => new ReaderQueries(call), [revision, call, sourceUrl])
   const position = useRef('')
   const save = useCallback((key: string, value: unknown) => {
@@ -259,7 +260,7 @@ function Reader({ page, call, initialUrl, entryUrl, writingAvailable = false, so
     setRefreshing(true)
     try {
       await checkedCall(call, 'syncDailyReports')
-      revise(r => r + 1)
+      transition(() => revise(r => r + 1))
     } catch (error) {
       if (/授权|目录已变|重新打开项目|服务已停止/.test(message(error))) await selectSource()
       else notify(message(error))
@@ -297,7 +298,10 @@ function Reader({ page, call, initialUrl, entryUrl, writingAvailable = false, so
       {f.name}{f.available ? '' : '（无可用资料）'}
     </option>)}
   </select>
+  const key = !writingAvailable && !busy && !loading && previewKey(sources.previewScope, sharedDesk, current.url)
+  const opening = <Opening title={projectName} cacheKey={key || undefined}/>
   return <ReaderHost.Provider value={{
+    previewKey: key || undefined,
     sourceId: sources.selectedId, settings, call, patch, notify, writingAvailable: canWrite, sharedDesk, sourceSelector, projectName,
     deskOrigins: !writingAvailable && !sharedDesk ? sources.collection?.origins : undefined,
     toggleCollection: !writingAvailable && sources.collection ? toggleCollection : undefined,
@@ -314,9 +318,9 @@ function Reader({ page, call, initialUrl, entryUrl, writingAvailable = false, so
             <ShelfWarning />
             {preferenceError ? <div className="reader-wait" role="alert">{preferenceError}
               <button type="button" onClick={() => { void selectSource().then(() => retryPreferences(n => n + 1)) }}>重新读取书桌</button></div> :
-              loading || busy ? <p className="reader-wait">正在读取项目…</p> :
+              loading || busy ? opening :
               <Boundary key={revision + ':' + url.pathname} home={() => { revise(n => n+1); go(home,'replace') }} retry={refresh}>
-                <Suspense fallback={<p className="reader-wait">正在读取资料…</p>}>
+                <Suspense fallback={opening}>
                   <ReaderRoute url={url} board={!!dedicated || writingAvailable || sharedDesk} />
                   <RestoreScroll container={pane} cache={cache} entry={current} />
                 </Suspense>
@@ -339,7 +343,7 @@ export default function ReaderUI(props: Props) {
     return () => session.dispose()
   }, [props.call, supplied])
   const call = supplied ? props.call : owned?.source === props.call ? owned.session : undefined
-  return call ? <ConnectedReader {...props} call={call} /> : <div className="reader-wait" role="status">正在连接本地资料…</div>
+  return call ? <ConnectedReader {...props} call={call} /> : <Opening path={props.initialUrl} page={props.page}/>
 }
 
 function ConnectedReader({ call, page, initialUrl, entryUrl, writingAvailable }: Props) {
@@ -364,6 +368,7 @@ function ConnectedReader({ call, page, initialUrl, entryUrl, writingAvailable }:
     void selectSource()
     return () => { ++epoch.current }
   }, [selectSource])
+  if (!sources && !failure) return <Opening path={initialUrl} page={page}/>
   if (!sources || failure) return <div className="reader-wait" role="status">{failure || '正在连接本地资料…'}
     {failure && <button data-mm-label="重新读取" onClick={() => void selectSource()}>重新读取</button>}</div>
   if (!sources.selectedId) return <div className="reader-wait" role="status">

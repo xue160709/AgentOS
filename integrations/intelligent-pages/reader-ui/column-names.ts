@@ -1,4 +1,5 @@
 const LIBRARY_SUBCOLUMN_NAMES: Record<string, string> = {
+  inspiration: "创意库",
   quote: "金句",
   note: "读书笔记",
   trend: "趋势",
@@ -12,6 +13,7 @@ const TOP_LEVEL_COLUMN_NAMES: Record<string, string> = {
   library: "书库",
   desk: "书桌",
   pitches: "选题",
+  people: "人物", deep: "深读原文库", monthly: "月度分析",
   today: "今天",
   decisions: "我的判断",
   research: "研究",
@@ -47,5 +49,5 @@ export function columnName(pathname: string): string | undefined {
 
 export function isColumnHome(path: string) {
   if (path.startsWith('/library/')) return Object.hasOwn(LIBRARY_SUBCOLUMN_NAMES, path.slice(9))
-  return /^\/(today|desk|pitches|research|attention|novelty|followers|decisions|worldState|Ontology|hci)$/.test(path)
+  return /^\/(people|deep|monthly|today|desk|pitches|research|attention|novelty|followers|decisions|worldState|Ontology|hci)$/.test(path)
 }

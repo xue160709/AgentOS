@@ -470,7 +470,7 @@ export class WorkspaceSession {
   }
 
   addThread<S extends WorkspaceMetadataState>(state: S, input: AddWorkspaceThreadInput): S {
-    if (isBotHome(input.projectId) || !state.projects.some((project) => project.id === input.projectId)) return state
+    if (isBotHome(input.projectId) || !state.projects.some((project) => project.id === input.projectId && project.space?.allowNewChat !== false)) return state
     if (state.threads.some((thread) => thread.id === input.id)) return state
     const timestamp = input.createdAt ?? this.now()
     const thread: ThreadMetadata & { chatState?: ChatState } = {

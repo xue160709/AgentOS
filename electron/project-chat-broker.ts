@@ -1,4 +1,5 @@
 import { awarenessGrant } from './project-awareness-turn'
+import { allowsChat } from '../src/project-app/navigation'
 import type {
   ChatModelPick,
   ClaudeChatEvent,
@@ -6,6 +7,7 @@ import type {
   ClaudeFileRewindResult,
   ClaudePermissionMode,
 } from '../src/claude-chat-types'
+import { allowsLibrary, declinesLibrary, libraryTurnKey, parseLibraryRefs } from './library/turn'
 import { randomUUID } from 'node:crypto'
 import { isCurrentDirectory, projectDirectories } from './agent-backends/project-directories'
 import { attachmentMetadata } from '../src/chat-preflight'
@@ -307,6 +309,7 @@ export class ProjectChatBroker implements ClaudeChatEventSink {
       const project = state?.projects.find((candidate) => candidate.id === input.projectId)
       if (isBotHome(input.projectId)) return this.fail('invalid-argument', '请从助手入口新建私聊。')
       if (!state || !project) return this.fail('project-not-found', 'Project not found.')
+      if (!allowsChat(project)) return this.fail('invalid-argument', '该项目已关闭添加对话，请在项目设置中开启。')
       if (!await projectDirectories(project)) return this.fail('project-path-missing', threadFolderMissing)
       const title = input.title.trim()
       if (!title) return this.fail('invalid-argument', 'Thread title is required.')
@@ -345,6 +348,7 @@ export class ProjectChatBroker implements ClaudeChatEventSink {
       input.check()
       const state = this.workspaceProjection()
       const project = state?.projects.find(item => item.id === input.projectId)
+      if (project && !input.threadId && !allowsChat(project)) throw new Error('该项目已关闭添加对话，请在项目设置中开启。')
       const existing = state?.threads.find(item => item.projectId === input.projectId && item.id === input.threadId)
       if (!state || !project || isBotHome(project.id) || (input.threadId !== undefined && !existing)
         || existing?.archivedAt || existing?.purpose || existing?.bot || existing?.creationSource.kind === 'website'
@@ -501,7 +505,7 @@ export class ProjectChatBroker implements ClaudeChatEventSink {
       for (const seed of seeds) {
         const project = state.projects.find((p) => p.id === seed.projectId)
         if (
-          !project || isBotHome(project.id) ||
+          !project || isBotHome(project.id) || !allowsChat(project) ||
           !await projectDirectories(project) ||
           this.options.preflight?.({ modelPick: seed.pick })
         )
@@ -641,6 +645,14 @@ export class ProjectChatBroker implements ClaudeChatEventSink {
       const identity = chatIdentity(this.options.bots, project, thread, input.modelPick, context.mainWindow === true)
       if (typeof identity === 'string') return this.fail('invalid-argument', identity)
       const { bot, privateAudience } = identity
+      const libraryAllowed = allowsLibrary(context, thread, privateAudience, input.text)
+      const refs = input.libraryRefs === undefined ? [] : parseLibraryRefs(input.libraryRefs)
+      if (!refs) return this.fail('invalid-argument', '资料引用无效，请重新选择。')
+      if (refs.length && !libraryAllowed) {
+        return this.fail('invalid-argument', declinesLibrary(input.text)
+          ? '这条消息要求跳过资料库，请移除已选资料或修改消息。'
+          : '当前对话或命令不支持资料库，请在主窗口的普通项目对话中重新选择资料。')
+      }
       if (implicitBackendSwitch(thread.chatState, input.modelPick)) return this.fail('invalid-argument', '请先在原 Claude 线程中确认新的后端和模型。')
       const stored = thread.chatState.modelPick
       const issue = (stored && this.options.preflight?.({ modelPick: stored })) ??
@@ -667,6 +679,8 @@ export class ProjectChatBroker implements ClaudeChatEventSink {
       const userMessage = {
         type: 'message' as const, id: this.createId('user'), role: 'user' as const, content: input.text,
         ...(bot ? { bot: bot.binding.active } : {}),
+        // 历史只记需要重新选择，绝不恢复先前的授权或原文。
+        ...(refs.length ? { hadLibraryReferences:true } : {}),
         status: 'done' as const, createdAt: now, completedAt: now, attachments: runnerAttachments?.map(attachmentMetadata),
       }
       const priorHasUserMessage = thread.chatState.items.some((item) => item.type === 'message' && item.role === 'user')
@@ -704,6 +718,8 @@ export class ProjectChatBroker implements ClaudeChatEventSink {
           ...directories, projectId: project.id,
           ...bot?.payload, ...scopedDigest(thread, historyItems, identity),
           ...awarenessGrant(context, thread, privateAudience, input.text),
+          ...(libraryAllowed ? { [libraryTurnKey]: true as const } : {}),
+          ...(refs.length ? { libraryRefs: refs } : {}),
           ...(privateAudience ? { privateAudience: true } : {}),
           projectRuntimePrompt: !project.space?.home?.enabled && context.projectRuntimePrompt === true, permissionMode,
           ...(thread.purpose === 'home-plugin-card-customization' ? { promptMode: thread.purpose } : {}),
@@ -730,6 +746,7 @@ export class ProjectChatBroker implements ClaudeChatEventSink {
       const stale = this.commandFence(input); if (stale) return stale
       if (isBotHome(input.projectId)) return this.fail('invalid-argument', '请从助手入口新建私聊。')
       if (!state || !project) return this.fail('project-not-found', 'Project not found.')
+      if (!allowsChat(project)) return this.fail('invalid-argument', '该项目已关闭添加对话，请在项目设置中开启。')
       if (!thread) return this.fail('thread-not-found', 'Thread not found.')
       if (thread.bot?.active && context.mainWindow !== true) return this.fail('sender-not-authorized', '请在主窗口中使用助手。')
       const index = thread.chatState.items.findIndex((item) => item.type === 'message' && item.id === input.messageId)
@@ -781,6 +798,10 @@ export class ProjectChatBroker implements ClaudeChatEventSink {
       if (this.options.preflight && input.modelPick && thread.chatState.modelPick && !sameModelPick(input.modelPick, thread.chatState.modelPick)) return this.fail('invalid-argument', '请先确认线程模型。')
       const index = thread.chatState.items.findIndex((item) => item.type === 'message' && item.role === 'user' && item.id === input.messageId); const text = input.text.trim()
       if (index < 0 || !text) return this.fail('invalid-argument', 'User message is invalid.')
+      const original = thread.chatState.items[index]
+      if (original.type === 'message' && original.hadLibraryReferences) {
+        return this.fail('invalid-argument', '这条消息曾手动引用资料，请在输入框重新选择后发送。')
+      }
       try { await this.core.resetThread(thread.id) } catch { return this.fail('internal-error', 'Unable to reset the thread.') }
       const now = this.now()
       const history = thread.chatState.items.slice(0, index + 1)
@@ -807,6 +828,7 @@ export class ProjectChatBroker implements ClaudeChatEventSink {
           handoffContext: editHandoffContext, sessionId: undefined, ...directories, projectId: project.id,
           ...bot?.payload, ...scopedDigest(thread, items.slice(0, index), identity),
           ...awarenessGrant(context, thread, privateAudience, text),
+          ...(allowsLibrary(context, thread, privateAudience, text) ? { [libraryTurnKey]: true as const } : {}),
           ...(privateAudience ? { privateAudience: true } : {}),
           projectRuntimePrompt: !project.space?.home?.enabled && context.projectRuntimePrompt === true, permissionMode,
         }, pendingRequestId)
@@ -1140,7 +1162,7 @@ function projectStep(item: import('../src/components/types').AgentStep): import(
 export function projectChatTranscriptItem(item: WorkspaceThread['chatState']['items'][number], threadBackendId = 'claude-code'): ProjectChatTranscriptItem {
   switch (item.type) {
     case 'message':
-      return { type: 'message', ...(item.bot ? { bot: botRef(item.bot) } : {}), ...(item.group?{group:publicGroup(item.group)}:{}), id: item.id, role: item.role, content: item.content, status: item.status, createdAt: item.createdAt, startedAt: item.startedAt, completedAt: item.completedAt, durationMs: item.durationMs, attachments: item.attachments?.map((attachment) => ({ id: attachment.id, kind: attachment.kind, name: projectChatBasename(attachment.name) ?? 'Attachment', mimeType: attachment.mimeType, size: attachment.size, preview: attachment.preview, dataUrl: attachment.dataUrl })) }
+      return { type: 'message', ...(item.hadLibraryReferences ? {hadLibraryReferences:true} : {}), ...(item.bot ? { bot: botRef(item.bot) } : {}), ...(item.group?{group:publicGroup(item.group)}:{}), id: item.id, role: item.role, content: item.content, status: item.status, createdAt: item.createdAt, startedAt: item.startedAt, completedAt: item.completedAt, durationMs: item.durationMs, attachments: item.attachments?.map((attachment) => ({ id: attachment.id, kind: attachment.kind, name: projectChatBasename(attachment.name) ?? 'Attachment', mimeType: attachment.mimeType, size: attachment.size, preview: attachment.preview, dataUrl: attachment.dataUrl })) }
     case 'tool':
     case 'commentary':
     case 'thinking':
