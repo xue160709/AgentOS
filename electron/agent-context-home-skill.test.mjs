@@ -41,12 +41,13 @@ test('discoverAgentContext ignores .agent, .cursor, and AGENT.md while reading .
 
     const output = path.join(temporary, 'agent-context.mjs')
     await build({ entryPoints: ['electron/agent-context.ts'], outfile: output, bundle: true, platform: 'node', format: 'esm', packages: 'external', logLevel: 'silent' })
-    const { discoverAgentContext, searchAgentKnowledge } = await import(pathToFileURL(output).href)
+    const { discoverAgentContext, searchAgentKnowledge, listProjectSkillNames } = await import(pathToFileURL(output).href)
 
     const catalog = await discoverAgentContext(projectRoot)
     assert.equal(catalog.ok, true)
     assert.equal(catalog.skills.some((item) => item.command === 'ignored-agent-skill'), false)
     assert.equal(catalog.skills.some((item) => item.command === 'kept-agents-skill'), true)
+    assert.deepEqual(await listProjectSkillNames(projectRoot), ['kept-agents-skill'])
     assert.equal(catalog.instructionFiles.some((item) => item.name === 'AGENT.md' || item.name === 'project.mdc'), false)
     assert.equal(catalog.instructionFiles.some((item) => item.name === 'AGENTS.md' && item.path === path.join(projectRoot, 'AGENTS.md')), true)
 

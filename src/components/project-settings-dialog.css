@@ -130,6 +130,76 @@ html[data-windows-titlebar-overlay='true'] .app-workspace:has(.project-app-home)
   padding: var(--space-3) var(--space-6);
   border-top: 1px solid var(--color-token-border);
 }
+.project-collection-entry {
+  display: flex;
+  justify-content: flex-start;
+  border-top: 1px solid var(--color-token-border);
+  padding-top: var(--space-3);
+}
+.project-settings-dialog ol.project-collection-roots {
+  max-height: none;
+  overflow: visible;
+}
+.project-collection-root-row {
+  align-items: flex-start;
+}
+.project-folder-path small.project-collection-scope {
+  white-space: normal;
+  overflow: visible;
+  text-overflow: clip;
+}
+.project-collection-notice {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--color-token-border);
+  border-radius: var(--radius-md);
+  background: var(--color-token-bg-fog);
+}
+.project-collection-notice strong { font-size: var(--text-sm); }
+.project-collection-summary {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+.project-collection-summary progress {
+  width: 100%;
+  height: 4px;
+}
+.project-settings-dialog ol.project-collection-items {
+  max-height: min(200px, 28vh);
+}
+.project-collection-item {
+  padding-block: var(--space-2);
+}
+.project-collection-status {
+  flex-shrink: 0;
+  font-size: var(--text-xs);
+  color: var(--color-token-text-secondary);
+  padding: 2px 6px;
+  border-radius: var(--radius-sm);
+  background: var(--color-token-bg-fog);
+}
+.project-collection-status.is-imported {
+  color: var(--color-token-text-primary);
+}
+.project-collection-status.is-failed {
+  color: var(--color-token-error-foreground);
+}
+.project-settings-dialog footer.project-collection-footer {
+  justify-content: flex-end;
+  flex-wrap: wrap;
+}
+.project-collection-back {
+  margin-right: auto;
+}
+.project-collection-footer-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin-left: auto;
+}
 @media (hover: none) { .app-project-row .project-menu-trigger { opacity: 1; } }
 @media (max-width: 490px) {
   .project-settings-dialog :is(fieldset, footer, h2) { padding-inline: var(--space-4); }

@@ -626,6 +626,11 @@ export function AppShellWorkspace({
     if (!canDiscuss) setSidePanel(v=>v.tab==='btw' || v.tab==='team'?{open:false,tab:'files'}:v)
     setPrefill(undefined)
   },[canDiscuss,activeThread?.id,setSidePanel])
+  // 主进程只定位已明确关联的写作和粉丝看板。链接只随这次项目切换生效。
+  const [peerTarget, setPeerTarget] = useState<{ projectId: string; url: string }>()
+  useEffect(() => {
+    if (peerTarget && activeProject.id === peerTarget.projectId) setPeerTarget(undefined)
+  }, [activeProject.id, peerTarget])
   const folderToolbarActive = sidePanel.open && sidePanel.tab === 'files'
   const activePreviewPath = filePreview?.status === 'ready' ? filePreview.file.path : filePreview?.path ?? null
   // --- Layout: title bar (hidden in settings), routed `<main>`, right drawer / 布局：标题栏（设置页隐藏）、路由主区、右侧抽屉 ---
@@ -736,6 +741,11 @@ export function AppShellWorkspace({
           {recent && <RecentReader key={recent.key} row={recent} onClose={onCloseRecent} />}
           {showProjectApp && <ProjectAppHome
             project={activeProject}
+            entryUrl={peerTarget?.projectId === activeProject.id ? peerTarget.url : undefined}
+            onPeer={(projectId, url) => {
+              setPeerTarget({ projectId, url })
+              onSelectProject(projectId)
+            }}
             onDevelop={onDevelopProjectApp}
             onSettings={onProjectSettings}
           />}

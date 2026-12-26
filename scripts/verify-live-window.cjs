@@ -93,7 +93,8 @@ exports.fixture = ({ load, profile, adapter, events, gate, speech, commands, mai
 
 exports.verify = async ({ main, voice, js, value, count, body, click, setValue, capture, until, wait, pass, chat, commands, liveFixture, empty }) => {
   const { sockets, controller, file } = liveFixture
-  const tap = name => click(voice, selector(name))
+  // The start button is already mounted while the local key check is pending.
+  const tap = name => click(voice, selector(name) + (name === 'live-start' ? ':enabled' : ''))
   const see = name => until(() => count(voice, selector(name)), name)
   const setting = name => click(main, selector('gemini-live-' + name))
   const ready = () => until(() => count(voice, '[data-phase="listening"]'), 'listening', 6500)
@@ -112,6 +113,7 @@ exports.verify = async ({ main, voice, js, value, count, body, click, setValue, 
   await setValue(voice, selector('voice-window-final-input'), '保留我的命令草稿')
   await entry()
   await see('live-settings')
+  await until(() => voice.getSize()[1] === 372, 'full call panel before dial')
   await capture(voice, '01-missing')
   assert.equal(sockets.length, 0)
   assert.equal(await js(voice, 'window.micRequests'), 0)
@@ -177,6 +179,7 @@ exports.verify = async ({ main, voice, js, value, count, body, click, setValue, 
   await until(() => !controller.active, 'session ended')
   assert.equal(plain.readyState, 3)
   assert.equal(await value(voice, selector('voice-window-final-input')), '保留我的命令草稿')
+  await until(() => voice.getSize()[0] === 480 && voice.getSize()[1] <= 185, 'compact command frame after hangup')
   pass('AC-LIVE-03 audio in/out, captions, mute, interrupt, keyboard, compact, hang up and draft')
   await entry()
   await tap('live-workspace')

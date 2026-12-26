@@ -1,4 +1,7 @@
 import { buildSync } from 'esbuild'
+import { createHash } from 'node:crypto'
+import { Worker } from 'node:worker_threads'
+import { nativeFiles, pages } from '../../src/project-app/collection-entries.mjs'
 import { copyFileSync, cpSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 
@@ -13,6 +16,40 @@ function bundle(root, dir, name, entry) {
   return Object.keys(result.metafile.inputs).filter(f=>!f.startsWith('node_modules/'))
 }
 
+// 只编译宿主自带的目录表，不在构建时发现或运行任何项目源码。
+async function compileColumns(root, dir) {
+  // 构建工具也支持不能直接导入 .ts 的 Node，仅读取固定的宿主声明。
+  const catalog = buildSync({
+    absWorkingDir: root, entryPoints: ['src/project-app/catalog.ts'], bundle: true,
+    format: 'esm', platform: 'node', write: false,
+  })
+  const { projectAppTypes } = await import('data:text/javascript;base64,' +
+    Buffer.from(catalog.outputFiles[0].contents).toString('base64'))
+  const files = {}, columns = {}
+  for (const { slug } of pages) {
+    const entry = nativeFiles(slug)
+    const file = 'client/' + slug + '.tsx'
+    files[file] = entry['client/App.tsx']
+    columns[file] = JSON.parse(entry['agentos.json']).permissions
+  }
+  const worker = new Worker(resolve(dir, 'compiler.cjs'), {
+    workerData: { files, declarations: projectAppTypes, columns }, resourceLimits: { maxOldGenerationSizeMb: 384 },
+  })
+  const scripts = await new Promise((resolve, reject) => {
+    const timeout = setTimeout(() => { reject(new Error('栏目预编译超时')); void worker.terminate() }, 30_000)
+    worker.once('error', reject)
+    worker.once('message', result => result.error ? reject(new Error(result.error)) : resolve(result.scripts))
+    worker.once('exit', () => { clearTimeout(timeout); reject(new Error('栏目编译器未返回结果')) })
+  })
+  const entries = pages.map(({ slug }) => {
+    const script = scripts['client/' + slug + '.tsx']
+    if (!script) throw Error('缺少编译后的栏目入口 ' + slug)
+    const hash = createHash('sha256').update(JSON.stringify([nativeFiles(slug), script])).digest('hex')
+    return [slug, { script, hash }]
+  })
+  writeFileSync(join(dir, 'lib', 'columns.json'), JSON.stringify(Object.fromEntries(entries)))
+}
+
 /** Everything needed for offline TSX development ships alongside the main process.
  * Only host source in this fixed build graph can define new privileged components.
  */
@@ -21,7 +58,10 @@ export function buildProjectAppRuntime(root) {
   const compiler = 'scripts/project-app/compiler.cjs'
   return {
     name: 'agentos-project-app',
-    buildStart() { this.addWatchFile(resolve(root, compiler)) },
+    buildStart() {
+      for (const file of [compiler, 'src/project-app/collection-entries.mjs', 'src/project-app/catalog.ts'])
+        this.addWatchFile(resolve(root, file))
+    },
     writeBundle(output) {
       const dir = join(output.dir, 'project-app')
       mkdirSync(join(dir, 'lib'), { recursive: true })
@@ -47,6 +87,7 @@ export function buildProjectAppRuntime(root) {
         cpSync(resolve(root, 'node_modules', name), join(dir, 'types', name), { recursive: true })
       }
       copyFileSync(resolve(root, 'node_modules/typescript/LICENSE.txt'), join(dir, 'lib', 'LICENSE.txt'))
+      return compileColumns(root, dir)
     },
   }
 }

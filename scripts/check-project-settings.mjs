@@ -11,6 +11,7 @@ const dir = await mkdtemp(join(tmpdir(), 'agentos-project-settings-'))
 const chrome = process.env.CHROME_BIN || (process.platform === 'darwin'
   ? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome' : 'google-chrome')
 const contents = `
+import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
 import { flushSync } from 'react-dom'
 import { I18nProvider, LOCALE_STORAGE_KEY } from './src/i18n/i18n'
@@ -18,6 +19,8 @@ import './src/theme/tokens.css'
 import './src/styles/base.css'
 import './src/styles/buttons.css'
 import { ProjectSettingsDialog } from './src/components/ProjectSettingsDialog'
+import { COLLECTION_ITEMS, collectionLibraries } from './src/project-app/collection'
+import { parseWorkspaceCommand, applyWorkspaceCommand } from './src/workspace-commands'
 import { useThreadDirectoryMissing } from './src/components/chat/thread-directory'
 import { threadChatStore } from './src/components/chat/thread-chat-state-store'
 
@@ -42,18 +45,23 @@ window.desktop = {
 }
 const expect = (value, message) => { if (!value) throw Error(message) }
 const get = name => document.querySelector('[data-testid="project-' + name + '"]')
+const getCollection = name => document.querySelector('[data-testid="collection-' + name + '"]')
 const tick = () => new Promise(resolve => setTimeout(resolve, 20))
 const click = async name => { get(name).click(); await tick() }
+const clickCollection = async name => { getCollection(name).click(); await tick() }
 const choose = async value => {
   get('home').value = value
   get('home').dispatchEvent(new Event('change', { bubbles: true }))
   await tick()
 }
 let key = 0
-const render = props => flushSync(() => root.render(<I18nProvider>
-  <ProjectSettingsDialog key={++key} canDevelop={true} onClose={() => closed=true}
-    onSave={async (command, develop) => saved.push({command, develop})} {...props} />
-</I18nProvider>))
+const render = (props, strict = false) => {
+  const tree = <I18nProvider>
+    <ProjectSettingsDialog key={++key} canDevelop={true} onClose={() => closed=true}
+      onSave={async (command, develop) => saved.push({command, develop})} {...props} />
+  </I18nProvider>
+  flushSync(() => root.render(strict ? <StrictMode>{tree}</StrictMode> : tree))
+}
 function ThreadInput({ id, linked }) {
   const project = { path: primary, pathMissing: true, space: {
     folders: linked ? [{ path: primary }, { path: secondary }] : [{ path: primary }],
@@ -144,6 +152,219 @@ async function check() {
   await click('save')
   expect(saved[5].command.paths[1] === '/Users/example/Unrelated' &&
     !('folderIds' in saved[5].command), 'new folder inherited removed identity')
+
+  // Collection batch import checks
+  const collectionRoot = '/Users/example/Collection'
+  const libraryRoots = {
+    agent: '/Users/example/newAgentOS',
+    knowledge: '/Users/example/HCI知识库',
+    hci: '/Users/example/new-hci',
+  }
+  const existingProjects = [
+    { id: 'ex-name', name: '今天', path: '/Users/example/OtherToday' },
+    {
+      id: 'ex-path',
+      name: 'ExistingWorld',
+      path: collectionRoot + '/worldstate',
+      space: { folders: [{ id: 'f0', path: collectionRoot + '/worldstate', name: 'worldstate' }] },
+    },
+    {
+      id: 'ex-app',
+      name: 'ExistingHci',
+      path: '/Users/example/OtherHci',
+      space: {
+        folders: [{ id: 'f1', path: '/Users/example/OtherHci', name: 'OtherHci' }],
+        home: { enabled: true, root: '/Users/example/OtherHci/.agentos', appId: 'intelligent.hci' },
+      },
+    },
+  ]
+  const skippedSlugs = new Set(['today', 'worldstate', 'hci'])
+  const importedCalls = []
+  const failedOnce = new Set(['reports', 'writing'])
+  let inFlight = 0
+  let maxInFlight = 0
+  let cancelBlockedWhileBusy = false
+  let checkedBusyLock = false
+  const onImportItem = async (command, options) => {
+    inFlight += 1
+    if (inFlight > maxInFlight) maxInFlight = inFlight
+    await new Promise(resolve => setTimeout(resolve, 5))
+    if (!checkedBusyLock) {
+      checkedBusyLock = true
+      closed = false
+      get('settings').dispatchEvent(new Event('cancel', { cancelable: true }))
+      cancelBlockedWhileBusy = !closed && getCollection('submit').disabled
+    }
+    importedCalls.push({ command, preserveSelection: options.preserveSelection })
+    const slug = command.source.split('/').pop()
+    inFlight -= 1
+    if (failedOnce.has(slug)) {
+      failedOnce.delete(slug)
+      throw new Error('simulated failure for ' + slug)
+    }
+  }
+  const savedBeforeCollection = saved.length
+  render({ initialPath: primary, projects: existingProjects, onImportItem }, true)
+  expect(!get('collection-open'), 'collection entry must be hidden for initialPath')
+  render({ ...editing, projects: existingProjects, onImportItem }, true)
+  expect(!get('collection-open'), 'collection entry must be hidden when editing existing project')
+  render({ projects: existingProjects }, true)
+  expect(!get('collection-open'), 'collection entry must be hidden without onImportItem')
+  render({ projects: existingProjects, onImportItem }, true)
+  expect(Boolean(get('collection-open')), 'collection entry missing in new project dialog')
+  await click('collection-open')
+  const noticeText = getCollection('permissions-notice').textContent
+  expect(noticeText.includes('reading') && noticeText.includes('writing') &&
+    noticeText.includes(narrow ? 'never grants permissions silently' : '不会静默授权'), 'permission notice incomplete')
+  const scopeOf = key => getCollection('pick-' + key).closest('li').querySelector('.project-collection-scope').textContent
+  expect(scopeOf('agent').includes('本体') && scopeOf('agent').includes('18'), 'agent scope must include 本体 (18 projects)')
+  expect(scopeOf('knowledge').includes('本体') && scopeOf('knowledge').includes('世界状态') && scopeOf('knowledge').includes('2'),
+    'knowledge scope must include 世界状态 and 本体 (2 projects)')
+  expect(!scopeOf('hci').includes('本体') && scopeOf('hci').includes('1'), 'hci scope must not include 本体')
+  expect(getCollection('item-ontology').textContent.includes('HCI知识库 + newAgentOS'),
+    'ontology item must display dual library labels in order')
+  expect(getCollection('submit').disabled, 'submit must stay disabled before all 4 folders are picked')
+  picks.push(collectionRoot, libraryRoots.agent, libraryRoots.knowledge, libraryRoots.hci)
+  await clickCollection('pick-root')
+  await clickCollection('pick-agent')
+  await clickCollection('pick-knowledge')
+  await clickCollection('pick-hci')
+  expect(!getCollection('submit').disabled, 'submit should enable after all 4 folders are picked')
+  for (const slug of skippedSlugs) {
+    expect(getCollection('item-' + slug).dataset.status === 'skipped', 'expected existing project to be skipped: ' + slug)
+  }
+  closed = false
+  await clickCollection('submit')
+  const waitDone = async () => {
+    for (let i = 0; i < 200; i += 1) {
+      if (!document.querySelector('[aria-busy="true"]')) break
+      await tick()
+    }
+  }
+  await waitDone()
+  expect(maxInFlight === 1, 'collection submit must be strictly serial')
+  expect(cancelBlockedWhileBusy, 'dialog must lock cancel and submit while importing')
+  expect(!closed && saved.length === savedBeforeCollection, 'collection import must not call onSave or auto-close')
+  expect(importedCalls.length === COLLECTION_ITEMS.length - skippedSlugs.size, 'wrong first-pass import count')
+  expect(importedCalls[0].command.source.endsWith('/reports') && importedCalls[0].preserveSelection === false,
+    'first attempted item must request preserveSelection:false')
+  expect(importedCalls[1].command.source.endsWith('/quote') && importedCalls[1].preserveSelection === false,
+    'first successful item after an earlier failure must still request preserveSelection:false')
+  expect(importedCalls.slice(2).every(call => call.preserveSelection === true),
+    'all items after first success must request preserveSelection:true')
+  for (const { command } of importedCalls) {
+    const slug = command.source.split('/').pop()
+    const item = COLLECTION_ITEMS.find(entry => entry.slug === slug)
+    expect(Boolean(item) && !skippedSlugs.has(slug), 'submitted unexpected or skipped slug: ' + slug)
+    expect(command.type === 'project.configure' && command.home === 'import' && !command.projectId, 'invalid command shape')
+    expect(command.name === item.name, 'command name must be Chinese item name')
+    expect(command.collectionRoot === collectionRoot, 'missing collectionRoot')
+    const expectedLibraries = slug === 'ontology' ? ['knowledge', 'agent'] : [item.library]
+    expect(JSON.stringify(collectionLibraries(item)) === JSON.stringify(expectedLibraries), 'collectionLibraries mismatch for ' + slug)
+    const expectedPaths = [collectionRoot + '/' + slug, ...expectedLibraries.map(lib => libraryRoots[lib])]
+    expect(JSON.stringify(command.paths) === JSON.stringify(expectedPaths),
+      'invalid paths for ' + slug + ': ' + JSON.stringify(command.paths))
+    expect(parseWorkspaceCommand(command).ok, 'submitted command must pass parseWorkspaceCommand: ' + slug)
+  }
+  const ontologyCall = importedCalls.find(({ command }) => command.source.endsWith('/ontology'))
+  expect(Boolean(ontologyCall) && JSON.stringify(ontologyCall.command.paths) === JSON.stringify([
+    collectionRoot + '/ontology', libraryRoots.knowledge, libraryRoots.agent,
+  ]), 'ontology must submit exact paths [ontology, knowledge, agent]')
+  // Verify strict path count & duplicate folder rejection in workspace command parse + apply
+  expect(!parseWorkspaceCommand({
+    type: 'project.configure', name: '本体', home: 'import', collectionRoot,
+    source: collectionRoot + '/ontology', paths: [collectionRoot + '/ontology', libraryRoots.knowledge],
+  }).ok, 'ontology with 2 paths must be rejected')
+  expect(!parseWorkspaceCommand({
+    type: 'project.configure', name: '本体', home: 'import', collectionRoot,
+    source: collectionRoot + '/ontology',
+    paths: [collectionRoot + '/ontology', libraryRoots.knowledge, libraryRoots.agent, libraryRoots.hci],
+  }).ok, 'ontology with 4 paths must be rejected')
+  expect(!parseWorkspaceCommand({
+    type: 'project.configure', name: '世界状态', home: 'import', collectionRoot,
+    source: collectionRoot + '/worldstate',
+    paths: [collectionRoot + '/worldstate', libraryRoots.knowledge, libraryRoots.agent],
+  }).ok, 'non-ontology item with 3 paths must be rejected')
+  const emptyWs = {
+    projects: [], threads: [], runtimeDefinitions: [], activeProjectId: '', activeThreadId: '',
+    activeWorkspaceTabId: '', activeLocalAppTabId: '', projectHomeViewModes: {},
+    sidebarPrefs: { collapsed: false, collapsedProjectIds: [], projectOrderIds: [] },
+  }
+  const makeSpace = (paths, appId) => ({
+    folders: paths.map((p, i) => ({ id: 'f' + i, path: p, name: p.split('/').pop() })),
+    home: { root: paths[0] + '/.agentos', appId, enabled: true },
+  })
+  expect(!applyWorkspaceCommand(emptyWs, ontologyCall.command, {
+    now: 1, createProjectId: () => 'p-dup',
+    preparedSpace: makeSpace([collectionRoot + '/ontology', libraryRoots.knowledge, libraryRoots.knowledge + '/'], 'intelligent.ontology'),
+  }).ok, 'applyWorkspaceCommand must reject duplicate folders for ontology')
+  expect(!applyWorkspaceCommand(emptyWs, ontologyCall.command, {
+    now: 1, createProjectId: () => 'p-two',
+    preparedSpace: makeSpace([collectionRoot + '/ontology', libraryRoots.knowledge], 'intelligent.ontology'),
+  }).ok, 'applyWorkspaceCommand must reject 2 folders for ontology')
+  const reportsCall = importedCalls.find(({ command }) => command.source.endsWith('/reports'))
+  expect(!applyWorkspaceCommand(emptyWs, reportsCall.command, {
+    now: 1, createProjectId: () => 'p-three',
+    preparedSpace: makeSpace([collectionRoot + '/reports', libraryRoots.agent, libraryRoots.knowledge], 'intelligent.reports'),
+  }).ok, 'applyWorkspaceCommand must reject 3 folders for non-ontology item')
+  expect(getCollection('item-reports').dataset.status === 'failed' &&
+    getCollection('item-writing').dataset.status === 'failed', 'failed items should be marked failed')
+  // Retry failed items only
+  const beforeRetryCount = importedCalls.length
+  await clickCollection('submit')
+  await waitDone()
+  const retryCalls = importedCalls.slice(beforeRetryCount)
+  expect(retryCalls.length === 2 && retryCalls.every(call => call.preserveSelection === true),
+    'retry must submit only failed items with preserveSelection:true')
+  expect(getCollection('item-reports').dataset.status === 'imported' &&
+    getCollection('item-writing').dataset.status === 'imported', 'retried items should be imported')
+  const colDialog = get('settings')
+  const colFieldset = colDialog.querySelector('fieldset')
+  const colScroller = colFieldset.parentElement
+  const colFooter = colDialog.querySelector('footer')
+  expect(colScroller.getBoundingClientRect().bottom <= colFooter.getBoundingClientRect().top, 'collection footer overlap')
+  expect(colFieldset.scrollWidth <= colFieldset.clientWidth + 1, 'collection fieldset overflow')
+  expect(colDialog.scrollWidth <= colDialog.clientWidth + 1, 'collection dialog overflow')
+  expect(getCollection('done').getBoundingClientRect().bottom <= window.innerHeight, 'collection footer outside window')
+  await clickCollection('done')
+  expect(closed, 'done button must close dialog')
+
+  // Verify an already-submitted queue still completes serially if the first import unmounts the dialog (e.g. 0 -> 1 project switch).
+  const unmountCalls = []
+  let unmountInFlight = 0
+  let unmountMaxInFlight = 0
+  const onUnmountImportItem = async (command, options) => {
+    unmountInFlight += 1
+    if (unmountInFlight > unmountMaxInFlight) unmountMaxInFlight = unmountInFlight
+    await new Promise(resolve => setTimeout(resolve, 2))
+    unmountCalls.push({ command, preserveSelection: options.preserveSelection })
+    if (unmountCalls.length === 1) {
+      render({
+        projects: [{ id: 'first-imported', name: command.name, path: command.paths[0] }],
+        onImportItem: onUnmountImportItem,
+      }, true)
+      await tick()
+    }
+    unmountInFlight -= 1
+  }
+  render({ projects: [], onImportItem: onUnmountImportItem }, true)
+  await click('collection-open')
+  picks.push(collectionRoot, libraryRoots.agent, libraryRoots.knowledge, libraryRoots.hci)
+  await clickCollection('pick-root')
+  await clickCollection('pick-agent')
+  await clickCollection('pick-knowledge')
+  await clickCollection('pick-hci')
+  await clickCollection('submit')
+  for (let i = 0; i < 200; i += 1) {
+    if (unmountCalls.length === COLLECTION_ITEMS.length && unmountInFlight === 0) break
+    await tick()
+  }
+  expect(unmountMaxInFlight === 1, 'unmounted collection import must remain serial')
+  expect(unmountCalls.length === COLLECTION_ITEMS.length, 'collection queue must finish after dialog unmount')
+  expect(unmountCalls[0].preserveSelection === false &&
+    unmountCalls.slice(1).every(call => call.preserveSelection === true),
+    'unmounted collection queue must preserve selection after first success')
+
   render(editing)
   const dialog = get('settings')
   get('actions').open = true
@@ -166,7 +387,7 @@ check().catch(error => parent.postMessage('FAIL ' + error.message, '*'))
 `
 await build({
   stdin: { contents, loader: 'tsx', resolveDir: process.cwd() },
-  define: { 'process.env.NODE_ENV': '"production"', 'import.meta.env': '{}' }, jsx: 'automatic', logOverride: { 'duplicate-object-key': 'silent' },
+  define: { 'process.env.NODE_ENV': '"development"', 'import.meta.env': '{}' }, jsx: 'automatic', logOverride: { 'duplicate-object-key': 'silent' },
   outfile: join(dir, 'dialog.js'), bundle: true,
 })
 const css = await readFile(join(dir, 'dialog.css'), 'utf8')

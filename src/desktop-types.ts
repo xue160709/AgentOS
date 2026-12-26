@@ -147,7 +147,14 @@ export type SystemOpenAppResult =
 
 export type VoiceCommandMode = 'auto' | 'command' | 'chat'
 
+export type VoiceWindowContext = {
+  token: string
+  project: string
+  thread: string | null
+}
+
 export type VoiceCommandSubmitRequest = {
+  contextToken?: string
   captureId?: string
   id?: string
   utterance: string
@@ -155,6 +162,7 @@ export type VoiceCommandSubmitRequest = {
 }
 
 export type VoiceCommandRequestEvent = {
+  contextToken?: string
   live?: boolean
   captureId?: string
   id: string

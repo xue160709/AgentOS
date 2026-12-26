@@ -1,17 +1,19 @@
-import { StrictMode, useEffect, useRef, useState, type FormEvent } from 'react'
+import { StrictMode, useEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
-import type { VoiceCommandMode } from './desktop-types'
+import type { VoiceCommandMode, VoiceCommandResponseAction } from './desktop-types'
 import { IconInline } from './icon-inline'
 import {
-  composerStatusLabel,
+  type VoiceUiState,
   createInitialVoiceUiState,
   isSpeechRecordingStatus,
   reduceSpeechEvent,
   reduceVoiceCommandResult,
   selectVoiceCommandText,
-  statusLabel,
   voiceButtonClassName,
 } from './voice-state'
+import { voiceDestination } from './voice-actions'
+import { useVoiceContext, useVoiceLayout } from './voice-window-hooks'
+import { useQuickActions, voiceLabel as label } from './voice-quick-actions'
 import './style.css'
 import './voice.css'
 import { LivePanel, liveLabel } from './live/LivePanel'
@@ -37,10 +39,42 @@ function VoiceCommandWindow() {
   const locked = Boolean(state.submittingId) || awaitingDecision
   const activeRequest = useRef<{ id: string; step: number } | null>(null)
   const micBusy = useRef<symbol | null>(null)
-  const resultRef = useRef<HTMLDivElement>(null)
+  const [modeOpen, setModeOpen] = useState(false)
+  const [draftToken, setDraftToken] = useState<string>()
+  const context = useVoiceContext()
+  const { inputRef, contentRef } = useVoiceLayout(live, state.finalText, locked || recording)
+  const modeRef = useRef<HTMLButtonElement>(null)
+  const stale = !!commandText && draftToken !== undefined && !state.captureId && draftToken !== context?.token
+  const quick = useQuickActions(!live && !locked && !recording && !modeOpen && !stale ? state.finalText : '',
+    mode, context?.token, text => { edit(text); inputRef.current?.focus() })
+  const canSubmit = !!commandText && !!context && !locked && !recording && !stale && !quick.open && !modeOpen
+
+  function edit(finalText: string) {
+    quick.reset()
+    setModeOpen(false)
+    // Continuing to type after a background switch is not consent to retarget.
+    const original = state.finalText.trim() && !state.captureId ? draftToken : undefined
+    setDraftToken(finalText.trim() ? original ?? context?.token ?? '' : undefined)
+    setState(current => ({
+      ...current, finalText, error: '', permissionHint: '', result: null, transcriptSubmitted: false,
+      captureId: current.transcriptSubmitted || !finalText.trim() ? undefined : current.captureId,
+    }))
+  }
+
   useEffect(() => {
-    if (state.result || state.error) resultRef.current?.scrollIntoView({ block: 'nearest' })
-  }, [state.result, state.error])
+    if (!modeOpen) return
+    const outside = (event: Event) => {
+      if (event.target instanceof Element && !event.target.closest('#voice-modes') && !modeRef.current?.contains(event.target)) {
+        setModeOpen(false)
+      }
+    }
+    document.addEventListener('pointerdown', outside)
+    document.addEventListener('focusin', outside)
+    return () => {
+      document.removeEventListener('pointerdown', outside)
+      document.removeEventListener('focusin', outside)
+    }
+  }, [modeOpen])
 
   useEffect(() => {
     let currentSnapshot = true
@@ -49,7 +83,7 @@ function VoiceCommandWindow() {
         if (currentSnapshot) setState((current) => ({ ...current, status: snapshot.status }))
       })
       .catch(() => {
-        if (currentSnapshot) setState((current) => ({ ...current, status: 'unsupported', error: '无法读取语音状态。' }))
+        if (currentSnapshot) setState((current) => ({ ...current, status: 'unsupported', error: label('statusError') }))
       })
 
     const unsubscribeSpeech = window.desktop?.onSpeechRecognitionEvent?.((event) => {
@@ -57,6 +91,7 @@ function VoiceCommandWindow() {
       setState((current) => reduceSpeechEvent(current, event))
     })
     const unsubscribeResult = window.desktop?.onVoiceCommandResult?.((result) => {
+      if (result.id === 'voice-window-meta' && result.status === 'success') return
       const pending = activeRequest.current
       if (result.id === pending?.id) {
         if (result.step !== undefined && result.step !== pending.step) return
@@ -74,8 +109,27 @@ function VoiceCommandWindow() {
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') window.close()
-      if (!live && (event.metaKey || event.ctrlKey) && event.key === 'Enter' && !event.repeat && !event.isComposing) {
+      if (event.isComposing || event.defaultPrevented) return
+      if (event.key === 'Escape') {
+        event.preventDefault()
+        if (event.repeat) return
+        if (modeOpen) { setModeOpen(false); inputRef.current?.focus() }
+        else if (quick.open) quick.keyDown(event)
+        else if (awaitingDecision) void respondToCommand('cancel')
+        else if (recording) void cancelRecording()
+        else window.close()
+        return
+      }
+      if (event.target === inputRef.current && quick.keyDown(event)) return
+      if (modeOpen && event.target instanceof HTMLButtonElement && event.target.closest('#voice-modes') &&
+          (event.key === 'ArrowDown' || event.key === 'ArrowUp')) {
+        event.preventDefault()
+        const choices = Array.from(document.querySelectorAll<HTMLButtonElement>('#voice-modes button'))
+        const next = choices.indexOf(event.target) + (event.key === 'ArrowDown' ? 1 : -1)
+        choices[(next + choices.length) % choices.length]?.focus()
+        return
+      }
+      if (!live && (event.metaKey || event.ctrlKey) && event.key === 'Enter' && !event.repeat) {
         event.preventDefault()
         void submitCommand()
       }
@@ -86,6 +140,7 @@ function VoiceCommandWindow() {
 
   const toggleRecording = async () => {
     if (locked || activeRequest.current || micBusy.current) return
+    setModeOpen(false)
     const invocation = micBusy.current = Symbol('microphone')
     setState((current) => ({ ...current, result: null, error: '', permissionHint: '' }))
     try {
@@ -95,11 +150,11 @@ function VoiceCommandWindow() {
       if (!result?.ok && micBusy.current === invocation) {
         setState((current) => {
           if (result?.generation !== undefined && current.generation !== undefined && result.generation < current.generation) return current
-          return { ...current, status: result?.status ?? 'unsupported', error: result?.message ?? '当前环境不支持语音命令。' }
+          return { ...current, status: result?.status ?? 'unsupported', error: result?.message ?? label('unsupported') }
         })
       }
     } catch {
-      if (micBusy.current === invocation) setState((current) => ({ ...current, status: 'error', error: '无法连接语音识别助手，请重试。' }))
+      if (micBusy.current === invocation) setState((current) => ({ ...current, status: 'error', error: label('micError') }))
     } finally {
       if (micBusy.current === invocation) micBusy.current = null
     }
@@ -113,11 +168,14 @@ function VoiceCommandWindow() {
       const result = release ? await window.desktop?.cancelSpeechRecognition?.() : undefined
       if (release && !result?.ok) throw new Error()
       if (micBusy.current === invocation) {
+        setDraftToken(undefined)
+        quick.reset()
+        inputRef.current?.focus()
         setState((current) => ({ ...createInitialVoiceUiState(), generation: result?.generation ?? current.generation }))
       }
     } catch {
       if (micBusy.current === invocation) {
-        setState((current) => ({ ...current, error: '未能确认录音已停止，请检查麦克风状态。' }))
+        setState((current) => ({ ...current, error: label('stopError') }))
       }
     } finally {
       if (micBusy.current === invocation) micBusy.current = null
@@ -132,7 +190,7 @@ function VoiceCommandWindow() {
     activeRequest.current = invocation
     setState((current) => ({ ...current, submittingId: id, result: null, error: '',
       transcriptSubmitted: Boolean(current.captureId) }))
-    let message = '未收到主窗口回复，请核对操作结果。'
+    let message = label('unknown')
     try {
       const ack = await invoke()
       if (ack?.ok && ack.id === id) return
@@ -147,12 +205,12 @@ function VoiceCommandWindow() {
   }
 
   const submitCommand = async () => {
-    if (locked || micBusy.current || recording || !commandText) return
+    if (!canSubmit || micBusy.current || !context) return
     const id = crypto.randomUUID()
-    await send(id, 0, () => window.desktop?.submitVoiceCommand?.({ id, utterance: commandText, mode, captureId: state.captureId }))
+    await send(id, 0, () => window.desktop?.submitVoiceCommand?.({ id, utterance: commandText, mode, captureId: state.captureId, contextToken: context.token }))
   }
 
-  const respondToCommand = async (action: 'confirm' | 'cancel' | 'choose', candidateId?: string) => {
+  const respondToCommand = async (action: VoiceCommandResponseAction, candidateId?: string) => {
     const id = state.result?.id
     if (!id || !awaitingDecision) return
     const step = state.result?.step ?? 0
@@ -161,197 +219,196 @@ function VoiceCommandWindow() {
 
   if (live) return <LivePanel exit={() => setLive(false)} />
 
+  const project = context?.project || label('noProject')
+  const thread = context && (context.thread === null ? label('newThread') : context.thread || label('untitled'))
+  const route = canSubmit
+    ? voiceDestination(mode, commandText) : null
+  const destination = route === 'agent_task' ? context?.thread === null ? 'routeTaskNew' : 'routeTask'
+    : route === 'answer' ? context?.thread === null ? 'routeNew' : 'routeAnswer'
+    : route === 'blocked' ? 'routeBlocked' : 'routeCommand'
+  const micLabel = label(recording ? 'stopMic' : 'startMic')
+  const shortcut = window.desktop?.platform === 'darwin' ? '⌘↵' : 'Ctrl+Enter'
+  const placeholder = mode === 'auto' ? 'placeholder' : mode + 'Placeholder'
+
   return (
-    <main className="voice-window">
-      <header className="voice-window__header">
-        <div>
-          <span className="voice-window__eyebrow">AgentOS</span>
-          <h1>命令窗口</h1>
-        </div>
-        <button type="button" className="live-btn live-entry" disabled={locked || recording}
-          data-testid="voice-window-live" data-mm-label={liveLabel('entry')} title="Gemini Live"
-          onClick={() => { if (!micBusy.current && !activeRequest.current) setLive(true) }}>
-          <span aria-hidden="true" className="live-entry__wave"><i /><i /><i /><i /><i /></span>
-          {liveLabel('entry')}
-        </button>
-        <button
-          type="button"
-          className="voice-window__ghost"
-          aria-label="关闭语音命令窗口"
-          data-mm-label="关闭语音命令窗口"
-          data-mm-aliases="关闭命令窗口|关闭悬浮窗"
-          onClick={() => window.close()}
-        >
-          ×
-        </button>
-      </header>
-
-      <p className="voice-window__status" role="status">
-        {awaitingDecision ? state.result?.status === 'needs_confirmation' ? '请核对操作和目标' : '请选择一个目标' : statusLabel(state.status, state.submittingId)}
-      </p>
-
-      <div className="voice-window__mode no-drag" role="group" aria-label="选择命令窗口模式" data-testid="voice-window-mode">
-        {VOICE_MODES.map((item) => (
-          <button
-            key={item.mode}
-            type="button"
-            className={mode === item.mode ? 'is-active' : ''}
-            aria-pressed={mode === item.mode}
-            title={item.title}
-            data-testid={`voice-window-mode-${item.mode}`}
-            data-mm-label={item.label}
-            data-mm-aliases={item.aliases}
-            disabled={locked || recording}
-            onClick={() => setMode(item.mode)}
-          >
-            {item.label}
+    <main className="voice-window voice-palette" aria-label={label('window')}>
+      <div ref={contentRef} className="voice-window__flow">
+        <header className="voice-window__header">
+          <div className="voice-target" data-testid="voice-target" title={[project, thread].filter(Boolean).join(' / ')}>
+            <IconInline name="folder" />
+            <span>{project}</span>
+            {thread && <><span aria-hidden="true">/</span><strong>{thread}</strong></>}
+          </div>
+          <button type="button" className="live-btn live-entry" disabled={locked || recording}
+            data-testid="voice-window-live" data-mm-label={liveLabel('entry')} title={label('callHelp')}
+            onClick={() => {
+              if (!micBusy.current && !activeRequest.current) { setModeOpen(false); setLive(true) }
+            }}>
+            <span aria-hidden="true" className="live-entry__wave"><i /><i /><i /><i /><i /></span>
+            {liveLabel('entry')}
           </button>
-        ))}
-      </div>
+          <button type="button" className="voice-window__ghost" aria-label={label('close')}
+            data-mm-label={label('close')} data-mm-aliases="关闭语音命令窗口|关闭悬浮窗" onClick={() => window.close()}>
+            <IconInline name="x" />
+          </button>
+        </header>
 
-      <form className="chat-composer-wrap voice-window__composer no-drag" onSubmit={(event) => handleSubmit(event, submitCommand)}>
-        <div className="chat-composer voice-command-composer">
-          <textarea
-            id="voice-command-final"
-            className="chat-input"
-            data-testid="voice-window-final-input"
-            rows={1}
-            readOnly={locked || recording}
-            value={state.finalText}
-            placeholder="例如：打开 Google 页面，新建对话"
-            data-mm-label="语音命令输入框"
-            data-mm-aliases="命令输入|编辑命令|输入语音命令"
-            data-mm-exposure="value"
-            onChange={(event) => {
-              const finalText = event.target.value
-              setState((current) => ({
-                ...current, finalText, error: '', result: null, transcriptSubmitted: false,
-                captureId: current.transcriptSubmitted || !finalText.trim() ? undefined : current.captureId,
-              }))
-            }}
-          />
-          <div className="voice-window__partial" data-testid="voice-window-partial">
-            {state.partialText || '等待语音输入'}
-          </div>
-          <div className="composer-footer">
-            <div className="composer-actions">
-              <button
-                type="button"
-                className={voiceButtonClassName(state.status)}
-                title={recording ? '停止语音输入' : '开始语音输入'}
-                aria-label={recording ? '停止语音输入' : '开始语音输入'}
-                disabled={locked || state.status === 'transcribing'}
-                aria-pressed={recording}
-                data-testid="voice-window-start"
-                data-mm-label={recording ? '停止语音输入' : '开始语音输入'}
-                data-mm-aliases="语音输入|听写命令|录音命令"
-                onClick={() => void toggleRecording()}
-              >
-                <IconInline name="mic" />
-              </button>
-              <button
-                type="button"
-                className="composer-icon-button"
-                disabled={locked}
-                title="清空命令"
-                aria-label="清空命令"
-                data-mm-label="清空命令"
-                data-mm-aliases="取消语音输入|清除命令"
-                onClick={() => void cancelRecording()}
-              >
-                <IconInline name="x" />
-              </button>
+        <form className="chat-composer-wrap voice-window__composer no-drag" onSubmit={event => {
+          event.preventDefault()
+          void submitCommand()
+        }}>
+          <div className="chat-composer voice-command-composer">
+            <textarea
+              ref={inputRef}
+              id="voice-command-final"
+              className="chat-input"
+              data-testid="voice-window-final-input"
+              rows={1}
+              readOnly={locked || recording}
+              value={state.finalText}
+              aria-label={label(placeholder)}
+              aria-controls={quick.open ? 'voice-action-list' : undefined}
+              aria-activedescendant={quick.activeId}
+              aria-autocomplete="list"
+              placeholder={recording ? '' : label(placeholder)}
+              data-mm-label="语音命令输入框"
+              data-mm-aliases="命令输入|编辑命令|输入语音命令"
+              data-mm-exposure="value"
+              onChange={event => edit(event.target.value)}
+            />
+            {recording && <div className="voice-window__partial" role="status" data-testid="voice-window-partial">
+              <span>{label(state.status)}</span>{state.partialText && <strong>{state.partialText}</strong>}
+            </div>}
+            <div className="composer-footer">
+              <div className="composer-actions">
+                <button type="button" className={voiceButtonClassName(state.status)}
+                  title={recording ? micLabel : label('micHelp')} aria-label={micLabel}
+                  disabled={locked || state.status === 'transcribing'} aria-pressed={recording}
+                  data-testid="voice-window-start" data-mm-label={micLabel} data-mm-aliases="语音输入|听写命令|录音命令"
+                  onClick={() => void toggleRecording()}>
+                  <IconInline name={recording ? 'stop' : 'mic'} />{label(recording ? 'stop' : 'dictate')}
+                </button>
+                {!recording && <button ref={modeRef} type="button" className="composer-mode-button" disabled={locked}
+                  aria-expanded={modeOpen} aria-controls={modeOpen ? 'voice-modes' : undefined} title={label('mode')}
+                  data-testid="voice-window-mode" data-mm-label={label('mode')} onClick={() => setModeOpen(!modeOpen)}
+                  onKeyDown={event => {
+                    if (event.key === 'ArrowDown' || (event.key === 'Tab' && !event.shiftKey && modeOpen)) {
+                      event.preventDefault()
+                      setModeOpen(true)
+                      requestAnimationFrame(() => document.querySelector<HTMLButtonElement>('#voice-modes button')?.focus())
+                    }
+                  }}>
+                  {label(mode)}<IconInline name="chevron" />
+                </button>}
+                {(recording || state.finalText) && !locked && <button type="button" className="voice-clear"
+                  title={label(recording ? 'cancelMic' : 'clear')} aria-label={label(recording ? 'cancelMic' : 'clear')}
+                  data-testid="voice-clear" data-mm-label={label('clear')} data-mm-aliases="取消语音输入|清除命令"
+                  onClick={() => void cancelRecording()}>{label(recording ? 'cancel' : 'clearShort')}</button>}
+              </div>
+              <div className="composer-actions composer-actions--end">
+                {route && <span className="voice-destination" id="voice-destination" data-testid="voice-destination">{label(destination)}</span>}
+                {!state.finalText && !locked && !recording && !modeOpen && mode !== 'chat' &&
+                  <button type="button" className="voice-discover" data-mm-label={label('quick')} data-testid="voice-discover"
+                    title={label('quickHint')} onClick={() => { edit('/'); inputRef.current?.focus() }}>
+                    <kbd>/</kbd>{label('quick')}
+                  </button>}
+                <button type="submit" className="composer-send-button" title={label('submit') + ' · ' + shortcut}
+                  aria-label={label('submit')} aria-describedby={route ? 'voice-destination' : undefined}
+                  data-testid="voice-window-submit" data-mm-label={label('submit')}
+                  data-mm-aliases="执行命令|提交命令|发送命令" disabled={!canSubmit}>
+                  <IconInline name="send" />
+                </button>
+              </div>
             </div>
-            <div className="composer-actions composer-actions--end">
-              <span className="voice-window__composer-status">{composerStatusLabel(state.status, state.submittingId)}</span>
-              <button
-                type="submit"
-                className="composer-send-button"
-                title="执行命令"
-                aria-label="执行命令"
-                data-testid="voice-window-submit"
-                data-mm-label="执行命令"
-                data-mm-aliases="提交命令|发送命令"
-                disabled={!commandText || locked || recording}
-              >
-                <IconInline name={state.submittingId ? 'stop' : 'send'} />
-              </button>
-            </div>
           </div>
-        </div>
-      </form>
+        </form>
 
-      {state.permissionHint ? (
-        <div className="voice-window__hint" data-testid="voice-window-permission-hint">
-          {state.permissionHint}
-        </div>
-      ) : null}
-
-      {state.error ? <div role="alert" className="voice-window__error">{state.error}</div> : null}
-      {state.result?.status === 'needs_confirmation' ? (
-        <div className="voice-window__confirm no-drag" data-testid="voice-window-confirm-card" role="dialog" aria-label="确认执行命令">
-          <span>{state.result.message}</span>
-          <button type="button" data-mm-label="确认执行命令" data-mm-aliases="确认|继续执行" onClick={() => void respondToCommand('confirm')}>确认</button>
-          <button type="button" data-mm-label="取消执行命令" data-mm-aliases="取消|停止执行" onClick={() => void respondToCommand('cancel')}>取消</button>
-        </div>
-      ) : null}
-
-      {state.result?.status === 'needs_clarification' && state.result.candidates?.length ? (
-        <div className="voice-window__clarify no-drag" data-testid="voice-window-clarify-list" role="listbox" aria-label="选择命令目标">
-          {state.result.candidates.map((candidate) => (
-            <button
-              key={candidate.id}
-              type="button"
-              role="option"
-              data-mm-label={candidate.label}
-              data-mm-aliases="选择命令目标|澄清候选"
-              onClick={() => void respondToCommand('choose', candidate.id)}
-            >
-              {candidate.label}
-            </button>
-          ))}
-          <button type="button" data-mm-label="取消选择" onClick={() => void respondToCommand('cancel')}>取消</button>
-        </div>
-      ) : null}
-
-      <div ref={resultRef} role="status" className="voice-window__result" data-testid="voice-window-result">
-        {state.submittingId ? '正在等待主窗口响应…' : awaitingDecision || state.error ? '' : state.result?.message}
+        {modeOpen && <div className="voice-window__mode" id="voice-modes" role="group" aria-label={label('mode')}>
+          {VOICE_MODES.map(item => <button key={item.mode} type="button" aria-pressed={mode === item.mode}
+            data-testid={`voice-window-mode-${item.mode}`} data-mm-label={label(item.mode)} data-mm-aliases={item.aliases}
+            onClick={() => {
+              setMode(item.mode)
+              setModeOpen(false)
+              inputRef.current?.focus()
+            }}>
+            <span>{label(item.mode)}</span><small>{label(item.mode + 'Help')}</small>
+            {mode === item.mode && <IconInline name="check" />}
+          </button>)}
+        </div>}
+        {quick.panel}
+        {!locked && !recording && !quick.open && !modeOpen && commandText && (!context || stale) &&
+          <div role="status" className="voice-window__confirm" data-testid="voice-target-changed">
+            <span>{label(context ? 'changed' : 'noTarget')}</span>
+            {context && <button type="button" data-mm-label={label('useTarget')}
+              onClick={() => {
+                setDraftToken(context.token)
+                setState(current => ({ ...current, result: null, error: '' }))
+                inputRef.current?.focus()
+              }}>{label('useTarget')}</button>}
+          </div>}
+        <VoiceFeedback state={state} awaitingDecision={awaitingDecision} respondToCommand={respondToCommand} />
       </div>
     </main>
   )
 }
 
-function handleSubmit(event: FormEvent<HTMLFormElement>, submitCommand: () => Promise<void>) {
-  event.preventDefault()
-  void submitCommand()
+// All execution routes share the same review and receipt surface. A new
+// action supplies a result, never its own approval or submission handler.
+function VoiceFeedback({ state, awaitingDecision, respondToCommand }: {
+  state: VoiceUiState
+  awaitingDecision: boolean
+  respondToCommand: (action: VoiceCommandResponseAction, candidateId?: string) => Promise<void>
+}) {
+  const decisionRef = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    if (awaitingDecision) decisionRef.current?.focus({ preventScroll: true })
+  }, [awaitingDecision, state.result])
+
+  return <>
+    {state.error && <div role="alert" className="voice-window__error">
+      {state.error}
+      {state.permissionHint && <div data-testid="voice-window-permission-hint">{state.permissionHint}</div>}
+    </div>}
+    {state.result?.status === 'needs_confirmation' && (
+      <div ref={decisionRef} tabIndex={-1} className="voice-window__confirm no-drag" data-testid="voice-window-confirm-card"
+        role="dialog" aria-label={label('review')} aria-describedby="voice-review">
+        <span id="voice-review">{state.result.message}</span>
+        <button type="button" data-mm-label={label('review')} data-mm-aliases="确认|继续执行"
+          onClick={() => void respondToCommand('confirm')}>{label('confirm')}</button>
+        <button type="button" data-mm-label="取消执行命令" data-mm-aliases="取消|停止执行"
+          onClick={() => void respondToCommand('cancel')}>{label('cancel')}</button>
+      </div>
+    )}
+    {state.result?.status === 'needs_clarification' && (
+      <div ref={decisionRef} tabIndex={-1} className="voice-window__clarify no-drag" data-testid="voice-window-clarify-list"
+        role="group" aria-label={label('choose')}>
+        <span>{state.result.message}</span>
+        <div role="listbox" aria-label={label('choose')}>
+          {state.result.candidates?.map(candidate => (
+            <button key={candidate.id} type="button" role="option" data-mm-label={candidate.label}
+              data-mm-aliases="选择命令目标|澄清候选" onClick={() => void respondToCommand('choose', candidate.id)}>
+              {candidate.label}
+            </button>
+          ))}
+        </div>
+        <button type="button" data-mm-label="取消选择" onClick={() => void respondToCommand('cancel')}>{label('cancel')}</button>
+      </div>
+    )}
+    <div role="status" className="voice-window__result" data-testid="voice-window-result">
+      {state.submittingId ? label('sending') : awaitingDecision || state.error ? '' : state.result?.message}
+      {state.transcriptSubmitted && !awaitingDecision && !state.submittingId && state.finalText &&
+        <small>{label('editTranscript')}</small>}
+    </div>
+  </>
 }
 
-const VOICE_MODES: Array<{ mode: VoiceCommandMode; label: string; title: string; aliases: string }> = [
-  {
-    mode: 'auto',
-    label: '自动',
-    title: '自动判断命令、系统任务或聊天问题',
-    aliases: '自动模式|智能判断|命令聊天自动',
-  },
-  {
-    mode: 'command',
-    label: '命令',
-    title: '强制按 AgentOS 命令解析',
-    aliases: '命令模式|只执行命令|控制主窗口',
-  },
-  {
-    mode: 'chat',
-    label: '聊天',
-    title: '直接发送到当前对话',
-    aliases: '聊天模式|问问题|发送到对话',
-  },
+const VOICE_MODES: Array<{ mode: VoiceCommandMode; aliases: string }> = [
+  { mode: 'auto', aliases: '自动模式|智能判断|命令聊天自动' },
+  { mode: 'command', aliases: '命令模式|只执行命令|控制主窗口' },
+  { mode: 'chat', aliases: '聊天模式|问问题|发送到对话' },
 ]
 
 const appRoot = document.querySelector<HTMLDivElement>('#voice-app')
 if (!appRoot) throw new Error('Missing #voice-app root element.')
 
-createRoot(appRoot).render(
-  <StrictMode>
-    <VoiceCommandWindow />
-  </StrictMode>,
-)
+createRoot(appRoot).render(<StrictMode><VoiceCommandWindow /></StrictMode>)

@@ -8,6 +8,8 @@ type Control = keyof typeof controls
 export type ProjectRender = { content: ReactNode; kind: 'controls' | 'calendar' | 'reports' | 'writing' }
 export type NativeSession = {
   permissions: AppCapability[]
+  entryUrl?: string
+  openPeer?: (url: string) => Promise<boolean>
   dispatch: (event: number, value?: string) => number
   request: (method: string, args: unknown[]) => Promise<unknown>
 }
@@ -49,7 +51,8 @@ export function renderProject(tree: unknown, ack: number, session: NativeSession
     check(initialUrl === undefined || (string(initialUrl) && /^\/(?!\/)[^\0\\\r\n]{0,4096}$/.test(initialUrl)))
     const page = writing ? 'writing' : props.page
     check(page === 'calendar' || page === 'reports' || (writing && page === 'writing'))
-    return { kind: page, content: <IntelligentPage key={key} page={page} request={session.request} initialUrl={initialUrl} /> }
+    return { kind: page, content: <IntelligentPage key={key} page={page} request={session.request} openPeer={session.openPeer}
+      initialUrl={writing && session.entryUrl ? session.entryUrl : initialUrl} entryUrl={writing ? undefined : session.entryUrl} /> }
   }
 
   const ids = new Set<number>()

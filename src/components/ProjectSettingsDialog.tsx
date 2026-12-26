@@ -4,6 +4,8 @@ import type { ConfigureProject } from '../project-app/contract'
 import { useI18n } from '../i18n/i18n'
 import { IconInline } from '../icon-inline'
 import { moveProjectFolder } from './project-surface'
+import { CollectionImportView } from './CollectionImportView'
+import type { CollectionImportHandler } from './CollectionImportView'
 import './project-settings-dialog.css'
 
 type Operation = 'update' | 'rollback' | 'stop' | 'revoke'
@@ -15,15 +17,17 @@ export type ProjectSettingsDraft = {
 }
 
 type Props = ProjectSettingsDraft & {
+  projects?: readonly WorkspaceProject[]
   onClose: () => void
   onSave: (command: ConfigureProject, develop: boolean) => Promise<void>
+  onImportItem?: CollectionImportHandler
   canDevelop: boolean
 }
 
 const basename = (path: string) => path.split(/[\\/]/).filter(Boolean).pop() || path
 
 /** Keep the entire draft local until Main has validated every folder and accepted the binding. */
-export function ProjectSettingsDialog({ project, develop, initialPath, onClose, onSave, canDevelop }: Props) {
+export function ProjectSettingsDialog({ project, develop, initialPath, projects, onClose, onSave, onImportItem, canDevelop }: Props) {
   const en = useI18n().locale === 'en'
   const binding = project?.space?.home
   const [folders, setFolders] = useState<DraftFolder[]>(() => {
@@ -45,8 +49,11 @@ export function ProjectSettingsDialog({ project, develop, initialPath, onClose, 
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
   const [busy, setBusy] = useState(false)
+  const [collectionMode, setCollectionMode] = useState(false)
   const locked = useRef(false)
   const dialog = useRef<HTMLDialogElement>(null)
+  const canImportCollection = !project && initialPath === undefined && Boolean(onImportItem)
+  const collectionOpenLabel = en ? 'Import Reading & Writing Collection' : '导入阅读与写作合集'
   const title = project ? en ? 'Project settings' : '项目设置' : en ? 'New project' : '新建项目'
   const foldersLabel = en ? 'Folders' : '文件夹'
   const folderAdd = paths.length ? en ? 'Add folder' : '添加文件夹' : en ? 'Select or create a folder' : '选择或新建文件夹'
@@ -109,6 +116,17 @@ export function ProjectSettingsDialog({ project, develop, initialPath, onClose, 
   return (
     <dialog ref={dialog} className="project-settings-dialog no-drag" data-testid="project-settings"
       aria-labelledby="project-settings-title" onCancel={event => { event.preventDefault(); if (!locked.current) onClose() }}>
+      {collectionMode && canImportCollection && onImportItem ? (
+        <CollectionImportView
+          projects={projects ?? []}
+          onImportItem={onImportItem}
+          onBack={() => { setError(''); setNotice(''); setCollectionMode(false) }}
+          onClose={onClose}
+          busy={busy}
+          locked={locked}
+          onBusyChange={setBusy}
+        />
+      ) : (
       <form aria-busy={busy} onSubmit={event => {
         event.preventDefault()
         if (canSave) void run(() => onSave({
@@ -201,6 +219,12 @@ export function ProjectSettingsDialog({ project, develop, initialPath, onClose, 
                 </div>
               </details>}
             </>}
+            {canImportCollection && <div className="project-collection-entry">
+              <button type="button" className="btn btn-ghost btn-compact" data-testid="project-collection-open"
+                data-mm-label={collectionOpenLabel} onClick={() => { setError(''); setNotice(''); setCollectionMode(true) }}>
+                {collectionOpenLabel}
+              </button>
+            </div>}
           </fieldset>
         </div>
         {error && <p className="project-options-error" role="alert">{error}</p>}
@@ -212,6 +236,7 @@ export function ProjectSettingsDialog({ project, develop, initialPath, onClose, 
           </button>
         </footer>
       </form>
+      )}
     </dialog>
   )
 }

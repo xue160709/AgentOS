@@ -99,6 +99,9 @@ export function reduceVoiceCommandResult(
   }
   const pending = state.result?.status === 'needs_confirmation' || state.result?.status === 'needs_clarification'
   if (result.id !== state.submittingId && !(pending && state.result?.id === result.id && result.status === 'failed' && result.step === undefined)) return state
+  if (result.status === 'success') {
+    return { ...state, result, submittingId: null, error: '', finalText: '', captureId: undefined, transcriptSubmitted: false }
+  }
   return { ...state, result, submittingId: null, error: result.status === 'failed' ? result.message : '' }
 }
 

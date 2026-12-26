@@ -103,6 +103,17 @@ export function AgentOsMultimodalRuntime({
   onArchiveThread,
 }: AgentOsMultimodalRuntimeProps) {
   const { t } = useI18n()
+  // Bind typed requests to the target the user actually saw, including a
+  // switch away and back. Renaming that same target only updates its label.
+  const contextToken = useMemo(() => crypto.randomUUID(), [activeProject.id, activeProject.path, activeThread?.id])
+  useLayoutEffect(() => {
+    void window.desktop?.publishVoiceContext?.({
+      token: contextToken, project: activeProject.name, thread: activeThread?.title ?? null, root: activeProject.path,
+    }).catch(() => { /* The panel keeps its unavailable state until the next update. */ })
+  }, [contextToken, activeProject.name, activeProject.path, activeThread?.title])
+  useLayoutEffect(() => () => {
+    void window.desktop?.publishVoiceContext?.(null).catch(() => {})
+  }, [])
   const api = useInteractionApi()
   const bridge = useAiBridge(bridgeOptions)
   const binding = useRef<{ commandId: string; target: BoundTarget } | null>(null)
@@ -360,7 +371,7 @@ export function AgentOsMultimodalRuntime({
   }
   const contextRef = useRef<VoiceContext | null>(null)
   contextRef.current = {
-    api, bridge, t, projects, threads, submitChat, liveBackend,
+    api, bridge, t, projects, threads, submitChat, liveBackend, contextToken,
     afterResolution: (resolution) => api.lastResolution === resolution
       ? Promise.resolve(true)
       : new Promise((resolve) => { onResolved.current = (last) => resolve(last === resolution) }),

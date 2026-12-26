@@ -1,11 +1,13 @@
 /**
  * Run after electron-builder --dir. Pass the app's Resources directory, containing app.asar.
- * Exercises shipped assets with the six known fixtures. No project Node backend starts.
+ * Exercises the bundled native collection and six example projects. No project Node backend starts.
  */
 import assert from 'node:assert/strict'
 import { readFileSync, statSync, readdirSync, mkdtempSync, realpathSync, rmSync } from 'node:fs'
 import { spawnSync } from 'node:child_process'
 import { on } from 'node:events'
+import { createHash } from 'node:crypto'
+import { nativeFiles, pages } from '../src/project-app/collection-entries.mjs'
 import { tmpdir } from 'node:os'
 import { seedReader } from '../examples/project-apps/reference-fixtures/index.mjs'
 import { decodeStructured } from '../integrations/intelligent-pages/reader-service/structured-wire.mjs'
@@ -23,7 +25,7 @@ assert.match(main, /resourcesPath,\s*['"]project-app['"]/)
 assert.ok(!listPackage(asar).some(name=>name.replaceAll('\\','/').startsWith('/dist-electron/project-app/')), 'Duplicate compiler in app.asar')
 assert.ok(!readdirSync(runtime).some(name=>/^(frame|reader|writing)\.(?:js|css)$/.test(name)), 'No obsolete page bundles')
 for (const asset of ['LICENSE-project-runtime.txt','LICENSE-IntelligentOS-APP.txt','worker.js','guest.js','reader-worker.cjs','compiler.cjs','lib/typescript.cjs','lib/lib.dom.d.ts','lib/lib.es2022.d.ts',
-  'types/@types/react/index.d.ts','types/@types/node/index.d.ts','types/csstype/index.d.ts','types/undici-types/index.d.ts']) {
+  'lib/columns.json','types/@types/react/index.d.ts','types/@types/node/index.d.ts','types/csstype/index.d.ts','types/undici-types/index.d.ts']) {
   assert.ok(statSync(join(runtime,asset)).size > 0,asset)
 }
 async function compile(files) {
@@ -63,6 +65,17 @@ async function render(script) {
     assert.fail('Project ended before first render')
   } finally { await worker.terminate() }
 }
+const columns = JSON.parse(readFileSync(join(runtime, 'lib/columns.json'), 'utf8'))
+assert.deepEqual(Object.keys(columns).sort(), pages.map(p => p.slug).sort())
+for (const { slug, initialUrl } of pages) {
+  const { hash, script } = columns[slug]
+  assert.equal(hash, createHash('sha256').update(JSON.stringify([nativeFiles(slug), script])).digest('hex'), slug)
+  const tree = await render(script)
+  assert.equal(tree.type, slug === 'writing' ? 'Writing' : 'Reader', slug)
+  assert.equal(tree.props.initialUrl, initialUrl, slug)
+  if (tree.type === 'Reader') assert.equal(tree.props.page, slug === 'calendar' ? 'calendar' : 'reports', slug)
+}
+console.log('Mounted', pages.length, 'precompiled native entries in QuickJS')
 for (const slug of ['calendar','reports','writing','watering','pantry','quotes']) {
   const file = new URL('../examples/project-apps/'+slug+'/client/App.tsx',import.meta.url)
   const result = await compile({'client/App.tsx':readFileSync(file,'utf8'),'agentos.json':readFileSync(new URL('../agentos.json',file),'utf8')})

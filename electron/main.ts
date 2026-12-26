@@ -29,6 +29,7 @@ import {
   nativeImage,
   nativeTheme,
   net, protocol, safeStorage, session, WebContentsView,
+  screen,
   shell,
   Tray,
   type BrowserWindowConstructorOptions,
@@ -74,7 +75,8 @@ import type {
 } from '../src/desktop-types'
 import { ensureAgentModeFiles, getAgentModeStatus, setAgentModeState } from './agent-mode-files'
 import { AgentModeSettingsStore, getDefaultWebSearchSettings, normalizeWebSearchSettings } from './agent-mode-settings-store'
-import { discoverAgentContext, searchAgentKnowledge } from './agent-context'
+import { discoverAgentContext, listProjectSkillNames, searchAgentKnowledge } from './agent-context'
+import { createVoiceWindowBridge, fitVoiceWindow } from './voice-window'
 import { ClaudeAgentRunner } from './claude-agent-runner'
 import { createDshCheck, validateChatSelection, type ChatPreflight } from './chat-preflight'
 import { withClaudeModel } from './agent-backends/model-transport'
@@ -555,8 +557,13 @@ function createWindow() {
     if (!event.isMainFrame && event.frame?.url === 'about:srcdoc' && event.url !== 'about:srcdoc') event.preventDefault()
   })
   win.webContents.on('did-start-navigation', (_event, _url, inPage, mainFrame) => {
-    if (mainFrame && !inPage) projectAppEngine?.dispose()
+    if (mainFrame && !inPage) {
+      voiceWindowBridge.clear()
+      projectAppEngine?.dispose()
+    }
   })
+  win.webContents.on('render-process-gone', voiceWindowBridge.clear)
+  win.on('closed', voiceWindowBridge.clear)
   win.webContents.on('render-process-gone', () => projectAppEngine?.dispose())
 
   claudeChatEventMultiplexer = new ClaudeChatEventMultiplexer()
@@ -645,11 +652,34 @@ function createWindow() {
   }
 }
 
-function resizeLiveWindow(compact: boolean) {
+const voiceWindowHost = {
+  main: () => win, panel: () => voiceCommandWindow,
+  mainUrl: VITE_DEV_SERVER_URL ? new URL(VITE_DEV_SERVER_URL).href : pathToFileURL(path.join(RENDERER_DIST, 'index.html')).href,
+  panelUrl: VITE_DEV_SERVER_URL ? VITE_DEV_SERVER_URL.replace(/\/$/, '') + '/voice.html' : pathToFileURL(path.join(RENDERER_DIST, 'voice.html')).href,
+}
+
+const voiceWindowBridge = createVoiceWindowBridge({
+  ...voiceWindowHost,
+  notify: context => {
+    if (voiceCommandWindow && !voiceCommandWindow.isDestroyed() &&
+        voiceCommandWindow.webContents.getURL().split(/[?#]/)[0] === voiceWindowHost.panelUrl) {
+      voiceCommandWindow.webContents.send(DESKTOP_EVENT_CHANNELS.onVoiceContext, context)
+    }
+  },
+  skills: listProjectSkillNames,
+  resize: height => resizeCommandPanel(480, height),
+})
+
+function resizeCommandPanel(width: number, height: number) {
   const panel = voiceCommandWindow
   if (!panel || panel.isDestroyed()) return
-  panel.setMinimumSize(compact ? 320 : 420, compact ? 64 : 320)
-  panel.setSize(compact ? 368 : 480, compact ? 72 : 372)
+  const bounds = panel.getBounds()
+  if (bounds.width === width && bounds.height === height) return
+  panel.setBounds(fitVoiceWindow(bounds, screen.getDisplayMatching(bounds).workArea, width, height))
+}
+
+function resizeLiveWindow(compact: boolean) {
+  resizeCommandPanel(compact ? 368 : 480, compact ? 72 : 372)
 }
 
 function createVoiceCommandWindow(): BrowserWindow {
@@ -657,9 +687,9 @@ function createVoiceCommandWindow(): BrowserWindow {
 
   voiceCommandWindow = new BrowserWindow({
     width: 480,
-    height: 372,
-    minWidth: 420,
-    minHeight: 320,
+    height: 160,
+    minWidth: 320,
+    minHeight: 64,
     show: false,
     frame: false,
     resizable: false,
@@ -708,14 +738,15 @@ function toggleVoiceCommandWindow() {
   const anchor = win && !win.isDestroyed() ? win.getBounds() : undefined
   if (anchor) {
     const bounds = target.getBounds()
-    target.setBounds({
+    target.setBounds(fitVoiceWindow({
       x: Math.round(anchor.x + anchor.width / 2 - bounds.width / 2),
       y: Math.round(anchor.y + 72),
       width: bounds.width,
       height: bounds.height,
-    })
+    }, screen.getDisplayMatching(anchor).workArea, bounds.width, bounds.height))
   }
-  target.showInactive()
+  target.show()
+  target.focus()
 }
 
 function registerVoiceCommandShortcut() {
@@ -843,6 +874,10 @@ function projectApps() {
     },
     pages: options => createPageServices({
       ...options,
+      collection: {
+        base: canonicalDirectory(path.join(app.getPath('userData'), 'project-apps')),
+        projects: () => (chatWorkspaceStore?.current() ?? chatWorkspaceStore?.read())?.projects ?? [],
+      },
       window: () => win ?? undefined,
       citations: path.join(canonicalDirectory(path.join(app.getPath('userData'), 'project-apps')), 'shared-references'),
       publishing: writingPublishing,
@@ -2143,9 +2178,7 @@ if (gotSingleInstanceLock) {
       resize: resizeLiveWindow,
     })
     const liveIpc = liveHandlers(liveHost, {
-      main: () => win, panel: () => voiceCommandWindow,
-      mainUrl: VITE_DEV_SERVER_URL ? new URL(VITE_DEV_SERVER_URL).href : pathToFileURL(path.join(RENDERER_DIST, 'index.html')).href,
-      panelUrl: VITE_DEV_SERVER_URL ? VITE_DEV_SERVER_URL.replace(/\/$/, '') + '/voice.html' : pathToFileURL(path.join(RENDERER_DIST, 'voice.html')).href,
+      ...voiceWindowHost,
       settings: () => {
         if (!voiceCommandWindow || !win) return
         hideSpeechWindow(voiceCommandWindow, speechRecognitionService)
@@ -3466,6 +3499,10 @@ if (gotSingleInstanceLock) {
       if (event.sender !== win?.webContents || typeof id !== 'string') return false
       return speechRecognitionService?.acknowledgeVoiceCapture(id, ready === true) ?? false
     })
+    ipcMain.handle(DESKTOP_INVOKE_CHANNELS.publishVoiceContext, voiceWindowBridge.publishVoiceContext)
+    ipcMain.handle(DESKTOP_INVOKE_CHANNELS.getVoiceContext, voiceWindowBridge.getVoiceContext)
+    ipcMain.handle(DESKTOP_INVOKE_CHANNELS.listVoiceSkills, voiceWindowBridge.listVoiceSkills)
+    ipcMain.handle(DESKTOP_INVOKE_CHANNELS.resizeVoiceWindow, voiceWindowBridge.resizeVoiceWindow)
     ipcMain.handle(DESKTOP_INVOKE_CHANNELS.submitVoiceCommand, (event, rawRequest: unknown) => {
       if (event.sender !== voiceCommandWindow?.webContents || !voiceCommandWindow.isVisible()) return { ok: false, message: '命令窗口不可用。' }
       if (liveHost.active) return { ok: false, message: '请先结束实时通话。' }
@@ -3634,6 +3671,7 @@ function submitVoiceCommand(request: VoiceCommandSubmitRequest | null) {
     return { ok: false as const, message: '这段录音已失效，请重新录音或输入命令。' }
   }
   const event: VoiceCommandRequestEvent = {
+    contextToken: request?.contextToken,
     captureId: request?.captureId,
     id: request?.id ?? randomUUID(),
     utterance,
@@ -3650,7 +3688,9 @@ function normalizeVoiceCommandSubmitRequest(value: unknown): VoiceCommandSubmitR
   if (!isRecord(value)) return null
   const utterance = typeof value.utterance === 'string' ? value.utterance : ''
   if (value.captureId !== undefined && (typeof value.captureId !== 'string' || !value.captureId)) return null
+  if (value.contextToken !== undefined && (typeof value.contextToken !== 'string' || !value.contextToken || value.contextToken.length > 100)) return null
   return {
+    contextToken: value.contextToken,
     captureId: value.captureId,
     utterance,
     id: typeof value.id === 'string' && /^[a-f0-9-]{36}$/i.test(value.id) ? value.id : undefined,

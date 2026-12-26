@@ -14,6 +14,7 @@
  */
 
 import type { ChatWorkspaceState, ProjectHomeViewMode, WorkspaceMetadataState, WorkspaceProject } from './components/types'
+import { COLLECTION_ITEMS, collectionLibraries } from './project-app/collection'
 
 export type WorkspaceCommand =
   | import('./project-app/contract').ConfigureProject
@@ -61,7 +62,7 @@ const MAX_COLLAPSED_IDS = 2_000
 /** Allowed keys per variant. Anything else is rejected, never ignored. */
 const COMMAND_KEYS: Record<WorkspaceCommandType, readonly string[]> = {
   'project.create': ['type', 'name', 'path'],
-  'project.configure': ['type', 'projectId', 'name', 'paths', 'folderIds', 'home', 'source'],
+  'project.configure': ['type', 'projectId', 'name', 'paths', 'folderIds', 'home', 'source', 'collectionRoot'],
   'project.remove': ['type', 'projectId'],
   'project.relocate': ['type', 'projectId', 'path'],
   'project.setPinned': ['type', 'projectId', 'pinned'],
@@ -100,13 +101,27 @@ export function parseWorkspaceCommand(
   }
 
   if (type === 'project.configure') {
-    const { name, paths, home, source, projectId, folderIds } = value
+    const { name, paths, home, source, projectId, folderIds, collectionRoot } = value
     const validPath = (path: unknown): path is string => typeof path === 'string' && !!path.trim() && path.length <= MAX_PATH_LENGTH && !path.includes('\0')
     if (typeof name !== 'string' || !name.trim() || name.length > MAX_NAME_LENGTH ||
         !Array.isArray(paths) || !paths.length || paths.length > 32 || ![...paths].every(validPath) ||
         (projectId !== undefined && !readId(projectId, '项目').ok) ||
         (home !== 'default' && home !== 'use' && home !== 'create' && home !== 'import' && home !== 'detach') ||
         (home === 'import' ? !validPath(source) : source !== undefined)) return invalid('项目目录或应用设置无效')
+    const trimmedName = name.trim()
+    let validatedCollectionRoot: string | undefined
+    if (collectionRoot !== undefined) {
+      if (!validPath(collectionRoot)) return invalid('合集根目录无效')
+      if (projectId !== undefined || folderIds !== undefined) return invalid('合集导入仅支持新建项目')
+      if (home !== 'import') return invalid('合集导入必须使用导入应用模式')
+      const item = COLLECTION_ITEMS.find((entry) => entry.name === trimmedName)
+      if (!item) return invalid('合集项目名称无效')
+      const expectedPathCount = 1 + collectionLibraries(item).length
+      if (paths.length !== expectedPathCount) {
+        return invalid(`合集导入必须提供应用目录与资料目录共 ${expectedPathCount} 个目录`)
+      }
+      validatedCollectionRoot = collectionRoot
+    }
     if (folderIds !== undefined) {
       if (!projectId || !Array.isArray(folderIds) || folderIds.length !== paths.length) return invalid('重新定位的文件夹列表无效')
       const seen = new Set<string>()
@@ -120,8 +135,9 @@ export function parseWorkspaceCommand(
       if (!seen.size) return invalid('未指定重新定位的文件夹')
     }
     return { ok: true, command: {
-      type, projectId: projectId as string | undefined, name: name.trim(), paths: [...paths], home, source: source as string | undefined,
+      type, projectId: projectId as string | undefined, name: trimmedName, paths: [...paths], home, source: source as string | undefined,
       ...(folderIds && { folderIds: [...folderIds] }),
+      ...(validatedCollectionRoot !== undefined && { collectionRoot: validatedCollectionRoot }),
     } }
   }
 
@@ -359,6 +375,14 @@ export function setWorkspacePreferences(
   return { ...state, sidebarPrefs, projectHomeViewModes }
 }
 
+function normalizeComparePath(value: string): string {
+  return value.length > 1 ? value.replace(/[\\/]+$/, '') : value
+}
+
+function sameComparePath(left: string, right: string): boolean {
+  return normalizeComparePath(left) === normalizeComparePath(right)
+}
+
 export function applyWorkspaceCommand(
   state: ChatWorkspaceState,
   command: WorkspaceCommand,
@@ -372,6 +396,46 @@ export function applyWorkspaceCommand(
     if (command.projectId && !old) return { ok: false, code: 'project-missing', message: '项目不存在' }
     if (!command.projectId && old) return invalid('项目标识冲突')
     const path = space.folders[0].path
+    if (command.collectionRoot !== undefined) {
+      if (command.projectId || command.folderIds || old) return invalid('合集导入仅支持新建项目')
+      const targetName = command.name.trim()
+      const item = COLLECTION_ITEMS.find((entry) => entry.name === targetName)
+      if (!item) return invalid('合集项目名称无效')
+      const expectedPathCount = 1 + collectionLibraries(item).length
+      if (
+        command.home !== 'import' ||
+        command.paths.length !== expectedPathCount ||
+        space.folders.length !== expectedPathCount ||
+        !space.home?.enabled ||
+        !space.home.appId
+      ) {
+        return invalid('合集项目空间配置无效')
+      }
+      const seenFolderPaths = new Set<string>()
+      for (const folder of space.folders) {
+        const normalized = normalizeComparePath(folder.path)
+        if (seenFolderPaths.has(normalized)) return invalid('合集项目空间包含重复目录')
+        seenFolderPaths.add(normalized)
+      }
+      const targetHomeRoot = space.home.root
+      const targetAppId = space.home.appId
+      for (const existing of state.projects) {
+        if (existing.id === projectId) continue
+        if (existing.name.trim() === targetName) {
+          return { ok: false, code: 'workspace-conflict', message: `已存在同名项目：${existing.name}` }
+        }
+        if (
+          sameComparePath(existing.path, path) ||
+          existing.space?.folders.some((folder) => sameComparePath(folder.path, path)) ||
+          (existing.space?.home?.root && sameComparePath(existing.space.home.root, targetHomeRoot))
+        ) {
+          return { ok: false, code: 'workspace-conflict', message: `已存在同路径项目：${existing.name}` }
+        }
+        if (existing.space?.home?.appId === targetAppId) {
+          return { ok: false, code: 'workspace-conflict', message: `已存在同应用 ID 项目：${existing.name}` }
+        }
+      }
+    }
     const base = old ? state : createWorkspaceProject({ id: projectId, name: command.name, path }, state, context.now)
     // Explicit relocations move history by identity. Removing or reordering folders
     // must never redirect a thread to whichever path now occupies its former index.

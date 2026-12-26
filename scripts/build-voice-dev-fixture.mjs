@@ -6,6 +6,11 @@ import { build } from 'esbuild'
 
 const dir = 'test-results/voice-reliability/dev'
 fs.mkdirSync(dir, { recursive: true })
+// Keep the bridge in sync with the renderer without rebuilding or replacing a running app.
+await build({
+  entryPoints: ['electron/preload.ts'], bundle: true, platform: 'node', format: 'cjs',
+  external: ['electron'], outfile: path.join(dir, 'preload.cjs'),
+})
 await build({
   entryPoints: { main: 'src/main.tsx', voice: 'src/voice-main.tsx', sdk: 'scripts/omni-sdk-fixture.tsx' },
   platform: 'browser',
@@ -20,6 +25,14 @@ await build({
   outdir: dir,
   loader: { '.woff': 'file', '.woff2': 'file', '.ttf': 'file' },
   logLevel: 'warning',
+  plugins: [{
+    name: 'voice-worklet-source',
+    setup(build) {
+      build.onLoad({ filter: /capture-worklet\.js$/ }, args => ({
+        contents: fs.readFileSync(args.path, 'utf8'), loader: 'text',
+      }))
+    },
+  }],
 })
 
 for (const id of ['main', 'voice', 'sdk']) {

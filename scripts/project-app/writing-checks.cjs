@@ -39,6 +39,19 @@ module.exports = async function checkWriting({mm,tap,see,shown,inPage,fill,expec
   await expectPage('上午九点')
   await see(article)
   await shown('document')
+  const switchArticle = async key => {
+    const handled = await inPage(`!document.querySelector('${article}').dispatchEvent(new KeyboardEvent('keydown',
+      {key:${JSON.stringify(key)},ctrlKey:true,altKey:true,bubbles:true,cancelable:true}))`)
+    assert.ok(handled, key)
+  }
+  const order = await inPage('[...document.querySelectorAll(".wr-tree-row.wr-file")].map(el=>el.dataset.mmLabel)')
+  const index = order.indexOf(title)
+  assert.ok(index >= 0 && order.length > 1)
+  const stepBy = index > 0 ? -1 : 1
+  await switchArticle(stepBy < 0 ? 'ArrowUp' : 'ArrowDown')
+  await wait(async () => (await inPage('document.querySelector(".wr-tree-row.wr-file[aria-current=true]")?.dataset.mmLabel')) === order[index + stepBy], 'adjacent manuscript')
+  await switchArticle(stepBy < 0 ? 'ArrowDown' : 'ArrowUp')
+  await expectPage('上午九点')
   await inPage(`(()=>{
     const body=document.querySelector('${article}'), sel=document.getSelection(), r=document.createRange()
     body.focus()

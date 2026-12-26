@@ -1,4 +1,4 @@
-import { Component, Suspense, useLayoutEffect, useState } from 'react'
+import { Component, Suspense, useLayoutEffect, useRef, useState } from 'react'
 import type { WorkspaceProject } from '../components/types'
 import { useI18n, type AppLocale } from '../i18n/i18n'
 import { PROJECT_APP_METHODS, type AppCommand, type AppCapability, type AppResponse } from './contract'
@@ -10,6 +10,8 @@ type Props = {
   project: WorkspaceProject
   onDevelop: () => void
   onSettings: () => void
+  entryUrl?: string
+  onPeer?: (projectId: string, url: string) => void
 }
 const copy = {
   zh: {
@@ -50,7 +52,10 @@ class NativeBoundary extends Component<{ view: Mounted }, { failed: boolean }> {
   render() { return this.state.failed ? null : this.props.view.content }
 }
 
-function ProjectSurface({ project, locale, resume, initial, onRetry, onDevelop, onSettings, onWarning }: HomeProps) {
+function ProjectSurface({ project, locale, resume, initial, onRetry, onDevelop, onSettings, onWarning, entryUrl, onPeer }: HomeProps) {
+  const [initialEntry] = useState(entryUrl)
+  const navigate = useRef(onPeer)
+  navigate.current = onPeer
   const strings = copy[locale]
   const [view, setView] = useState<View>(initial)
   const projectId = project.id
@@ -132,13 +137,22 @@ function ProjectSurface({ project, locale, resume, initial, onRetry, onDevelop, 
       if (live && ready) worker?.postMessage({ event, value, seq })
       return seq
     }
+    async function openPeer(url: string) {
+      const id = await request('reading.call', ['peerTarget', [url]])
+      if (!live) throw Error(strings.unavailable)
+      if (typeof id !== 'string' || !navigate.current) return false
+      navigate.current(id, url)
+      return true
+    }
     function receive({ data }: MessageEvent) {
       if (!live || !session || !data || typeof data !== 'object') return
       if (typeof data.failed === 'string') return fail(data.failed.slice(0, 500) || strings.error)
       if (Array.isArray(data.tree)) {
         try {
           if (data.ack < delivered || data.ack > sequence) throw new Error(strings.rejected)
-          const next = renderProject(data.tree, data.ack, { permissions, dispatch, request })
+          const next = renderProject(data.tree, data.ack, {
+            permissions, dispatch, request, entryUrl: initialEntry, openPeer,
+          })
           delivered = data.ack
           setView({ state: 'native', ...next, ready, mounted, failed: fail })
         } catch (error) { fail(String(error).slice(0, 500)) }
@@ -193,7 +207,7 @@ function ProjectSurface({ project, locale, resume, initial, onRetry, onDevelop, 
       const current = release()
       if (current) drafts.close(() => invoke({ op: 'close', session: current }))
     }
-  }, [projectId, locale, resume, initial, strings, onWarning])
+  }, [projectId, locale, resume, initial, strings, onWarning, initialEntry])
 
   if (view.state === 'failed' || view.state === 'stopped') {
     const stopped = view.state === 'stopped'

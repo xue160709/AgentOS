@@ -73,6 +73,7 @@ import type {
   SystemOpenAppResult,
   TrayMenuAction,
   VoiceCommandExecutionResult,
+  VoiceWindowContext,
   VoiceCommandResponseRequest,
   VoiceCommandRequestEvent,
   VoiceCommandSubmitRequest,
@@ -354,6 +355,11 @@ export type DesktopAPI = import('./collaboration').CollaborationAPI & import('./
   onSpeechRecognitionEvent?: (handler: (event: SpeechRecognitionEvent) => void) => () => void
   onVoiceCapture?: (handler: (captureId: string) => void) => () => void
   acknowledgeVoiceCapture?: (captureId: string, ready: boolean) => Promise<boolean>
+  publishVoiceContext?: (context: (VoiceWindowContext & { root: string }) | null) => Promise<void>
+  getVoiceContext?: () => Promise<VoiceWindowContext | null>
+  onVoiceContext?: (handler: (context: VoiceWindowContext | null) => void) => () => void
+  listVoiceSkills?: (token: string) => Promise<string[] | null>
+  resizeVoiceWindow?: (height: number | 'live') => Promise<void>
   submitVoiceCommand?: (request: VoiceCommandSubmitRequest | string) => Promise<VoiceCommandSubmitResult>
   respondVoiceCommand?: (response: VoiceCommandResponseRequest) => Promise<VoiceCommandSubmitResult>
   sendVoiceCommandResult?: (result: VoiceCommandExecutionResult) => Promise<void>

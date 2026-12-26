@@ -26,6 +26,7 @@ import type {
   SystemOpenAppResult,
   TrayMenuAction,
   VoiceCommandExecutionResult,
+  VoiceWindowContext,
   VoiceCommandResponseRequest,
   VoiceCommandRequestEvent,
   VoiceCommandSubmitRequest,
@@ -533,6 +534,23 @@ const desktopAdapter = {
   },
   acknowledgeVoiceCapture(captureId: string, ready: boolean) {
     return ipcRenderer.invoke(DESKTOP_INVOKE_CHANNELS.acknowledgeVoiceCapture, captureId, ready) as Promise<boolean>
+  },
+  publishVoiceContext(context: (VoiceWindowContext & { root: string }) | null) {
+    return ipcRenderer.invoke(DESKTOP_INVOKE_CHANNELS.publishVoiceContext, context) as Promise<void>
+  },
+  getVoiceContext() {
+    return ipcRenderer.invoke(DESKTOP_INVOKE_CHANNELS.getVoiceContext) as Promise<VoiceWindowContext | null>
+  },
+  onVoiceContext(handler: (context: VoiceWindowContext | null) => void) {
+    const listener = (_event: IpcRendererEvent, context: VoiceWindowContext | null) => handler(context)
+    ipcRenderer.on(DESKTOP_EVENT_CHANNELS.onVoiceContext, listener)
+    return () => ipcRenderer.off(DESKTOP_EVENT_CHANNELS.onVoiceContext, listener)
+  },
+  listVoiceSkills(token: string) {
+    return ipcRenderer.invoke(DESKTOP_INVOKE_CHANNELS.listVoiceSkills, token) as Promise<string[] | null>
+  },
+  resizeVoiceWindow(height: number | 'live') {
+    return ipcRenderer.invoke(DESKTOP_INVOKE_CHANNELS.resizeVoiceWindow, height) as Promise<void>
   },
   submitVoiceCommand(request: VoiceCommandSubmitRequest | string) {
     return ipcRenderer.invoke(DESKTOP_INVOKE_CHANNELS.submitVoiceCommand, request) as Promise<VoiceCommandSubmitResult>

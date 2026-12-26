@@ -8,19 +8,20 @@ import test, { after } from 'node:test'
 import { pathToFileURL } from 'node:url'
 import { build } from 'esbuild'
 import { buildProjectAppRuntime } from '../scripts/project-app/build.mjs'
+import { nativeFiles, pages } from '../src/project-app/collection-entries.mjs'
 
 const temp = realpathSync(mkdtempSync(join(tmpdir(), 'agentos-engine-')))
 after(() => rmSync(temp, { recursive: true, force: true }))
 const bundle = join(temp, 'engine.mjs')
 await build({
   stdin: {
-    contents: ['engine', 'releases', 'source'].map(name => `export * from './electron/project-app/${name}.ts'`).join('\n'),
+    contents: ['engine', 'releases', 'source', 'folder-identity'].map(name => `export * from './electron/project-app/${name}.ts'`).join('\n'),
     resolveDir: process.cwd(),
   },
   outfile: bundle, bundle: true, platform: 'node', format: 'esm',
 })
-const { ProjectAppEngine, prepareProjectSpace, AppReleases, snapshotApp } = await import(pathToFileURL(bundle).href)
-buildProjectAppRuntime(process.cwd()).writeBundle({ dir: temp })
+const { ProjectAppEngine, prepareProjectSpace, AppReleases, snapshotApp, pageFoldersGranted, bundledApps, compileApp } = await import(pathToFileURL(bundle).href)
+await buildProjectAppRuntime(process.cwd()).writeBundle({ dir: temp })
 const component = title => `import { Page } from '@agentos/ui'
 export default function App() { return <Page title=${JSON.stringify(title)} /> }`
 const read = file => readFileSync(file, 'utf8')
@@ -522,4 +523,285 @@ test('AC-PAPP-004/005 trusted Node is never started before approval, backs up be
   assert.equal(old.revision, original.revision)
   failure(await f.call(old, 'server.call', 'ping'), /未获得权限/)
   assert.match(read(entry), /broken upgrade/)
+})
+
+// AC-COL-02 · All folders and release data are in this test's disposable fixture.
+function pageFixture(t, permissions = ['reading']) {
+  const f = fixture(t)
+  f.setPermissions(...permissions)
+  const calls = []
+  f.options.pages = options => ({
+    async call(method) { options.check(); calls.push(method); return 'read' },
+    dispose() {},
+  })
+  const extra = f.folders[1]
+  return { ...f, calls, extra,
+    async start() { const m = await f.open(); await f.ready(m); return m },
+    swap(suffix = '.original') { renameSync(extra, extra + suffix); mkdirSync(extra) },
+  }
+}
+
+test('AC-COL-02 an approved reading grant is tied to its actual data directory across restarts', async t => {
+  const f = pageFixture(t)
+  const first = await f.start()
+  success(await f.call(first, 'reading.call', 'set', ['local-note', '保留']))
+  const trusted = f.store.read()
+  writeFileSync(join(f.extra, 'new.md'), '正常更新不应触发重新授权')
+  await f.start()
+  assert.equal(f.prompts.length, 1)
+  f.swap()
+  f.restart()
+  const confirm = f.options.confirm
+  f.options.confirm = async (...args) => { await confirm(...args); return false }
+  failure(await f.control('open'), /取消/)
+  assert.match(f.prompts.at(-1).detail, /资料目录.*(变化|变更|更换)/)
+  assert.ok(f.prompts.at(-1).detail.includes(f.extra))
+  assert.deepEqual(f.store.read(), trusted)
+  f.options.confirm = confirm
+  await f.start()
+  assert.equal(f.prompts.length, 3)
+  f.restart()
+  const reopened = await f.start()
+  assert.equal(f.prompts.length, 3)
+  assert.equal(success(await f.call(reopened, 'reading.call', 'get', ['local-note'])).value, '保留')
+  assert.deepEqual(f.store.read().grants, trusted.grants)
+})
+
+test('AC-COL-02 active writing sessions and pending confirmations never follow a replacement', async t => {
+  const f = pageFixture(t, ['writing'])
+  const current = await f.start()
+  const initial = f.store.read()
+  success(await f.call(current, 'writing.call', 'catalog', []))
+  assert.equal(pageFoldersGranted(initial, initial.grants[0], f.space.folders), true)
+  f.swap()
+  assert.equal(pageFoldersGranted(initial, initial.grants[0], f.space.folders), false)
+  failure(await f.call(current, 'writing.call', 'catalog', []), /目录已变化/)
+  assert.deepEqual(f.calls, ['writing.catalog'])
+  f.options.confirm = async () => { f.swap('.second'); return true }
+  failure(await f.control('open'), /目录已变化/)
+  assert.deepEqual(f.store.read(), initial)
+  f.options.confirm = async () => true
+  const accepted = await f.start()
+  const updated = f.store.read()
+  assert.notDeepEqual(updated.pageFolderGrants, initial.pageFolderGrants)
+  assert.equal(pageFoldersGranted(updated, updated.grants[0], f.space.folders), true)
+  success(await f.call(accepted, 'writing.call', 'catalog', []))
+})
+
+test('AC-COL-02 existing trusted releases acquire one baseline without another authorization dialog', async t => {
+  const f = pageFixture(t, ['reading', 'writing'])
+  const first = await f.start()
+  success(await f.command({ op: 'close', session: first.session }))
+  const legacy = f.store.read()
+  delete legacy.pageFolderGrants
+  f.store.write(legacy)
+  assert.equal(pageFoldersGranted(legacy, legacy.grants[0], f.space.folders), true)
+  f.restart()
+  await f.start()
+  assert.equal(f.prompts.length, 1)
+  const upgraded = f.store.read()
+  assert.equal(upgraded.active, legacy.active)
+  assert.deepEqual(upgraded.grants, legacy.grants)
+  assert.equal(upgraded.pageFolderGrants[legacy.grants[0]].length, 1)
+  assert.equal(pageFoldersGranted(upgraded, legacy.grants[0], f.space.folders), true)
+  f.swap()
+  await f.start()
+  assert.equal(f.prompts.length, 2)
+})
+
+test('AC-COL-02 offline extras preserve a verified identity, but never enroll a new disk silently', async t => {
+  const f = pageFixture(t)
+  await f.start()
+  const initial = f.store.read()
+  renameSync(f.extra, f.extra + '.offline')
+  const offline = await f.start()
+  assert.deepEqual(f.store.read().pageFolderGrants, initial.pageFolderGrants)
+  assert.equal(pageFoldersGranted(initial, initial.grants[0], f.space.folders), false)
+  const { folders } = success(await f.call(offline, 'project.get')).value
+  assert.deepEqual(folders.map(f => f.available), [true, false])
+  renameSync(f.extra + '.offline', f.extra)
+  success(await f.call(offline, 'reading.call', 'readerFolders', []))
+  await f.start()
+  assert.equal(f.prompts.length, 1)
+  f.swap()
+  f.options.confirm = async () => false
+  failure(await f.control('open'), /取消/)
+  assert.deepEqual(f.store.read(), initial)
+})
+
+test('AC-COL-02 first approval with an offline root allows healthy roots only until reconfirmed', async t => {
+  const f = pageFixture(t)
+  renameSync(f.extra, f.extra + '.offline')
+  const offline = await f.start()
+  assert.match(f.prompts.at(-1).detail, /离线/)
+  const initial = f.store.read()
+  assert.deepEqual(initial.pageFolderGrants[initial.grants[0]], [null])
+  success(await f.call(offline, 'project.get'))
+  renameSync(f.extra + '.offline', f.extra)
+  failure(await f.call(offline, 'reading.call', 'readerFolders', []), /目录已变化/)
+  assert.equal(pageFoldersGranted(initial, initial.grants[0], f.space.folders), false)
+  const approved = await f.start()
+  assert.equal(f.prompts.length, 2)
+  success(await f.call(approved, 'reading.call', 'readerFolders', []))
+})
+
+test('AC-COL-02 stopping preserves directory consent, revocation and reauthorization clear it', async t => {
+  const f = pageFixture(t)
+  const first = await f.start()
+  const initial = f.store.read()
+  success(await f.control('stop'))
+  assert.deepEqual(f.store.read().pageFolderGrants, initial.pageFolderGrants)
+  failure(await f.call(first, 'reading.call', 'readerFolders', []), /失效/)
+  const resumed = await f.open(undefined, { resume:true })
+  await f.ready(resumed)
+  assert.equal(f.prompts.length, 1)
+  success(await f.control('revoke'))
+  assert.equal(f.store.read().pageFolderGrants, undefined)
+  assert.equal(pageFoldersGranted(f.store.read(), initial.grants[0], f.space.folders), false)
+  const reopened = await f.open(undefined, { resume:true })
+  await f.ready(reopened)
+  assert.equal(f.prompts.length, 2)
+  f.engine().reauthorize(f.project)
+  assert.equal(f.store.read().pageFolderGrants, undefined)
+  await f.start()
+  assert.equal(f.prompts.length, 3)
+  f.engine().unbind(f.project)
+  assert.equal(f.store.read().pageFolderGrants, undefined)
+})
+
+test('AC-COL-02 publishing checks the confirmed data roots, rollback keeps each version’s consent', async t => {
+  const f = pageFixture(t)
+  const v1 = await f.start()
+  const initial = f.store.read()
+  writeFileSync(f.entry, component('新版'))
+  const confirm = f.options.confirm
+  f.options.confirm = async () => { f.swap(); return true }
+  failure(await f.control('update'), /目录已变化/)
+  assert.deepEqual(f.store.read(), initial)
+  f.options.confirm = confirm
+  success(await f.control('update'))
+  const v2 = await f.start()
+  assert.equal(f.prompts.length, 2)
+  assert.notEqual(v2.revision, v1.revision)
+  assert.equal(f.store.read().previous, v1.revision)
+  assert.equal(Object.keys(f.store.read().pageFolderGrants).length, 2)
+  success(await f.control('rollback'))
+  assert.equal(f.prompts.length, 3)
+  assert.match(f.prompts.at(-1).detail, /目录已变化/)
+  assert.equal((await f.start()).revision, v1.revision)
+  assert.equal(f.prompts.length, 3)
+  success(await f.control('rollback'))
+  assert.equal((await f.start()).revision, v2.revision)
+  assert.equal(f.prompts.length, 3)
+})
+
+test('AC-COL-02 malformed directory grants are not mistaken for an old release', async t => {
+  const f = pageFixture(t)
+  await f.start()
+  const state = f.store.read()
+  for (const record of [null, [], 'bad', { invalid: [] }, { [state.grants[0]]: [42] }]) {
+    f.store.write({ ...state, pageFolderGrants: record })
+    failure(await f.control('open'), /版本记录损坏/)
+  }
+  f.store.write({ ...state, pageFolderGrants: {} })
+  f.options.confirm = async () => false
+  failure(await f.control('open'), /取消/)
+})
+
+test('AC-COL-02 ordinary SDK projects keep their existing path-based release behavior', async t => {
+  const f = fixture(t)
+  f.setPermissions('files.read')
+  const first = await f.open()
+  await f.ready(first)
+  assert.equal(f.store.read().pageFolderGrants, undefined)
+  renameSync(f.folders[1], f.folders[1] + '.moved')
+  mkdirSync(f.folders[1])
+  const second = await f.open()
+  await f.ready(second)
+  assert.equal(f.prompts.length, 1)
+  assert.equal(f.store.read().pageFolderGrants, undefined)
+})
+
+test('AC-COL-01 all shipped projects reuse the exact checked script and still require consent', async t => {
+  const f = pageFixture(t)
+  const runtime = f.options.runtime
+  const scripts = bundledApps(runtime)
+  assert.equal(scripts.size, 20)
+  // A template must never depend on a fresh compiler, even after cycling through the custom cache.
+  const fastOnly = join(f.store.root, 'runtime')
+  mkdirSync(join(fastOnly, 'lib'), { recursive: true })
+  for (const file of ['guest.js', 'worker.js', 'lib/columns.json']) cpSync(join(runtime, file), join(fastOnly, file))
+  f.options.runtime = fastOnly
+  f.restart()
+  const confirm = f.options.confirm
+  for (const { slug, name, initialUrl } of pages) {
+    const path = join(f.store.root, slug)
+    const root = join(path, '.agentos')
+    mkdirSync(join(root, 'client'), { recursive: true })
+    for (const [file, text] of Object.entries(nativeFiles(slug))) {
+      if (!initialUrl) assert.equal(read(join('examples/project-apps', slug, file)), text)
+      writeFileSync(join(root, file), text)
+    }
+    const snapshot = snapshotApp(root)
+    const space = f.configure([path, f.extra], 'import', undefined, path)
+    f.projects.set(slug, { id: slug, name, path, space })
+    if (slug === 'today') {
+      f.options.confirm = async () => false
+      failure(await f.control('open', slug), /取消/)
+      f.options.confirm = confirm
+    }
+    const compiled = scripts.get(snapshot.revision)
+    assert.ok(compiled, slug)
+    assert.equal(compiled.server, undefined)
+    if (['today','writing','calendar'].includes(slug))
+      assert.equal(compiled.script, (await compileApp(runtime, snapshot)).script, slug)
+    const mount = await f.open(slug)
+    assert.equal(mount.script, read(join(runtime, 'guest.js')) + '\n;' + compiled.script)
+    await f.ready(mount)
+    success(await f.command({ op: 'close', session: mount.session }))
+  }
+  await f.ready(await f.open('today'))
+  assert.equal(f.prompts.length, 20)
+})
+
+test('AC-COL-01 edits, extra sources and permission changes still pass through the regular compiler', async t => {
+  const f = pageFixture(t)
+  const runtime = f.options.runtime
+  const files = nativeFiles('today')
+  const manifest = JSON.parse(files['agentos.json'])
+  f.space.home.appId = manifest.id
+  writeFileSync(f.manifest, files['agentos.json'])
+  writeFileSync(f.entry, files['client/App.tsx'])
+  const scripts = bundledApps(runtime)
+  const regular = async pattern => {
+    assert.equal(scripts.has(snapshotApp(f.root).revision), false)
+    failure(await f.control('open'), pattern)
+  }
+  writeFileSync(f.entry, files['client/App.tsx'] + '\nconst invalid: number = false')
+  await regular(/TS2322/)
+  writeFileSync(f.entry, files['client/App.tsx'])
+  const extra = join(f.root, 'client', 'more.ts')
+  writeFileSync(extra, 'export const bad: number = false')
+  await regular(/TS2322/)
+  rmSync(extra)
+  f.setPermissions()
+  await regular(/Reader.*reading/)
+  f.setPermissions('reading','files.read')
+  assert.equal(scripts.has(snapshotApp(f.root).revision), false)
+  assert.equal(f.prompts.length, 0)
+  await f.start()
+  assert.match(f.prompts.at(-1).detail, /读取文本/)
+  writeFileSync(f.manifest, files['agentos.json'] + ' ')
+  assert.equal(scripts.has(snapshotApp(f.root).revision), false)
+  writeFileSync(f.manifest, files['agentos.json'])
+  writeFileSync(f.entry, files['client/App.tsx'] + ' ')
+  assert.equal(scripts.has(snapshotApp(f.root).revision), false)
+  assert.equal(bundledApps(f.store.root).size, 0)
+  const index = JSON.parse(read(join(runtime,'lib/columns.json')))
+  index.today.script = index.writing.script
+  mkdirSync(join(f.store.root,'lib'))
+  writeFileSync(join(f.store.root, 'lib/columns.json'), JSON.stringify(index))
+  assert.equal(bundledApps(f.store.root).size, 19)
+  writeFileSync(f.entry, files['client/App.tsx'])
+  assert.equal(bundledApps(f.store.root).has(snapshotApp(f.root).revision), false)
 })

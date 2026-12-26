@@ -11,6 +11,7 @@ export type ConfigureProject = {
   folderIds?: (string | null)[]
   home: 'default' | 'create' | 'use' | 'import' | 'detach'
   source?: string
+  collectionRoot?: string
 }
 
 export function normalizeProjectSpace(value: unknown, primary: string): ProjectSpace | undefined {

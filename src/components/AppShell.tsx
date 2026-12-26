@@ -2470,6 +2470,26 @@ export function AppShell() {
     }
   }, [goHome, projectSettings, refreshProjectChatSnapshot, saveInitialModelSettings, t, workspaceCommandClient])
 
+  const importCollectionProject = useCallback(async (
+    command: ConfigureProject,
+    options: { preserveSelection: boolean },
+  ) => {
+    await workspaceCommandClient.flushPreferences()
+    const result = await workspaceCommandClient.submit(command, { preserveSelection: options.preserveSelection })
+    if (!result.ok) {
+      setWorkspaceSaveError(previous => previous === result.message ? '' : previous)
+      throw new Error(result.message)
+    }
+    if (!options.preserveSelection) {
+      setSelectedProjectSkill(null)
+      setHomeModeResetKey(value => value + 1)
+      goHome()
+    }
+    if (result.projectId) {
+      void refreshProjectChatSnapshot(result.projectId)
+    }
+  }, [goHome, refreshProjectChatSnapshot, workspaceCommandClient])
+
   const startInitialSetup = useCallback(
     async (event: ReactFormEvent<HTMLFormElement>) => {
       event.preventDefault()
@@ -3106,9 +3126,11 @@ export function AppShell() {
   const workbenchDialogs = <>
     {projectSettings && <ProjectSettingsDialog
       {...projectSettings}
+      projects={chatWorkspace.projects}
       canDevelop={runtimeDevelopmentEnabled}
       onClose={() => setProjectSettings(undefined)}
       onSave={saveProjectSettings}
+      onImportItem={importCollectionProject}
     />}
     <RuntimeOnboardingDialog
       inspect={localAppInspect}

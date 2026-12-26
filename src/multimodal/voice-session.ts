@@ -15,6 +15,7 @@ import { mapBridgeReceipt, mapConfirmation, mapSubmitResult, type TranslateFn } 
 type Result = Omit<VoiceCommandExecutionResult, 'id'>
 export type CommandPreview = { message: string; key: string } | { error: string }
 export type VoiceContext = {
+  contextToken?: string
   liveBackend?: () => string
   api: InteractionApi
   bridge: AiBridgeApi
@@ -122,6 +123,10 @@ export class VoiceCommandSession {
   }
 
   captureLive(id: string) {
+    // Hover can reveal controls without a DOM mutation. Record the proposal
+    // before taking its snapshot so the preview uses the current visible set.
+    // Approval must still match that exact snapshot, even after a later hover.
+    if (!this.active) this.context().api.recordEvent({ modality: 'voice', type: 'voice.intent.hypothesized', timestamp: Date.now() })
     const origin = this.captureOrigin(id)
     this.liveRecording = origin && { ...origin, backend: this.context().liveBackend?.() }
     return !!origin
@@ -168,7 +173,7 @@ export class VoiceCommandSession {
     this.reply(id, { status, message })
   }
 
-  async submit({ id, utterance, mode, captureId, live }: VoiceCommandRequestEvent) {
+  async submit({ id, utterance, mode, captureId, live, contextToken }: VoiceCommandRequestEvent) {
     if (this.active) return
     this.active = id
     this.step = 0
@@ -185,6 +190,9 @@ export class VoiceCommandSession {
       this.recording = undefined
     }
     try {
+      if (contextToken !== undefined && contextToken !== this.context().contextToken) {
+        return this.fail(id, t('multimodal.voiceTargetChanged'))
+      }
       // 语音可路由到聊天或任务，这两条路径也必须在首次副作用前核对原工作区。
       if (this.origin?.id !== captureId || !this.matchesOrigin(api.getSnapshot())) {
         return this.fail(id, t('multimodal.voiceOriginExpired'))

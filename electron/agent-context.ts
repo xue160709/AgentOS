@@ -77,6 +77,15 @@ const TODO_MODE_MARKER_END = '<!-- AgentOS TODO Mode: end -->'
 
 // --- Discovery & catalog / 扫描与目录 ---
 
+/** The command palette only needs project skills, not user tools or instruction files. */
+export async function listProjectSkillNames(rootPath: string): Promise<string[]> {
+  const root = resolveProjectPath(rootPath)
+  if (!(await fs.stat(root)).isDirectory()) throw new Error('Project unavailable')
+  const sources = (await collectContextSourceRoots(root)).filter(source => source.scope === 'project')
+  const items = (await Promise.all(sources.map(readSkillItems))).flat()
+  return sortSlashItems(dedupeSlashItems(items)).map(item => item.name)
+}
+
 /** 列出项目内可用的 Agent 上下文目录快照 / Build AgentContext catalog for a project root */
 export async function discoverAgentContext(
   rootPath: string,

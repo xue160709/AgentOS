@@ -2,14 +2,18 @@
 const ts = require('./lib/typescript.cjs')
 const { parentPort, workerData } = require('node:worker_threads')
 const path = require('node:path')
-const { files, declarations } = workerData
+const { files, declarations, columns } = workerData
 const grants = new Set(JSON.parse(files['agentos.json'] || '{}').permissions || [])
 const root = path.join(__dirname, 'source')
 const normalize = file => path.resolve(file).replace(/\\/g, '/')
 const local = file => normalize(path.join(root, file))
 const source = new Map(Object.entries(files).filter(([file]) => /\.tsx?$/.test(file)).map(([file, contents]) => [local(file), contents]))
 source.set(local('agentos.d.ts'), declarations)
-source.set(local('entry.ts'), "import App from './client/App'\nconst entry: import('react').ComponentType = App\n")
+// 构建时将随包栏目放入同一个 TS Program，各自独立检查入口与权限。
+// 普通项目仅提供 files 与 declarations，不能通过应用清单选择此模式。
+source.set(local('entry.ts'), columns ? Object.keys(columns).map((file, i) =>
+  `import App${i} from './${file.slice(0,-4)}'\nconst entry${i}: import('react').ComponentType = App${i}\n`
+).join('') : "import App from './client/App'\nconst entry: import('react').ComponentType = App\n")
 const sdk = new Set(['react', '@agentos/ui', '@agentos/sdk'])
 const blocked = new Set(['document','window','location','parent','opener','top','self','globalThis','fetch','navigator','localStorage',
   'indexedDB','history','Worker','WebSocket','XMLHttpRequest','require','module','exports','eval','Function','Reflect','createElement',
@@ -25,6 +29,7 @@ if (files['server/index.ts']) {
   source.set(local('deps.d.ts'), packages.map(pkg => 'declare module ' + JSON.stringify(pkg)).join('\n'))
 }
 function validate(tree, server, checker) {
+  const allowed = columns ? new Set(columns[normalize(tree.fileName).slice(local('').length + 1)]) : grants
   function visit(n) {
     const fail = why => {
       const pos = tree.getLineAndCharacterOfPosition(n.getStart(tree))
@@ -56,7 +61,7 @@ function validate(tree, server, checker) {
       if (ts.isImportSpecifier(n) && n.parent.parent.parent.moduleSpecifier?.text === '@agentos/ui') {
         const item = (n.propertyName || n.name).text
         const required = item === 'Reader' ? 'reading' : item === 'Writing' ? 'writing' : null
-        if (required && !grants.has(required)) fail(item + ' 组件需要在 agentos.json 的 permissions 中声明 ' + required)
+        if (required && !allowed.has(required)) fail(item + ' 组件需要在 agentos.json 的 permissions 中声明 ' + required)
       }
       if (ts.isJsxOpeningElement(n) || ts.isJsxSelfClosingElement(n)) {
         const type = checker.getTypeAtLocation(n.tagName)
@@ -104,12 +109,21 @@ function compile(server) {
   if (result.emitSkipped) throw new Error('编译失败')
   return out
 }
-try {
-  const client = compile(false)
-  const server = files['server/index.ts'] ? compile(true)['server/index'] : undefined
+function clientScript(client) {
   if (!client['client/App']) throw new Error('缺少 client/App.tsx')
   const code = Object.entries(client).map(([name, body]) => JSON.stringify(name) + ':function(require,module,exports){\n' + body + '\n}').join(',\n')
-  parentPort.postMessage({ script: 'globalThis.startProjectApp({\n' + code + '\n});', server })
+  return 'globalThis.startProjectApp({\n' + code + '\n});'
+}
+try {
+  const client = compile(false)
+  if (columns) {
+    const scripts = Object.fromEntries(Object.keys(columns).map(file =>
+      [file, clientScript({ 'client/App': client[file.slice(0,-4)] })]))
+    parentPort.postMessage({ scripts })
+  } else {
+    const server = files['server/index.ts'] ? compile(true)['server/index'] : undefined
+    parentPort.postMessage({ script: clientScript(client), server })
+  }
 } catch (failure) {
   parentPort.postMessage({ error: String(failure.message || failure).slice(0, 2000) })
 }

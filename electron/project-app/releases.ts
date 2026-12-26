@@ -3,9 +3,10 @@ import { cpSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync 
 import path from 'node:path'
 import type { WorkspaceProject } from '../../src/components/types'
 import type { CompiledApp, SourceSnapshot } from './source'
+import { validPageFolderGrants, type PageFolderGrants } from './folder-identity'
 import { canonicalDirectory, digest, snapshotApp } from './source'
 
-export type AppState = { linkedRoot?: string; origins?: Record<string, string>; active?: string; previous?: string; staged?: string; paused?: boolean; grants?: string[] }
+export type AppState = { linkedRoot?: string; origins?: Record<string, string>; active?: string; previous?: string; staged?: string; paused?: boolean; grants?: string[]; pageFolderGrants?: PageFolderGrants }
 export function appBinding(project: WorkspaceProject) {
   const home = project.space?.home
   if (!home?.enabled || !project.space?.folders.length || project.path !== project.space.folders[0].path) throw new Error('项目应用未启用')
@@ -29,6 +30,7 @@ export class AppReleases {
     const state: AppState = JSON.parse(readFileSync(file, 'utf8'))
     if (!state || typeof state !== 'object' || Array.isArray(state) ||
         (state.grants && !Array.isArray(state.grants)) ||
+        (state.pageFolderGrants !== undefined && !validPageFolderGrants(state.pageFolderGrants)) ||
         [state.active, state.previous, state.staged, ...(state.grants ?? [])].some(rev => rev !== undefined &&
           (typeof rev !== 'string' || !/^[a-f0-9]{64}$/.test(rev)))) throw new Error('本地版本记录损坏，请检查项目应用数据')
     return state

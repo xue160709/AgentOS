@@ -1,11 +1,13 @@
 import { createHash, randomUUID } from 'node:crypto'
 import {
-  closeSync, constants, existsSync, fstatSync, mkdirSync, openSync, readFileSync, readdirSync, realpathSync,
+  closeSync, constants, existsSync, fstatSync, lstatSync, mkdirSync, openSync, readFileSync, readdirSync, realpathSync,
   renameSync, rmSync, statSync, writeFileSync,
 } from 'node:fs'
 import path from 'node:path'
 import { Worker } from 'node:worker_threads'
 import type { WorkspaceProject } from '../../src/components/types'
+import { nativeFiles } from '../../src/project-app/collection-entries.mjs'
+import { COLLECTION_ITEMS, collectionAppId, collectionLibraries, collectionPermissions } from '../../src/project-app/collection'
 import { APP_CAPABILITIES, type AppManifest, type ConfigureProject, type ProjectSpace } from '../../src/project-app/contract'
 import { builderGuide, projectAppTypes, starterApp } from '../../src/project-app/catalog'
 
@@ -107,7 +109,115 @@ function createTemplate(primary: string, title: string) {
   return target
 }
 
+function pathExistsNoFollow(target: string) {
+  try {
+    lstatSync(target)
+    return true
+  } catch {
+    return false
+  }
+}
+
+function readLstat(target: string, missingMessage: string) {
+  try {
+    return lstatSync(target)
+  } catch {
+    throw new Error(missingMessage)
+  }
+}
+
+function prepareCollectionSpace(command: ConfigureProject, old?: WorkspaceProject): ProjectSpace {
+  if (command.projectId !== undefined || old !== undefined || command.folderIds !== undefined) {
+    throw new Error('合集导入仅支持新增项目')
+  }
+  if (command.home !== 'import' || !command.source) {
+    throw new Error('合集导入必须使用导入应用模式')
+  }
+  const item = COLLECTION_ITEMS.find((entry) => entry.name === command.name)
+  if (!item) throw new Error(`合集项目名称无效：${command.name}`)
+  const expectedPathCount = 1 + collectionLibraries(item).length
+  if (command.paths.length !== expectedPathCount) {
+    throw new Error(`合集导入必须提供精确 ${expectedPathCount} 个目录`)
+  }
+
+  const collectionRoot = canonicalDirectory(command.collectionRoot!)
+  if (pathExistsNoFollow(path.join(collectionRoot, 'agentos.json'))) {
+    throw new Error('合集根目录不允许存在 agentos.json')
+  }
+
+  const expectedSlugDir = path.join(collectionRoot, item.slug)
+  const slugStat = readLstat(expectedSlugDir, `合集子目录不存在：${item.slug}`)
+  if (slugStat.isSymbolicLink() || !slugStat.isDirectory() || realpathSync.native(expectedSlugDir) !== expectedSlugDir) {
+    throw new Error(`合集子目录不可通过软链越界：${item.slug}`)
+  }
+  if (pathExistsNoFollow(path.join(expectedSlugDir, 'agentos.json'))) {
+    throw new Error(`合集子目录根不允许伪造 agentos.json：${item.slug}`)
+  }
+
+  const primaryPath = canonicalDirectory(command.paths[0])
+  const resolvedPrimary = path.resolve(command.paths[0])
+  if (
+    primaryPath !== expectedSlugDir ||
+    canonicalDirectory(path.dirname(resolvedPrimary)) !== collectionRoot ||
+    path.basename(resolvedPrimary) !== item.slug ||
+    lstatSync(resolvedPrimary).isSymbolicLink()
+  ) {
+    throw new Error(`合集应用目录与预期子目录不一致：${item.slug}`)
+  }
+
+  const sourcePath = canonicalDirectory(command.source)
+  const resolvedSource = path.resolve(command.source)
+  if (
+    sourcePath !== expectedSlugDir ||
+    canonicalDirectory(path.dirname(resolvedSource)) !== collectionRoot ||
+    path.basename(resolvedSource) !== item.slug ||
+    lstatSync(resolvedSource).isSymbolicLink()
+  ) {
+    throw new Error(`合集应用来源目录与预期子目录不一致：${item.slug}`)
+  }
+
+  const seenPaths = new Set<string>([primaryPath])
+  const libraryPaths = command.paths.slice(1).map((rawPath) => {
+    const libraryPath = canonicalDirectory(rawPath)
+    if (seenPaths.has(libraryPath)) {
+      throw new Error('已添加同一文件夹 ' + libraryPath)
+    }
+    seenPaths.add(libraryPath)
+    return libraryPath
+  })
+
+  const appRoot = path.join(expectedSlugDir, '.agentos')
+  const appStat = readLstat(appRoot, `合集项目缺少 .agentos 应用目录：${item.slug}`)
+  if (appStat.isSymbolicLink() || !appStat.isDirectory() || realpathSync.native(appRoot) !== appRoot) {
+    throw new Error(`合集项目 .agentos 应用目录不可通过软链越界：${item.slug}`)
+  }
+
+  const expectedAppId = collectionAppId(item.slug)
+  const source = snapshotApp(appRoot, expectedAppId)
+  if (source.manifest.id !== expectedAppId) {
+    throw new Error(`合集应用标识不符合预期：${source.manifest.id}`)
+  }
+  if (source.manifest.name !== item.name) {
+    throw new Error(`合集应用名称不符合预期：${source.manifest.name}`)
+  }
+  const expectedPermissions = collectionPermissions(item.slug)
+  if (
+    source.manifest.permissions.length !== expectedPermissions.length ||
+    !expectedPermissions.every((permission) => source.manifest.permissions.includes(permission))
+  ) {
+    throw new Error(`合集应用权限不符合预期：${source.manifest.permissions.join(', ')}`)
+  }
+
+  const folders = [primaryPath, ...libraryPaths].map((folder) => ({
+    id: randomUUID(),
+    path: folder,
+    name: path.basename(folder) || folder,
+  }))
+  return { folders, home: { root: appRoot, appId: source.manifest.id, enabled: true } }
+}
+
 export function prepareProjectSpace(command: ConfigureProject, old?: WorkspaceProject): ProjectSpace {
+  if (command.collectionRoot !== undefined) return prepareCollectionSpace(command, old)
   if (command.projectId && old?.id !== command.projectId) throw new Error('项目不存在')
   const previous = old?.space
   if (command.folderIds !== undefined && (!command.projectId || !Array.isArray(command.folderIds) ||
@@ -148,6 +258,22 @@ export function prepareProjectSpace(command: ConfigureProject, old?: WorkspacePr
   if (!existsSync(path.join(root,'agentos.json')) && existsSync(path.join(root,'.agentos','agentos.json'))) root = path.join(root,'.agentos')
   const source = snapshotApp(root)
   return { folders, home: { root, appId: source.manifest.id, enabled: true } }
+}
+
+// 只信任随包生成的栏目表。完整两文件内容（含清单、权限、空白）决定版本键，
+// 用户改动即回到普通编译器。旧包或开发中暂缺产物时也走原流程。
+export function bundledApps(runtime: string) {
+  const apps = new Map<string, CompiledApp>()
+  try {
+    const entries = JSON.parse(readSourceFile(path.join(runtime, 'lib', 'columns.json')))
+    for (const { slug } of COLLECTION_ITEMS) {
+      const row = entries?.[slug]
+      const files = nativeFiles(slug)
+      if (typeof row?.script === 'string' && row.hash === digest([files, row.script]))
+        apps.set(digest(files), { script: row.script })
+    }
+  } catch { /* 缺少或无法解析的产物不可用。 */ }
+  return apps
 }
 
 export function compileApp(runtime: string, snapshot: SourceSnapshot): Promise<CompiledApp> {

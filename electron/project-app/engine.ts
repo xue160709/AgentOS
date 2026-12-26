@@ -7,9 +7,13 @@ import { starterApp } from '../../src/project-app/catalog'
 import { AppData } from './data'
 import { startAppBackend } from './backend'
 import { appBinding, AppReleases } from './releases'
-import { compileApp, digest, folderAvailable, snapshotApp, type CompiledApp, type SourceSnapshot } from './source'
+import { prepareAppGrant } from './folder-identity'
+import { bundledApps, compileApp, digest, folderAvailable, snapshotApp, type CompiledApp, type SourceSnapshot } from './source'
 
 type Service = { call(method: string, args: unknown[]): Promise<unknown>; dispose(): void }
+type PageService = Service & {
+  preference?: (action: 'get' | 'set', args: unknown[], local: AppData) => Promise<unknown>
+}
 type Confirm = (title: string, detail: string) => Promise<boolean>
 export type PageHostContext = {
   projectId: string
@@ -29,7 +33,7 @@ type EngineOptions = {
   notice: (notice: AppNotice) => void
   confirm: Confirm
   tasks: (project: WorkspaceProject, confirm: Confirm) => Service
-  pages?: (options: PageHostContext) => Service
+  pages?: (options: PageHostContext) => PageService
 }
 type Session = {
   id: string
@@ -38,7 +42,7 @@ type Session = {
   store: AppReleases
   check: () => void
   ready: boolean
-  pages?: Service
+  pages?: PageService
   data: AppData
   tasks: Service
   backend?: Awaited<ReturnType<typeof startAppBackend>>
@@ -65,12 +69,14 @@ const capabilities = new Map<string, AppCapability | null>(Object.entries(PROJEC
 const shortError = (error: unknown) => (error instanceof Error ? error.message : String(error)).slice(0, 2200)
 const grantKey = (project: WorkspaceProject, revision: string) => digest([appBinding(project), revision])
 const releaseError = '页面已失效，请重新打开项目'
+const changedFolders = '附加资料目录已变化，请重新打开项目并确认目录授权。'
 
 /** Only the trusted shell can request a mount. Project code sees only the restricted SDK, never its session id. */
 export class ProjectAppEngine {
   private sessions = new Map<string, Session>()
   private epochs = new Map<string, number>()
   private compiled = new Map<string, CompiledApp>()
+  private columns?: Map<string, CompiledApp>
   // A development window can finish publishing while the shell shows another
   // project. Only a change to authorization can invalidate its publication.
   private publishing = new Map<string, symbol>()
@@ -127,16 +133,22 @@ export class ProjectAppEngine {
     if (!project.space?.home?.enabled) return
     const store = new AppReleases(this.opts.base, project)
     const state = store.read()
-    store.write({ ...state, grants: [], staged: keepStaged ? state.staged : undefined })
+    store.write({ ...state, grants: [], pageFolderGrants: undefined, staged: keepStaged ? state.staged : undefined })
   }
 
   dispose() {
     for (const key of this.epochs.keys()) this.invalidate(key)
     this.buildWarnings.clear()
     this.compiled.clear()
+    this.columns = undefined
   }
 
   private async build(snapshot: SourceSnapshot) {
+    // 原生栏目使用随包脚本，避免挤占自定义应用的编译缓存。授权、就绪与隔离流程共用。
+    if (snapshot.manifest.id.startsWith('intelligent.') && Object.keys(snapshot.files).length === 2) {
+      const entry = (this.columns ??= bundledApps(this.opts.runtime)).get(snapshot.revision)
+      if (entry) return entry
+    }
     const known = this.compiled.get(snapshot.revision)
     if (known) return known
     const output = await compileApp(this.opts.runtime, snapshot)
@@ -151,12 +163,15 @@ export class ProjectAppEngine {
     const { manifest, revision } = snapshot
     const key = grantKey(project, revision)
     const state = store.read()
-    if (state.grants?.includes(key)) return key
+    const grant = prepareAppGrant(state, key, folders, snapshot)
+    if (grant.trusted) return grant
     const previous = state.active && store.get(state.active, manifest.id).manifest
     const title = project.name + ' · ' + manifest.name + ' ' + manifest.version
     const changes = manifest.permissions.map(p => (previous && !previous.permissions.includes(p) ? '新增 · ' : '') + describe[p])
     const detail = [
       '本地来源 ' + (origin || root), '版本 ' + revision.slice(0, 12),
+      ...(grant.changed ? ['附加资料目录已变化，请核对同一路径下的资料是否仍然可信。'] : []),
+      ...(grant.offline ? ['离线的附加资料目录当前不可用，接回后将核对身份。'] : []),
       '可见项目目录与应用自己的存储', ...folders.map(f => f.path), ...changes,
     ].join('\n')
     // The host template contains no user JS and no optional permissions.
@@ -173,7 +188,7 @@ export class ProjectAppEngine {
       check()
       if (!allow) throw new AuthorizationDenied('未授权，后端和依赖均未启动')
     }
-    return key
+    return grant
   }
 
   /** The previous pointer is untouched until the candidate has actually rendered. */
@@ -192,7 +207,7 @@ export class ProjectAppEngine {
       await this.build(candidate)
       check()
       const origin = rollback ? old.origins?.[candidate.revision] || binding.root : binding.root
-      const key = await this.trust(project, store, candidate, check, origin)
+      const grant = await this.trust(project, store, candidate, check, origin)
       check()
       if (!rollback && snapshotApp(binding.root, binding.appId).revision !== candidate.revision) throw new Error('构建期间源码已变化，请重新更新')
       if (rollback && old.active && (candidate.manifest.permissions.includes('node') || store.get(old.active, binding.appId).manifest.permissions.includes('node'))) {
@@ -201,8 +216,9 @@ export class ProjectAppEngine {
       }
       store.cache(candidate)
       const state = store.read()
+      if (!grant.unchanged()) throw new AuthorizationDenied(changedFolders)
       store.write({ ...state, linkedRoot: binding.root, origins: { ...state.origins, [candidate.revision]: origin },
-        paused: false, staged: candidate.revision, grants: [...new Set([...(state.grants ?? []), key])].slice(-8) })
+        paused: false, staged: candidate.revision, ...grant.update(state) })
       this.buildWarnings.delete(id)
       this.invalidateMount(id)
       this.opts.notice({ projectId: id, changed: true })
@@ -233,20 +249,22 @@ export class ProjectAppEngine {
       const output = await this.build(snapshot)
       check()
       const origin = (selected && state.origins?.[selected]) || binding.root
-      const key = await this.trust(project, store, snapshot, check, origin)
+      const grant = await this.trust(project, store, snapshot, check, origin)
       check()
       if (!selected) {
         if (snapshotApp(binding.root, binding.appId).revision !== snapshot.revision) throw new Error('应用源码已变化，请重新打开')
         store.cache(snapshot)
       }
       const latest = store.read()
+      if (!grant.unchanged()) throw new AuthorizationDenied(changedFolders)
       store.write({ ...latest, linkedRoot: binding.root, origins: { ...latest.origins, [snapshot.revision]: origin }, paused: false, staged: snapshot.revision === latest.active ? undefined : snapshot.revision,
-        grants: [...new Set([...(latest.grants ?? []), key])].slice(-8) })
+        ...grant.update(latest) })
 
       const token = randomUUID()
       const active = () => {
         check()
         if (!this.sessions.has(token)) throw new Error(releaseError)
+        if (!grant.current()) throw new Error(changedFolders)
       }
       const confirm = async (title: string, detail: string) => {
         active()
@@ -342,6 +360,7 @@ export class ProjectAppEngine {
         // even if another release guesses the same keys through the public SDK.
         if (args[0] === 'get' || args[0] === 'set') {
           if (args[1].length !== (args[0] === 'get' ? 1 : 2)) throw new Error('无效的页面请求')
+          if (session.pages.preference) return await session.pages.preference(args[0], args[1], session.data)
           return await session.data.call('preferences.' + args[0], args[1])
         }
         return await session.pages.call(permission + '.' + args[0], args[1])
@@ -366,7 +385,7 @@ export class ProjectAppEngine {
           const { store } = this.context(id)
           this.invalidate(id)
           const state = store.read()
-          store.write({ ...state, paused: true, grants: command.op === 'revoke' ? [] : state.grants })
+          store.write({ ...state, paused: true, ...(command.op === 'revoke' ? { grants: [], pageFolderGrants: undefined } : {}) })
           this.opts.notice({ projectId: id, stopped: true })
         } else throw new Error('未知应用操作')
         return { ok: true }

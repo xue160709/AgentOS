@@ -9,8 +9,10 @@ const path = require('node:path')
 const os = require('node:os')
 const ts = require('typescript')
 const { createRequire } = require('node:module')
+const { pathToFileURL } = require('node:url')
 
 const root = path.resolve(__dirname, '..')
+const paletteChecks = process.argv.includes('--palette')
 const liveChecks = process.argv.includes('--gemini-live')
 let liveFixture
 const websiteChecks = process.argv.includes('--website-bindings')
@@ -31,7 +33,7 @@ const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'agentos-voice-test-'))
 app.setPath('userData', profile)
 app.setPath('sessionData', profile)
 app.commandLine.appendSwitch('disable-background-networking')
-const out = path.resolve(process.env.VOICE_TEST_OUTPUT || (mcpChecks && path.join(root, 'test-results/mcp-connections')) || path.join(root, 'test-results/voice-reliability', websiteChecks ? 'website-connections' : liveChecks ? 'gemini-live' : sdkChecks ? 'sdk' : sequenceChecks ? 'sequence' : originChecks ? 'voice-origin-windows' : broker ? 'project-chat-windows' : dev ? 'dev-windows' : 'windows'))
+const out = path.resolve(process.env.VOICE_TEST_OUTPUT || (mcpChecks && path.join(root, 'test-results/mcp-connections')) || path.join(root, 'test-results/voice-reliability', paletteChecks ? 'command-window' : websiteChecks ? 'website-connections' : liveChecks ? 'gemini-live' : sdkChecks ? 'sdk' : sequenceChecks ? 'sequence' : originChecks ? 'voice-origin-windows' : broker ? 'project-chat-windows' : dev ? 'dev-windows' : 'windows'))
 fs.mkdirSync(out, { recursive: true })
 
 function load(file) {
@@ -42,7 +44,11 @@ function load(file) {
   })
   const exports = {}
   Function('exports', 'require', outputText)(exports, (name) => {
-    if (name.startsWith('.') && !name.endsWith('.json')) return load(path.resolve(path.dirname(filename), name + '.ts'))
+    if (name.startsWith('.') && !name.endsWith('.json')) {
+      // Explicit ESM dependencies also need transpilation under Electron 30.
+      const source = /\.(?:mjs|js|ts)$/.test(name) ? name : name + '.ts'
+      return load(path.resolve(path.dirname(filename), source))
+    }
     return localRequire(name)
   })
   return exports
@@ -157,7 +163,20 @@ const gate = new VoiceCommandGate((id, waiting) => {
 }, 12000, 10000)
 
 function handlers() {
+  const { createVoiceWindowBridge, fitVoiceWindow } = load('electron/voice-window.ts')
   const adapter = {
+    ...createVoiceWindowBridge({
+      main: () => main, panel: () => voice,
+      mainUrl: pathToFileURL(path.join(renderer, 'index.html')).href,
+      panelUrl: pathToFileURL(path.join(renderer, 'voice.html')).href,
+      notify: context => voice?.webContents.send(events.onVoiceContext, context),
+      skills: async root => root === workspace.projects[0].path ? skills.map(skill => skill.title) : [],
+      resize: height => {
+        const bounds = voice.getBounds()
+        const area = require('electron').screen.getDisplayMatching(bounds).workArea
+        voice.setBounds(fitVoiceWindow(bounds, area, 480, height))
+      },
+    }),
     applyWorkspaceCommand: (_, command) => {
       const { applyWorkspaceCommand } = load('src/workspace-commands.ts')
       const outcome = applyWorkspaceCommand(workspace, command, { now: Date.now(), createProjectId: () => 'p3' })
@@ -417,9 +436,11 @@ function handlers() {
 
 function createWindow(kind) {
   const win = new BrowserWindow({
-    width: kind === 'main' ? 1100 : 480, height: kind === 'main' ? 720 : 372,
-    show: false, frame: false, webPreferences: {
-      preload: path.join(root, 'dist-electron/preload.mjs'), backgroundThrottling: false, contextIsolation: true,
+    width: kind === 'main' ? 1100 : 480, height: kind === 'main' ? 720 : 160,
+    ...(kind === 'voice' ? { minWidth: 320, minHeight: 64 } : {}),
+    show: false, frame: false, resizable: kind === 'main', webPreferences: {
+      preload: dev ? path.join(renderer, 'preload.cjs') : path.join(root, 'dist-electron/preload.mjs'),
+      backgroundThrottling: false, contextIsolation: true,
     },
   })
   bindSpeechOwner(win, () => speech, () => {
@@ -445,7 +466,13 @@ const mic = '[data-testid="voice-window-start"]'
 async function sent(text, mode = 'auto', double = false) {
   const before = commands.length
   await until(() => js(voice, '!document.querySelector(' + JSON.stringify(input) + ').readOnly'), 'editable voice field')
-  await click(voice, '[data-testid="voice-window-mode-' + mode + '"]')
+  // Each call starts a distinct request. Editing a retained draft in place
+  // intentionally keeps its old target, even if every character is replaced.
+  if (await value(voice, input)) {
+    await click(voice, '[data-testid=voice-clear]')
+    await until(async () => await value(voice, input) === '', 'cleared previous request')
+  }
+  await selectMode(mode)
   await setValue(voice, input, text)
   await until(() => count(voice, submit + ':enabled'), 'enabled submit')
   const n = results.length
@@ -481,8 +508,14 @@ const injected = (action, label, params = {}, extra = {}) => (context) => ({
   action, target: token(context, label), params, confidence: 0.98, ...extra,
 })
 
-async function startVoice(mode = 'command') {
+async function selectMode(mode) {
+  await click(voice, '[data-testid="voice-window-mode"]')
   await click(voice, '[data-testid="voice-window-mode-' + mode + '"]')
+  await until(() => count(voice, '[data-testid="voice-window-mode"][aria-expanded=false]'), 'mode collapsed')
+}
+
+async function startVoice(mode = 'command') {
+  await selectMode(mode)
   const previous = generation
   await click(voice, mic)
   await until(async () => generation > previous && (await body(voice)).includes('正在聆听'), 'capture after provider acknowledgement')
@@ -627,7 +660,7 @@ async function verifyVoiceOrigin() {
   await until(async () => await value(voice, input) === '', 'discarded final')
   assert.equal(speech.consumeVoiceCapture(voice.id, discarded), false)
   const old = await startVoice()
-  await click(voice, '[aria-label="清空命令"]')
+  await click(voice, '[aria-label="取消听写"]')
   await until(() => count(voice, input + ':not([readonly])'), 'cancelled generation')
   await startVoice()
   inject({ type: 'final', text: '置顶当前对话', generation: old })
@@ -883,7 +916,8 @@ async function run() {
   voice = createWindow('voice')
   await Promise.all([main.loadFile(path.join(renderer, 'index.html')), voice.loadFile(path.join(renderer, 'voice.html'))])
   main.showInactive()
-  voice.showInactive()
+  if (paletteChecks) { voice.show(); voice.focus() }
+  else voice.showInactive()
   await until(() => count(main, 'textarea.chat-input'), 'real ChatPage')
   await until(() => count(voice, input), 'real VoiceCommandWindow')
   await wait(400)
@@ -891,6 +925,13 @@ async function run() {
   await capture(voice, '00-ready')
   console.log('Ready:', (await body(main)).slice(0, 165))
 
+  if (paletteChecks) {
+    await require('./verify-command-palette.cjs').verify({
+      main, voice, js, count, value, setValue, click, until, wait, capture, pass, commands, results, chat, prompts, replies, skills,
+    })
+    assert.deepEqual(failures, [])
+    return
+  }
   if (liveChecks) {
     await require('./verify-live-window.cjs').verify({ main, voice, js, value, count, body, click, setValue,
       capture, until, wait, pass, chat, commands, liveFixture,
@@ -1050,6 +1091,11 @@ async function run() {
   await until(() => workspace.activeThreadId === 'thread-news', 'switch by real sidebar')
   assert.equal((await respond(confirm)).status, 'failed')
   assert.equal(workspace.threads.filter((item) => item.archivedAt).length, 1)
+  await until(() => count(voice, '[data-testid=voice-target-changed]'), 'old draft remains pinned to the prior chat')
+  assert.equal(await value(voice, input), '归档早会对话')
+  assert.equal(await count(voice, submit + ':disabled'), 1)
+  await click(voice, '[data-testid=voice-clear]')
+  await until(async () => await value(voice, input) === '', 'discard old draft before an unrelated command')
   assert.equal((await sent('打开上一个对话')).status, 'success')
   await until(() => workspace.activeThreadId === 'thread-a', 'previous thread')
   assert.equal((await sent('打开上一个对话')).status, 'unsupported')
