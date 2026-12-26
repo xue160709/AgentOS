@@ -2,6 +2,7 @@
 
 > 2026-07-05 重整：原 agentic runtime 优化清单（§1–§13，全部完成）已归档到 `docs/archive/TODO-agentic-runtime-2026-06.md`。
 > 本文件记录产品任务和验收入口。原模块场景见 `prd/<模块>/acceptance.md`，增量变更场景见对应的 `ExampleMapping.md`。
+> [自定义界面联合 TODO](#自定义界面联合-todo)（2026-12-26） · 开源前后端、Agent 调用、聊天组件、主 Agent 群聊与开发 Skill
 > [新手走查待办](#新手走查待办)（2026-12-26） · [P0 项目与草稿](#p0-项目被锁或未发送内容丢失) · [P1 文件与消息](#p1-文件变更与消息去向) · [P2 资料与流程](#p2-资料查找与流程恢复) · [P3 导航与用词](#p3-首屏导航与用词)
 
 ## §1 项目概览
@@ -11,9 +12,17 @@
 - 2026-07-05 模块验收快照：11 个 prd 模块、124 个验收场景中 115 ✅ / 0 ❌ / 9 ⚠️ / 0 ⬜（`desktop-shell-settings-release` 的真实托盘/macOS 语音权限人工项；`multimodal-voice-control` 的 live Provider、真实语音悬浮窗、helper 异常恢复、真实打开应用与默认浏览器打开人工项）。
 - 本节主线为 **omni-ui 多模态组件融合和语音命令窗口**。第一阶段可靠性修复见 [验收记录](changes/archive/2026/chg-20261217-voice-reliability/verification.md) 和 [540 句口语报告](changes/archive/2026/chg-20261217-voice-reliability/view.html)。这批增量检查与原模块的人工项分开计数。
 
+## 持久化 Bot 与聊天
+
+- [x] 持久化 Bot、独立记忆、私聊、项目角色切换和群聊已完成。修订 1 正式验收 10/10 通过，已归档。[实测界面](changes/archive/2026/chg-20261226-bot-profiles/view.html) · [系统关联](changes/archive/2026/chg-20261226-bot-profiles/design.md) · [验收结果](changes/archive/2026/chg-20261226-bot-profiles/verification.md)
+
 ## UserBank 记忆与跨 CLI 接续
 
+- [x] 桌面和四端统一调用 `agentos-memory`，本机库迁至 `~/.agentos/memory`，区分独立 DSH Skill 与宿主自动交接。
+
 - [x] 修订 11 双仓实现与开发自检。userbank-core/cli 单独维护内核、命令和 Skill，AgentOS 锁定上游并打包。已验证隔离画像预览、工作记忆 Hook、长期记忆、AgentOS 管理页和本地测试包。[一页总览](changes/active/chg-20261226-userbank/view.html) · [开发证据](changes/active/chg-20261226-userbank/verification.md)
+- [x] 0.5.1 本地增量。画像按需读取、遗忘待确认、Claude 原生设置与 DSH 接入。Claude Code、DSH 真实新聊天已核验。上游及打包待更新。
+- [x] 记忆 → 个人 → 我的画像。支持新建、编辑与批量导入 Markdown，已用桌面窗口核验本机私有导入和重复跳过。
 - [ ] 先固定上游版本，再完成剩余兼容与三端实测、正式分发和回退演练，冻结候选版本并独立验收 38 项。通过后才执行 2 项现场复查。当前未动旧服务。[执行清单](changes/active/chg-20261226-userbank/TODO.md) · [验收](changes/active/chg-20261226-userbank/ExampleMapping.md)
 
 ## 右侧多标签工作区
@@ -35,6 +44,52 @@
 - [x] 19 个阅读栏目和写作拆为 20 个独立项目。原生入口、只读资料查询、重复导入保护已接入。开发版实测新增 18 项、跳过 2 项、失败 0 项，逐项打开，正式验收延后。[使用说明和限制](integrations/intelligent-pages/README.md#导入真实资料)
 - [x] 运行日历、日报与写作原生页第二轮对齐。日历与日报可按原路径返回，原稿按筛选结果翻期，写作可切换相邻文稿、回查引用并从菜单重试保存。[使用与开发自检](integrations/intelligent-pages/README.md#日历日报与写作联动)
 
+### 自定义界面联合 TODO
+
+**目标**　用户说「做一个论文研究工作台」，AI 能选用开源前后端处理资料，在页面上接入真实的 Bot、聊天和群聊，并把结果交回用户选中的段落。开发者可以分别选择用什么库、调用谁、怎样呈现结果。
+
+**首个可验收场景**　沿用样稿中的论文选段「核查时间从 50 秒降至 34 秒」。Node.js 算出降幅，Web 页用开源图表库展示。选中数据让研究员 Bot 核查，在原位查看过程和结果，打开同一条原生聊天追问「能否说明准确率提高了？」，返回后确认保存为批注。切换视图不重复发送，选区已变时不覆盖新内容。原生页使用宿主控件和相同的合成资料复测。
+
+**现状与来源**　[原生首页](prd/project-app/technical.md)已有 QuickJS、受限文本任务和需另行信任的 Node.js 后端。[本地应用预览](electron/local-app-runtime/preview.ts)已有独立 Web 视图。[指令通道](src/agent-command-channel.ts)能新建对话并报告状态，尚不能把本次回答直接交给应用。[设计界面聊天与主 Agent Skill](codex://threads/01a2b23b-25ed-7560-8a4d-2623c8254265) 提供了五种模拟样稿和聊天侧任务。下列为联合开发计划，样稿未接真实运行时，首批顺序与交付形态已确认。
+
+#### P0 · 先定两边共用的接口
+
+- [ ] **APP-01　应用与能力清单**　扩展 [应用契约](src/project-app/contract.ts)，旧 `api: 1` 仍走原生页，新应用可声明 Web 入口、依赖、服务和权限。两种界面都能查询当前可用的模型、项目 Skill、Bot、聊天目标、群聊、组件和后端能力，缺失时说明原因与可选替代。
+- [ ] **APP-02　每次调用能追踪到原对象**　由宿主记录应用版本、项目、业务对象及内容版本、调用 ID，按需关联任务、对话及本次请求或群聊轮次。定义订阅、补读、取消、重试和结果格式。覆盖等待输入、等待审批、运行、成功、部分失败、失败、中断、取消。重复点击只提交一次，迟到消息不改终态。
+- [ ] **APP-03　权限先于执行**　调整[加载与更新顺序](electron/project-app/engine.ts)，展示来源、目录、依赖和权限差异。授权前只做静态校验，授权后才安装或执行第三方构建代码。安装脚本、完整后端、外联、工具和系统安装分开说明与审批。宿主校验调用来源和范围，拒绝或撤权后停止相关操作并丢弃旧回包。应用只接收获准的公开内容，不暴露凭据、私有记忆、无关历史或完整桌面接口。
+
+#### P0 · 并行开发并打通首个场景
+
+APP-01～03 确定后，运行环境组负责 WEB，聊天组负责 CHAT，开发工具组同步维护 BUILD。宿主接口由一人合并，三组共同验证 FIRST-01。通过后，三组分别推进 RUN、UI 与 GROUP、BUILD-02，最后合并验证 CHECK-01～03。
+
+- [ ] **WEB-01　应用结构与版本**　更新[源码检查](electron/project-app/source.ts)和[版本管理](electron/project-app/releases.ts)。支持多文件前后端、CSS、图片、字体和 WASM，按类型限制路径、大小与数量。依赖、虚拟环境、模型和用户数据分别存放，不打进源码快照。新版本启动成功才切换，失败保留旧版，回退不覆盖数据。
+- [ ] **WEB-02　前端开源库**　增加 Web 构建入口，支持锁定 npm 依赖和浏览器资源。复用独立分区的 WebContentsView，限制导航、外联和弹窗，提供专用 SDK 通道。保留原生 QuickJS 的限制，普通网页和外部深链不能借此读取聊天。
+- [ ] **WEB-03　Node.js 后端**　扩展[现有后端](electron/project-app/backend.ts)，支持多文件、ESM 与现有 CommonJS。按锁文件及运行环境复用安装结果，依赖变化重新核对。两个应用依赖不同版本的同一库可同时运行，安装失败可定位、可取消、可重试。
+- [ ] **CHAT-01　真实调用与无界面返回**　复用[文本任务](electron/project-app/tasks.ts)和[聊天 Broker](electron/project-chat-broker.ts)。支持模型、项目 Skill、指定 Bot、新建或继续已授权对话。带工具的 Agent 任务单独声明，按实际授权启用，旧文本任务继续禁用工具。返回本次公开流式消息、工具状态、最终文本或结构化结果。无界面调用由应用自行展示，仍保留宿主审批。
+- [ ] **CHAT-02　直接执行与独立窗口**　原位展示实际步骤、停止、重试、采用结果和继续追问。独立窗口可打开指定 Bot 或原对话；无对话的一次性任务转聊天时，预览要带入的内容，确认后只创建一次。关闭组件与取消执行分开处理。
+- [ ] **BUILD-01　让开发 AI 用得起来**　同步更新 [agentos-app-builder、类型与模板](src/project-app/catalog.ts)和[开发窗口注入](electron/agent-runner.ts)。按任务选原生或 Web、声明依赖、检查环境、申请安装、读取脱敏构建错误、修复并预览。为已有应用提供版本检查和不覆盖手写内容的升级路径。示例只使用当前真实开放的能力。
+- [ ] **FIRST-01　联合演示**　用自然语言从空项目生成上面的研究工作台，验证一次真实 Bot 回复、一次原对话追问和一次确认回写。再测拒绝授权、执行中切换页面、选区变化、安装失败回退。记录调用次数、消息归属和回写位置，模拟响应单独标记。
+
+#### P1 · 扩展后端、聊天形态与群聊
+
+- [ ] **RUN-01　接入 Python、CLI 和本地服务**　按应用准备 Python 虚拟环境与锁定依赖。支持调用已有可执行程序、启动多个服务或连接已运行的 API。复用[进程管理](electron/local-app-runtime/supervisor.ts)，覆盖端口冲突、健康检查、日志、异常重启和退出清理。只停止自己启动的进程。用 Python 解析资料、CLI 转换文件和独立 HTTP 服务联测。
+- [ ] **RUN-02　长任务与大文件**　把超过当前 30 秒或 1 MB 单次调用限制的工作改为异步任务与受限文件引用。区分页面临时任务、宿主托管任务和持久对话。新任务离页默认后台继续，宿主提供停止入口，重连、重启时按实际存活状态恢复，不能继续的显示已中断，不自动重放有副作用的操作。
+- [ ] **UI-01　补齐聊天组件**　对照样稿实现侧栏对话、绑定段落或卡片的行内批注、可收起恢复的悬浮助手。与直接执行、独立窗口共用调用记录，支持配置上下文、尺寸、可见操作、主题和结果回调。验证输入草稿、焦点、滚动、附件、审批层与 Web 视图遮挡。
+- [ ] **GROUP-01　主 Agent 主持讨论**　复用[群聊编排](electron/collaboration/group-flow.ts)与[群聊运行时](electron/collaboration/group-runtime.ts)。传入主持人、获准候选、议题和选区，主持自主选人，显示分工、公开发言、分歧及结论。可在侧栏或独立窗口继续，点名只唤起目标成员。限制轮次和费用，成员失败保留已有成果并标明缺失，不把部分意见当成共识。
+- [ ] **BUILD-02　组件选用与示例**　为五种可见形态和无界面调用分别提供可运行示例。验证同一个 Bot 能切换形态，同一形态能换为群聊。让开发 AI 根据需求选择组件、订阅进度、处理取消并接收结果，无须用户手写 SDK 代码。
+
+#### 联合回归与交付
+
+- [ ] **CHECK-01　权限与恢复**　并开两个项目，覆盖错投、越权读取、旧版本回包、Bot 归档、工具拒绝、重复提交、撤权、退出重开和卸载。确认无重复执行、跨项目串话、遗留自启服务或用户数据误删。依赖分目录不等于系统隔离，明确展示受信任后端的实际权限。
+- [ ] **CHECK-02　界面与兼容**　桌面和窄屏、浅色和深色逐一核对五种形态。回归旧首页、阅读与写作、项目指令通道、原生独立聊天和现有工作台。开发版与安装包分别检查依赖、路径、构建和回退。仅使用隔离目录和合成数据。
+- [ ] **CHECK-03　交付证据**　按 CLI 实际支持的能力，分列单元与模拟、真实模型、真实工具、实机窗口和正式验收。每项记录版本、步骤、结果与未测原因。旧运行环境的 15～26 人天估算不含新增聊天与群聊工作，按首个场景实测重新估算。
+
+#### 已确认的产品选项
+
+- 新版任务默认后台继续，离页后仍能停止。只返回本次结果，读取历史和使用工具分别授权。
+- 五种形态全部交付，先接直接执行和独立窗口。主 Agent 在获准 Bot 中自主选人，不新增常驻记忆。
+- 完成后立即正式验收，通过再归档。[产品规格](changes/active/chg-20261226-project-app-sdk/product.md) · [场景](changes/active/chg-20261226-project-app-sdk/ExampleMapping.md) · [逐项清单](changes/active/chg-20261226-project-app-sdk/TODO.md) · [进展](changes/active/chg-20261226-project-app-sdk/view.html)
+
 ## 模型与工具
 
 - [x] 四工具列表直显连接与账号状态、Codex 与 Antigravity 型号发现。独立验收通过。[界面](changes/archive/2026/chg-20261224-cli-account/view.html) · [验收](changes/archive/2026/chg-20261224-cli-account/verification.md)
@@ -50,8 +105,9 @@
 
 - [~] **Gemini Live** 已接入全局设置和命令窗口。密钥管理、实时通话和项目操作已完成开发自检，待真实 Google 账号和设备实拨。[任务](changes/active/chg-20261224-gemini-live/TODO.md) · [自检记录](changes/active/chg-20261224-gemini-live/verification.md)
 
-- [~] **MCP 工具连接 P0 + P1** 11 项均已实现并完成开发自检。推荐、链接、JSON 与手动配置均已接入，默认仅当前项目可用。4 个免登录服务实查成功，待独立验收。[11 项 TODO](changes/active/chg-20261224-mcp/TODO.md) · [实机体验](changes/active/chg-20261224-mcp/view.html) · [验证记录](changes/active/chg-20261224-mcp/verification.md)
+- [~] **MCP 工具连接 P0 + P1** 11 项均已实现并完成开发自检。推荐、链接、JSON 与手动配置均已接入，默认仅当前项目可用。4 个免登录服务实查成功。已补齐[当前聊天连接状态和列表重测](changes/active/chg-20261224-mcp/verification.md#mcp-current-connection)，待独立验收。[11 项 TODO](changes/active/chg-20261224-mcp/TODO.md) · [实机体验](changes/active/chg-20261224-mcp/view.html) · [验证记录](changes/active/chg-20261224-mcp/verification.md)
 
+- [x] 修复项目页收起侧栏后左上角菜单被窗口拖动区覆盖的问题。macOS 写作页已用鼠标坐标验证展开、收起、再展开。
 - [ ] 最近会话按 CLI 和时间组织，优化侧栏响应。已实现并自检，待独立验收。[任务](changes/active/chg-20261224-recent-navigation/TODO.md)
 - [x] 项目列表下方的最近主对话、聊天内子代理与全局设置首页 Token 用量，以及四个 CLI 的思考强度选择与执行。[6 项验收与四工具实测](changes/archive/2026/chg-20261224-recent-usage/verification.md)
 

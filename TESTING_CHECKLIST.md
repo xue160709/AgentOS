@@ -1,5 +1,7 @@
 # AgentOS 全量验收清单
 
+- [x] 2026-12-26 持久化 Bot 与聊天，修订 1 独立正式验收 `cb732acafad3d11b4fcef8bdba7097ae5465901b`。AC-BOT-001 至 010、DI-BOT-1 至 6 全部通过。全量 1,016/1,016，独立窗口检查 19 组，CLI 使用本地替身。[验收记录](changes/archive/2026/chg-20261226-bot-profiles/verification.md) · [实测截图](changes/archive/2026/chg-20261226-bot-profiles/screenshots/index.html)
+
 - [ ] 2026-12-26 UserBank 记忆与跨 CLI 接续，修订 11。双仓开发自检通过，38 项独立验收尚未签发，旧服务保持不变。[开发自检](changes/active/chg-20261226-userbank/verification.md) · [独立验收计划](changes/active/chg-20261226-userbank/ExampleMapping.md)
 
 - [x] 2026-12-24 工具账号与型号选择，修订 2 独立验收 84e029f。AC-AUTH-001 至 005 和 DI-1 通过，全量 811/811。[记录](changes/archive/2026/chg-20261224-cli-account/verification.md)
@@ -8,7 +10,7 @@
 
 - [x] 2026-12-24 四工具多版本与下载恢复，修订 1，独立复验 aa2e11e。AC-CD-001 至 005 和 DI-1、DI-2 通过，回归 770/770。[记录](changes/archive/2026/chg-20261224-cli-discovery/verification.md)
 
-全量快照为 2026-07-05，模型与聊天增量记录更新至 2026-12-24。
+全量快照为 2026-07-05，模型与聊天增量记录更新至 2026-12-26。
 主框架：Electron + React + Vite
 验证类别：正式验收（project-verify）
 验证范围：正式验收快照覆盖 `prd/*/acceptance.md` 全部 11 个模块、124 个场景；`multimodal-voice-control` 命令窗口混合入口与 BDD 路由审计已纳入本清单
@@ -17,6 +19,10 @@
 
 - [x] 修订 1 独立验收全部通过。AC-01 至 AC-07 共 7 项，DI-1 至 DI-4 共 4 项，受验版本 `f4ea176acdb73a54b6c266aa38ac3095ce5dc1c0`。[验收记录](changes/archive/2026/chg-20261224-thread-collaboration/verification.md) · [窗口与用法](changes/archive/2026/chg-20261224-thread-collaboration/view.html)
 - [x] 四个真实 CLI、单次授权求助、两名参与者协作和定向复核。另以临时配置及模拟 CLI 检查生产 Electron 窗口。协作专项 24/24，独立故障补测 6/6，串行全量 741/741。首次并发回归既有 Next 锁测试波动，单独与全量重跑通过。
+
+## 2026-12-26 · MCP 当前连接状态开发自检
+
+- [x] [当前连接和历史测试](changes/active/chg-20261224-mcp/verification.md#mcp-current-connection) 已走查列表、管理页与本机授权。在运行中切换连接状态，核对配置变更、读取失败和对话结束都不会残留绿色。串行回归 957 项通过。最后一轮专项 49 项、隔离桌面 17 项及完整主进程两条路径通过。对话和服务使用临时测试数据。
 
 ## 2026-12-24 · MCP 工具连接 P0 + P1 开发自检
 
