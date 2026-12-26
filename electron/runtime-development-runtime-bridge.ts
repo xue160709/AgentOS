@@ -1,5 +1,5 @@
+import { projectRuntimeRoot } from './local-app-runtime/paths'
 import fs from 'node:fs/promises'
-import path from 'node:path'
 import type { LocalAppDefinition, LocalAppRuntimeSnapshot } from '../src/components/types'
 import type {
   RuntimeDevelopmentOperationFence,
@@ -480,7 +480,7 @@ export async function canonicalizeProspectiveProjectRuntimeRoot(
 ): Promise<string> {
   const trimmed = projectPath.trim()
   if (!trimmed || trimmed.includes('\0')) throw new Error('runtime-project-path-invalid')
-  return path.join(await realpath(trimmed), '.agentos')
+  return projectRuntimeRoot(await realpath(trimmed))
 }
 
 function prospectiveRuntimeDefinitionId(runtimeScopeId: RuntimeScopeId): string {

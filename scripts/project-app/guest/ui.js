@@ -11,7 +11,6 @@ const fields = Object.fromEntries(Object.entries({
   Icon: 'name', Notice: 'tone', Empty: '', Loading: '', Markdown: 'text',
   Progress: 'value max label', Calendar: 'month value counts onChange',
   ChatPanel: 'mode input title runId theme width actions onResult',
-  Reader: 'page initialUrl', Writing: 'initialUrl',
 }).map(([type, names]) => [type, names ? names.split(' ') : []]))
 const slots = {
   Page: ['actions'], Section: ['actions'], Split: ['left', 'right'], ListItem: ['trailing'], Stat: ['value'],

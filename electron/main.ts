@@ -11,9 +11,8 @@ import { dispatchLibrary } from './library/ipc'
 import { MemoryService, memoryPaths, dispatchMemory } from './memory-service'
 import { bindSideTools } from './side-tools'
 import { ProjectAppEngine } from './project-app/engine'
-import { createPageServices, hasDirtyWriting } from '../integrations/intelligent-pages/host'
-import { createIllustrationBridge } from '../integrations/intelligent-pages/illustration'
-import { takePublishingConfig } from '../integrations/intelligent-pages/writing-actions'
+import { PageRegistry } from './project-app/pages'
+import { createPageExports } from './project-app/exports'
 import { ProjectAppTasks, type ProjectAppTaskOptions } from './project-app/tasks'
 import { AppChat } from './project-app/chat'
 import { chooseProjectThread } from './project-app/thread-picker'
@@ -22,7 +21,7 @@ import { createWebView } from './project-app/web-view'
 import { reportBuild } from './project-app/build-feedback'
 import { appWindowFollowup } from './project-app/window-followup'
 import type { WorkspaceProject } from '../src/components/types'
-import { canonicalDirectory, prepareProjectSpace, folderAvailable } from './project-app/source'
+import { prepareProjectSpace, folderAvailable } from './project-app/source'
 import type { AppCommand } from '../src/project-app/contract'
 import { chooseFiles, saveFile } from './weixin/dialogs'
 import { canNotifyThread } from './weixin/notices'
@@ -284,9 +283,15 @@ let claudeChatEventMultiplexer: ClaudeChatEventMultiplexer | null = null
 let weixinChannel: WeixinService | undefined
 let projectChatBroker: ProjectChatBroker | null = null
 let projectAppEngine: ProjectAppEngine | null = null
-let openWritingChat: ((id: string, threadId?: string) => Promise<void>) | undefined
+let openProjectChat: ((id: string, threadId?: string) => Promise<void>) | undefined
 // Remove opt-in credentials before the app starts any CLI subprocesses.
-const writingPublishing = takePublishingConfig()
+// Never inherit legacy publishing secrets in tools or app subprocesses.
+delete process.env.AGENTOS_WRITING_PUBLISHING_JSON
+let registry: PageRegistry | undefined
+function pageRegistry() {
+  return registry ??= new PageRegistry(path.join(app.getPath('userData'),'project-pages.json'),
+    ()=>(chatWorkspaceStore?.current() ?? chatWorkspaceStore?.read())?.projects.filter(p=>!isBotHome(p.id))??[])
+}
 let projectChatCompositionDispose: (() => void) | null = null
 let composerDraftStore: ComposerDraftStore | undefined
 let runtimeDevelopmentCoordinator: RuntimeDevelopmentCoordinator | null = null
@@ -915,7 +920,7 @@ function projectApps() {
     runtime: app.isPackaged ? path.join(process.resourcesPath, 'project-app')
       : path.join(MAIN_DIST, 'project-app'),
     theme: () => nativeTheme.shouldUseDarkColors ? 'dark' : 'light',
-    locale, project: id => isBotHome(id) ? undefined : (chatWorkspaceStore?.current() ?? chatWorkspaceStore?.read())?.projects.find(p => p.id === id),
+    locale, project: id => id.startsWith('page:') ? pageRegistry().resolve(id) : isBotHome(id) ? undefined : (chatWorkspaceStore?.current() ?? chatWorkspaceStore?.read())?.projects.find(p => p.id === id),
     notice: event => {
       if (win && !win.isDestroyed()) win.webContents.send(DESKTOP_EVENT_CHANNELS.onProjectAppNotice, event)
     },
@@ -928,40 +933,27 @@ function projectApps() {
       })
       return response.response === 1 && win === parent && !parent.isDestroyed()
     },
-    pages: options => createPageServices({
-      ...options,
-      collection: {
-        base: canonicalDirectory(path.join(app.getPath('userData'), 'project-apps')),
-        projects: () => (chatWorkspaceStore?.current() ?? chatWorkspaceStore?.read())?.projects.filter(p => !isBotHome(p.id)) ?? [],
-      },
-      window: () => win ?? undefined,
-      citations: path.join(canonicalDirectory(path.join(app.getPath('userData'), 'project-apps')), 'shared-references'),
-      publishing: writingPublishing,
-      pickFolder: async kind => {
-        const parent = win
-        if (!parent || parent.isDestroyed()) return
-        const result = await dialog.showOpenDialog(parent, {
-          title: kind === 'podcast' ? '选择项目内的播客目录' : '选择项目内的写作目录',
-          properties: ['openDirectory'],
-        })
-        options.check()
-        if (!result.canceled) return result.filePaths[0]
-      },
-      illustration: () => createIllustrationBridge({
-        projectId: options.projectId, folders: options.folders, check: options.check,
-        broker: () => projectChatBroker,
-        projects: () => (chatWorkspaceStore?.current() ?? chatWorkspaceStore?.read())?.projects.filter(p => !isBotHome(p.id)) ?? [],
-        modelPick: root => getAgentModeSettingsStore().getProjectModelPick(root),
-        preflight: pick => preflightChat({modelPick:pick,text:'md-infographic'}),
-        openProjectWindow: async id => {
-          if (!openWritingChat) throw new Error('项目对话窗口尚未就绪')
-          await openWritingChat(id)
+    predecessors:(id,replaces)=>pageRegistry().predecessors(id,replaces),
+    pageInfo:id=>pageRegistry().info(id),
+    actions: options => {
+      const outputs=createPageExports({...options,window:()=>win??undefined})
+      return {
+        dispose:outputs.dispose,
+        async call(method,args) {
+          options.check()
+          if (method==='pages.export' && typeof args[0]==='string' && Array.isArray(args[1])) return outputs.call(args[0],args[1])
+          if (method!=='pages.pickFolder' || !win) throw Error('未知系统操作')
+          const choice=await dialog.showOpenDialog(win,{title:'选择项目内的目录',properties:['openDirectory']})
+          options.check()
+          return choice.canceled ? undefined : choice.filePaths[0]
         },
-      }),
-    }),
+      }
+    },
     tasks: (project, confirm) => new ProjectAppTasks({ ...taskOptions(project), confirm }),
     web: options => createWebView({ ...options, window: () => win }),
     agent: (project, permissions, allowedThreads) => {
+      const page=pageRegistry().get(project.id)
+      if(page) project={...project,id:page.owner}
       const options = taskOptions(project)
       const broker = () => projectChatBroker ?? undefined
       const workspace = () => chatWorkspaceStore?.current() ?? chatWorkspaceStore?.read()
@@ -974,8 +966,8 @@ function projectApps() {
           if (win === parent && !parent.isDestroyed()) return id
         },
         openThread: async (id, threadId) => {
-          if (!openWritingChat) throw new Error('项目对话窗口尚未就绪')
-          await openWritingChat(id, threadId)
+          if (!openProjectChat) throw new Error('项目对话窗口尚未就绪')
+          await openProjectChat(id, threadId)
         },
       })
       const groups = new AppDiscussion({
@@ -1363,7 +1355,7 @@ function installProjectChatProductionComposition(): void {
         const target = BrowserWindow.getAllWindows().find((candidate) => candidate.webContents.id === projectWindow.webContents.id)
         target?.webContents.send('project-chat:event', { type: 'select-thread', projectId, threadId })
       }
-      openWritingChat = selectProjectThread
+      openProjectChat = selectProjectThread
       // Website tasks run in the project history without opening or selecting a chat window.
       // Keep the previous seen timestamp so the new task remains discoverable as unread.
       refreshExternalTaskUnread = async (projectId) => {
@@ -1524,7 +1516,7 @@ function installProjectChatProductionComposition(): void {
   projectChatBroker = composition.broker
   projectChatCompositionDispose = () => {
     drafts.flush()
-    openWritingChat = undefined
+    openProjectChat = undefined
     ipcMain.removeListener('agentos:open-backend-settings', openBackendSettings)
     ipcMain.removeHandler(DESKTOP_INVOKE_CHANNELS.returnToEditor)
     for (const channel of runtimeChannels.splice(0).reverse()) ipcMain.removeHandler(channel)
@@ -2033,10 +2025,10 @@ if (gotSingleInstanceLock) {
   app.on('will-quit', () => composerDraftStore?.flush())
   app.on('before-quit', (event) => {
     composerDraftStore?.flush()
-    if (!localAppQuitCleanup && hasDirtyWriting() && win && !win.isDestroyed()) {
+    if (!localAppQuitCleanup && projectAppEngine?.hasDirtyPages() && win && !win.isDestroyed()) {
       const leave = dialog.showMessageBoxSync(win, {
-        type: 'warning', message: '写作中还有未保存的修改',
-        detail: '现在退出可能会丢失刚才的输入。可以返回写作页检查草稿后再退出。',
+        type: 'warning', message: '项目页面还有未保存的修改',
+        detail: '现在退出可能会丢失刚才的输入。可以返回页面检查草稿后再退出。',
         buttons: ['返回检查','仍然退出'], defaultId: 0, cancelId: 0, noLink: true,
       })
       if (leave !== 1) { event.preventDefault(); return }
@@ -2607,7 +2599,21 @@ if (gotSingleInstanceLock) {
     })
     ipcMain.handle(DESKTOP_INVOKE_CHANNELS.projectApp, (event, command: AppCommand) => {
       requireMainDocument(event)
-      return projectApps().command(command)
+      return (async()=>{
+        try {
+          if (command.op==='pages.list') return {ok:true,value:pageRegistry().list()}
+          if (command.op==='pages.add') {
+            if (!win) throw Error('窗口已关闭')
+            const choice=await dialog.showOpenDialog(win,{title:'选择含 agentos.json 的页面目录',properties:['openDirectory']})
+            return {ok:true,value:choice.canceled?pageRegistry().list():pageRegistry().add(command.owner,choice.filePaths[0])}
+          }
+          if (command.op==='pages.disable'||command.op==='pages.enable'||command.op==='pages.remove') {
+            projectApps().invalidate(command.key)
+            return {ok:true,value:pageRegistry().set(command.key,command.op)}
+          }
+          return await projectApps().command(command)
+        } catch(e) {return {ok:false,message:e instanceof Error?e.message:'页面操作失败'}}
+      })()
     })
     const requireActivity = (event: Electron.IpcMainInvokeEvent) => {
       requireMainDocument(event)

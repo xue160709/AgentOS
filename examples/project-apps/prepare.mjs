@@ -6,7 +6,7 @@
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
-import { seedReader } from './reference-fixtures/index.mjs'
+
 import { builderGuide, projectAppTypes } from '../../src/project-app/catalog.ts'
 
 const includeNeon = process.argv[3] === '--all'
@@ -29,20 +29,18 @@ function write(relative, content) {
 const projects = ['calendar', 'reports', 'writing']
 if (includeNeon) projects.push('watering', 'pantry', 'quotes')
 for (const id of projects) {
-  const home = join(id, '.agentos')
+  const home = join(id, '.agentos','pages','home')
   const skill = join(home, '.agents', 'skills', 'agentos-app-builder')
   mkdirSync(join(root, home, 'client'), { recursive: true })
   mkdirSync(join(root, skill), { recursive: true })
   for (const file of ['agentos.json', 'client/App.tsx']) {
-    write(join(home, file), readFileSync(new URL((minimal ? './basic/' : './') + id + '/' + file, import.meta.url)))
+    write(join(home, file), readFileSync(new URL((['calendar','reports','writing'].includes(id) ? './basic/' : './') + id + '/' + file, import.meta.url)))
   }
   write(join(home, 'agentos.d.ts'), projectAppTypes + '\n')
   write(join(skill, 'SKILL.md'), builderGuide + '\n')
 }
 
-if (!minimal) {
-  for (const name of ['calendar','reports','writing']) seedReader(join(root, name))
-} else {
+{
   // 沿用实际 daily 表的日期、更新时间及 JSON 统计结构。固定两个月边界，便于重复核对。
   const directory = join(root, 'calendar', 'runs', 'schedule')
   mkdirSync(directory, { recursive: true })

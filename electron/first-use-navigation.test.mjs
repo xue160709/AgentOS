@@ -9,7 +9,7 @@ import * as omni from '@xue160709/omni-ui-react'
 const { outputFiles } = await build({
   stdin: { contents: `
     export { sidebarProjects, projectInterfaceTab, workspaceDestination } from '../src/components/sidebar-navigation'
-    export { COLLECTION_ITEMS, collectionAppId } from '../src/project-app/collection'
+
     export { buildComposerSuggestions, composerAction } from '../src/components/chat/composer-suggestions'
     export { translate, I18nProvider } from '../src/i18n/i18n'
     export { ProjectSettingsDialog } from '../src/components/ProjectSettingsDialog'
@@ -34,24 +34,23 @@ Function('module', 'exports', 'require', 'window', 'localStorage', outputFiles[0
   mod, mod.exports, id => id === '@xue160709/omni-ui-react' ? omni : require(id),
   { desktop, botProfiles: {} }, { getItem: key => storage.get(key) ?? null },
 )
-const { sidebarProjects, projectInterfaceTab, workspaceDestination, COLLECTION_ITEMS, collectionAppId, buildComposerSuggestions, composerAction, translate } = mod.exports
+const { sidebarProjects, projectInterfaceTab, workspaceDestination, buildComposerSuggestions, composerAction, translate } = mod.exports
 const { AppShellSidebar, BotWorkspace, I18nProvider, AppSearchModal, SideChat } = mod.exports
 
 const ordinary = { id: 'private', name: '今天', path: '/demo/today', createdAt: 3 }
-const imported = COLLECTION_ITEMS.map(({ slug, name }, index) => ({
-  id: slug, name, createdAt: index + 10, path: '/sample/' + slug,
-  space: { home: { appId: collectionAppId(slug), root: '/sample/' + slug + '/.agentos', enabled: true } },
-}))
-
+const plugins = [
+  {owner:ordinary.id,key:'page:a',id:'catalog',name:'资料目录',navigation:Array.from({length:23},(_,i)=>({id:'row'+i,label:'条目'+i}))},
+  {owner:ordinary.id,key:'page:b',id:'editor',name:'编辑器'},
+]
 const render = child => renderToStaticMarkup(createElement(I18nProvider, null,
   createElement(omni.MultimodalProvider, null, child)))
 
 test('the rail keeps one shortcut row above chats and projects, without a standalone website section', () => {
-  const rail = projects => {
+  const rail = (projects, pagePlugins=[]) => {
     const workspace = { projects, threads: [], activeProjectId: projects.at(-1).id }
     return render(createElement(BotWorkspace, { enabled: true, workspace },
       createElement(AppShellSidebar, {
-        ...workspace, activeViewId: 'home', projectOrderIds: [], collapsedProjectIds: [], showWorkbench: true,
+        ...workspace, pagePlugins, onOpenPage:()=>{}, activeViewId: 'home', projectOrderIds: [], collapsedProjectIds: [], showWorkbench: true,
         projectSkillStates: {}, hiddenSkillPathsByProject: {}, workspaceTabs: [],
       })))
   }
@@ -68,27 +67,22 @@ test('the rail keeps one shortcut row above chats and projects, without a standa
   const order = ['btn-sidebar-search', 'memory-nav', 'library-nav', 'bot-manage', 'weixin-nav', 'sidebar-chats', 'sidebar-projects', 'recent-chats']
     .map(id => single.indexOf('="' + id + '"'))
   assert.ok(order.every((position, i) => position >= 0 && (!i || position > order[i - 1])))
-  const folded = rail([ordinary, ...imported])
-  assert.match(folded, /data-testid="sidebar-collection-toggle"[^>]+aria-expanded="false"/)
+  const folded = rail([ordinary],plugins)
+  assert.match(folded, /data-testid="page-plugin-catalog"[^>]+aria-expanded="false"/)
   for (const markup of [single, folded]) {
     assert.doesNotMatch(markup, /locate-current-project|runtime-new-tab|workbench-add-empty|runtime-tab-menu|工作台/)
     assert.match(markup, /id="sidebar-projects">项目<\/h2><button [^>]*data-testid="project-add"/)
   }
-  assert.match(folded, /情报中心<\/span><small>23<\/small>/)
-  assert.match(folded, /data-project-id="writing"/)
-  assert.ok(folded.indexOf('data-project-id="writing"') < folded.indexOf('id="sidebar-projects"'))
-  assert.doesNotMatch(folded, /data-project-id="today"/)
+  assert.match(folded, /资料目录<\/span><small>23<\/small>/)
+  assert.match(folded, /data-testid="page-plugin-editor"/)
+  assert.ok(folded.indexOf('page-plugin-editor') < folded.indexOf('id="sidebar-projects"'))
+  assert.doesNotMatch(folded, /page-item-row0/)
+  assert.doesNotMatch(rail([ordinary],plugins.map(p=>({...p,disabled:true}))),/page-plugin-/)
   const custom = rail([{ ...ordinary, space: { showInNavigation: true, allowNewChat: false,
     home: { enabled: true, appId: 'sample' }, navigation: [{id:'activity', label:'动态', icon:'chart'}, {id:'files',label:'文档'}] } }])
   assert.match(custom, /动态.*文档/s)
   assert.doesNotMatch(custom, /data-testid="project-new-chat"/)
   assert.match(single, /data-testid="project-new-chat"/)
-  storage.set('CodeX-UI-Template-sidebar-collection-expanded-v1', '1')
-  const expanded = rail([ordinary, ...imported])
-  storage.clear()
-  assert.equal(expanded.match(/data-project-id=/g)?.length, 25)
-  assert.match(expanded, /class="app-project-group is-active"[^>]*><div [^>]*data-project-id="writing"/)
-  assert.match(expanded, /data-project-id="writing"/)
 })
 
 test('the search dialog only offers the side-chat destination for an eligible conversation', () => {
@@ -116,35 +110,13 @@ test('side chat explains its context and offers an explicit draft append only af
     /aria-description="追加到主对话草稿末尾，保留原稿，不自动发送。"[^>]+data-testid="btw-add"[^>]*>带回草稿/)
 })
 
-test('a single project stays visible, a matching title or unregistered ID does not join the collection', () => {
-  const single = sidebarProjects([ordinary], [], ordinary.id, false)
-  assert.deepEqual(single.rows, [ordinary])
-  assert.equal(single.current, ordinary)
-  assert.equal(single.collectionIds.size, 0)
-  const other = { ...ordinary, id: 'other', space: { home: { appId: 'intelligent.another' } } }
-  const mixed = sidebarProjects([ordinary, other, ...imported], [], 'missing', false)
-  assert.equal(mixed.current, undefined)
-  assert.deepEqual(mixed.rows, [ordinary, other])
-})
-
-test('all reader projects keep their original targets and writing remains independent', () => {
-  const projects = [ordinary, ...imported]
-  const order = ['today', ordinary.id, 'writing', 'reports']
-  const current = imported.find(row => row.id === 'writing')
-  assert.equal(sidebarProjects(imported.slice(0, 2), [], 'today').collectionExpanded, true)
-  assert.equal(sidebarProjects(projects, order, current.id).collectionExpanded, false)
-  const folded = sidebarProjects(projects, order, current.id, false)
-  assert.equal(folded.collectionIds.size, 23)
-  assert.deepEqual(folded.rows, [ordinary])
-  assert.equal(folded.current, current)
-  const open = sidebarProjects(projects, order, current.id, true)
-  assert.deepEqual(open.navigation, [current])
-  assert.deepEqual(open.children.map(item => item.project), imported.slice(0,-1))
-  for (const item of open.children) assert.equal(item.id, item.project.id)
-  const detached = { ...imported[0], space: { ...imported[0].space, showInNavigation: false } }
-  assert.deepEqual(sidebarProjects([detached], [], detached.id).rows, [detached])
-  assert.equal(open.current, current)
-  assert.equal(projects[0], ordinary)
+test('page names and historical identifiers do not override project preferences', () => {
+  const rows=[ordinary,{...ordinary,id:'legacy',space:{home:{appId:'intelligent.today'}}}]
+  const current={...ordinary,id:'visible',space:{showInNavigation:true}}
+  const result=sidebarProjects([...rows,current],rows.map(p=>p.id),current.id)
+  assert.deepEqual(result.rows,rows)
+  assert.deepEqual(result.navigation,[current])
+  assert.equal(result.current,current)
 })
 
 test('interface actions follow the current project and a resumable edit, never imply a saving session can resume', () => {

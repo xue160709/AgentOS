@@ -118,7 +118,7 @@ for (const surface of ['native','web']) {
   buildSync({
     absWorkingDir:root,stdin:{contents:entry,resolveDir:root,loader:'jsx'}, alias:{'@agentos/sdk':sdk},
     bundle:true,platform:'browser',jsx:'automatic',target:'chrome124',outfile:join(output,surface+'.js'),
-    external:['../../integrations/intelligent-pages/kit'],define:{'process.env.NODE_ENV':'"production"'},
+    define:{'process.env.NODE_ENV':'"production"'},
   })
   await writeFile(join(output,surface+'.html'),`<!doctype html><html lang="zh-CN"><meta charset="utf-8">
     <meta name="viewport" content="width=device-width,initial-scale=1">

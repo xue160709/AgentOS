@@ -19,3 +19,5 @@ export function validNavigation(value: unknown): value is NavigationItem[] {
   }
   return true
 }
+
+export function inNavigation(project: Project) { return project.space?.showInNavigation ?? false }

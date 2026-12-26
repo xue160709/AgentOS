@@ -1,0 +1,27 @@
+✔ AC-APP-002/003 the catalog explains both formats and hands build and high-risk actions to the host (0.975792ms)
+✔ AC-APP-003 new templates ship the host API, existing hand edits are neither overwritten nor used for compilation (13.233666ms)
+✔ AC-APP-020 all SDK declarations, five presentation modes, the headless guide and the old starter compile together (11517.663042ms)
+✔ project home, empty + thread, history and restart use the selected navigation target (25.793584ms)
+✔ a broker refresh preserves the app binding and a zero-message thread is selectable (1.900375ms)
+✔ a disconnected app remains selectable for repair instead of displaying a different project (0.13075ms)
+✔ the shell retains an old chat cwd through redacted snapshots and checks it independently of the primary (13.511958ms)
+✔ a stale disk check cannot overwrite a reconnect or a different conversation (16.409958ms)
+✔ the scoped window uses the selected chat flag and keeps primary checks for a new chat (3.228417ms)
+✔ switching primary preserves app source, existing thread cwd and restores the default home on request (1.336834ms)
+✔ the settings form distinguishes creation, development, local import and recovery (11.384041ms)
+✔ relocate an offline secondary and promote it without changing source or moving other chats (5.5105ms)
+✔ relocating both roots follows identity, including sessions without a previous explicit cwd (1.254041ms)
+✔ remove and add does not give the new folder the old identity or rewrite detached history (2.797041ms)
+✔ a legacy project can explicitly relocate its only folder before IDs are persisted (129.931208ms)
+✔ first-time app creation canonicalizes both explicit and implicit legacy cwd without reusing the old CLI session (57.629875ms)
+✔ a retained legacy alias follows its verified index after promotion while a removed alias remains disconnected (3.164208ms)
+✔ a fresh workspace store reads relocated identity and chat state from disk (3440.753959ms)
+✔ reject malformed, duplicated, cross-project and conflicting folder claims before binding (4.797542ms)
+ℹ tests 19
+ℹ suites 0
+ℹ pass 19
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 19606.411541

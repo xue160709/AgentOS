@@ -1,0 +1,425 @@
+✔ the rail keeps one shortcut row above chats and projects, without a standalone website section (366.042583ms)
+✔ the search dialog only offers the side-chat destination for an eligible conversation (17.377083ms)
+✔ side chat explains its context and offers an explicit draft append only after a reply (130.607416ms)
+✔ page names and historical identifiers do not override project preferences (0.562958ms)
+✔ interface actions follow the current project and a resumable edit, never imply a saving session can resume (0.143291ms)
+✔ both the friendly name and legacy slash command find the same side chat without bypassing eligibility (0.816083ms)
+✔ navigation aliases are exact and available only in the current context and global search (0.812167ms)
+✔ settings render the migrated web page as the selected project home (3.012084ms)
+✔ AC-PAPP-009 private page preferences never share guest storage, even after reopen (8599.756458ms)
+✔ AC-PAPP-003 canonical folders, old Runtime, offline folder and detach keep sources and folder IDs intact (8.260167ms)
+✔ AC-PAPP-004/006 reject linked source, unsupported versions, missing locks and changed cached releases (21.087584ms)
+✔ AC-PAPP-004 shared source has independent grants and storage, stale sessions and forged calls are denied (4246.588875ms)
+✔ AC-PAPP-004 stop survives a restart, revoke forces fresh approval, denial keeps the app off (12254.682042ms)
+✔ AC-PAPP-005 importing the same application ID from a new location authorizes the selected release (15689.6755ms)
+✔ AC-PAPP-005 a broken relocation preserves the old version and discloses its actual source (13416.430375ms)
+✔ AC-PAPP-006 real worker rejects incompatible TypeScript, imports, native HTML, custom colors and unsupported manifests before trust (37783.31525ms)
+✔ AC-PAPP-006 accepts application history fields without exposing browser history (5681.763083ms)
+✔ AC-PAPP-005 approval races cannot publish edited bytes or a superseded development session (9871.762875ms)
+✔ AC-PAPP-002 returning to a project while its worker compiles does not cancel the development save (15747.399292ms)
+✔ AC-PAPP-002 a background build failure is shown once on the correct home, even if the first mount was interrupted (26086.221167ms)
+✔ AC-PAPP-003/004 a folder change keeps the pending version but requires new authority before it can run (25257.997375ms)
+✔ AC-PAPP-005 retry reads repaired source after the very first Node boot failed (5608.98475ms)
+✔ AC-PAPP-002/005 only ready commits a release, render failure recovers, rollback preserves data and unpublished source (32789.811333ms)
+✔ AC-PAPP-004/005 trusted Node is never started before approval, backs up before upgrade and falls back after boot failure (23623.71725ms)
+✔ AC-COL-02 an approved reading grant is tied to its actual data directory across restarts (17557.847208ms)
+✔ AC-COL-02 active writing sessions and pending confirmations never follow a replacement (5305.292084ms)
+✔ AC-COL-02 existing trusted releases acquire one baseline without another authorization dialog (10729.6725ms)
+✔ AC-COL-02 offline extras preserve a verified identity, but never enroll a new disk silently (12793.884583ms)
+✔ AC-COL-02 first approval with an offline root allows healthy roots only until reconfirmed (9980.807083ms)
+✔ AC-COL-02 stopping preserves directory consent, revocation and reauthorization clear it (6028.273792ms)
+✔ AC-COL-02 publishing checks the confirmed data roots, rollback keeps each version’s consent (17704.283667ms)
+✔ AC-COL-02 malformed directory grants are not mistaken for an old release (10053.880334ms)
+✔ AC-COL-02 ordinary SDK projects keep their existing path-based release behavior (9128.728167ms)
+✔ host no longer packages business modules or precompiled project entries (0.638458ms)
+✔ declared submenu routes reach project.get only in the matching app session (7193.059375ms)
+✔ AC-APP-021/022 native: page lifetime does not own work; shell can stop while away (4563.332875ms)
+✔ AC-APP-021/022 web: page lifetime does not own work; shell can stop while away (511.071292ms)
+✔ AC-APP-006/007 v2 decline permissions before any build or app hooks (2.95125ms)
+✔ AC-APP-008 web callbacks only accept allowed methods after ready, dispose on revoke (152.978542ms)
+✔ AC-APP-005/010/031 server multi-module, large result reference and recovery after build error (602.710041ms)
+✔ AC-APP-017/024 only the active version can follow up, before and after candidate readiness (252.462125ms)
+✔ AC-APP-006/024 replacing a source directory cannot reuse its approved runtime or results (389.922375ms)
+✔ AC-APP-006/007 decline extra permissions and reject source edits while waiting (9.318542ms)
+✔ AC-APP-001/029 an approved native service chain works via the same Web SDK and leaves the external API alive (1011.402167ms)
+✔ AC-APP-002/005 only development builds write a receipt for the first usable frame or its failure (398.608833ms)
+✔ AC-APP-021 background tasks show only public selection labels alongside their project (113.490459ms)
+✔ AC-APP-021/022/031 short calls and public progress stay responsive during a background export over 1 MiB (3123.184667ms)
+ℹ {"durationMs":2751,"shortCallMs":23,"bytes":1048579,"statusAtShortReply":"running"}
+✔ bot draft SDK forwards only a validated preview in native (3923.026917ms)
+✔ bot draft SDK forwards only a validated preview in web (250.111917ms)
+✔ discovery isolates invalid and linked manifests and scopes disabled state by owner (12.111334ms)
+✔ external directory survives restart, relocation replaces offline link and unlink preserves files (13.776208ms)
+✔ new project page coexists with legacy application and preserves edited sources (8.004ms)
+✔ placement feedback catches new root package.json, index.html, and src signals (10.178708ms)
+✔ placement feedback ignores pre-existing root signals and clears once .agentos appears (8.521375ms)
+✔ Project Runtime development stays on the project surface and sends only projectId plus mountId (1.974167ms)
+✔ project Runtime prompt injects the canonical absolute .agentos root (69.217ms)
+✔ project Runtime prompt is absent without a projectId or when the project path is invalid (28.282166ms)
+✔ Runtime creation copy requires a Next.js data-visualization page from project content (26.909916ms)
+✔ Claude runner appends the project Runtime prompt only for an eligible Runtime-scoped request (2.713042ms)
+[runtime-chat] diff-outside-root-rejected { rejectedCount: 1 }
+✔ UX-01 a rejected creation prompt is retryable and never claims a new model or an accepted message (4482.003459ms)
+✔ AC-CMP-03 project and Runtime submit the selected excerpt once and persist display metadata only (5802.465958ms)
+✔ Runtime facade registers only the development coordinator and rejects submit after exit (2839.736958ms)
+✔ delayed Runner is owned before exit and settles exactly once after accepted mutation terminal (4114.227375ms)
+✔ Runner rejection clears submitting authority and never saves a failed partial run (5399.798417ms)
+✔ accepted registration failure cancels the orphan Runner and preserves the generation fence (4712.137834ms)
+✔ reenter rebases an owned waiting prompt to the new development generation (5686.594166ms)
+✔ Project and Runtime facades share one core while keeping durable collections partitioned (5842.224625ms)
+✔ Runtime scope authority rejects cross-scope threads, stale generations, and invalid roots (5721.185458ms)
+✔ accepted route freezes both generations and late or terminal events cannot cross the fence (5363.961ms)
+✔ Runtime file diff keeps only reliable files inside runtimeRoot (1914.187458ms)
+✔ removed Runtime remains readable and archivable but cannot create or submit (1895.787083ms)
+✔ disposing one facade only unregisters that facade and never disposes the shared runner (4177.529125ms)
+✔ Runner mutation fence rejects traversal and symlink escapes without treating Bash as OS sandboxed (2015.613792ms)
+✔ AC-HARNESS-005/009/012 Runtime reports effective permission, preserves binding and ignores stale history (5543.899125ms)
+✔ AC-HARNESS-006 Runtime legacy Claude history cannot be reassigned by submit (5368.966208ms)
+✔ AC-REC-6 Runtime changes only reasoning effort, resumes the original session and keeps the setting in the snapshot (3588.295709ms)
+✔ AC-PAPP-002 application development is pinned to the host binding and isolated from ordinary and legacy threads (2570.660375ms)
+✔ AC-PAPP-002 an app flag cannot widen a legacy or workspace development root (2074.839542ms)
+✔ AC-PAPP-002 project model follows the primary folder while developer reads stay inside the pinned application (421.922292ms)
+[runtime-development/bridge] {
+  operation: 'open',
+  scopeKind: 'workspace',
+  code: 'runtime-open-enter'
+}
+[runtime-development/bridge] {
+  operation: 'open',
+  scopeKind: 'workspace',
+  code: 'runtime-open-succeeded'
+}
+[runtime-development/bridge] {
+  operation: 'open',
+  scopeKind: 'workspace',
+  code: 'runtime-open-enter'
+}
+[runtime-development/bridge] {
+  operation: 'open',
+  scopeKind: 'workspace',
+  code: 'runtime-open-succeeded'
+}
+[runtime-development/bridge] {
+  operation: 'save',
+  scopeKind: 'workspace',
+  code: 'runtime-save-enter'
+}
+[runtime-development/bridge] {
+  operation: 'save',
+  scopeKind: 'workspace',
+  code: 'runtime-save-succeeded'
+}
+[runtime-development/bridge] {
+  operation: 'save',
+  scopeKind: 'workspace',
+  code: 'runtime-save-enter'
+}
+[runtime-development/bridge] {
+  operation: 'save',
+  scopeKind: 'workspace',
+  code: 'runtime-build-failed'
+}
+[runtime-development/bridge] {
+  operation: 'open',
+  scopeKind: 'workspace',
+  code: 'runtime-open-enter'
+}
+[runtime-development/bridge] {
+  operation: 'open',
+  scopeKind: 'workspace',
+  code: 'runtime-open-succeeded'
+}
+[runtime-development/bridge] {
+  operation: 'open',
+  scopeKind: 'workspace',
+  code: 'runtime-open-enter'
+}
+[runtime-development/bridge] {
+  operation: 'open',
+  scopeKind: 'workspace',
+  code: 'runtime-open-succeeded'
+}
+[runtime-development/bridge] { operation: 'open', scopeKind: 'project', code: 'runtime-open-enter' }
+[runtime-development/bridge] {
+  operation: 'open',
+  scopeKind: 'project',
+  code: 'runtime-open-succeeded'
+}
+[runtime-development/bridge] { operation: 'open', scopeKind: 'project', code: 'runtime-open-enter' }
+[runtime-development/bridge] { operation: 'open', scopeKind: 'project', code: 'runtime-open-enter' }
+[runtime-development/bridge] {
+  operation: 'open',
+  scopeKind: 'project',
+  code: 'runtime-open-succeeded'
+}
+[runtime-development/bridge] { operation: 'open', scopeKind: 'project', code: 'runtime-open-enter' }
+[runtime-development/bridge] { operation: 'open', scopeKind: 'project', code: 'runtime-open-enter' }
+[runtime-development/bridge] {
+  operation: 'open',
+  scopeKind: 'workspace',
+  code: 'runtime-open-enter'
+}
+[runtime-development/bridge] {
+  operation: 'open',
+  scopeKind: 'workspace',
+  code: 'runtime-root-conflict'
+}
+[runtime-development/bridge] { operation: 'open', scopeKind: 'project', code: 'runtime-open-enter' }
+[runtime-development/bridge] {
+  operation: 'open',
+  scopeKind: 'project',
+  code: 'runtime-open-succeeded'
+}
+✔ static-only open acquires a development root lease without spawning or guessing a command (3037.230667ms)
+✔ live-capable static open runs only the declared dev service under a session consumer (1088.911834ms)
+✔ save revalidates the full coordinator fence immediately before atomic commit (1042.7885ms)
+✔ stale save guard cannot publish or close a newer generation (1116.684583ms)
+✔ build failure reports preview_update_failed input while preserving manager-owned last-good (928.272458ms)
+✔ duplicate close releases a static-only root lease once (807.123416ms)
+✔ development-only close releases only the session consumer so a Tab consumer may remain (1430.306542ms)
+✔ uninitialized Project holds a canonical prospective lease before the session becomes live and releases it once (761.823667ms)
+✔ controlled-creation abort and quit cleanup are idempotent, while an old authority cannot release the renewed holder (959.348667ms)
+✔ UX-01 a missing root during window reentry releases the retry reservation and allows another attempt (1040.20775ms)
+✔ UX-01 a delayed root lookup failure cannot release a replacement reservation (1298.430084ms)
+✔ Workspace-first conflict rejects prospective Project open before coordinator/session or process work (1579.907917ms)
+✔ Project-first prospective lease makes Workspace activation return conflict without spawning (1343.885333ms)
+✔ Definition binding atomically replaces the prospective token and lets the manager adopt the new lease (1194.768917ms)
+[runtime-development/bridge] {
+  operation: 'open',
+  scopeKind: 'workspace',
+  code: 'runtime-open-enter'
+}
+[runtime-development/bridge] {
+  operation: 'open',
+  scopeKind: 'workspace',
+  code: 'runtime-open-succeeded'
+}
+[runtime-development/bridge] {
+  operation: 'open',
+  scopeKind: 'workspace',
+  code: 'runtime-open-enter'
+}
+[runtime-development/bridge] {
+  operation: 'open',
+  scopeKind: 'workspace',
+  code: 'runtime-open-succeeded'
+}
+[runtime-development/bridge] {
+  operation: 'open',
+  scopeKind: 'workspace',
+  code: 'runtime-open-enter'
+}
+[runtime-development/bridge] {
+  operation: 'open',
+  scopeKind: 'workspace',
+  code: 'runtime-open-succeeded'
+}
+[runtime-development/bridge] {
+  operation: 'open',
+  scopeKind: 'workspace',
+  code: 'runtime-open-enter'
+}
+[runtime-development/bridge] {
+  operation: 'open',
+  scopeKind: 'workspace',
+  code: 'runtime-open-succeeded'
+}
+[runtime-development/bridge] {
+  operation: 'open',
+  scopeKind: 'workspace',
+  code: 'runtime-open-enter'
+}
+[runtime-development/bridge] {
+  operation: 'open',
+  scopeKind: 'workspace',
+  code: 'runtime-open-succeeded'
+}
+[runtime-development/bridge] {
+  operation: 'open',
+  scopeKind: 'workspace',
+  code: 'runtime-open-enter'
+}
+[runtime-development/bridge] {
+  operation: 'open',
+  scopeKind: 'workspace',
+  code: 'runtime-open-succeeded'
+}
+[runtime-development/bridge] {
+  operation: 'open',
+  scopeKind: 'workspace',
+  code: 'runtime-open-enter'
+}
+[runtime-development/bridge] {
+  operation: 'open',
+  scopeKind: 'workspace',
+  code: 'runtime-open-succeeded'
+}
+[runtime-development/bridge] {
+  operation: 'save',
+  scopeKind: 'workspace',
+  code: 'runtime-save-enter'
+}
+[runtime-development/bridge] {
+  operation: 'save',
+  scopeKind: 'workspace',
+  code: 'runtime-save-served'
+}
+[runtime-development/bridge] {
+  operation: 'open',
+  scopeKind: 'workspace',
+  code: 'runtime-open-enter'
+}
+[runtime-development/bridge] {
+  operation: 'open',
+  scopeKind: 'workspace',
+  code: 'runtime-open-succeeded'
+}
+[runtime-development/bridge] {
+  operation: 'open',
+  scopeKind: 'workspace',
+  code: 'runtime-open-enter'
+}
+[runtime-development/bridge] {
+  operation: 'open',
+  scopeKind: 'workspace',
+  code: 'runtime-open-succeeded'
+}
+[runtime-development/bridge] {
+  operation: 'open',
+  scopeKind: 'workspace',
+  code: 'runtime-open-enter'
+}
+[runtime-development/bridge] {
+  operation: 'open',
+  scopeKind: 'workspace',
+  code: 'runtime-open-succeeded'
+}
+[runtime-development/bridge] { operation: 'open', scopeKind: 'project', code: 'runtime-open-enter' }
+[runtime-development/bridge] {
+  operation: 'open',
+  scopeKind: 'project',
+  code: 'runtime-open-succeeded'
+}
+[runtime-development/bridge] { operation: 'save', scopeKind: 'project', code: 'runtime-save-enter' }
+[runtime-development/bridge] {
+  operation: 'save',
+  scopeKind: 'project',
+  code: 'runtime-save-succeeded'
+}
+[runtime-development/bridge] { operation: 'open', scopeKind: 'project', code: 'runtime-open-enter' }
+[runtime-development/bridge] {
+  operation: 'open',
+  scopeKind: 'project',
+  code: 'runtime-open-succeeded'
+}
+[runtime-development/bridge] { operation: 'save', scopeKind: 'project', code: 'runtime-save-enter' }
+[runtime-development/bridge] {
+  operation: 'save',
+  scopeKind: 'project',
+  code: 'runtime-build-failed'
+}
+[runtime-development/bridge] { operation: 'open', scopeKind: 'project', code: 'runtime-open-enter' }
+[runtime-development/bridge] {
+  operation: 'open',
+  scopeKind: 'project',
+  code: 'runtime-open-succeeded'
+}
+[runtime-development/bridge] { operation: 'save', scopeKind: 'project', code: 'runtime-save-enter' }
+[runtime-development/bridge] {
+  operation: 'save',
+  scopeKind: 'project',
+  code: 'runtime-save-aborted'
+}
+[runtime-development/bridge] { operation: 'open', scopeKind: 'project', code: 'runtime-open-enter' }
+[runtime-development/bridge] {
+  operation: 'open',
+  scopeKind: 'project',
+  code: 'runtime-open-succeeded'
+}
+[runtime-development/bridge] { operation: 'save', scopeKind: 'project', code: 'runtime-save-enter' }
+[runtime-development/bridge] {
+  operation: 'save',
+  scopeKind: 'project',
+  code: 'runtime-save-aborted'
+}
+✔ prospective Project root canonicalizes a symlinked parent realpath before appending .agentos (1945.922917ms)
+✔ late close from an old generation cannot release the reopened generation lease (1353.856791ms)
+✔ thrown errors are reduced to fixed redacted log codes without path, command, token, or user content (3501.198791ms)
+✔ a server-bundle session closes by restarting the viewer through the serve ladder (2153.156625ms)
+✔ a dev-only session close and a late close never restart the viewer (2826.716792ms)
+✔ a save whose build produces no page serves the bundle instead of failing (2334.8075ms)
+✔ WB-03 opening repair preserves the working artifact even when a dev script exists (2420.405375ms)
+✔ WB-03 failed server does not run again just to ask for help, but a changed project is reopened (4531.352792ms)
+✔ AC-PAPP-002 shared project context chooses only the app publisher, even when a legacy definition exists (6481.484083ms)
+✔ AC-PAPP-002 an invalidated development lease cannot publish after waiting for authorization (1667.69025ms)
+[runtime-development/bridge] { operation: 'open', scopeKind: 'project', code: 'runtime-open-enter' }
+[runtime-development/bridge] {
+  operation: 'open',
+  scopeKind: 'project',
+  code: 'runtime-open-succeeded'
+}
+[runtime-development/coordinator] { code: 'project-app-source-changed' }
+[runtime-development/bridge] { operation: 'save', scopeKind: 'project', code: 'runtime-save-enter' }
+[runtime-development/bridge] {
+  operation: 'save',
+  scopeKind: 'project',
+  code: 'runtime-build-failed'
+}
+[runtime-development/bridge] { operation: 'open', scopeKind: 'project', code: 'runtime-open-enter' }
+[runtime-development/bridge] {
+  operation: 'open',
+  scopeKind: 'project',
+  code: 'runtime-open-succeeded'
+}
+[runtime-development/coordinator] { code: 'project-app-source-changed' }
+[runtime-development/bridge] { operation: 'save', scopeKind: 'project', code: 'runtime-save-enter' }
+[runtime-development/bridge] {
+  operation: 'save',
+  scopeKind: 'project',
+  code: 'runtime-save-succeeded'
+}
+[runtime-development/bridge] { operation: 'open', scopeKind: 'project', code: 'runtime-open-enter' }
+[runtime-development/bridge] {
+  operation: 'open',
+  scopeKind: 'project',
+  code: 'runtime-open-succeeded'
+}
+[runtime-development/coordinator] { code: 'project-app-source-unchanged' }
+✔ AC-PAPP-002 real source changes settle once and an interrupted publication can be repaired in the next window (3098.850458ms)
+✔ parseWorkspaceCommand rejects snapshot payloads and unknown keys (2.584708ms)
+✔ parseWorkspaceCommand accepts and normalizes valid commands (2.037375ms)
+✔ project.create adds a Main-generated project and selects it (7.894375ms)
+✔ project.remove drops the project, its threads and project-owned runtimes (0.767709ms)
+✔ project.remove refuses the last project and an unknown project (0.12175ms)
+✔ project.relocate clears pathMissing and keeps other projects untouched (0.183875ms)
+✔ project.setPinned is an explicit target value and is idempotent (0.254125ms)
+✔ project.reorder moves a project before or after another (0.252583ms)
+✔ preferences.set applies a partial patch and keeps untouched fields (2.55425ms)
+✔ preferences.set drops ids for projects that no longer exist (0.287333ms)
+✔ handler bumps revision and returns the readback-verified workspace (0.581709ms)
+✔ handler rejects a stale expectedRevision without writing (0.398042ms)
+✔ handler reports a failed readback instead of claiming success (0.162042ms)
+✔ handler is a no-op write when the command changes nothing (0.075ms)
+✔ AC-BOT-003/007 internal chat homes cannot be edited or counted as ordinary projects (0.137458ms)
+✔ AC-BOT-007 ordinary project commands cannot alias an existing private work directory (0.204458ms)
+✔ project configuration switches a migrated page on and off without detaching the site or accepting a foreign site (0.254291ms)
+✔ examples generate six self-contained pages without overwriting previous work (657.306042ms)
+✔ React fragments, nested local modules and hooks stay live across SDK responses and keyed moves (802.974166ms)
+✔ slot and table cell elements reconcile their own state and send only JSON data (40.991334ms)
+✔ controlled inputs acknowledge rejected edits, discard replay and detach old handlers (458.496459ms)
+✔ SDK resolves replies by id and hides the trusted native page methods (132.671875ms)
+✔ every catalog control has a guest implementation, without business page roots (35.644042ms)
+✔ invalid modules and unhandled render, event and effect errors produce one bounded failure (638.369875ms)
+✔ production native projector consumes guest trees and sends only event ids and text back (160.857459ms)
+✔ optional SDK arguments remain omitted in JSON and explicit database null is preserved (29.2485ms)
+✔ async effects, layout state, transitions and cleanup use the mounted React lifecycle (50.716042ms)
+✔ ChatPanel roundtrips a typed request and explicit result only, with separate agent permission (89.8215ms)
+✔ a queued result cannot be applied to a newly selected item in the QuickJS guest (34.220417ms)
+ℹ tests 133
+ℹ suites 0
+ℹ pass 133
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 345120.223667

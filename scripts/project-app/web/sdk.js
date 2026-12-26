@@ -20,6 +20,7 @@ function group(name) {
   return Object.freeze(api)
 }
 
+export const pages = group('pages')
 export const project = group('project')
 export const storage = group('storage')
 export const files = group('files')

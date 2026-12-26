@@ -1,16 +1,15 @@
+import { PageManager } from '../project-app/PagePlugins'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { ChatModelPick } from '../claude-chat-types'
 import { backendDisplayName, isNativeRow, modelPickFromRow, modelRowForPick, projectModelDraft } from '../model-pick'
 import { useModelSettings } from './useModelSettings'
 import type { WorkspaceProject } from './types'
-import { inNavigation } from '../project-app/collection'
+import { inNavigation } from '../project-app/navigation'
 import { allowsChat } from '../project-app/navigation'
 import type { ConfigureProject } from '../project-app/contract'
 import { useI18n } from '../i18n/i18n'
 import { IconInline } from '../icon-inline'
 import { moveProjectFolder } from './project-surface'
-import { CollectionImportView } from './CollectionImportView'
-import type { CollectionImportHandler } from './CollectionImportView'
 import './project-settings-dialog.css'
 
 type Operation = 'update' | 'rollback' | 'stop' | 'revoke'
@@ -24,17 +23,15 @@ export type ProjectSettingsDraft = {
 type Props = ProjectSettingsDraft & {
   pages?: { id: string; title: string }[]
   pageMode?: string
-  projects?: readonly WorkspaceProject[]
   onClose: () => void
   onSave: (command: ConfigureProject, develop: boolean, modelChange?: { pick?: ChatModelPick }) => Promise<void>
-  onImportItem?: CollectionImportHandler
   canDevelop: boolean
 }
 
 const basename = (path: string) => path.split(/[\\/]/).filter(Boolean).pop() || path
 
 /** Keep the entire draft local until Main has validated every folder and accepted the binding. */
-export function ProjectSettingsDialog({ pages = [], pageMode, project, develop, initialPath, projects, onClose, onSave, onImportItem, canDevelop }: Props) {
+export function ProjectSettingsDialog({ pages = [], pageMode, project, develop, initialPath, onClose, onSave, canDevelop }: Props) {
   const { t, locale } = useI18n()
   const en = locale === 'en'
   const [showInNavigation, setShow] = useState(project ? inNavigation(project) : false)
@@ -59,8 +56,7 @@ export function ProjectSettingsDialog({ pages = [], pageMode, project, develop, 
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
   const [busy, setBusy] = useState(false)
-  const [collectionMode, setCollectionMode] = useState(false)
-  const catalog = useModelSettings(!collectionMode)
+  const catalog = useModelSettings(true)
   const [savedModel, setSavedModel] = useState<{ path: string; pick?: ChatModelPick; failed?: boolean }>()
   const [modelChoice, setModelChoice] = useState<{ path?: string; pick?: ChatModelPick }>()
   // 用户选中的新目录尚未获准读取。已有项目只读取原主目录的设置，改名不重写默认值。
@@ -82,8 +78,6 @@ export function ProjectSettingsDialog({ pages = [], pageMode, project, develop, 
   const staleChoice = Boolean(modelChange?.pick && !selectedRow)
   const locked = useRef(false)
   const dialog = useRef<HTMLDialogElement>(null)
-  const canImportCollection = !project && initialPath === undefined && Boolean(onImportItem)
-  const collectionOpenLabel = en ? 'Import Reading & Writing Collection' : '导入阅读与写作合集'
   const title = project ? en ? 'Project settings' : '项目设置' : en ? 'New project' : '新建项目'
   const foldersLabel = en ? 'Folders' : '文件夹'
   const folderAdd = paths.length ? en ? 'Add folder' : '添加文件夹' : en ? 'Select or create a folder' : '选择或新建文件夹'
@@ -147,17 +141,6 @@ export function ProjectSettingsDialog({ pages = [], pageMode, project, develop, 
   return (
     <dialog ref={dialog} className="project-settings-dialog no-drag" data-testid="project-settings"
       aria-labelledby="project-settings-title" onCancel={event => { event.preventDefault(); if (!locked.current) onClose() }}>
-      {collectionMode && canImportCollection && onImportItem ? (
-        <CollectionImportView
-          projects={projects ?? []}
-          onImportItem={onImportItem}
-          onBack={() => { setError(''); setNotice(''); setCollectionMode(false) }}
-          onClose={onClose}
-          busy={busy}
-          locked={locked}
-          onBusyChange={setBusy}
-        />
-      ) : (
       <form aria-busy={busy} onSubmit={event => {
         event.preventDefault()
         if (canSave) void run(() => onSave({
@@ -250,6 +233,7 @@ export function ProjectSettingsDialog({ pages = [], pageMode, project, develop, 
                 : staleChoice ? t('chat.modelUnavailable') : !catalog?.rows.length ? t('chat.noBackendModels')
                 : t('workspace.agentSettingsProjectModelHint')}</p>
             </label>}
+            {project && <PageManager home={project.space?.home?.enabled ? project.space.home.root : undefined} owner={project.id} en={en}/>}
             <label>
               <strong>{homeLabel}</strong>
               <select value={home} data-mm-label={homeLabel} data-testid="project-home"
@@ -264,8 +248,8 @@ export function ProjectSettingsDialog({ pages = [], pageMode, project, develop, 
               </select>
             </label>
             {home === 'create' && <p>{en
-              ? 'Saving opens a separate development window. Source stays in the original primary folder under .agentos, or .agentos-home if .agentos is in use by something else. An existing app in that directory will be reused.'
-              : '保存后打开独立开发窗口。源码保留在原主文件夹的 .agentos 目录，若目录已被其他功能占用则使用 .agentos-home。目标目录已有应用时会复用。'}</p>}
+              ? 'Saving opens a separate development window. Source stays in the original primary folder under .agentos/pages/home. An existing app in that directory will be reused.'
+              : '保存后打开独立开发窗口。源码保留在原主文件夹的 .agentos/pages/home 目录。目标目录已有应用时会复用。'}</p>}
             {home === 'import' && <div className="project-options-heading">
               <p>{source || (en ? 'Select a folder with agentos.json or a project with .agentos.' : '选择包含 agentos.json 的目录，或包含 .agentos 的项目文件夹。')}</p>
               <button type="button" data-testid="project-source" className="btn btn-ghost btn-compact" data-mm-label={importLabel} onClick={() => void choose('source')}>{importLabel}</button>
@@ -284,12 +268,6 @@ export function ProjectSettingsDialog({ pages = [], pageMode, project, develop, 
                 </div>
               </details>}
             </>}
-            {canImportCollection && <div className="project-collection-entry">
-              <button type="button" className="btn btn-ghost btn-compact" data-testid="project-collection-open"
-                data-mm-label={collectionOpenLabel} onClick={() => { setError(''); setNotice(''); setCollectionMode(true) }}>
-                {collectionOpenLabel}
-              </button>
-            </div>}
           </fieldset>
         </div>
         {error && <p className="project-options-error" role="alert">{error}</p>}
@@ -301,7 +279,6 @@ export function ProjectSettingsDialog({ pages = [], pageMode, project, develop, 
           </button>
         </footer>
       </form>
-      )}
     </dialog>
   )
 }

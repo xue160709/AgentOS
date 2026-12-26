@@ -57,7 +57,8 @@ test('Next Turbopack config conflict retries through the scoped webpack compatib
 test('Project Runtime root is derived from the project and rejects a canonical symlink escape', () => {
   const projectRoot = mkdtempSync(`${tmpdir()}/project-runtime-root-`)
   const outsideRoot = mkdtempSync(`${tmpdir()}/project-runtime-outside-`)
-  const runtimeLink = resolve(projectRoot, '.agentos')
+  mkdirSync(resolve(projectRoot, '.agentos', 'pages'), { recursive: true })
+  const runtimeLink = resolve(projectRoot, '.agentos', 'pages', 'web')
   symlinkSync(outsideRoot, runtimeLink, 'dir')
 
   assert.equal(runtime.projectRuntimeRoot(projectRoot), runtimeLink)

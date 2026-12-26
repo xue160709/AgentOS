@@ -1,12 +1,11 @@
-import { createElement, lazy, type ComponentType, type ReactNode } from 'react'
+import { createElement, type ComponentType, type ReactNode } from 'react'
 import { nativeChat } from './NativeChat'
 import { controls } from './NativeControls'
 import type { AppCapability } from './contract'
 
-const IntelligentPage = lazy(() => import('../../integrations/intelligent-pages/kit'))
 type Dict = Record<string, unknown>
 type Control = keyof typeof controls
-export type ProjectRender = { content: ReactNode; kind: 'controls' | 'calendar' | 'reports' | 'writing' }
+export type ProjectRender = { content: ReactNode; kind: 'controls' }
 export type NativeSession = {
   permissions: AppCapability[]
   locale?: 'zh' | 'en'
@@ -41,22 +40,6 @@ const string = (v: unknown): v is string => typeof v === 'string'
 // spread guest objects into React or pass SyntheticEvents back to the worker.
 export function renderProject(tree: unknown, ack: number, session: NativeSession): ProjectRender {
   check(Array.isArray(tree) && Number.isSafeInteger(ack) && ack >= 0)
-  const root = tree[0]
-  if (tree.length === 1 && map(root) && (root.type === 'Reader' || root.type === 'Writing')) {
-    const { props, key, type } = root
-    check(validId(key) && map(props) && Array.isArray(root.children) && !root.children.length)
-    check(!root.slots || (map(root.slots) && !Object.keys(root.slots).length))
-    const writing = type === 'Writing'
-    check(session.permissions.includes(writing ? 'writing' : 'reading'))
-    check(Object.keys(props).every(k => k === 'initialUrl' || (!writing && k === 'page')))
-    const { initialUrl } = props
-    check(initialUrl === undefined || (string(initialUrl) && /^\/(?!\/)[^\0\\\r\n]{0,4096}$/.test(initialUrl)))
-    const page = writing ? 'writing' : props.page
-    check(page === 'calendar' || page === 'reports' || (writing && page === 'writing'))
-    return { kind: page, content: <IntelligentPage key={key} page={page} request={session.request} openPeer={session.openPeer}
-      initialUrl={writing && session.entryUrl ? session.entryUrl : initialUrl} entryUrl={writing ? undefined : session.entryUrl} /> }
-  }
-
   const ids = new Set<number>()
   let budget = 16000
   function list(items: unknown, depth: number): ReactNode {

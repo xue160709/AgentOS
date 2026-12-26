@@ -42,20 +42,16 @@ async function run() {
     return { id: 'p' + i, path: folder, name, createdAt: now, updatedAt: now }
   })
   fs.writeFileSync(join(projects[1].path, '文案.md'), '试喝通知')
-  const { pages } = await import('../src/project-app/collection-entries.mjs')
-  const collection = pages.map(({ slug, name }) => {
-    const folder = join(home, '合集', slug)
-    fs.mkdirSync(folder, { recursive: true })
-    return { id: slug, name, path: folder, createdAt: now, updatedAt: now,
-      space: { folders: [{ id: slug, name, path: folder }], home: { enabled: false, root: join(folder, '.agentos'), appId: 'intelligent.' + slug } } }
-  })
   const phases = process.argv.includes('--navigation') ? ['navigation']
     : process.argv.includes('--recovery') ? ['recovery']
     : process.argv.includes('--legacy-files') ? ['legacy', 'restore'] : ['initial', 'project', 'navigation', 'recovery', 'legacy', 'restore']
   for (const phase of phases) {
     if (phase !== 'initial' && phase !== 'restore') {
-      const rows = phase === 'navigation' ? [...projects, ...collection] : projects
+      const rows = projects
       if (phase === 'navigation') {
+        const sample = join(projects[0].path,'.agentos','pages','sample')
+        fs.mkdirSync(sample,{recursive:true})
+        fs.writeFileSync(join(sample,'agentos.json'),json({id:'catalog',name:'目录',version:'1.0.0',mode:'web',api:2,permissions:[],navigation:[{id:'news',label:'新闻'}]}))
         const root = join(projects[1].path, '.agentos')
         const navigation = [{ id:'day', label:'日视图', icon:'calendar' }, { id:'week', label:'周视图', icon:'chart' }]
         fs.mkdirSync(join(root,'client'), { recursive:true })
@@ -277,30 +273,14 @@ async function desktop() {
       assert.ok(!fs.existsSync(join(folder, '.agentos')))
       console.log('PASS controlled runtime replies: permissions, one retry clears error, busy opens the matching task')
     } else if (phase === 'navigation') {
-      const collection = id('sidebar-collection-toggle')
-      const target = '[data-project-id="writing"] .app-project-select'
+      const collection = id('page-plugin-catalog')
       await present(collection)
-      assert.equal(await evaluate(q(collection) + '.getAttribute("aria-expanded")'),'false')
-      assert.equal(await evaluate(q(collection) + '.querySelector("small").innerText'),'19')
-      await present(target)
-      await gone('[data-project-id="today"]')
+      await gone(id('page-item-news'))
       await click(collection)
-      assert.equal(await evaluate('document.querySelectorAll(".project-submenu [data-project-id]").length'), 19)
-      await shot('07-reader-navigation')
-      await click(target)
-      const selected = '.app-project-group.is-active ' + target
-      await present(selected)
-      await gone(id('locate-current-project'))
+      await present(id('page-item-news'))
+      await shot('07-page-navigation')
       await click(collection)
-      await present(target)
-      await gone('[data-project-id="today"]')
-      await shot('08-collapsed')
-      await click(collection)
-      await present(selected)
-      await shot('09-reopened')
-      await click(collection)
-      await present(target)
-      await gone('[data-project-id="today"]')
+      await gone(id('page-item-news'))
       await until(q('.app-thread-select') + '?.innerText.includes("准备投影线")', 'thread from ordinary project')
       await click('.app-thread-select')
       await until(q('#chat-transcript') + '?.innerText.includes("记下会议要求")', 'ordinary chat selected')

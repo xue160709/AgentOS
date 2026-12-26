@@ -1,0 +1,60 @@
+{
+  "commit": "0f2b7ab73e8c934c43fbbacbf8432eaf37a08d16",
+  "hash": "173b6ee19eb9911fd0fb23db99f254552cba38134063139ac0d1628c07846ea4",
+  "type": "external",
+  "audit": [
+    {
+      "ac": "AC-01",
+      "check": "双插件清单可见，未弹授权、无执行视图和运行版本",
+      "value": {
+        "count": 23,
+        "ids": [
+          "intelligent-pages",
+          "writing"
+        ]
+      },
+      "time": "2026-12-26T16:26:55.262Z"
+    },
+    {
+      "ac": "AC-06",
+      "check": "拒绝首次授权后无页面执行",
+      "value": {},
+      "time": "2026-12-26T16:26:57.832Z"
+    },
+    {
+      "ac": "AC-02",
+      "check": "外部页面首次允许后可见，错误清单不干扰健康插件",
+      "value": {},
+      "time": "2026-12-26T16:27:00.299Z"
+    },
+    {
+      "ac": "AC-02",
+      "check": "独立更新并切换 WebContentsView",
+      "value": {},
+      "time": "2026-12-26T16:27:03.462Z"
+    },
+    {
+      "ac": "AC-06",
+      "check": "更新构建失败后上一版可见",
+      "value": {
+        "message": "Web 前端构建失败 · main.ts:1:15 Unexpected \"=\""
+      },
+      "time": "2026-12-26T16:27:06.675Z"
+    },
+    {
+      "ac": "AC-02",
+      "check": "独立停用清理视图并重新启用",
+      "value": {},
+      "time": "2026-12-26T16:27:08.098Z"
+    },
+    {
+      "ac": "AC-06",
+      "check": "原目录离线时失效入口不可再执行",
+      "value": {
+        "message": "项目已移除"
+      },
+      "time": "2026-12-26T16:27:08.099Z"
+    }
+  ],
+  "resourceErrors": []
+}

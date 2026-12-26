@@ -43,13 +43,15 @@ import type {
   WorkspaceTab,
 } from './types'
 import { getSettingsSidebarNav } from './app-shell-constants.ts'
+import { PageRow } from '../project-app/PagePlugins'
+import type { PageTarget,ProjectPage } from '../project-app/pages'
 import { sidebarProjects } from './sidebar-navigation'
 import { runtimeDevelopmentStatus } from './runtime-event-state'
 import { projectRuntimeScopeId, type RuntimeDevelopmentSnapshot } from '../runtime-development-contract'
 
 /** 侧栏单区块预览条数（超过则显示「展开显示」）/ Max items before "show more" in sidebar sections */
 const SIDEBAR_SECTION_PREVIEW_LIMIT = 5
-const COLLECTION_EXPANDED_KEY = 'CodeX-UI-Template-sidebar-collection-expanded-v1'
+
 
 type ContextMenuItem = {
   id: string
@@ -113,6 +115,9 @@ type AppShellSidebarProps = {
   onNewProjectChat: (projectId: string) => void
   onProjectSettings: (project: WorkspaceProject) => void
   onDevelopProjectApp?: (project: WorkspaceProject, finish: boolean) => void
+  pageTarget?: PageTarget
+  pagePlugins?: ProjectPage[]
+  onOpenPage?: (target:PageTarget)=>void
   menuTarget?: { projectId: string; id: string }
   applicationMenus?: Record<string, NavigationItem[]>
   onSelectProject: (projectId: string, navigationId?: string) => void
@@ -172,7 +177,7 @@ export function AppShellSidebar({
   onNewProjectChat,
   onProjectSettings,
   onDevelopProjectApp,
-  onSelectProject, menuTarget, applicationMenus,
+  pagePlugins, pageTarget, onOpenPage, onSelectProject, menuTarget, applicationMenus,
   onSelectThread,
   onSelectProjectSkill,
   onRunProjectSkill,
@@ -225,25 +230,12 @@ export function AppShellSidebar({
 
   // --- Sorted project list (manual order > pin > recency) / 已排序项目列表（手工顺序优先于置顶与时间）---
 
-  const [collectionPreference, setCollectionPreference] = useState(() => {
-    try {
-      const stored = localStorage.getItem(COLLECTION_EXPANDED_KEY)
-      return stored === '1' ? true : stored === '0' ? false : undefined
-    } catch { return undefined }
-  })
-  const { current: currentProject, collectionIds, collectionExpanded, children, navigation, rows: sortedProjects } = useMemo(
-    () => sidebarProjects(projects, projectOrderIds, activeProjectId, collectionPreference),
-    [projects, projectOrderIds, activeProjectId, collectionPreference],
+  const { current: currentProject, navigation, rows: sortedProjects } = useMemo(
+    () => sidebarProjects(projects, projectOrderIds, activeProjectId),
+    [projects, projectOrderIds, activeProjectId],
   )
   const isProjectHome = activeViewId === 'home' && !recent && !activeThreadId &&
     !!currentProject?.space?.home?.enabled
-  const changeCollection = (expanded: boolean) => {
-    setCollectionPreference(expanded)
-    setConfirmingArchiveThreadId(null)
-    setSkillTip(null)
-    try { localStorage.setItem(COLLECTION_EXPANDED_KEY, expanded ? '1' : '0') } catch { /* Keep the in-session preference. */ }
-  }
-
   // --- Project row HTML5 DnD: set dataTransfer + compute drop “before/after” / 项目行原生拖拽：写入 dataTransfer 并计算插入前后 ---
 
   const closeContextMenu = () => setContextMenu(null)
@@ -713,9 +705,7 @@ export function AppShellSidebar({
               onSelectProject(project.id)
             }}
           >
-            {collectionIds.has(project.id)
-              ? <span><BookOpen size={16} strokeWidth={1.65} aria-hidden="true" /></span>
-              : <IconInline name="folder" />}
+            <IconInline name="folder" />
             <span className="app-project-copy">
               <span className="app-project-name">{project.name}</span>
               {project.pathMissing ? (
@@ -1296,17 +1286,11 @@ export function AppShellSidebar({
                   </div>
                 </section>
                 <div className="app-project-list">
-                  {collectionIds.size > 0 && <>
-                    <button type="button" className="sidebar-collection-toggle"
-                      data-active={collectionIds.has(activeProjectId)} data-testid="sidebar-collection-toggle" data-mm-label={t('sidebar.collection')}
-                      aria-expanded={collectionExpanded} onClick={() => changeCollection(!collectionExpanded)}>
-                      <IconInline name="chevron" />
-                      <span>{t('sidebar.collection')}</span>
-                      <small>{collectionIds.size}</small>
-                    </button>
-                    {collectionExpanded && <Submenu items={children} label={t('sidebar.collection')}
-                      renderItem={(item, index) => renderProject(item.project, index)} />}
-                  </>}
+                  {onOpenPage && pagePlugins?.map(page=>{
+                    const owner=projects.find(p=>p.id===page.owner)
+                    if(!owner || page.disabled || owner.space?.home?.enabled && owner.space.home.root===page.root) return null
+                    return <PageRow key={page.key} page={page} active={pageTarget} title={owner.name+' · '+page.root} open={onOpenPage}/>
+                  })}
                   {navigation.map(renderProject)}
                   <div className="app-sidebar-section-heading sidebar-project-heading">
                     <h2 className="app-sidebar-section-label" id="sidebar-projects">{t('sidebar.projectsSection')}</h2>

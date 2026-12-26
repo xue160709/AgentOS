@@ -162,6 +162,7 @@ type AppShellWorkspaceProps = {
   onThreadRunStateChange: (threadId: string, state: ThreadRunState | null) => void
   onThreadCompletionStateChange: (threadId: string, completedAt: number | null) => void
   onProjectHomeModelPickChange: (projectId: string, pick: ChatModelPick | undefined) => void
+  pageTarget?: import('../project-app/pages').PageTarget
   navigationId?: string
   publishMenu: (projectId: string, items: import('../project-app/navigation').NavigationItem[]) => void
   homeModeResetKey: number
@@ -229,7 +230,7 @@ export function AppShellWorkspace({
   onThreadRunStateChange,
   onThreadCompletionStateChange,
   onProjectHomeModelPickChange,
-  navigationId, publishMenu, homeModeResetKey,
+  pageTarget, navigationId, publishMenu, homeModeResetKey,
   onCreateHomePluginCardThread,
   onEditHomePluginCard,
   hiddenSkillPaths,
@@ -312,7 +313,7 @@ export function AppShellWorkspace({
   )
 
   const hasThreadMessages = useThreadChatSelector(activeThread?.id, (chatState) => chatState.items.length > 0)
-  const surface = projectSurface(activeProject, activeThread, hasThreadMessages)
+  const surface = pageTarget ? 'app' : projectSurface(activeProject, activeThread, hasThreadMessages)
   const inGroupChat = useThreadChatSelector(activeThread?.id, state => Boolean(lastGroup(state.items)))
   const canQuoteLibrary = projectChatEnabled && !activeWorkspaceTab && !activeProject.pathMissing && (activeThread || allowsChat(activeProject)) &&
     surface !== 'app' && !inGroupChat && libraryThreadAllowed(activeProject.id, activeThread)
@@ -811,9 +812,10 @@ export function AppShellWorkspace({
           /> : null}
           {recent && <RecentReader key={recent.key} row={recent} onClose={onCloseRecent} />}
           {showProjectApp && <ProjectAppHome
-            navigationId={navigationId} publishMenu={publishMenu}
-            project={activeProject}
-            entryUrl={peerTarget?.projectId === activeProject.id ? peerTarget.url : undefined}
+            key={JSON.stringify([pageTarget?.page.key,pageTarget?.url])}
+            navigationId={pageTarget?.item ?? navigationId} publishMenu={publishMenu}
+            project={pageTarget?{...activeProject,id:pageTarget.page.key,name:pageTarget.page.name}:activeProject}
+            entryUrl={pageTarget ? pageTarget.url : peerTarget?.projectId === activeProject.id ? peerTarget.url : undefined}
             onPeer={(projectId, url) => {
               setPeerTarget({ projectId, url })
               onSelectProject(projectId)

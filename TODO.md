@@ -7,6 +7,8 @@
 
 ## §1 项目概览
 
+- [x] [项目页面插件](changes/archive/2026/chg-20261227-page-plugins/TODO.md) · 情报中心与写作已外置，独立验收 6/6。
+
 - [~] [网页归入项目](prd/local-app-runtime/project-pages.md) · 独立入口和设置已移除。已有网页迁入项目，保留原目录、修改会话与草稿。开发自检通过，未做独立正式验收。
 
 - [x] [CLI 共用 Git](changes/active/chg-20261226-shared-git/TODO.md) · 自动检测与一键安装，开发自检通过。

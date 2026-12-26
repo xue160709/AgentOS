@@ -60,7 +60,7 @@ test('placement feedback ignores pre-existing root signals and clears once .agen
   await tracker.afterRun('project-1', root)
   assert.equal(tracker.hasWarning('project-1'), true)
 
-  mkdirSync(resolve(root, '.agentos'))
+  mkdirSync(resolve(root, '.agentos/pages/web'),{recursive:true})
   await tracker.beforeRun('project-1', root)
   await tracker.afterRun('project-1', root)
   assert.equal(tracker.hasWarning('project-1'), false)

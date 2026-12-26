@@ -443,7 +443,7 @@ function validScopeRoot(scope: ResolvedRuntimeChatScope): boolean {
     return parsed.kind === 'project' && !scope.runtimeDefinitionId && /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,79}$/.test(scope.projectAppId) &&
       path.isAbsolute(scope.runtimeRoot) && path.isAbsolute(scope.cwd) && root === cwd
   }
-  return parsed.kind === 'project' ? root === path.join(cwd, '.agentos') : root === cwd
+  return parsed.kind === 'project' ? [path.join(cwd, '.agentos'),path.join(cwd,'.agentos','pages','web')].includes(root) : root === cwd
 }
 
 function runtimeAuthority(route: ChatBrokerRequestRoute): RuntimeDevelopmentAuthority {

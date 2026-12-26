@@ -6,7 +6,7 @@ const classic = new Set(['files.read', 'files.write', 'sqlite.read', 'sqlite.wri
 const control = /[\x00-\x1f\x7f\u202a-\u202e\u2066-\u2069]/
 const restricted = /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i
 const serviceFields = new Set(['id', 'kind', 'entry', 'args', 'url', 'port', 'health', 'requirements'])
-const manifestFields = new Set(['id', 'name', 'version', 'api', 'mode', 'permissions', 'origins', 'services', 'installScripts', 'navigation'])
+const manifestFields = new Set(['id', 'name', 'version', 'api', 'mode', 'permissions', 'origins', 'services', 'installScripts', 'navigation', 'replaces'])
 
 /** V2 路径在各平台使用同一组规则，避免还原到大小写不敏感或有设备名的文件系统时改变含义。 */
 export function validSourceName(name: string) {
@@ -69,6 +69,9 @@ export function checkManifest(text: string): AppManifest {
     throw new Error('agentos.json 不兼容，请检查 id、name、version、api 和 permissions')
   }
   if (value.navigation !== undefined && !validNavigation(value.navigation)) throw new Error('二级菜单格式无效，请检查菜单标识、名称和图标')
+  if (value.replaces !== undefined && (!value.replaces || typeof value.replaces !== 'object' || Array.isArray(value.replaces) ||
+    Object.entries(value.replaces).some(([key,item]) => !/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,79}$/.test(key) ||
+      typeof item !== 'string' || (item && !value.navigation?.some(n=>n.id===item))))) throw Error('页面迁移声明无效')
   const { id, name, version, permissions, mode, services, origins, installScripts } = value
   if (value.api === 1) {
     // 历史版本按旧字段投影，不让过去被忽略的扩展字段或权限获得新含义。

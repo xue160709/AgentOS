@@ -219,7 +219,7 @@ test('SDK resolves replies by id and hides the trusted native page methods', asy
       </>
     }`)
   const [services] = await app.tree()
-  assert.deepEqual(services.children, ['agent database files project server storage tasks'])
+  assert.deepEqual(services.children, ['agent database files pages project server storage tasks'])
   const a = await app.request('files.readText')
   const b = await app.request('storage.get')
   assert.notEqual(a.id, b.id)
@@ -238,7 +238,7 @@ test('SDK resolves replies by id and hides the trusted native page methods', asy
   assert.equal(error.ack, 1)
 })
 
-test('every catalog control has a guest implementation, including the two native page roots', async t => {
+test('every catalog control has a guest implementation, without business page roots', async t => {
   const source = readFileSync(new URL('../../../src/project-app/catalog.ts', import.meta.url), 'utf8')
   const expected = [...source.matchAll(/export const (\w+): ComponentType/g)].map(match => match[1]).sort()
   const page = application(t, `
@@ -246,8 +246,6 @@ test('every catalog control has a guest implementation, including the two native
     export default function App() {
       return <>
         <kit.Text>{Object.keys(kit).filter(k => k!=='default').sort().join(' ')}</kit.Text>
-        <kit.Reader page="reports" initialUrl="inside"/>
-        <kit.Writing/>
         <kit.Calendar month="2026-12" counts={{'2026-12-21':3}} value="" onChange={() => {}}/>
         <kit.Select label="Type" options={['alpha',{label:'beta',value:'b'}]} value="b" onChange={() => {}}/>
       </>
@@ -255,10 +253,9 @@ test('every catalog control has a guest implementation, including the two native
   const nodes = await page.tree()
   verifyNodes(nodes)
   assert.deepEqual(nodes[0].children, [expected.join(' ')])
-  assert.deepEqual(nodes[1].props, { page:'reports', initialUrl:'inside' })
-  assert.equal(nodes[2].type, 'Writing')
-  assert.deepEqual(nodes[3].props.counts, { '2026-12-21': 3 })
-  assert.deepEqual(nodes[4].props.options, ['alpha',{label:'beta',value:'b'}])
+  assert.ok(!expected.includes('Reader') && !expected.includes('Writing'))
+  assert.deepEqual(nodes[1].props.counts, { '2026-12-21': 3 })
+  assert.deepEqual(nodes[2].props.options, ['alpha',{label:'beta',value:'b'}])
 })
 
 test('invalid modules and unhandled render, event and effect errors produce one bounded failure', async t => {
@@ -287,7 +284,7 @@ function loadProjector() {
   const host = buildSync({
     entryPoints: [fileURLToPath(new URL('../../../src/project-app/NativeTree.tsx', import.meta.url))],
     bundle: true, format: 'cjs', platform: 'node', write: false, jsx: 'automatic',
-    external: ['react', 'react/jsx-runtime', 'dompurify', 'marked', '../../integrations/intelligent-pages/kit'],
+    external: ['react', 'react/jsx-runtime', 'dompurify', 'marked'],
     loader: { '.css': 'empty' },
   }).outputFiles[0].text
   const module = { exports: {} }
@@ -330,11 +327,8 @@ test('production native projector consumes guest trees and sends only event ids 
   assert.equal(reset.content.props.title, 'reset')
   assert.equal(sent[1].value, undefined)
   assert.ok(sent.every(item => Number.isSafeInteger(item.event)))
-  for (const [component, permission, kind] of [['<Writing/>','writing','writing'], ['<Reader page="calendar"/>','reading','calendar']]) {
-    const native = application(t, `import { Reader, Writing } from '@agentos/ui';export default function App(){return ${component}}`)
-    const tree = await native.tree()
-    assert.throws(() => renderProject(tree, 0, session))
-    assert.equal(renderProject(tree, 0, { ...session, permissions: [permission] }).kind, kind)
+  for (const type of ['Reader','Writing']) {
+    assert.throws(()=>renderProject([{type,key:1,props:{},children:[]}],0,{...session,permissions:['reading','writing']}))
   }
 })
 

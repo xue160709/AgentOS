@@ -1,9 +1,0 @@
-{
-  "id": "intelligent.calendar",
-  "name": "运行日历",
-  "api": 1,
-  "version": "1.0.0",
-  "permissions": [
-    "reading"
-  ]
-}

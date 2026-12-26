@@ -1,0 +1,16 @@
+ProjectAppHome native / QuickJS zh PASS {
+  width: 390,
+  dark: false,
+  mounts: 24,
+  expectedFailures: 14,
+  closed: 24,
+  input: 'abcdefghijklmnopqrstuvwxyz中文输入'
+}
+ProjectAppHome native / QuickJS en PASS {
+  width: 850,
+  dark: true,
+  mounts: 24,
+  expectedFailures: 14,
+  closed: 24,
+  input: 'abcdefghijklmnopqrstuvwxyz中文输入'
+}

@@ -38,7 +38,7 @@ test('project Runtime prompt injects the canonical absolute .agentos root', asyn
   assert.deepEqual(context, {
     projectId: 'project-1',
     projectRoot: realpathSync(root),
-    runtimeRoot: resolve(realpathSync(root), '.agentos'),
+    runtimeRoot: resolve(realpathSync(root), '.agentos/pages/web'),
   })
   const rendered = prompt.buildProjectRuntimeSystemPrompt(context)
   assert.match(rendered, /<agentos_project_runtime>/)
@@ -48,7 +48,7 @@ test('project Runtime prompt injects the canonical absolute .agentos root', asyn
   assert.match(rendered, /必须使用 Next\.js、React 和 TypeScript 实现/)
   assert.match(rendered, /out\/index\.html/)
   assert.match(rendered, /不得使用 Python、Flask、Streamlit/)
-  assert.match(rendered, /在上述 \.agentos 目录内执行 npm install/)
+  assert.match(rendered, /在上述指定的网页工程目录内执行 npm install/)
   assert.match(rendered, /执行 npm run build/)
   assert.match(rendered, /构建成功并生成 out\/index\.html/)
   assert.match(rendered, /不要把 Runtime 网页实现写入项目根目录/)

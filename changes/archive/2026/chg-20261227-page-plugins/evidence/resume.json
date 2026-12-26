@@ -1,0 +1,24 @@
+{
+  "commit": "0f2b7ab73e8c934c43fbbacbf8432eaf37a08d16",
+  "hash": "173b6ee19eb9911fd0fb23db99f254552cba38134063139ac0d1628c07846ea4",
+  "type": "resume",
+  "audit": [
+    {
+      "ac": "AC-02",
+      "check": "重启后外部绑定与最后可用版本保留",
+      "value": {
+        "owner": "project-my4mtpmj-eddiag",
+        "root": "/private/tmp/agentos-pages-verifier/acceptance-zR2bUd/external-demo",
+        "external": true,
+        "id": "traveller",
+        "name": "项目外目录",
+        "version": "1.0.0",
+        "disabled": false,
+        "key": "page:7585aa56a27addaa5d13c9116f24921affa850315a93346726d9589f19e062a8",
+        "previous": []
+      },
+      "time": "2026-12-26T16:27:19.562Z"
+    }
+  ],
+  "resourceErrors": []
+}

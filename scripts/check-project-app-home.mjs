@@ -290,11 +290,8 @@ try {
   same(protocolCalls.map(c=>[c.method,...c.args]),[['storage.set','blocked',[1,2,3,4,5]]],'forged SDK messages')
   for (const id of ['invalidMessage','unsupported','invalidProps','duplicateKeys','invalidHandler',
     'futureAck','readerDenied','invalidUrl','nativeError']) await expectFailure(id)
-  for (const [id, page, target] of [['reader','calendar','/2026-12'],['writing','writing','/draft']]) {
-    draw(id)
-    await wait(()=>find('.project-app-native:not([hidden]) [data-kit]')?.textContent===target,'trusted host component '+id)
-    expect(find('[data-kit]').dataset.kit===page && calls('ready',issued.at(-1)).length===1, 'kit routing '+page)
-  }
+  await expectFailure('reader')
+  await expectFailure('writing')
   await expectFailure('broken','broken-render')
   click('.project-app-home__actions .btn-ghost')
   click('.project-app-home__actions button:last-child')
@@ -344,16 +341,6 @@ async function compileHost(dir) {
       GUEST:JSON.stringify(guest), WORKER:JSON.stringify(worker), SCRIPTS:JSON.stringify(scripts),
     },
     logOverride: { 'duplicate-object-key':'silent' },
-    plugins: [{
-      name: 'test-business-content',
-      setup(builder) {
-        builder.onResolve({ filter:/integrations\/intelligent-pages\/kit$/ }, () => ({ path:'kit', namespace:'fixture' }))
-        builder.onLoad({ filter:/.*/, namespace:'fixture' }, () => ({
-          resolveDir:process.cwd(), loader:'jsx',
-          contents:'export default function Kit({page,initialUrl}) { return <div data-kit={page}>{initialUrl}</div> }',
-        }))
-      },
-    }],
   })
   await writeFile(join(dir,'index.html'), '<!doctype html><meta charset="utf-8"><title>loading</title>' +
     '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; style-src \'self\' \'unsafe-inline\'; script-src \'self\' \'wasm-unsafe-eval\'; worker-src blob:; connect-src data:; font-src data:">' +

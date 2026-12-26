@@ -1,0 +1,108 @@
+{
+  "commit": "0f2b7ab73e8c934c43fbbacbf8432eaf37a08d16",
+  "hash": "173b6ee19eb9911fd0fb23db99f254552cba38134063139ac0d1628c07846ea4",
+  "runs": [
+    {
+      "log": "/private/tmp/agentos-pages-verifier/acceptance-zR2bUd/external.log",
+      "folder": "/private/tmp/agentos-pages-verifier/acceptance-zR2bUd/external-proof-QmYVkm",
+      "checks": [
+        "双插件清单可见，未弹授权、无执行视图和运行版本",
+        "拒绝首次授权后无页面执行",
+        "外部页面首次允许后可见，错误清单不干扰健康插件",
+        "独立更新并切换 WebContentsView",
+        "更新构建失败后上一版可见",
+        "独立停用清理视图并重新启用",
+        "原目录离线时失效入口不可再执行"
+      ],
+      "captures": [
+        "discovery.png",
+        "external.png",
+        "failed-version.png",
+        "manager.png"
+      ]
+    },
+    {
+      "log": "/private/tmp/agentos-pages-verifier/acceptance-zR2bUd/resume.log",
+      "folder": "/private/tmp/agentos-pages-verifier/acceptance-zR2bUd/resume-proof-ooY21t",
+      "checks": [
+        "重启后外部绑定与最后可用版本保留"
+      ],
+      "captures": []
+    },
+    {
+      "log": "/private/tmp/agentos-pages-verifier/acceptance-zR2bUd/create-editor.log",
+      "folder": "/private/tmp/agentos-pages-verifier/acceptance-zR2bUd/create-proof-OY7p0F",
+      "checks": [
+        "项目设置用 AI 创建入口生成嵌套页面且旧文件保留。未调用模型。"
+      ],
+      "captures": [
+        "created-editor.png",
+        "created.png"
+      ]
+    },
+    {
+      "log": "/private/tmp/agentos-pages-verifier/acceptance-zR2bUd/migrate-final.log",
+      "folder": "/private/tmp/agentos-pages-verifier/acceptance-zR2bUd/migrate-proof-oRIfUe",
+      "checks": [
+        "双插件清单可见，未弹授权、无执行视图和运行版本",
+        "经确认迁移旧收藏和笔记，旧项目入口跳至日报，未附带其他目录",
+        "已附加合成资料的 worldstate",
+        "已附加合成资料的 ontology",
+        "已附加合成资料的 hci",
+        "旧草稿显示正文、两条会话原 ID 仍可查，目录绑定未改。",
+        "新加入待引用，写作可见并点击查看原文跳回阅读"
+      ],
+      "captures": [
+        "back-to-original.png",
+        "citation.png",
+        "discovery.png",
+        "linked-hci.png",
+        "linked-ontology.png",
+        "linked-worldstate.png",
+        "migrated-bookmark.png",
+        "migrated-writing.png"
+      ]
+    },
+    {
+      "log": "/private/tmp/agentos-pages-verifier/acceptance-zR2bUd/plugins-final.log",
+      "folder": "/private/tmp/agentos-pages-verifier/acceptance-zR2bUd/plugins-proof-SZl2dW",
+      "checks": [
+        "双插件清单可见，未弹授权、无执行视图和运行版本",
+        "阅读菜单挂载 today",
+        "阅读菜单挂载 reports",
+        "阅读菜单挂载 quote",
+        "阅读菜单挂载 research",
+        "阅读菜单挂载 attention",
+        "阅读菜单挂载 novelty",
+        "阅读菜单挂载 trend",
+        "阅读菜单挂载 worldstate",
+        "阅读菜单挂载 future",
+        "阅读菜单挂载 need",
+        "阅读菜单挂载 opportunity",
+        "阅读菜单挂载 ontology",
+        "阅读菜单挂载 hci",
+        "阅读菜单挂载 pitches",
+        "阅读菜单挂载 calendar",
+        "阅读菜单挂载 note",
+        "阅读菜单挂载 desk",
+        "阅读菜单挂载 decisions",
+        "阅读菜单挂载 followers",
+        "阅读菜单挂载 people",
+        "阅读菜单挂载 deep",
+        "阅读菜单挂载 monthly",
+        "阅读菜单挂载 inspiration",
+        "编辑、离开与重开保留修改"
+      ],
+      "captures": [
+        "calendar.png",
+        "discovery.png",
+        "inspiration.png",
+        "reports.png",
+        "today.png",
+        "writer-after.png",
+        "writer-before.png",
+        "writer-edited.png"
+      ]
+    }
+  ]
+}

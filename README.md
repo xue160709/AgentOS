@@ -1,5 +1,7 @@
 # AgentOS
 
+[项目页面插件](prd/project-app/page-plugins.md) · 页面默认放在项目的 `.agentos/pages/`，也可绑定其他本地目录。
+
 **默认中文 / English version: [README_EN.md](./README_EN.md)**
 
 ![AgentOS 界面预览](images/introduction_cn.png)

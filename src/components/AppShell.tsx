@@ -1,3 +1,5 @@
+import { usePages } from '../project-app/PagePlugins'
+import type { PageTarget } from '../project-app/pages'
 import { RUNTIME_PREVIEW_MODAL_EVENT } from '../runtime-preview-events'
 /**
  * 应用壳：工作区持久化、侧栏尺寸、聊天路由与设置哈希同步。
@@ -315,6 +317,8 @@ export function AppShell() {
   const [hiddenSkillPathsByProject, setHiddenSkillPathsByProject] = useState<Record<string, string[]>>(() =>
     readHiddenSkillPathsMap(),
   )
+  const projectPages=usePages(chatWorkspace?.projects)
+  const [pageTarget,setPageTarget]=useState<PageTarget>()
   const [menuTarget, setMenuTarget] = useState<{ projectId: string; id: string }>()
   const [applicationMenus, setApplicationMenus] = useState<Record<string, NavigationItem[]>>({})
   const publishMenu = useCallback((projectId: string, items: NavigationItem[]) => {
@@ -1801,7 +1805,10 @@ export function AppShell() {
 
   const selectProject = useCallback(
     (requested: string, navigationId?: string) => {
-      const projectId = regularProject(requested)
+      const matches=projectPages.filter(p=>!p.disabled && p.previous?.some(old=>old.projectId===requested))
+      const page=matches.length===1 ? matches[0] : undefined
+      const projectId = regularProject(page?.owner??requested)
+      setPageTarget(page?{page,item:page.previous?.find(old=>old.projectId===requested)?.item}:undefined)
       setMenuTarget(projectId && navigationId ? { projectId, id: navigationId } : undefined)
       if (!projectId) return
       chatIntent.current++
@@ -1811,9 +1818,20 @@ export function AppShell() {
       updateChatWorkspace((prev) => workspaceSession.selectProject(prev, projectId))
       goHome()
     },
-    [regularProject, goHome, hideActiveLocalAppPreview, updateChatWorkspace, workspaceSession],
+    [regularProject, goHome, hideActiveLocalAppPreview, updateChatWorkspace, workspaceSession,projectPages],
   )
 
+  const openPage=useCallback((target:PageTarget)=>{
+    selectProject(target.page.owner)
+    setPageTarget(target)
+  },[selectProject])
+  const selectedPage=pageTarget && pageTarget.page.owner===activeProject?.id && !activeThread && projectPages.some(p=>!p.disabled && p.key===pageTarget.page.key) ? pageTarget : undefined
+  useEffect(()=>window.desktop?.onProjectAppNotice?.(notice=>{
+    const target=notice.openPage
+    if(!target || !selectedPage || notice.projectId!==selectedPage.page.key) return
+    const page=projectPages.find(p=>!p.disabled && p.owner===selectedPage.page.owner && p.id===target.id)
+    if(page) openPage({page,url:target.url})
+  }),[projectPages,selectedPage,openPage])
   const createProjectFromExistingPath = useCallback(
     async (projectPath: string, destination: 'home' | 'mcp' = 'home') => {
       const value = projectPath.trim()
@@ -2258,26 +2276,6 @@ export function AppShell() {
       void refreshProjectChatSnapshot(result.projectId)
     }
   }, [goHome, projectSettings, refreshProjectChatSnapshot, saveInitialModelSettings, setProjectHomeDraftModelPick, t, workspaceCommandClient])
-
-  const importCollectionProject = useCallback(async (
-    command: ConfigureProject,
-    options: { preserveSelection: boolean },
-  ) => {
-    await workspaceCommandClient.flushPreferences()
-    const result = await workspaceCommandClient.submit(command, { preserveSelection: options.preserveSelection })
-    if (!result.ok) {
-      setWorkspaceSaveError(previous => previous === result.message ? '' : previous)
-      throw new Error(result.message)
-    }
-    if (!options.preserveSelection) {
-      setSelectedProjectSkill(null)
-      setHomeModeResetKey(value => value + 1)
-      goHome()
-    }
-    if (result.projectId) {
-      void refreshProjectChatSnapshot(result.projectId)
-    }
-  }, [goHome, refreshProjectChatSnapshot, workspaceCommandClient])
 
   const startInitialSetup = useCallback(
     async (event: ReactFormEvent<HTMLFormElement>) => {
@@ -2943,11 +2941,9 @@ export function AppShell() {
       {...projectSettings}
       pages={projectSettings.project ? chatWorkspace.workspaceTabs.filter(t => t.projectId === projectSettings.project?.id) : []}
       pageMode={projectSettings.project && chatWorkspace.projectHomeViewModes[projectSettings.project.id]}
-      projects={userProjects}
       canDevelop={runtimeDevelopmentEnabled}
       onClose={() => setProjectSettings(undefined)}
       onSave={saveProjectSettings}
-      onImportItem={importCollectionProject}
     />}
     <RuntimeOnboardingDialog
       inspect={localAppInspect}
@@ -3391,6 +3387,7 @@ export function AppShell() {
           <WorkspaceSaveErrorNotice error={workspaceSaveError} retrying={workspaceSaveRetrying} onRetry={() => void retryWorkspaceSave()} retryLabel={t('runtime.retryWorkspaceSave')} />
           {runtimeFeedback}
           <AppShellSidebar
+            pagePlugins={projectPages} pageTarget={selectedPage} onOpenPage={openPage}
             menuTarget={menuTarget}
             applicationMenus={applicationMenus}
             onOpenLibrary={() => {
@@ -3462,6 +3459,7 @@ export function AppShell() {
             onSplitterPointerDown={handleSidebarPointerDown}
           />
           <AppShellWorkspace
+            pageTarget={selectedPage}
             navigationId={menuTarget?.projectId === activeProject.id ? menuTarget.id : undefined}
             publishMenu={publishMenu}
             onReturnToChat={() => navigateAppView('home')}

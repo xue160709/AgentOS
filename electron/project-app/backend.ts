@@ -14,6 +14,10 @@ type Options = {
   signal?: AbortSignal
   offline?: boolean
   /** v2 的可执行目录已按锁文件准备完成。 */
+  confirm?: (title:string,detail:string)=>Promise<boolean>
+  previous?: unknown[]
+  navigationId?: string
+  ownerKey?: string
   prepared?: boolean
   /** 后台调用在独立进程执行，取消时不打断短请求。 */
   background?: boolean
@@ -53,17 +57,24 @@ async function start() {
     process.send({ id: 0, error: errorText(e) })
     return
   }
-  process.on('message', async ({ id, method, input }) => {
+  let seq=0
+  const confirmations=new Map()
+  const confirm=(title,detail)=>new Promise(resolve=>{
+    confirmations.set(++seq,resolve)
+    process.send({confirm:seq,title,detail})
+  })
+  process.on('message', async ({ id, method, input, answer, allowed }) => {
+    if (answer) { confirmations.get(answer)?.(allowed); confirmations.delete(answer); return }
     try {
-      const value = await handle(method, input)
+      const value = await handle(method, input, { confirm })
       const result = JSON.stringify(value === undefined ? null : value)
       const size = Buffer.byteLength(result)
-      if (size <= ${maxBytes}) {
+      if (size <= (process.env.AGENTOS_RESULT_DIR ? ${maxBytes} : 24 * ${maxBytes})) {
         process.send({ id, result })
         return
       }
       const dir = process.env.AGENTOS_RESULT_DIR
-      if (!dir) throw new Error('后端返回的数据超过 1 MB。')
+      if (!dir) throw new Error('后端返回的数据超过 24 MB。')
       if (size > 128 * ${maxBytes}) throw new Error('后台结果超过 128 MB。')
       const expiresAt = Date.now() + 86400000
       const fileId = expiresAt + '-' + require('node:crypto').randomUUID()
@@ -140,7 +151,7 @@ export async function startAppBackend(options: Options): Promise<Backend> {
     try {
       check()
       if (typeof reply.error === 'string') throw new Error(redactRuntimeLine(reply.error).slice(0, 512))
-      if (typeof reply.result !== 'string' || Buffer.byteLength(reply.result) > maxBytes) throw new Error('无效的后端响应。')
+      if (typeof reply.result !== 'string' || Buffer.byteLength(reply.result) > (options.background ? 1 : 24) * maxBytes) throw new Error('无效的后端响应。')
       request.resolve(JSON.parse(reply.result))
     } catch (error) { request.reject(error instanceof Error ? error : new Error('后端响应失败。')) }
   }
@@ -156,12 +167,28 @@ export async function startAppBackend(options: Options): Promise<Backend> {
     if (stopped) throw new Error(revoked)
     child = RuntimeChildProcess.run({
       executable: node, args: ['--input-type=commonjs', '-e', bootstrap], cwd: directory, ipc: true,
-      env: { AGENTOS_DATA_DIR: dataDirectory, AGENTOS_FOLDERS: JSON.stringify(folders), AGENTOS_BACKEND_ENTRY: entry,
+      env: { AGENTOS_NAVIGATION_ID: options.navigationId ?? '',
+        AGENTOS_PREVIOUS_PAGES: JSON.stringify(options.previous??[]), AGENTOS_PAGE_OWNER: options.ownerKey ?? 'local', AGENTOS_DATA_DIR: dataDirectory, AGENTOS_FOLDERS: JSON.stringify(folders), AGENTOS_BACKEND_ENTRY: entry,
         ...(resultDir ? { AGENTOS_RESULT_DIR: resultDir } : {}) },
       onLine: () => {},
     })
     const proc = child.process
-    proc.on('message', receive)
+    let asking = false
+    proc.on('message', async message => {
+      if (!message || typeof message!=='object' || !('confirm' in message)) return receive(message as Reply)
+      const {confirm:answer,title,detail}=message as {confirm:number;title:string;detail:string}
+      if (!Number.isSafeInteger(answer) || stopped) return
+      let allowed=false
+      if (!asking && ready && typeof title==='string' && typeof detail==='string') {
+        asking=true
+        try {
+          check()
+          allowed=!!await options.confirm?.('页面请求确认 · '+title.slice(0,160),detail.slice(0,8000))
+          check()
+        } catch { allowed=false } finally { asking=false }
+      }
+      if (!stopped && proc.connected) proc.send({answer,allowed},()=>{})
+    })
     proc.on('error', () => shutdown('Node.js 后端启动或通信失败。'))
     proc.once('disconnect', () => shutdown('Node.js 后端连接已断开。'))
     proc.once('exit', () => shutdown('Node.js 后端已退出。'))

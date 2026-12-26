@@ -1,0 +1,16 @@
+{
+  "commit": "0f2b7ab73e8c934c43fbbacbf8432eaf37a08d16",
+  "hash": "173b6ee19eb9911fd0fb23db99f254552cba38134063139ac0d1628c07846ea4",
+  "type": "create",
+  "audit": [
+    {
+      "ac": "AC-03",
+      "check": "项目设置用 AI 创建入口生成嵌套页面且旧文件保留。未调用模型。",
+      "value": {
+        "root": "/private/tmp/agentos-pages-verifier/acceptance-zR2bUd/create-fixture-1798302465646/.agentos/pages/home"
+      },
+      "time": "2026-12-26T16:27:58.048Z"
+    }
+  ],
+  "resourceErrors": []
+}

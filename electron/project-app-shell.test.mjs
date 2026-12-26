@@ -180,7 +180,7 @@ test('the settings form distinguishes creation, development, local import and re
   const create = render({ project: legacy, develop: true, canDevelop: true })
   assert.match(create, /value="create" selected/)
   assert.match(create, /保存并开发/)
-  assert.match(create, /\.agentos-home/)
+  assert.match(create, /\.agentos\/pages\/home/)
   assert.match(create, /已有应用时会复用/)
   const editing = render({ project, canDevelop: true })
   assert.match(editing, /value="use" selected/)

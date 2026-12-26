@@ -73,3 +73,19 @@
   flex: 1 1 auto;
   overflow: hidden;
 }
+
+.project-pages-settings {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.project-pages-settings > div + div {
+  border-top: 1px solid var(--border);
+  padding-top: 10px;
+}
+.project-pages-settings p {
+  margin: 4px 0 8px;
+  font-size: 12px;
+  opacity: .75;
+}

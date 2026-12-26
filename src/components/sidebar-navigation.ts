@@ -1,4 +1,4 @@
-import { readerMenu, inNavigation, isReader } from '../project-app/collection'
+import { inNavigation } from '../project-app/navigation'
 import type { ProjectHomeRuntimeContext } from './chat/ChatStartView'
 import { sortProjectsForSidebar } from './project-order'
 import type { AppSearchScope, WorkspaceProject } from './types'
@@ -8,19 +8,12 @@ export function sidebarProjects(
   projects: readonly WorkspaceProject[],
   order: readonly string[],
   currentId: string,
-  expanded?: boolean,
 ) {
   const sorted = sortProjectsForSidebar(projects, order)
   const navigation = sorted.filter(inNavigation)
-  const readers = navigation.filter(isReader)
-  const children = readerMenu.flatMap(item => readers.filter(p => p.space?.home?.appId === item.id)
-    .map(project => ({ ...item, id: project.id, label: project.name, project })))
-  const collectionIds = new Set(children.map(item => item.id))
   return {
     current: sorted.find(project => project.id === currentId),
-    collectionIds, children,
-    collectionExpanded: expanded ?? (collectionIds.size <= 5 || collectionIds.has(currentId)),
-    navigation: navigation.filter(project => !collectionIds.has(project.id)),
+    navigation,
     rows: sorted.filter(project => !inNavigation(project)),
   }
 }

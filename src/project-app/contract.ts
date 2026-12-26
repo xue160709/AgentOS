@@ -45,6 +45,10 @@ export type AppCapability = typeof APP_CAPABILITIES[number]
 /** Shared by the SDK, the application bridge and the main-process permission check. */
 export const PROJECT_APP_METHODS = {
   'project.get': null,
+  'pages.open': null,
+  'pages.dirty': null,
+  'pages.export': null,
+  'pages.pickFolder': 'node',
   'storage.get': null,
   'storage.set': null,
   'files.list': 'files.read',
@@ -75,7 +79,7 @@ export const PROJECT_APP_METHODS = {
   'writing.call': 'writing',
 } as const satisfies Record<string, AppCapability | null>
 export type ProjectAppMethod = keyof typeof PROJECT_APP_METHODS
-export type AppManifest = { navigation?: NavigationItem[]; id: string; name: string; version: string; api: 1 | 2; permissions: AppCapability[] } & AppExtensions
+export type AppManifest = { replaces?: Record<string,string>; navigation?: NavigationItem[]; id: string; name: string; version: string; api: 1 | 2; permissions: AppCapability[] } & AppExtensions
 export type AppMount = {
   session: string
   manifest: AppManifest
@@ -87,7 +91,8 @@ export type AppMount = {
   warning?: string
 }
 export type AppCommand =
-  | { op: 'open'; navigationId?: string; projectId: string; resume?: boolean }
+  | import("./pages").PageCommand
+  | { op: 'open'; entryUrl?: string; navigationId?: string; projectId: string; resume?: boolean }
   | { op: 'ready' | 'failed'; session: string; message?: string }
   | { op: 'update' | 'rollback' | 'revoke' | 'stop'; projectId: string }
   | { op: 'close'; session: string }
@@ -96,4 +101,4 @@ export type AppCommand =
   | { op: 'cancelRun'; id: string }
   | { op: 'call'; session: string; method: string; args: unknown[] }
 export type AppResponse = { ok: true; mount?: AppMount; value?: unknown } | { ok: false; message: string }
-export type AppNotice = { projectId: string; webReady?: string; runsChanged?: boolean; error?: string; failed?: boolean; stopped?: boolean; changed?: boolean }
+export type AppNotice = { projectId: string; openPage?: { id:string; url:string }; sourceChanged?: boolean; webReady?: string; runsChanged?: boolean; error?: string; failed?: boolean; stopped?: boolean; changed?: boolean }

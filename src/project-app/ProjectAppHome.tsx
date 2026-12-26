@@ -195,7 +195,7 @@ function ProjectSurface({ project, navigationId, publishMenu, locale, resume, in
       const closing = pendingRecovery(projectId)
       if (closing) await closing
       if (!live) return
-      const result = await invoke({ op: 'open', projectId, resume, navigationId })
+      const result = await invoke({ op: 'open', projectId, resume, navigationId, entryUrl: initialEntry })
       if (!live) {
         if (result.ok && result.mount) await invoke({ op: 'close', session: result.mount.session })
         return
@@ -269,6 +269,12 @@ function BoundHome(props: Props & { locale: AppLocale }) {
   const { project, locale } = props
   const strings = copy[locale]
   const [warning, setWarning] = useState('')
+  const [edited, setEdited] = useState(false)
+  async function update() {
+    const result = await window.desktop?.projectApp?.({op:'update', projectId:project.id})
+    if (result && !result.ok) setWarning(result.message)
+    if (result?.ok) window.dispatchEvent(new Event('project-pages-changed'))
+  }
   const [request, setRequest] = useState<{ key: number; resume: boolean; initial: InitialView }>({
     key: 0, resume: false, initial: { state: 'loading' },
   })
@@ -278,7 +284,9 @@ function BoundHome(props: Props & { locale: AppLocale }) {
   }
   useLayoutEffect(() => window.desktop?.onProjectAppNotice?.(notice => {
     if (notice.projectId !== project.id) return
+    if (notice.sourceChanged) setEdited(true)
     if (notice.stopped || notice.changed || notice.failed) {
+      setEdited(false)
       const initial: InitialView = notice.failed
         ? { state: 'failed', message: notice.error || strings.error }
         : { state: notice.stopped ? 'stopped' : 'loading' }
@@ -289,7 +297,13 @@ function BoundHome(props: Props & { locale: AppLocale }) {
   }), [project.id, strings])
 
   return <section className="project-app-home" aria-label={project.name}>
-    {warning && <div className="project-app-home__notice" role="alert">
+    {edited && <div className="project-app-home__notice" role="status">
+      <span>{locale==='en'?'Page source changed. Save your work before updating.':'页面源码有变化，请先保存编辑。'}</span>
+      <button type="button" className="btn btn-ghost btn-compact" onClick={()=>void update()}>
+        {locale==='en'?'Update page':'更新页面'}
+      </button>
+    </div>}
+    {warning && <div className="project-app-home__notice"  role="alert">
       <span>{warning}</span>
       <button type="button" className="btn btn-ghost btn-compact" data-mm-label={strings.dismiss} onClick={() => setWarning('')}>
         {strings.dismiss}

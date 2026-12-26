@@ -8,7 +8,7 @@ import test, { after } from 'node:test'
 import { pathToFileURL } from 'node:url'
 import { build } from 'esbuild'
 import { buildProjectAppRuntime } from '../scripts/project-app/build.mjs'
-import { nativeFiles, pages } from '../src/project-app/collection-entries.mjs'
+
 
 const temp = realpathSync(mkdtempSync(join(tmpdir(), 'agentos-engine-')))
 after(() => rmSync(temp, { recursive: true, force: true }))
@@ -20,7 +20,7 @@ await build({
   },
   outfile: bundle, bundle: true, platform: 'node', format: 'esm',
 })
-const { ProjectAppEngine, prepareProjectSpace, AppReleases, snapshotApp, pageFoldersGranted, bundledApps, compileApp } = await import(pathToFileURL(bundle).href)
+const { ProjectAppEngine, prepareProjectSpace, AppReleases, snapshotApp, pageFoldersGranted } = await import(pathToFileURL(bundle).href)
 await buildProjectAppRuntime(process.cwd()).writeBundle({ dir: temp })
 const component = title => `import { Page } from '@agentos/ui'
 export default function App() { return <Page title=${JSON.stringify(title)} /> }`
@@ -722,88 +722,8 @@ test('AC-COL-02 ordinary SDK projects keep their existing path-based release beh
   assert.equal(f.store.read().pageFolderGrants, undefined)
 })
 
-test('AC-COL-01 all shipped projects reuse the exact checked script and still require consent', async t => {
-  const f = pageFixture(t)
-  const runtime = f.options.runtime
-  const scripts = bundledApps(runtime)
-  assert.equal(scripts.size, 24)
-  // A template must never depend on a fresh compiler, even after cycling through the custom cache.
-  const fastOnly = join(f.store.root, 'runtime')
-  mkdirSync(join(fastOnly, 'lib'), { recursive: true })
-  for (const file of ['guest.js', 'worker.js', 'lib/columns.json']) cpSync(join(runtime, file), join(fastOnly, file))
-  f.options.runtime = fastOnly
-  f.restart()
-  const confirm = f.options.confirm
-  for (const { slug, name, initialUrl } of pages) {
-    const path = join(f.store.root, slug)
-    const root = join(path, '.agentos')
-    mkdirSync(join(root, 'client'), { recursive: true })
-    for (const [file, text] of Object.entries(nativeFiles(slug))) {
-      if (!initialUrl) assert.equal(read(join('examples/project-apps', slug, file)), text)
-      writeFileSync(join(root, file), text)
-    }
-    const snapshot = snapshotApp(root)
-    const space = f.configure([path, f.extra], 'import', undefined, path)
-    f.projects.set(slug, { id: slug, name, path, space })
-    if (slug === 'today') {
-      f.options.confirm = async () => false
-      failure(await f.control('open', slug), /取消/)
-      f.options.confirm = confirm
-    }
-    const compiled = scripts.get(snapshot.revision)
-    assert.ok(compiled, slug)
-    assert.equal(compiled.server, undefined)
-    if (['today','writing','calendar'].includes(slug))
-      assert.equal(compiled.script, (await compileApp(runtime, snapshot)).script, slug)
-    const mount = await f.open(slug)
-    assert.equal(mount.script, read(join(runtime, 'guest.js')) + '\n;' + compiled.script)
-    await f.ready(mount)
-    success(await f.command({ op: 'close', session: mount.session }))
-  }
-  await f.ready(await f.open('today'))
-  assert.equal(f.prompts.length, 24)
-})
-
-test('AC-COL-01 edits, extra sources and permission changes still pass through the regular compiler', async t => {
-  const f = pageFixture(t)
-  const runtime = f.options.runtime
-  const files = nativeFiles('today')
-  const manifest = JSON.parse(files['agentos.json'])
-  f.space.home.appId = manifest.id
-  writeFileSync(f.manifest, files['agentos.json'])
-  writeFileSync(f.entry, files['client/App.tsx'])
-  const scripts = bundledApps(runtime)
-  const regular = async pattern => {
-    assert.equal(scripts.has(snapshotApp(f.root).revision), false)
-    failure(await f.control('open'), pattern)
-  }
-  writeFileSync(f.entry, files['client/App.tsx'] + '\nconst invalid: number = false')
-  await regular(/TS2322/)
-  writeFileSync(f.entry, files['client/App.tsx'])
-  const extra = join(f.root, 'client', 'more.ts')
-  writeFileSync(extra, 'export const bad: number = false')
-  await regular(/TS2322/)
-  rmSync(extra)
-  f.setPermissions()
-  await regular(/Reader.*reading/)
-  f.setPermissions('reading','files.read')
-  assert.equal(scripts.has(snapshotApp(f.root).revision), false)
-  assert.equal(f.prompts.length, 0)
-  await f.start()
-  assert.match(f.prompts.at(-1).detail, /读取文本/)
-  writeFileSync(f.manifest, files['agentos.json'] + ' ')
-  assert.equal(scripts.has(snapshotApp(f.root).revision), false)
-  writeFileSync(f.manifest, files['agentos.json'])
-  writeFileSync(f.entry, files['client/App.tsx'] + ' ')
-  assert.equal(scripts.has(snapshotApp(f.root).revision), false)
-  assert.equal(bundledApps(f.store.root).size, 0)
-  const index = JSON.parse(read(join(runtime,'lib/columns.json')))
-  index.today.script = index.writing.script
-  mkdirSync(join(f.store.root,'lib'))
-  writeFileSync(join(f.store.root, 'lib/columns.json'), JSON.stringify(index))
-  assert.equal(bundledApps(f.store.root).size, 23)
-  writeFileSync(f.entry, files['client/App.tsx'])
-  assert.equal(bundledApps(f.store.root).has(snapshotApp(f.root).revision), false)
+test('host no longer packages business modules or precompiled project entries',()=>{
+  for(const file of ['reader-worker.cjs','lib/columns.json','LICENSE-IntelligentOS-APP.txt']) assert.equal(existsSync(join(temp,'project-app',file)),false)
 })
 
 test('declared submenu routes reach project.get only in the matching app session', async t => {

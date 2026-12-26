@@ -104,7 +104,7 @@ test('first-time app creation canonicalizes both explicit and implicit legacy cw
   const result = apply({ ...command, paths:[alias], home:'create' }, legacy)
   const upgraded = result.projects[0]
   assert.equal(upgraded.path, a)
-  assert.equal(upgraded.space.home.root, join(a, '.agentos'))
+  assert.equal(upgraded.space.home.root, join(a, '.agentos', 'pages', 'home'))
   assert.deepEqual(result.threads.map(row=>row.chatState.cwd), [a,b,a,b])
   for (const index of [0,2]) {
     const thread = result.threads[index]

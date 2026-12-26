@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { readFileSync, rm } from 'node:fs'
+import { readFileSync, rm, watch } from 'node:fs'
 import path from 'node:path'
 import type { WorkspaceProject } from '../../src/components/types'
 import { PROJECT_APP_METHODS, type AppCapability, type AppCommand, type AppNotice, type AppResponse } from '../../src/project-app/contract'
@@ -12,7 +12,7 @@ import type { createWebView } from './web-view'
 import type { AppRun } from '../../src/project-app/extensions'
 import { appBinding, AppReleases } from './releases'
 import { prepareAppGrant } from './folder-identity'
-import { bundledApps, compileApp, digest, folderAvailable, snapshotApp, type CompiledApp, type SourceSnapshot } from './source'
+import { compileApp, digest, folderAvailable, snapshotApp, type CompiledApp, type SourceSnapshot } from './source'
 
 type Service = { call(method: string, args: unknown[]): Promise<unknown>; dispose(): void }
 type PageService = Service & {
@@ -39,9 +39,14 @@ type EngineOptions = {
   tasks: (project: WorkspaceProject, confirm: Confirm) => Service
   agent?: AppAgentFactory
   web?: (options: Omit<Parameters<typeof createWebView>[0], 'window'>) => ReturnType<typeof createWebView>
+  predecessors?: (id:string,replaces?:Record<string,string>)=>unknown[]
+  pageInfo?: (id:string)=>{owner:string;pages:string[]}
+  actions?: (options:PageHostContext) => Service
   pages?: (options: PageHostContext) => PageService
 }
 type Session = {
+  entryUrl?: string
+  dirty?: boolean
   navigationId?: string
   id: string
   project: WorkspaceProject
@@ -49,6 +54,7 @@ type Session = {
   store: AppReleases
   check: () => void
   ready: boolean
+  actions?: Service
   pages?: PageService
   data: AppData
   tasks: Service
@@ -91,7 +97,7 @@ export class ProjectAppEngine {
   private versions = new Map<string, AppVersion>()
   private epochs = new Map<string, number>()
   private compiled = new Map<string, CompiledApp>()
-  private columns?: Map<string, CompiledApp>
+
   // A development window can finish publishing while the shell shows another
   // project. Only a change to authorization can invalidate its publication.
   private publishing = new Map<string, symbol>()
@@ -121,11 +127,14 @@ export class ProjectAppEngine {
     session.web?.dispose()
     session.abort.abort()
     session.version?.releaseServices()
+    session.actions?.dispose()
     session.pages?.dispose()
     session.tasks.dispose()
     session.backend?.dispose()
     if (session.processDir) rm(session.processDir, { recursive: true, force: true }, () => {})
   }
+
+  hasDirtyPages() { return [...this.sessions.values()].some(s=>s.dirty) }
 
   private invalidateMount(id: string) {
     this.epochs.set(id, (this.epochs.get(id) ?? 0) + 1)
@@ -173,7 +182,7 @@ export class ProjectAppEngine {
     for (const key of this.epochs.keys()) this.invalidate(key)
     this.buildWarnings.clear()
     this.compiled.clear()
-    this.columns = undefined
+
   }
 
   /** Compile v1 as before. V2 installers and third-party code only run after the exact grant. */
@@ -182,11 +191,6 @@ export class ProjectAppEngine {
       if (snapshot.manifest.mode==='web') return {script:''}
       snapshot = {...snapshot,files:Object.fromEntries(Object.entries(snapshot.files).filter(([name])=>
         name==='agentos.json' || name.startsWith('client/')))}
-    }
-    // 原生栏目使用随包脚本，避免挤占自定义应用的编译缓存。授权、就绪与隔离流程共用。
-    if (snapshot.manifest.id.startsWith('intelligent.') && Object.keys(snapshot.files).length === 2) {
-      const entry = (this.columns ??= bundledApps(this.opts.runtime)).get(snapshot.revision)
-      if (entry) return entry
     }
     const known = this.compiled.get(snapshot.revision)
     if (known) return known
@@ -364,7 +368,7 @@ export class ProjectAppEngine {
     }
   }
 
-  private async mount(id: string, resume: boolean, warning?: string, navigationId?: string): Promise<AppResponse> {
+  private async mount(id: string, resume: boolean, warning?: string, navigationId?: string, entryUrl?: string): Promise<AppResponse> {
     this.invalidateMount(id)
     const { project, binding, store, check } = this.context(id)
     const state = store.read()
@@ -408,18 +412,25 @@ export class ProjectAppEngine {
         return allowed
       }
       session = {
-        navigationId: snapshot.manifest.navigation?.find(item => item.id === navigationId)?.id,
+        entryUrl, navigationId: snapshot.manifest.navigation?.find(item => item.id === navigationId)?.id,
         id: token, project, snapshot, store, version, check: active, ready: false, pending: 0, abort: new AbortController(),
         data: new AppData({ directory: store.data, protectedRoot: this.opts.protectedRoot ?? this.opts.base, folders: binding.folders, confirm, check: active }),
         tasks: this.opts.tasks(project, confirm),
       }
       this.sessions.set(token, session)
+      session.actions = this.opts.actions?.({
+        directory: store.data, projectId:id, check:active, runtime:this.opts.runtime, confirm,
+        folders:binding.folders.map((folder,index)=>({...folder,primary:index===0})),
+      })
       if (snapshot.manifest.permissions.includes('node')) {
         if (state.active && state.active !== snapshot.revision) session.backup = store.backup(state.active)
         const directory = version ? version.serverDir : (session.processDir = store.server(snapshot, output))
         if (!directory) throw Error('没有可用的后端构建')
         session.backend = await startAppBackend({
-          directory, prepared: !!version, dataDirectory: store.data, folders: binding.folders, check: active, signal: session.abort.signal,
+          directory, prepared: !!version, confirm,
+          navigationId:session.navigationId,
+          previous:this.opts.predecessors?.(id,snapshot.manifest.replaces),
+          ownerKey:digest(this.opts.pageInfo?.(id).owner??id), dataDirectory: store.data, folders: binding.folders, check: active, signal: session.abort.signal,
           onStop: message => {
             if (this.sessions.has(token)) this.failure(session!, message)
           },
@@ -428,7 +439,7 @@ export class ProjectAppEngine {
       }
       const runtime = this.opts.runtime
       if (snapshot.manifest.permissions.some(p => p === 'reading' || p === 'writing')) {
-        if (!this.opts.pages) throw new Error('宿主没有安装阅读与写作组件')
+        if (!this.opts.pages) throw new Error('此页面已迁移，请添加包含 .agentos/pages 的项目并打开对应插件')
         session.pages = this.opts.pages({
           directory: store.data, projectId: id, check: active, runtime, confirm,
           folders: binding.folders.map((folder,index) => ({ ...folder, primary: index === 0 })),
@@ -474,7 +485,7 @@ export class ProjectAppEngine {
       }
       if (changedSource || (state.staged && state.active && state.staged !== state.active)) {
         store.write({ ...store.read(), staged: undefined })
-        return this.mount(id, false, this.recoveryMessage(shortError(error), session?.backup))
+        return this.mount(id, false, this.recoveryMessage(shortError(error), session?.backup), navigationId,entryUrl)
       }
       throw error
     } finally {
@@ -509,9 +520,21 @@ export class ProjectAppEngine {
     const { manifest } = session.snapshot
     const permission = capabilities.get(method)
     if (permission && !manifest.permissions.includes(permission)) throw new Error('未获得权限 ' + permission)
+    if (method === 'pages.dirty') { session.dirty = args[0] === true; return }
+    if (method === 'pages.open') {
+      const [id,url]=args
+      if (typeof id!=='string'||!id||typeof url!=='string'||url.length>4096||!/^\/(?!\/)/.test(url)) throw Error('页面目标无效')
+      if (!this.opts.pageInfo?.(session.project.id).pages.includes(id)) throw Error('目标页面未安装或已停用')
+      this.opts.notice({projectId:session.project.id,openPage:{id,url}})
+      return
+    }
+    if (method === 'pages.pickFolder' || method === 'pages.export') {
+      if (!session.actions) throw Error('该环境不支持系统操作')
+      return session.actions.call(method,args)
+    }
     if (method === 'project.get') {
       const { folders } = appBinding(session.project)
-      return { ...(session.navigationId && { navigationId: session.navigationId }), name: session.project.name, locale: this.opts.locale(), theme: this.opts.theme?.() ?? 'light', permissions: manifest.permissions,
+      return { pages:this.opts.pageInfo?.(session.project.id).pages,entryUrl:session.entryUrl, ...(session.navigationId && { navigationId: session.navigationId }), name: session.project.name, locale: this.opts.locale(), theme: this.opts.theme?.() ?? 'light', permissions: manifest.permissions,
         folders: folders.map((folder, index) => ({ ...folder, primary: !index, available: folderAvailable(folder.path) })) }
     }
     if (permission === undefined) throw new Error('未开放此宿主能力')
@@ -551,6 +574,20 @@ export class ProjectAppEngine {
     if ((state.staged || state.active) !== active || state.paused) throw new Error(releaseError)
     session.store.write({ ...state, staged: undefined, active, previous: active !== state.active ? state.active : state.previous })
     session.ready = true
+    // A source edit is a notification, never permission to execute a new revision.
+    if (session.project.id.startsWith('page:')) {
+      try {
+        const watcher = watch(appBinding(session.project).root, {
+          recursive: true, persistent: false, signal: session.abort.signal,
+        }, (_, file) => {
+          if (file && !/^(?:client|server)(?:[\\/]|$)|^(?:agentos|package|package-lock)\.json$/.test(file)) return
+          if (session.abort.signal.aborted) return
+          watcher.close()
+          this.opts.notice({ projectId: session.project.id, sourceChanged: true })
+        })
+        watcher.on('error', () => watcher.close())
+      } catch { /* An offline volume can still use manual updates. */ }
+    }
     this.previewResult(session.project.id, active)
     // A page can be closed between acquiring the mount and actually rendering.
     if (session.buildWarning && this.buildWarnings.get(session.project.id) === session.buildWarning) {
@@ -606,7 +643,7 @@ export class ProjectAppEngine {
       }
       if ('projectId' in command) {
         const id = command.projectId
-        if (command.op === 'open') return await this.mount(id, command.resume === true, undefined, command.navigationId)
+        if (command.op === 'open') return await this.mount(id, command.resume === true, undefined, command.navigationId, command.entryUrl)
         if (command.op === 'update' || command.op === 'rollback') await this.publish(id, undefined, command.op === 'rollback')
         else if (command.op === 'revoke' || command.op === 'stop') {
           const { store } = this.context(id)
@@ -617,6 +654,7 @@ export class ProjectAppEngine {
         } else throw new Error('未知应用操作')
         return { ok: true }
       }
+      if (!('session' in command)) throw Error('未知页面操作')
       const session = this.sessions.get(command.session)
       if (command.op === 'close') {
         if (session) this.close(session)
