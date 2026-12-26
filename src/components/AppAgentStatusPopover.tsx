@@ -388,8 +388,8 @@ function contextCategoryLabel(name: string, t: (path: string) => string): string
 function mcpTone(status: string): ClaudeAgentStatusHealth {
   const normalized = status.trim().toLowerCase()
   if (normalized === 'connected') return 'ready'
-  if (normalized === 'tested' || normalized === 'unsupported') return 'idle'
-  if (normalized === 'pending' || normalized === 'untested') return 'partial'
+  if (normalized === 'tested' || normalized === 'unsupported' || normalized === 'unreported') return 'idle'
+  if (normalized === 'pending' || normalized === 'connecting' || normalized === 'untested') return 'partial'
   return 'error'
 }
 
@@ -399,11 +399,16 @@ function formatMcpServerStatus(
 ): string {
   const normalized = server.status.trim().toLowerCase()
   if (normalized === 'connected') {
-    return t('statusPanel.mcpConnectedTools', { count: server.toolCount ?? 0 })
+    return typeof server.toolCount === 'number'
+      ? t('statusPanel.mcpConnectedTools', { count: server.toolCount })
+      : t('workspace.agentSettingsMcpStatusRuntimeConnected')
   }
   if (normalized === 'tested') return t('workspace.agentSettingsMcpStatusProjectAvailableTools',{count:server.toolCount??0})
   if (normalized === 'unsupported') return t('settings.mcp.unsupported')
   if (normalized === 'needs-auth') return t('workspace.agentSettingsMcpStatusNeedsAuth')
-  if (normalized === 'pending' || normalized === 'untested') return t('statusPanel.mcpPending')
+  if (normalized === 'pending' || normalized === 'connecting') return t('settings.mcp.state.connecting')
+  if (normalized === 'unreported') return t('settings.mcp.state.notLoaded')
+  if (normalized === 'failed') return t(server.checkedAt ? 'settings.mcp.lastTestFailed' : 'settings.mcp.state.liveFailed')
+  if (normalized === 'untested') return t('statusPanel.mcpPending')
   return t('statusPanel.mcpDisconnected')
 }

@@ -3745,6 +3745,10 @@ function formatMcpSettingsServerStatus(
   }
   if(server.requiresLogin && !server.signedIn) return {tone:'error', text:t('workspace.agentSettingsMcpStatusNeedsAuth')}
   if (runtimeStatus?.status === 'unsupported') return {tone:'pending',text:t('settings.mcp.unsupported')}
+  if (runtimeStatus?.status === 'unreported') return { tone: 'pending', text: t('settings.mcp.state.notLoaded') }
+  if (runtimeStatus?.status === 'pending' || runtimeStatus?.status === 'connecting') {
+    return { tone: 'pending', text: t('settings.mcp.state.connecting') }
+  }
   if (runtimeStatus?.status === 'connected') {
     if (typeof runtimeStatus.toolCount === 'number') {
       return {

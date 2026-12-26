@@ -134,8 +134,17 @@ test('MCP test snapshots use a non-reversible configuration digest and a changed
   await store.saveGlobalMcpSettings({ mcpServers: [{ ...server, url: 'https://other.example/' }] })
   assert.deepEqual((await store.saveGlobalMcpProbeSnapshot(snapshot)).settings.mcpServerProbeCache, {})
 })
-const { importMcp, mcpName, mcpStatus, enabledFor, mcpRisk, validMcpUrl, canRememberMcpTool, MCP_PRESETS } =
-  load('src/mcp-connections.ts')
+const {
+  importMcp,
+  mcpName,
+  mcpStatus,
+  mcpConnectionView,
+  enabledFor,
+  mcpRisk,
+  validMcpUrl,
+  canRememberMcpTool,
+  MCP_PRESETS,
+} = load('src/mcp-connections.ts')
 const { validMcpPayload } = load('electron/mcp-service.ts')
 test('MCP import is a local allowlist preview, never imports identity, trust, scope or policy', () => {
   const json = JSON.stringify({
@@ -192,9 +201,84 @@ test('MCP import is a local allowlist preview, never imports identity, trust, sc
   ])
     assert.throws(() => importMcp(invalid, '/test'))
 })
+test('MCP current connection follows the active turn and never inherits a previous green light', () => {
+  const server = remote({ configSignature: 'rev' })
+  const probe = {
+    serverName: 'docs',
+    configSignature: 'rev',
+    status: 'connected',
+    checkedAt: '2026-12-26T08:00:00Z',
+    tools: Array.from({ length: 38 }, (_, i) => ({ name: 'tool' + i })),
+  }
+  const runtime = { name: 'docs', configSignature: 'rev', status: 'connected', toolCount: 5 }
+  const view = (active, entry, history = probe) =>
+    mcpConnectionView(server, '/a', history, { active, backendId: 'claude-code', mcpServers: entry ? [entry] : [] })
+  assert.equal(mcpStatus(server, true, probe, runtime, true, false).status, 'tested')
+  assert.equal(mcpStatus(server, true, probe, runtime, true, true).status, 'connected')
+  assert.equal(mcpStatus(server, true, probe, undefined, true, true).status, 'unreported')
+  assert.equal(mcpStatus(server, true, { ...probe, serverName: 'other' }, undefined, true).status, 'untested')
+  assert.equal(view(false, undefined).kind, 'idle')
+  assert.equal(view(false, runtime).kind, 'idle')
+  assert.equal(view(false, runtime).probe.tools.length, 38)
+  assert.equal(view(true, runtime).kind, 'connected')
+  assert.equal(view(true, runtime).currentCount, 5)
+  assert.equal(view(true, { ...runtime, toolCount: 0 }).currentCount, 0)
+  assert.equal(view(true, { ...runtime, toolCount: undefined }).currentCount, undefined)
+  assert.equal(view(true, { ...runtime, status: 'pending' }).kind, 'connecting')
+  assert.equal(view(false, { ...runtime, status: 'pending' }).kind, 'idle')
+  assert.equal(view(true, { ...runtime, status: 'failed' }).kind, 'liveFailed')
+  assert.equal(view(false, { ...runtime, status: 'failed' }).kind, 'lastFailed')
+  assert.equal(view(true, { ...runtime, status: 'needs-auth' }).kind, 'auth')
+  for (const invalid of [
+    undefined,
+    { ...runtime, configSignature: 'old' },
+    { ...runtime, name: 'other' },
+    { ...runtime, configSignature: undefined },
+  ]) {
+    assert.equal(view(true, invalid).kind, 'notLoaded')
+  }
+  assert.equal(view(false, undefined, { ...probe, configSignature: 'old' }).probe, undefined)
+  assert.equal(view(false, undefined, { ...probe, serverName: 'old' }).probe, undefined)
+  assert.equal(view(true, runtime, { ...probe, status: 'failed' }).kind, 'connected')
+  assert.equal(view(true, undefined, { ...probe, status: 'failed' }).kind, 'notLoaded')
+  assert.equal(view(false, undefined, { ...probe, status: 'pending' }).kind, 'idle')
+  assert.equal(mcpConnectionView(server, '/a', { ...probe, status: 'failed' }, null).kind, 'unknown')
+  assert.equal(view(false, undefined, { ...probe, status: 'failed' }).kind, 'testFailed')
+  assert.equal(view(false, undefined, { ...probe, status: 'needs-auth' }).kind, 'auth')
+  assert.equal(view(false, undefined, { ...probe, tools: [] }).kind, 'empty')
+})
+
+test('MCP availability and manual test history stay independent across scope and model changes', () => {
+  const server = remote({ configSignature: 'rev', projectPaths: ['/a'] })
+  const probe = { serverName: 'docs', configSignature: 'rev', status: 'connected', tools: [{ name: 'lookup' }] }
+  const live = {
+    active: true,
+    backendId: 'claude-code',
+    mcpServers: [{ name: 'docs', configSignature: 'rev', status: 'connected' }],
+  }
+  const view = (s, root = '/a', status = live) => mcpConnectionView(s, root, probe, status)
+  assert.equal(view(server, '/b').kind, 'outside')
+  assert.equal(view(server, '').kind, 'noProject')
+  assert.equal(view({ ...server, enabled: false }).kind, 'disabled')
+  assert.equal(view({ ...server, requiresLogin: true }).kind, 'auth')
+  assert.equal(view({ ...server, url: 'bad' }).kind, 'repair')
+  assert.equal(view(server, '/a', null).kind, 'unknown')
+  assert.equal(view(server, '/a', { active: false, health: 'unconfigured' }).kind, 'noModel')
+  const unsupported = view(server, '/a', { ...live, backendId: 'codex', capabilities: { mcpServers: false } })
+  assert.equal(unsupported.kind, 'unsupported')
+  assert.equal(unsupported.probe, probe)
+  assert.equal(view(server, '/b').probe, probe)
+  assert.equal(mcpConnectionView(server, '/a', undefined, { active: false }).kind, 'idle')
+})
+
 test('MCP a matching cached test cannot disguise live failures, no support, or different config', () => {
   const server = remote({ configSignature: 'version' })
-  const probe = { configSignature: 'version', status: 'connected', tools: [{ name: 'delete_file' }] }
+  const probe = {
+    serverName: 'docs',
+    configSignature: 'version',
+    status: 'connected',
+    tools: [{ name: 'delete_file' }],
+  }
   const runtime = { name: 'docs', status: 'failed', configSignature: 'version' }
   assert.equal(mcpStatus(server, true, probe, runtime, true).status, 'failed')
   assert.equal(mcpStatus(server, true, probe, undefined, true).status, 'tested')

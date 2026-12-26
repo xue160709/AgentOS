@@ -47,7 +47,7 @@ if (teamId) {
 const { checkMemoryBinary } = require('./scripts/check-memory-binary.cjs')
 const core = require('./scripts/userbank-core.cjs')
 const memoryRoot = path.join(__dirname, 'native', 'memory')
-const binaries = ['userbank-memory', 'agentos-memory-desktop'].map(name => name + (process.platform === 'win32' ? '.exe' : ''))
+const binaries = ['agentos-memory', 'agentos-memory-desktop'].map(name => name + (process.platform === 'win32' ? '.exe' : ''))
 if (process.platform === 'darwin') {
   base.mac.binaries = [...(base.mac.binaries ?? []), ...binaries.map(name => 'Contents/Resources/memory/' + name)]
 }

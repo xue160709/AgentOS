@@ -35,6 +35,7 @@ const labels: Record<string, [string, string]> = {
   edit: ['修订', 'Edit'],
   forget: ['遗忘', 'Forget'],
   claude: ['Claude Code', 'Claude Code'],
+  dsh: ['DeepSeek Harness (DSH)', 'DeepSeek Harness (DSH)'],
   codex: ['Codex', 'Codex'],
   context: ['newAgentOS', 'newAgentOS'],
   dream: ['Dream', 'Dream'],

@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   ArrowLeft,
+  Contact,
+  FileDown,
   BookOpen,
   Check,
   ChevronRight,
@@ -27,9 +29,10 @@ import { useBots } from '../bots/BotWorkspace'
 import { active, call, dateOf, Dialog, keyOf, message, refOf, sources, types, useCopy } from './common'
 import { Connections, Editor, Organize } from './Manage'
 import { Legacy } from './Legacy'
+import { ProfileImport, profileTag } from './ProfileImport'
 import './memory.css'
 
-type Panel = 'connect' | 'legacy' | 'organize' | 'history' | 'clear' | 'edit' | 'delete'
+type Panel = 'import' | 'connect' | 'legacy' | 'organize' | 'history' | 'clear' | 'edit' | 'delete'
 const empty: Note[] = []
 type SourceBatch = { cards: Note[]; warnings: string[] }
 
@@ -66,6 +69,12 @@ function within(note: Note, view: string) {
   if (!active(note)) return false
   if (view === 'all') return true
   if (view === 'bank') return note.source === 'bank' && !note.scopeId
+  if (view === 'profile')
+    return (
+      note.source === 'bank' &&
+      !note.scopeId &&
+      (note.project === profileTag || ['identity', 'preference', 'method', 'goal'].includes(note.kind))
+    )
   if (view === 'long') return note.source === 'bank'
   if (view.startsWith('project:')) return note.scopeId === view.slice(8)
   return note.source === view
@@ -83,6 +92,8 @@ export function MemoryPage({ onPrivateThread, initialTarget }: {
   const [panel, setPanel] = useState<Panel>()
   const [view, setView] = useState(() => !initialTarget ? 'all' : initialTarget.archived ? 'archived'
     : initialTarget.scopeId ? 'project:' + initialTarget.scopeId : 'bank')
+  const picker = useRef<HTMLInputElement>(null)
+  const [files, setFiles] = useState<File[]>([])
   const [query, setQuery] = useState('')
   const [kind, setKind] = useState('')
   const [status, setStatus] = useState('')
@@ -191,9 +202,12 @@ export function MemoryPage({ onPrivateThread, initialTarget }: {
       )
       .sort(
         (a, b) =>
-          Number(b.pinned) - Number(a.pinned) || b.changed.localeCompare(a.changed) || keyOf(a).localeCompare(keyOf(b)),
+          (view === 'profile' ? Number(b.kind === 'identity') - Number(a.kind === 'identity') : 0) ||
+          Number(b.pinned) - Number(a.pinned) ||
+          b.changed.localeCompare(a.changed) ||
+          keyOf(a).localeCompare(keyOf(b)),
       )
-  }, [scope, kind, status, project, query])
+  }, [scope, kind, status, project, query, view])
   const chosen = filtered.find((c) => keyOf(c) === selected)
   // 仅在原范围内按稳定 ID 重新定位。被移除、已断开或归档状态改变时不跳到同名记录。
   const missingTarget = locating && !!data && !chosen
@@ -208,11 +222,14 @@ export function MemoryPage({ onPrivateThread, initialTarget }: {
     list.current?.querySelector('[aria-pressed="true"]')?.scrollIntoView({ block: 'nearest' })
     setLocating(false)
   }, [chosen, filtered, limit, locating])
-  const newItem = useCallback((source?: Note, draft?: MemorySeed) => {
-    edit(source)
-    setSeed(draft)
-    setPanel('edit')
-  }, [])
+  const newItem = useCallback(
+    (source?: Note, draft?: MemorySeed) => {
+      edit(source)
+      setSeed(!source && !draft && view === 'profile' ? { kind: 'identity', project: profileTag } : draft)
+      setPanel('edit')
+    },
+    [view],
+  )
   function selectedText() {
     const selection = window.getSelection()
     const inside =
@@ -271,6 +288,11 @@ export function MemoryPage({ onPrivateThread, initialTarget }: {
     setLocating(true)
   }
   function focusOutside(c: Note) {
+    if (view === 'profile' && within(c, view)) {
+      clear()
+      focus(c)
+      return
+    }
     switchTo(active(c) ? 'all' : c.status === 'pending' ? 'pending' : 'archived')
     focus(c)
   }
@@ -326,7 +348,7 @@ export function MemoryPage({ onPrivateThread, initialTarget }: {
       data-mm-label={key.startsWith('project:') ? tr('项目范围', 'Project scope') : text}
       key={key}
       title={text}
-      className="mem-nav"
+      className={key === 'profile' ? 'mem-nav mem-subnav' : 'mem-nav'}
       aria-pressed={view === key}
       onClick={() => switchTo(key)}
     >
@@ -342,6 +364,7 @@ export function MemoryPage({ onPrivateThread, initialTarget }: {
       {nav('long', BookOpen)}
       <h4>{tr('范围', 'Scope')}</h4>
       {nav('bank', Lock)}
+      {nav('profile', Contact, tr('我的画像', 'My profile'))}
       {data?.access.projects.map((p) => nav('project:' + p.id, Folder, p.name))}
       <h4>{tr('状态', 'Status')}</h4>
       {nav('shared', Share2)}
@@ -552,15 +575,27 @@ export function MemoryPage({ onPrivateThread, initialTarget }: {
             <span>
               {filtered.length} {tr('条', 'items')}
             </span>
-            <button
-              data-mm-sensitive="true"
-              data-mm-label={tr('整理记忆', 'Organize')}
-              onClick={() => setPanel('organize')}
-              disabled={!data}
-            >
-              <Sparkles size={14} />
-              {tr('整理记忆', 'Organize')}
-            </button>
+            {view === 'profile' ? (
+              <button
+                data-mm-sensitive="true"
+                data-mm-label={tr('导入 Markdown', 'Import Markdown')}
+                disabled={!data}
+                onClick={() => picker.current?.click()}
+              >
+                <FileDown size={14} />
+                {tr('导入 Markdown', 'Import Markdown')}
+              </button>
+            ) : (
+              <button
+                data-mm-sensitive="true"
+                data-mm-label={tr('整理记忆', 'Organize')}
+                onClick={() => setPanel('organize')}
+                disabled={!data}
+              >
+                <Sparkles size={14} />
+                {tr('整理记忆', 'Organize')}
+              </button>
+            )}
           </footer>
         </section>
         {note ? (
@@ -775,6 +810,25 @@ export function MemoryPage({ onPrivateThread, initialTarget }: {
               </div>
             </div>
           </article>
+        ) : view === 'profile' ? (
+          <div className="mem-blank">
+            <Contact size={28} strokeWidth={1.4} />
+            <strong>{tr('我的画像', 'My profile')}</strong>
+            <span>
+              {tr(
+                '在这里记录个人信息、偏好、目标和方法。新内容默认仅自己可见。',
+                'Keep your identity, preferences, goals and methods here. New entries are private by default.',
+              )}
+            </span>
+            <button
+              data-mm-sensitive="true"
+              data-mm-label={tr('新建画像条目', 'Add profile entry')}
+              disabled={!data}
+              onClick={() => newItem()}
+            >
+              {tr('新建画像条目', 'Add profile entry')}
+            </button>
+          </div>
         ) : (
           <div className="mem-blank">
             <BookOpen size={28} strokeWidth={1.4} />
@@ -797,6 +851,39 @@ export function MemoryPage({ onPrivateThread, initialTarget }: {
           </div>
         )}
       </div>
+      <input
+        hidden
+        ref={picker}
+        type="file"
+        multiple
+        accept=".md,.markdown"
+        data-mm-sensitive="true"
+        onChange={(e) => {
+          const chosen = Array.from(e.target.files ?? [])
+          e.target.value = ''
+          if (!chosen.length) return
+          setFiles(chosen)
+          setPanel('import')
+        }}
+      />
+      {data && panel === 'import' && (
+        <ProfileImport
+          files={files}
+          cards={cards}
+          close={() => {
+            setFiles([])
+            setPanel(undefined)
+            void refresh()
+          }}
+          saved={async (first) => {
+            await refresh()
+            setFiles([])
+            switchTo('profile')
+            if (first) focus(first)
+            setPanel(undefined)
+          }}
+        />
+      )}
       {data && panel === 'edit' && (
         <Editor
           note={editing}

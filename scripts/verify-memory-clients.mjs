@@ -306,7 +306,7 @@ try {
     quote(JSON.stringify(example)) +
     ' | AGENTOS_MEMORY_HOME=' +
     quote(f.paths.bank) +
-    ' USERBANK_CLIENT=codex ' +
+    ' AGENTOS_MEMORY_CLIENT=codex ' +
     quote(f.paths.cli) +
     ' memory write'
   instruction = { client: 'codex', command: writeCommand }

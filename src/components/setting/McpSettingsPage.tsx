@@ -16,7 +16,7 @@ import {
   mcpName,
   mcpDisplayName as display,
   mcpRisk,
-  mcpStatus,
+  mcpConnectionView,
   mcpSupported,
   newMcpServer,
   needsMcpRepair,
@@ -105,7 +105,7 @@ function source(server: Server) {
 }
 
 export function GlobalMcpSettingsPage({ activeProject, projects, agentStatus, onOpenAgentSettings, onTryMcp }: Props) {
-  const { t } = useI18n()
+  const { t, locale } = useI18n()
   const [settings, setSettings] = useState<AgentMcpGlobalSettings>()
   const [page, setPage] = useState<Page>({ kind: 'list' })
   const [operation, setGlobalMcpOperation] = useState<GlobalMcpOperation>('idle')
@@ -124,7 +124,11 @@ export function GlobalMcpSettingsPage({ activeProject, projects, agentStatus, on
   const servers = settings?.mcpServers ?? []
   const current = page.kind === 'details' ? servers.find((server) => server.id === page.id) : undefined
   const preset = current && presetFor(current)
-  const probe = current && settings?.mcpServerProbeCache[current.name]
+  const viewFor = (server: Server) =>
+    mcpConnectionView(server, root, settings?.mcpServerProbeCache[server.name], agentStatus)
+  const currentView = current && viewFor(current)
+  const probe = currentView?.probe
+  const inlineTesting = page.kind === 'list' && operation === 'testing'
   const supported = mcpSupported(agentStatus)
   const active = (server: Server) => enabledFor(server, root)
   const busy = operation !== 'idle'
@@ -361,36 +365,87 @@ export function GlobalMcpSettingsPage({ activeProject, projects, agentStatus, on
   const edit = (server: Server, replaceToken: boolean) => go({ kind: 'form', initial: server, replaceToken })
   const manual = () => go({ kind: 'form', initial: { ...newMcpServer(root, '', ''), transport: 'http' } })
 
-  function statusOf(server: Server) {
-    if (needsMcpRepair(server)) return key('repairRequired')
-    const snapshot = settings?.mcpServerProbeCache[server.name]
-    const runtime = agentStatus?.mcpServers?.find((s) => s.name === server.name)
-    const effective = mcpStatus(server, active(server), snapshot, runtime, supported)
-    // 非兼容后端或其他项目也可以手动测试。保留该次结果，并单独告知聊天可用范围。
-    if (server.enabled && snapshot && (effective.status === 'unsupported' || effective.status === 'disabled')) {
-      if (snapshot.status === 'failed') return key('failed')
-      if (snapshot.status === 'needs-auth') return t('workspace.agentSettingsMcpStatusNeedsAuth')
-      if (snapshot.status === 'connected')
-        return snapshot.tools.length ? key('testPassed', { count: snapshot.tools.length }) : key('noTools')
-    }
-    switch (effective.status) {
-      case 'disabled':
-        return key(server.enabled ? 'notEnabled' : 'disabled')
-      case 'unsupported':
-        return key('unsupported')
-      case 'connected':
-        return typeof effective.toolCount === 'number'
-          ? t('workspace.agentSettingsMcpStatusRuntimeConnectedTools', { count: effective.toolCount })
-          : t('workspace.agentSettingsMcpStatusRuntimeConnected')
-      case 'needs-auth':
-        return t('workspace.agentSettingsMcpStatusNeedsAuth')
-      case 'failed':
-        return effective.configSignature ? key('liveFailed') : key('failed')
-      case 'tested':
-        return effective.toolCount ? key('testPassed', { count: effective.toolCount }) : key('noTools')
-      default:
-        return key('notTested')
-    }
+  function connectionSummary(server: Server, details = false) {
+    const { kind, currentCount, probe: last } = viewFor(server)
+    const testing = operation === 'testing' && pending.current === server.id
+    const hasGuidance =
+      details && (kind === 'testFailed' || kind === 'repair' || (kind === 'auth' && last?.status === 'needs-auth'))
+    const help =
+      kind === 'connected' && typeof currentCount === 'number'
+        ? currentCount === 0
+          ? key('loadedNone')
+          : key('loadedCount', { count: currentCount })
+        : key('stateHelp.' + kind)
+    const history =
+      last?.status === 'connected'
+        ? key('lastPassed', { count: last.tools.length })
+        : last?.status === 'failed'
+          ? key('lastTestFailed')
+          : last?.status === 'needs-auth'
+            ? key('lastTestAuth')
+            : undefined
+    return (
+      <div className="mcp-copy" role="status" aria-atomic="true">
+        <div className="mcp-connection-title">
+          {!details && <strong>{display(server)}</strong>}
+          <span className="mcp-state" data-state={kind} data-testid={'mcp-state-' + server.name}>
+            {key('state.' + kind)}
+          </span>
+          <small>
+            {[server.enabled && scopeLabel(server), server.signedIn && key('signedIn')].filter(Boolean).join(' · ')}
+          </small>
+        </div>
+        {!hasGuidance && <span className="mcp-state-help">{help}</span>}
+        <small>
+          {testing ? (
+            key('testWait')
+          ) : history && last ? (
+            <>
+              {history} ·{' '}
+              <time dateTime={last.checkedAt}>
+                {new Date(last.checkedAt).toLocaleString(locale === 'zh' ? 'zh-CN' : 'en-US')}
+              </time>
+            </>
+          ) : (
+            key('notTested')
+          )}
+          {!details && ' · ' + source(server)}
+        </small>
+      </div>
+    )
+  }
+
+  function testButton(server: Server, inline = false) {
+    if (!server.enabled || needsMcpRepair(server)) return null
+    const canCancel = inlineTesting && inline && pending.current === server.id
+    const label = inline
+      ? key(canCancel ? 'cancelTest' : 'test')
+      : operation === 'saving'
+        ? t('settings.mcp.savingShort')
+        : operation === 'testing'
+          ? t('settings.mcp.testingShort')
+          : key('test')
+    const accessibleLabel = inline ? label + ' ' + display(server) : label
+    return (
+      <button
+        type="button"
+        data-mm-label={accessibleLabel}
+        aria-label={accessibleLabel}
+        data-mm-sensitive="true"
+        className="btn btn-ghost btn-compact"
+        data-testid={inline ? 'mcp-test-' + server.name : 'mcp-test'}
+        data-testing={canCancel}
+        disabled={busy && !canCancel}
+        onClick={() => {
+          if (canCancel) return cancel()
+          if (server.transport !== 'stdio' || window.confirm(key('confirmRun', { name: server.command })))
+            void operate(server, 'test')
+        }}
+      >
+        {!canCancel && <IconInline name="refresh" />}
+        {label}
+      </button>
+    )
   }
   const title =
     page.kind === 'list'
@@ -435,21 +490,17 @@ export function GlobalMcpSettingsPage({ activeProject, projects, agentStatus, on
     current?.transport !== 'stdio' &&
     !current?.signedIn &&
     !Object.keys(current?.headers ?? {}).some((h) => h.toLowerCase() === 'authorization')
-  const connected = probe?.status === 'connected' && probe.tools.length > 0
-  const runtime =
-    current &&
-    agentStatus?.mcpServers?.find((s) => s.name === current.name && s.configSignature === current.configSignature)
-  const liveFailure = runtime?.status === 'failed' || runtime?.status === 'needs-auth'
+  const hasTestedTools = probe?.status === 'connected' && probe.tools.length > 0
   const needsAuth =
-    probe?.status === 'needs-auth' ||
-    runtime?.status === 'needs-auth' ||
+    currentView?.kind === 'auth' ||
+    (currentView?.kind !== 'connected' && probe?.status === 'needs-auth') ||
     (!!current?.requiresLogin && !current.signedIn)
   const showDemo =
     current &&
     preset?.demo &&
     canRememberMcpTool(current, preset.demo.name) &&
     probe?.tools.some((tool) => tool.name === preset.demo?.name)
-  const hasError = probe?.status === 'failed' || probe?.status === 'needs-auth'
+  const hasError = currentView?.kind !== 'connected' && (probe?.status === 'failed' || probe?.status === 'needs-auth')
   const repairRequired = current && needsMcpRepair(current)
   const replaceToken = !!(
     current &&
@@ -507,7 +558,10 @@ export function GlobalMcpSettingsPage({ activeProject, projects, agentStatus, on
           </button>
         )}
       </header>
-      <div className="mcp-feedback" hidden={!!settings && !status && !error && save.status === 'idle'}>
+      <div
+        className="mcp-feedback"
+        hidden={inlineTesting || (!!settings && !status && !error && save.status === 'idle')}
+      >
         <SaveStatusIndicator status={save.status} message={save.message} testId="global-mcp-save-status" />
         {status && <p role="status">{status}</p>}
         {busy && operation !== 'saving' && (
@@ -570,36 +624,24 @@ export function GlobalMcpSettingsPage({ activeProject, projects, agentStatus, on
               </div>
               <div className="mcp-list" data-testid="mcp-connections">
                 {servers.map((server) => (
-                  <div className="mcp-line" key={server.id}>
+                  <div className="mcp-line mcp-connection" key={server.id}>
                     <SymbolMark preset={presetFor(server)} local={server.transport === 'stdio'} />
-                    <div className="mcp-copy">
-                      <strong>{display(server)}</strong>
-                      <span>
-                        {statusOf(server)}
-                        {server.enabled ? ' · ' + scopeLabel(server) : ''}
-                      </span>
-                      <small>
-                        {source(server)}
-                        {settings.mcpServerProbeCache[server.name]
-                          ? ' · ' +
-                            key('checked', {
-                              time: new Date(settings.mcpServerProbeCache[server.name].checkedAt).toLocaleString(),
-                            })
-                          : ''}
-                      </small>
+                    {connectionSummary(server)}
+                    <div className="mcp-connection-actions">
+                      {testButton(server, true)}
+                      <button
+                        data-mm-label={key('manage') + ' ' + display(server)}
+                        type="button"
+                        className="btn btn-ghost btn-compact"
+                        disabled={busy}
+                        data-testid={'mcp-manage-' + server.name}
+                        aria-label={key('manage') + ' ' + display(server)}
+                        onClick={() => open(server)}
+                      >
+                        {key('manage')}
+                        <IconInline name="forward" />
+                      </button>
                     </div>
-                    <button
-                      data-mm-label={key('manage') + ' ' + display(server)}
-                      type="button"
-                      className="btn btn-ghost btn-compact"
-                      disabled={busy}
-                      data-testid={'mcp-manage-' + server.name}
-                      aria-label={key('manage') + ' ' + display(server)}
-                      onClick={() => open(server)}
-                    >
-                      {key('manage')}
-                      <IconInline name="forward" />
-                    </button>
                   </div>
                 ))}
               </div>
@@ -698,53 +740,14 @@ export function GlobalMcpSettingsPage({ activeProject, projects, agentStatus, on
           {current && (
             <div className="mcp-details" data-testid="mcp-details">
               <div className="mcp-group">
-                <div className="mcp-line">
+                <div className="mcp-line mcp-connection">
                   <SymbolMark preset={preset} local={current.transport === 'stdio'} />
-                  <div className="mcp-copy" role="status">
-                    <strong>{operation === 'testing' ? key('testWait') : statusOf(current)}</strong>
-                    <span>
-                      {scopeLabel(current)}
-                      {current.signedIn ? ' · ' + key('signedIn') : ''}
-                    </span>
-                    {probe?.status === 'connected' &&
-                      agentStatus?.mcpServers?.some(
-                        (s) =>
-                          s.configSignature === current.configSignature && ['failed', 'needs-auth'].includes(s.status),
-                      ) && <small>{key('lastPassed', { count: probe.tools.length })}</small>}
-                    {probe && <small>{key('checked', { time: new Date(probe.checkedAt).toLocaleString() })}</small>}
-                  </div>
-                  {current.enabled && (
-                    <button
-                      data-mm-label={key('test')}
-                      data-mm-sensitive="true"
-                      className="btn btn-ghost btn-compact"
-                      data-testid="mcp-test"
-                      disabled={busy}
-                      onClick={() => {
-                        if (
-                          current.transport !== 'stdio' ||
-                          window.confirm(key('confirmRun', { name: current.command }))
-                        )
-                          void operate(current, 'test')
-                      }}
-                    >
-                      <IconInline name="refresh" />
-                      {operation === 'saving'
-                        ? t('settings.mcp.savingShort')
-                        : operation === 'testing'
-                          ? t('settings.mcp.testingShort')
-                          : key('test')}
-                    </button>
-                  )}
+                  {connectionSummary(current, true)}
+                  {testButton(current)}
                 </div>
                 {repairRequired && (
                   <div className="mcp-warning">
                     <p>{key('legacyRepair')}</p>
-                  </div>
-                )}
-                {!hasError && liveFailure && enabled && (
-                  <div className="mcp-warning">
-                    <p>{key(needsAuth ? 'issue.auth' : 'liveHelp')}</p>
                   </div>
                 )}
                 {hasError && current.enabled && (
@@ -821,7 +824,7 @@ export function GlobalMcpSettingsPage({ activeProject, projects, agentStatus, on
                   </button>
                 </div>
               </div>
-              {connected && enabled && !needsAuth && (supported || showDemo) && (
+              {hasTestedTools && enabled && !needsAuth && (supported || showDemo) && (
                 <div className="mcp-group">
                   <h2 className="settings-section-heading">
                     {key(!showDemo && agentStatus?.health === 'unconfigured' ? 'nextStep' : 'try')}
@@ -878,7 +881,6 @@ export function GlobalMcpSettingsPage({ activeProject, projects, agentStatus, on
                       </a>
                     ) : (
                       <>
-                        <p className="mcp-note">{runtime?.status === 'connected' ? key('loaded') : key('nextTurn')}</p>
                         <div className="mcp-actions">
                           <button
                             data-mm-label={key('tryInChat')}
@@ -898,7 +900,7 @@ export function GlobalMcpSettingsPage({ activeProject, projects, agentStatus, on
                     ))}
                 </div>
               )}
-              {connected && (
+              {hasTestedTools && (
                 <details className="mcp-group mcp-tools">
                   <summary data-mm-label={key('tools')}>
                     {key('tools')} · {probe.tools.length}

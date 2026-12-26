@@ -552,3 +552,27 @@ button.mem-row {
     padding-inline: 18px;
   }
 }
+
+button.mem-nav.mem-subnav {
+  padding-inline-start: 26px;
+}
+.mem-import {
+  max-height: 47vh;
+  overflow: auto;
+}
+.mem-import > div {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(108px, 30%);
+  align-items: center;
+  gap: 8px;
+  padding: 4px 0;
+  border-bottom: 1px solid var(--mem-line);
+}
+.mem-import label span {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.mem-import small {
+  color: var(--mem-muted);
+}

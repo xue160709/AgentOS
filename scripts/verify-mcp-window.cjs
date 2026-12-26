@@ -151,7 +151,123 @@ async function verify({
       } else await home()
       pass(key + ' live tools/list and a real read-only call succeeded only for the current project')
     }
-  } else await home()
+  } else {
+    await home()
+    // Reproduce the status case using a saved test, never a real npx package or personal config.
+    const saved = await store.saveGlobalMcpSettings({
+      mcpServers: [{ name: 'chrome-dev', enabled: true, transport: 'stdio', command: 'npx', args: ['--version'] }],
+    })
+    assert.equal(saved.ok, true)
+    const { name, configSignature } = saved.settings.mcpServers[0]
+    const probe = {
+      serverName: name,
+      configSignature,
+      status: 'connected',
+      checkedAt: '2026-12-26T09:14:48.000Z',
+      tools: Array.from({ length: 38 }, (_, i) => ({ name: 'tool_' + i })),
+    }
+    await store.saveGlobalMcpProbeSnapshot(probe)
+    main.webContents.reload()
+    await see(id('manage-chrome-dev'))
+    await snap('14-idle')
+    const expectState = async (kind, timeout = 5000) =>
+      see(id('state-chrome-dev') + '[data-state="' + kind + '"]', timeout)
+    const turn = (active, status, toolCount = 3) => {
+      mcpFixture.status = {
+        backendId: 'claude-code',
+        active,
+        mcpServers: [{ name, configSignature, status, toolCount }],
+      }
+    }
+    const update = () => run("window.dispatchEvent(new CustomEvent('agentos:project-agent-settings-changed'))")
+    const rowText = () => run('document.querySelector("[data-testid=mcp-connections]").innerText')
+    await expectState('idle')
+    assert.match(await rowText(), /未连接/)
+    assert.match(await rowText(), /自动连接/)
+    assert.match(await rowText(), /上次测试通过.*38 个工具/)
+    assert.doesNotMatch(await rowText(), /已连接/)
+    await run('window.confirm=()=>{window.localTestPrompts=(window.localTestPrompts||0)+1;return false};void 0')
+    await press('test-chrome-dev')
+    assert.equal(await run('window.localTestPrompts'), 1)
+    assert.equal((await global()).mcpServerProbeCache[name].checkedAt, probe.checkedAt)
+    turn(true, 'pending')
+    await update()
+    await expectState('connecting')
+    assert.match(await rowText(), /连接中/)
+    await snap('19-connecting')
+    turn(true, 'connected')
+    await expectState('connected', 9000)
+    assert.match(await rowText(), /已连接/)
+    assert.match(await rowText(), /3 个工具/)
+    assert.match(await rowText(), /上次测试通过.*38 个工具/)
+    await snap('15-active')
+    turn(true, 'connected', 0)
+    await update()
+    await until(async () => (await rowText()).includes('本轮对话没有可用的工具'), 'zero live tools')
+    assert.match(await rowText(), /上次测试通过.*38 个工具/)
+    turn(true, 'connected')
+    delete mcpFixture.status.mcpServers[0].toolCount
+    await update()
+    await until(async () => (await rowText()).includes('当前对话已连上此服务'), 'unreported tool count')
+    assert.doesNotMatch(await rowText(), /0 个工具|没有可用的工具/)
+    turn(true, 'connected')
+    await update()
+    await until(async () => (await rowText()).includes('3 个工具'), 'live count restored')
+    pass('Zero tools and an unknown count are distinct from each other and from the test history')
+    await press('manage-chrome-dev')
+    await expectState('connected')
+    await snap('16-active-details')
+    assert.match(await body(main), /上次测试发现的工具与权限/)
+    mcpFixture.status = { backendId: 'claude-code', active: true, mcpServers: [] }
+    await update()
+    await expectState('notLoaded')
+    assert.match(await body(main), /状态待确认/)
+    assert.doesNotMatch(await body(main), /已连接/)
+    turn(true, 'connected')
+    await expectState('connected', 9000)
+    turn(false, 'connected')
+    await expectState('idle', 9000)
+    await home()
+    await expectState('idle')
+    turn(true, 'failed')
+    await update()
+    await expectState('liveFailed')
+    await snap('17-failed')
+    assert.match(await rowText(), /连接失败/)
+    assert.match(await rowText(), /上次测试通过.*38 个工具/)
+    turn(true, 'needs-auth')
+    await update()
+    await expectState('auth')
+    assert.match(await rowText(), /需要验证/)
+    turn(true, 'connected')
+    mcpFixture.status.mcpServers[0].configSignature = 'old-version'
+    await update()
+    await expectState('notLoaded')
+    assert.doesNotMatch(await rowText(), /已连接/)
+    pass('Missing live status, an old configuration and authentication failure never keep a green badge')
+    mcpFixture.status = { backendId: 'codex', capabilities: { mcpServers: false } }
+    await update()
+    await expectState('unsupported')
+    assert.match(await rowText(), /上次测试通过/)
+    assert.doesNotMatch(await rowText(), /已连接/)
+    mcpFixture.status = { backendId: 'claude-code' }
+    await run("localStorage.setItem('CodeX-UI-Template-locale-v1', 'en')")
+    main.webContents.reload()
+    await expectState('idle', 12000)
+    assert.match(await rowText(), /Disconnected/)
+    assert.match(await rowText(), /Last test passed.*38 tools/)
+    await snap('20-english')
+    await run("localStorage.setItem('CodeX-UI-Template-locale-v1', 'zh')")
+    pass('English status, last test and actions fit the same window')
+    assert.equal((await store.saveGlobalMcpSettings({ mcpServers: [] })).ok, true)
+    main.webContents.reload()
+    await see(id('preset-learn'))
+    assert.equal(await count(main, id('manage-chrome-dev')), 0)
+    assert.equal(mcpFixture.requests.length, 0)
+    pass(
+      'MCP separates the last 38-tool test from a live turn, updates on connect and close, and asks before a local test',
+    )
+  }
   await press('add')
   await press('link')
   await see('.mcp-form input')
@@ -214,6 +330,13 @@ async function verify({
   require('electron').nativeTheme.themeSource = 'dark'
   await until(() => run('window.matchMedia("(prefers-color-scheme: dark)").matches'), 'native dark theme')
   await snap('08-narrow')
+  const checked = (await global()).mcpServerProbeCache.local.checkedAt
+  await run('window.confirm=()=>true;void 0')
+  await press('test-local')
+  await until(async () => (await global()).mcpServerProbeCache.local?.checkedAt > checked, 'inline test recorded')
+  await see(id('manage-local') + ':enabled')
+  await see(id('state-local') + '[data-state="idle"]')
+  pass('A local test from the list updated the saved timestamp and returned to idle')
   await press('manage-local')
   await see(id('edit'))
   await run('window.confirm=()=>true;void 0')
@@ -318,7 +441,7 @@ async function verify({
   await press('manage-slow')
   await press('test')
   await until(() => fs.existsSync(worked), 'started slow fixture')
-  const pid = Number(fs.readFileSync(worked, 'utf8'))
+  let pid = Number(fs.readFileSync(worked, 'utf8'))
   await press('cancel')
   await until(() => {
     try {
@@ -330,6 +453,22 @@ async function verify({
   }, 'cancel freed the process')
   assert.ok(!(await global()).mcpServerProbeCache.slow)
   await home()
+  await press('test-slow')
+  await until(() => Number(fs.readFileSync(worked, 'utf8')) !== pid, 'inline slow test started')
+  pid = Number(fs.readFileSync(worked, 'utf8'))
+  await see(id('test-slow') + '[data-testing=true]')
+  await snap('18-testing')
+  await press('test-slow')
+  await until(() => {
+    try {
+      process.kill(pid, 0)
+      return false
+    } catch {
+      return true
+    }
+  }, 'inline cancel freed the process')
+  assert.ok(!(await global()).mcpServerProbeCache.slow)
+  pass('Inline cancellation releases the local process and never writes a false test result')
   await press('project-permissions')
   await see('.agent-mcp-installed__head button:enabled')
   assert.equal(Number(fs.readFileSync(worked, 'utf8')), pid)
@@ -357,6 +496,7 @@ async function verify({
   await press('test')
   await see(id('recovery-hint'))
   await snap('10-recovery')
+  assert.doesNotMatch(await body(main), /在「管理」中查看失败原因/)
   await press('edit')
   await fill(id('command'), node)
   await fill(id('args'), filename)

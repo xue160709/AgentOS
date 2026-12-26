@@ -83,8 +83,10 @@ function withProjectMcpProbeStatus(
   if (!agentModeResult?.ok) return snapshot
   const enabledServers = agentModeResult.settings.mcpServers.filter((server) => server.enabled)
   const runtimeByName = new Map((snapshot.mcpServers ?? []).map((server) => [server.name, server]))
-  const mcpServers = enabledServers.map(server => mcpStatus(server,true,
-    agentModeResult.settings.mcpServerProbeCache[server.name],runtimeByName.get(server.name),mcpSupported(snapshot)))
+  const mcpServers = enabledServers.map(server => mcpStatus(
+    server, true, agentModeResult.settings.mcpServerProbeCache[server.name],
+    runtimeByName.get(server.name), mcpSupported(snapshot), snapshot.active,
+  ))
   return {
     ...snapshot,
     health: statusHealthWithMcpServers(snapshot, mcpServers),
@@ -410,12 +412,22 @@ export function AppShellWorkspace({
     setAgentStatusSnapshot(null)
   }, [agentStatusRequest])
 
+  const viewingMcp = activeViewId === 'settings' && settingsCategory === 'mcp'
   useEffect(() => {
     void refreshAgentStatus(false)
     const update = () => void refreshAgentStatus(false)
     window.addEventListener('agentos:project-agent-settings-changed',update)
     return () => window.removeEventListener('agentos:project-agent-settings-changed',update)
-  }, [activeThreadRunning, refreshAgentStatus])
+  }, [activeThreadRunning, refreshAgentStatus, viewingMcp])
+
+  // 只在查看状态且聊天仍在运行时读取已有会话，不启动测试、不恢复 CLI，也不并发堆积请求。
+  const watchingMcp = viewingMcp || (agentSettingsOpen && agentSettingsPanel === 'mcp') || agentStatusOpen
+  useEffect(() => {
+    if (!watchingMcp || agentStatusLoading || !(activeThreadRunning || agentStatusSnapshot?.active)) return
+    if (!mcpSupported(agentStatusSnapshot) || agentStatusSnapshot?.mcpServers?.length === 0) return
+    const timer = window.setTimeout(() => void refreshAgentStatus(false), 3000)
+    return () => window.clearTimeout(timer)
+  }, [watchingMcp, activeThreadRunning, agentStatusLoading, agentStatusSnapshot, refreshAgentStatus])
 
   useEffect(() => {
     const threadId = activeThread?.id
@@ -457,7 +469,7 @@ export function AppShellWorkspace({
   }, [refreshAgentStatus])
 
   useEffect(() => {
-    if (!agentStatusOpen) return
+    if (!watchingMcp) return
     const refresh = () => void refreshAgentStatus(false)
     const unsubscribe = window.claudeChat?.onEvent((event) => {
       if (
@@ -476,7 +488,7 @@ export function AppShellWorkspace({
       window.removeEventListener(CLAUDE_AGENT_SETTINGS_CHANGED_EVENT, refresh)
       window.removeEventListener(CLAUDE_AGENT_MODEL_CATALOG_CHANGED_EVENT, refresh)
     }
-  }, [agentStatusOpen, refreshAgentStatus])
+  }, [watchingMcp, refreshAgentStatus])
 
   useEffect(() => {
     const onOpenSearch = (event: Event) => {

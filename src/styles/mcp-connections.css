@@ -91,6 +91,57 @@
   gap: 2px;
   min-width: 0;
 }
+.mcp-line.mcp-connection {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+}
+.mcp-connection-title,
+.mcp-connection-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+}
+.mcp-connection-actions {
+  gap: 8px;
+}
+.mcp-copy .mcp-state {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 1px 7px;
+  border-radius: var(--radius-full);
+  font-weight: var(--font-weight-medium);
+  color: color-mix(
+    in srgb,
+    var(--mcp-state-color, var(--color-token-text-secondary)) 90%,
+    var(--color-token-foreground)
+  );
+  background: color-mix(in srgb, currentColor 9%, transparent);
+}
+.mcp-state::before {
+  content: '';
+  width: 6px;
+  height: 6px;
+  flex: none;
+  border-radius: 50%;
+  background: currentColor;
+}
+.mcp-state[data-state='connected'] {
+  --mcp-state-color: var(--color-token-success-foreground);
+}
+.mcp-state[data-state='connecting'] {
+  --mcp-state-color: var(--color-token-info-foreground);
+}
+.mcp-state:is([data-state='repair'], [data-state='auth'], [data-state='empty'], [data-state='noModel']) {
+  --mcp-state-color: var(--color-token-warning-foreground);
+}
+.mcp-state:is([data-state='testFailed'], [data-state='liveFailed'], [data-state='lastFailed']) {
+  --mcp-state-color: var(--color-token-danger-foreground);
+}
+.mcp-copy .mcp-state-help {
+  color: var(--color-token-text-primary);
+}
 .mcp-mark {
   flex: none;
   display: grid;
@@ -292,6 +343,17 @@
   .mcp-list .mcp-line,
   .mcp-group {
     padding: 12px;
+  }
+  .mcp-line.mcp-connection {
+    grid-template-columns: auto minmax(0, 1fr);
+  }
+  .mcp-connection .mcp-copy {
+    min-width: 0;
+  }
+  .mcp-connection-actions,
+  .mcp-connection > button {
+    grid-column: 2;
+    justify-self: start;
   }
   .mcp-presets .mcp-line {
     display: grid;

@@ -17,12 +17,12 @@ import os from 'node:os'
 
 const exe = path.resolve(
   import.meta.dirname,
-  '../target/debug/userbank-memory' + (process.platform === 'win32' ? '.exe' : ''),
+  '../target/debug/agentos-memory' + (process.platform === 'win32' ? '.exe' : ''),
 )
 function setup(t) {
   const home = realpathSync(mkdtempSync(path.join(os.tmpdir(), 'agentos-hook-')))
   t.after(() => rmSync(home, { recursive: true, force: true }))
-  const root = path.join(home, '.userbank')
+  const root = path.join(home, '.agentos/memory')
   const a = path.join(home, 'a', 'same name'),
     b = path.join(home, 'b', 'same name')
   for (const d of [root, a, b]) mkdirSync(d, { recursive: true })
@@ -172,11 +172,12 @@ test('AC-W04: long-term write, idempotence, version conflict, isolation and revo
   ask('codex', 'one', '改导出')
   stop('codex', 'one', '已完成离线模式导出 CSV 的改动。')
   const forget = { scope: 'project', request_id: 'forget', id: next.id, base: next.revision, reason: '撤回' }
-  assert.equal(run(['forget'], forget).status, 'forgotten')
-  assert.equal(run(['forget'], forget).status, 'forgotten')
-  assert.deepEqual(ask('claude', 'two'), {})
-  assert.equal(run(['search', '--scope', 'project']).total, 0)
-  run(['read', next.id, '--scope', 'project'], undefined, a, false)
+  const pending = run(['forget'], forget)
+  assert.equal(pending.status, 'pending')
+  assert.equal(run(['forget'], forget).id, pending.id)
+  assert.match(JSON.stringify(ask('claude', 'two')), /CSV/)
+  assert.equal(run(['search', '--scope', 'project']).total, 1)
+  assert.match(run(['read', next.id, '--scope', 'project']).body, /CSV/)
   const pref = run(['write'], {
     ...request,
     scope: 'personal',
@@ -350,4 +351,18 @@ test('AC-W03: private and audit turns cannot create a checkpoint or copy absolut
     stop('codex', 'source', answer)
     assert.deepEqual(ask('claude', 'handoff'), {}, prompt)
   }
+})
+
+test('standalone profile lookup skips quoted questions, does not require project access or checkpoint profile answers', t => {
+  const { ask,run,bind,stop,hook,root,a } = setup(t)
+  run(['write'],{scope:'personal',kind:'identity',title:'Synthetic',body:'Example curator',request_id:'id1'})
+  for(const client of ['codex','claude','agy']) {
+    assert.match(JSON.stringify(ask(client,client,'我是谁')),/Example curator/)
+    stop(client,client,'已完成 Example curator 的报告，修改了 app.ts。')
+  }
+  assert.deepEqual(ask('codex','other'),{})
+  bind([])
+  assert.match(JSON.stringify(ask('claude','new','我是谁')),/Example curator/)
+  assert.deepEqual(ask('claude','new','请翻译我是谁'),{})
+  assert.deepEqual(hook('claude','new','UserPromptSubmit',{prompt:'我是谁'},a,{AGENTOS_MEMORY_HOST:'1'}),{})
 })

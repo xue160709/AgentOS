@@ -4,12 +4,14 @@
 
 ## 1　哪些数据放在哪里
 
+桌面、独立客户端和打包程序使用 `agentos-memory`。首次使用时，仅当新库不存在且旧目录 `~/.userbank` 有 AgentOS 配置时，锁定旧库并复制记忆相关文件到私有临时目录，成功后整体改名。保留原件，不合并、不双写。初始化标记避免删除新库后重新导入旧授权。旧服务仍单独使用原件，两边后续撤权互不生效。独立 DSH 只安装 Skill，AgentOS 内由宿主负责交接。
+
 | 位置 | 用途 |
 |---|---|
-| `~/.userbank/memories/`、`confirmed/`、`history/` | 兼容个人 Markdown、字节确认凭证及历史。未确认、被撤回、手改、待审或归档的版本均不对 Agent 提供 |
-| `~/.userbank/agentos.json` | 本机个人直写开关、项目主目录与附加目录、授权代次及使用记录保留期 |
-| `~/.userbank/work/` | 按项目身份、根目录和授权代次分开的工作交接。仅在本机，24 小时过期 |
-| `~/.userbank/projects/` | 本人私有项目条目、共享确认、历史、变更回执、撤回指纹和旧日报备份。按稳定项目身份与主目录区分 |
+| `~/.agentos/memory/memories/`、`confirmed/`、`history/` | 兼容个人 Markdown、字节确认凭证及历史。未确认、被撤回、手改、待审或归档的版本均不对 Agent 提供 |
+| `~/.agentos/memory/agentos.json` | 本机个人直写开关、项目主目录与附加目录、授权代次及使用记录保留期 |
+| `~/.agentos/memory/work/` | 按项目身份、根目录和授权代次分开的工作交接。仅在本机，24 小时过期 |
+| `~/.agentos/memory/projects/` | 本人私有项目条目、共享确认、历史、变更回执、撤回指纹和旧日报备份。按稳定项目身份与主目录区分 |
 | `memory/entries/<id>.md` | 已授权项目内可共享的长期正文，项目决定和经验各自只有一份正文 |
 | `MEMORY.md` 或已有 `memory.md` | 保留手写内容。只更新 AgentOS 标记内的入口链接 |
 | `memory/decisions.md`、`memory/failures.md` | 指向决定、经验正文的受管目录，保留标记外文字。标记不完整或重复时停止发布 |
@@ -29,7 +31,7 @@
 
 | 位置 | 职责 |
 |---|---|
-| `userbank-core/cli` | 可单独编译的 `userbank-memory` 0.5.0、Rust 共享库、权限和检索、短期 Hook、随包 Skill、独立测试 |
+| `userbank-core/cli` | 可单独编译的 `agentos-memory` 0.5.1、Rust 共享库、权限和检索、短期 Hook、随包 Skill、独立测试 |
 | [AgentOS 桌面适配](../../../native/memory/src/desktop/) | 仅本人可用的编辑与审批接口、旧库、来源、日报迁移。Electron 提供管理页、端配置、宿主交接与发行 |
 | `userbank` 和 `userbank-core/engine` | 原桌面和 0.4 服务，保留现状。只在行为对照和切换演练时作为旧版基准 |
 
@@ -37,7 +39,7 @@
 
 | 程序 | 可做什么 |
 |---|---|
-| `userbank-memory` | 兼容原命令名。只返回获准数据，接受受限的变更与 Hook 事件 |
+| `agentos-memory` | 兼容原命令名。只返回获准数据，接受受限的变更与 Hook 事件 |
 | `agentos-memory-desktop` | 桌面所有者的审批、编辑、历史、授权、来源、旧库、迁移和清理。由[主进程](../../../electron/memory-service.ts)调用，不注册为 Agent 工具 |
 
 主进程只接受自身主窗口顶层文档、已知操作和受限载荷。进程路径来自当前安装包，禁用 shell，正文经标准输入传递，输出限量、超时终止。桌面随机请求标识不提供操作系统级隔离。拥有同一账号文件权限的本机进程仍能访问该账号的文件，项目 Markdown 对有目录权限的人可读。
@@ -52,13 +54,19 @@
 | `read <id>` | 重新核权后返回单条正文与当前 revision |
 | `write` | 标题、正文、分类。新增或返回相同条目。同范围同名异文需先读取、核对再更新 |
 | `update` | ID、base 和完整新内容。旧版本冲突时必须重读 |
-| `forget` | ID、base、原因。只归档明确指定的一条，撤回共享，不物理删除 |
+| `forget` | ID、base、原因。创建待确认建议。批准时复核版本并归档，拒绝或未审批不改变共享记录 |
 | `propose` | 保持旧个人库 add、edit、forget 建议和 pending 状态。仅本人可审批、拒绝与恢复 |
 | `hook codex` / `claude` / `agy` | 端的原生事件通过标准输入传入。宿主调用内部的 agentos 适配分支 |
 
 默认查询个人库中**已确认共享**的条目。直接写入个人库需另外开启。项目命令明确选择 `--scope project`。查询限定 1 至 40 条，overview 默认 10 条，界面本地列表每次展开 60 条。本人界面同时管理私有项、原生资料和待审建议，不能把个人界面总数当作 CLI 可见条数。
 
 变更经标准输入接收 JSON。`write/update/forget` 需要 `scope` 和 `request_id`，同一请求重试沿用原值。变更前核对当前权限、版本和敏感内容。项目 CLI 版本包含本轮授权标识，重新绑定后必须重读。个人条目保持旧字节版本。来源署名不授予权限。成功返回结构化回执，命令失败非零退出，错误不回显正文。示例见 `userbank-core/cli/skill/SKILL.md`，安装后按端替换包内命令路径。
+
+### 个人查询与原生设置
+
+在「记忆 → 个人 → 我的画像」新建或导入 Markdown，默认私有。个人条目按版本共享，跨聊天读取不依赖项目绑定或直接写入开关。「我是谁」等独立提问由宿主直接调用本地 CLI Hook。身份最多返回一条的 360 字片段，优先保留完整段落。偏好或目标最多三条，每条最多 420 字。无匹配时明确告知，禁止让模型扫描原始目录。画像问答不作为项目交接材料。原始文件仍受操作系统权限约束，CLI 共享控制不构成文件系统沙箱。
+
+AgentOS 的 Claude Code 普通聊天加载原生设置，后台探测、仅文本、无记忆及隔离任务保留限制。Codex、agy 和 DSH 按原生启动方式加载配置。四端在 AgentOS 内共用宿主交接。独立 DSH 安装到 `~/.dsh/skills/agentos-memory`（支持 DSH_HOME），不写入其他客户端的 Hook 格式。当前只提供 Skill 与 CLI，退出 AgentOS 后 DSH 没有自动交接。
 
 ### 每一轮如何交接
 
@@ -86,7 +94,7 @@
 
 [上游校验](../../../scripts/userbank-core.cjs)读取 `USERBANK_CORE_DIR` 或同级 `userbank-core` 的 `cli/`，核对锁定版本及内容摘要。只有通过验证的文件进入 Cargo 的临时构建目录。缺件、版本不符、Skill 被改均阻断。升级须先核对上游，再显式更新 `npm run memory:pin`。CI 从 `MixLabPro/userbank-core` 单独检出，指定的版本必须已在上游可见。
 
-[构建脚本](../../../scripts/build-memory.mjs)使用同一份 Rust 库构建两个程序。[打包配置](../../../electron-builder.config.cjs)在 asar 外的 `memory/` 中放入程序、Skill、按需指南与许可证。macOS 地址为 `AgentOS.app/Contents/Resources/memory/userbank-memory`，Windows 位于 `resources/memory/userbank-memory.exe`。本地构建和发布任务都须通过架构、执行权限、缺件及包内读写检查。macOS 把两个程序列入签名路径。正式签名、公证、Windows 真包及升级仍需单独实测。
+[构建脚本](../../../scripts/build-memory.mjs)使用同一份 Rust 库构建两个程序。[打包配置](../../../electron-builder.config.cjs)在 asar 外的 `memory/` 中放入程序、Skill、按需指南与许可证。macOS 地址为 `AgentOS.app/Contents/Resources/memory/agentos-memory`，Windows 位于 `resources/memory/agentos-memory.exe`。本地构建和发布任务都须通过架构、执行权限、缺件及包内读写检查。macOS 把两个程序列入签名路径。正式签名、公证、Windows 真包及升级仍需单独实测。
 
 在「记忆 → 更多」按端合并用户级配置。Codex 使用 `~/.codex/hooks.json` 和 `~/.agents/skills/`，Claude Code 使用 `~/.claude/settings.json` 和 `~/.claude/skills/`，agy 使用 `~/.gemini/config/` 下的 hooks.json 和 skills/。支持既有 Codex、Claude 配置目录覆盖。以文件指纹和精确命令识别本应用添加的内容。冲突时保留原件，不替用户授信。移动后按端修复，断开仅删除仍能核实归属的部分。卸载前先断开。旧脚本若硬编码旧应用路径需在正式切换时迁移。
 

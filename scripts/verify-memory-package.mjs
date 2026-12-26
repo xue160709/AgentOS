@@ -10,7 +10,7 @@ import core from './userbank-core.cjs'
 
 const scratch = mkdtempSync(path.join(tmpdir(), 'memory-package-'))
 const ext = process.platform === 'win32' ? '.exe' : ''
-const names = ['userbank-memory', 'agentos-memory-desktop'].map((n) => n + ext)
+const names = ['agentos-memory', 'agentos-memory-desktop'].map((n) => n + ext)
 const binary = (file) => check.checkMemoryBinary(file, process.platform, process.arch)
 function onlySource() {
   const project = path.join(scratch, 'source')
@@ -86,7 +86,7 @@ try {
   assert.throws(() => binary(missing))
   const upstream = core.verify()
   const version = spawnSync(path.join(bundle, names[0]), ['--version'], { encoding: 'utf8' })
-  assert.equal(version.stdout.trim(), 'userbank-memory ' + upstream.version)
+  assert.equal(version.stdout.trim(), 'agentos-memory ' + upstream.version)
   assert.equal(readFileSync(path.join(bundle, 'LICENSE'), 'utf8'), upstream.files.get('LICENSE'))
   for (const ref of ['SKILL.md', 'references/organize.md']) {
     assert.deepEqual(readFileSync(path.join(bundle, 'skill', ref)), Buffer.from(upstream.files.get('skill/' + ref)))

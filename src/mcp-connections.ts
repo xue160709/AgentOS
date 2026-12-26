@@ -182,18 +182,25 @@ export function mcpStatus(
   probe: AgentMcpServerProbeSnapshot | undefined,
   runtime: ClaudeAgentStatusMcpServer | undefined,
   supported: boolean,
+  turnActive = false,
 ): ClaudeAgentStatusMcpServer {
   const base = { name: server.name }
   if (!enabled) return { ...base, status: 'disabled' }
   if (!supported) return { ...base, status: 'unsupported' }
   if (server.requiresLogin && !server.signedIn) return { ...base, status: 'needs-auth' }
+  // CLI 在每轮回复结束时释放连接。线程上留下的成功或等待状态不代表下一轮仍然在线。
+  if (server.configSignature && runtime?.name === server.name && runtime.configSignature === server.configSignature) {
+    if (runtime.status === 'failed' || runtime.status === 'needs-auth') return runtime
+    if (turnActive && ['connected', 'pending', 'connecting'].includes(runtime.status)) return runtime
+  }
+  // 本轮尚未返回状态时，测试历史不能代替聊天的结果。
+  if (turnActive) return { ...base, status: 'unreported', configSignature: server.configSignature }
   if (
-    runtime &&
-    (!server.configSignature || runtime.configSignature === server.configSignature) &&
-    !['tested', 'untested', 'disabled', 'unsupported'].includes(runtime.status)
-  )
-    return runtime
-  if (probe && probe.configSignature === server.configSignature) {
+    server.configSignature &&
+    probe?.serverName === server.name &&
+    probe.configSignature === server.configSignature &&
+    ['connected', 'failed', 'needs-auth'].includes(probe.status)
+  ) {
     return {
       ...base,
       status: probe.status === 'connected' ? 'tested' : probe.status,
@@ -203,6 +210,41 @@ export function mcpStatus(
     }
   }
   return { ...base, status: 'untested' }
+}
+
+// 列表与详情共享同一判断。测试是独立的一次连接，可以展示历史，但不会让聊天变成已连接。
+export function mcpConnectionView(
+  server: Server,
+  root: string,
+  history: AgentMcpServerProbeSnapshot | undefined,
+  chat: ClaudeAgentStatusSnapshot | null,
+) {
+  const probe =
+    server.configSignature && history?.serverName === server.name && history.configSignature === server.configSignature
+      ? history
+      : undefined
+  const runtime = chat?.mcpServers?.find((entry) => entry.name === server.name)
+  const state = mcpStatus(server, enabledFor(server, root), probe, runtime, mcpSupported(chat), chat?.active)
+  const currentCount = state.status === 'connected' ? state.toolCount : undefined
+  function connectionKind() {
+    if (needsMcpRepair(server)) return 'repair'
+    if (!server.enabled) return 'disabled'
+    if (!root) return 'noProject'
+    if (state.status === 'disabled') return 'outside'
+    if (state.status === 'unsupported') return 'unsupported'
+    if (server.requiresLogin && !server.signedIn) return 'auth'
+    if (!chat) return 'unknown'
+    if (state.status === 'connected') return 'connected'
+    if (state.status === 'pending' || state.status === 'connecting') return 'connecting'
+    if (state.status === 'unreported') return 'notLoaded'
+    if (state.status === 'needs-auth') return 'auth'
+    if (state.status === 'failed' && state.configSignature) return chat.active ? 'liveFailed' : 'lastFailed'
+    if (chat.health === 'unconfigured') return 'noModel'
+    if (state.status === 'failed') return 'testFailed'
+    if (state.status === 'tested' && !state.toolCount) return 'empty'
+    return 'idle'
+  }
+  return { kind: connectionKind(), currentCount, probe }
 }
 
 export function mcpSupported(status: ClaudeAgentStatusSnapshot | null | undefined) {

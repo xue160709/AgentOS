@@ -246,6 +246,8 @@ export class ClaudeCodeBackendAdapter implements AgentBackendAdapter {
       let permissionMode = context.effectivePermissionMode
 
       while (true) {
+        // 每轮和每次重试都会启动新的 CLI，不沿用上一轮的连接。
+        cache.mcpServers = undefined
         let response: ClaudeCliSession | undefined
         try {
           safeConsoleInfo('[ClaudeCodeBackendAdapter] starting CLI query', {
@@ -266,6 +268,7 @@ export class ClaudeCodeBackendAdapter implements AgentBackendAdapter {
 
           response = new ClaudeCliSession({
             executable, cwd: context.cwd, signal: cliAbortController.signal, env: cliEnv,
+            nativeSettings: !context.runtimeRoot && !context.textOnly && !context.isolateSettings,
             additionalDirectories: cliExtraDirectories(context),
             reasoningEffort: context.modelPick?.reasoningEffort,
             agents: context.agents, appendSystemPrompt: context.appendSystemPrompt,
@@ -344,6 +347,10 @@ export class ClaudeCodeBackendAdapter implements AgentBackendAdapter {
           return
         } finally {
           activeTurn.query = undefined
+          if (this.activeTurnByThread.get(context.threadId) === activeTurn) {
+            // 连接随本轮 CLI 关闭。只保留供排查的失败信息。
+            cache.mcpServers = mcpFailures(cache.mcpServers)
+          }
           try {
             await response?.close()
           } catch {
@@ -507,7 +514,12 @@ export class ClaudeCodeBackendAdapter implements AgentBackendAdapter {
       includeMcp ? settledWithin(response.mcpServerStatus(), timeoutMs) : undefined,
       settledWithin(response.getContextUsage(), timeoutMs),
     ])
-    if (mcpServers?.status === 'fulfilled') {
+    // 上一轮的异步查询可能晚于关闭或重试返回，只接收仍归当前 CLI 所有的结果。
+    const currentQuery = this.activeTurnByThread.get(threadId)?.query === response
+    if (currentQuery && mcpServers?.status === 'rejected') {
+      // 超时或无法读取时，等待本轮下一次查询，不能继续显示之前的绿色连接。
+      cache.mcpServers = undefined
+    } else if (currentQuery && mcpServers?.status === 'fulfilled') {
       cache.mcpServers = mcpServers.value
         .filter((server) => !isAgentOsWebSearchServerName(server.name))
         .map((server) => ({
@@ -772,6 +784,10 @@ export class ClaudeCodeBackendAdapter implements AgentBackendAdapter {
 }
 
 // --- Module helpers ---
+
+function mcpFailures(servers: ClaudeThreadCache['mcpServers']) {
+  return servers?.filter((server) => server.status === 'failed' || server.status === 'needs-auth')
+}
 
 function hostFromUrl(value: string): string {
   if (!value.trim()) return ''

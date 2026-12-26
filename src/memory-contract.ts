@@ -17,7 +17,7 @@ export const memoryOperations = [
   'memory_usage',
 ] as const
 export type MemoryOperation = (typeof memoryOperations)[number]
-export type ClientName = 'codex' | 'claude' | 'agy'
+export type ClientName = 'codex' | 'claude' | 'agy' | 'dsh'
 export type MemoryConnection = {
   name: ClientName
   configured: boolean

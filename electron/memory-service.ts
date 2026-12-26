@@ -12,7 +12,7 @@ import {
   type MemorySnapshot,
 } from '../src/memory-contract'
 
-const clients: ClientName[] = ['codex', 'claude', 'agy']
+const clients: ClientName[] = ['codex', 'claude', 'agy', 'dsh']
 const marker = 'agentos-memory'
 const object = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v)
 const executable = (name: string) => name + (process.platform === 'win32' ? '.exe' : '')
@@ -22,11 +22,11 @@ export function memoryPaths(root: string, packaged: boolean, home = os.homedir()
   const dir = packaged ? path.join(root, 'memory') : path.join(root, 'native', 'memory')
   const bin = packaged ? dir : path.join(dir, 'target', 'debug')
   return {
-    cli: path.join(bin, executable('userbank-memory')),
+    cli: path.join(bin, executable('agentos-memory')),
     desktop: path.join(bin, executable('agentos-memory-desktop')),
     skill: packaged ? path.join(dir, 'skill') : path.join(dir, 'target/userbank-core/skill'),
     home,
-    bank: path.join(home, '.userbank'),
+    bank: path.join(home, '.agentos/memory'),
   }
 }
 
@@ -106,6 +106,11 @@ function destinations(paths: Install, name: ClientName) {
   const codex = (custom && process.env.CODEX_HOME) || path.join(home, '.codex')
   const agy = path.join(home, '.gemini', 'config')
   const cli = quote(paths.cli)
+  if (name === 'dsh') {
+    // DSH discovers skills by directory. No Claude-style settings file or hooks.
+    const dir = path.join((custom && process.env.DSH_HOME) || path.join(home, '.dsh'), 'skills', marker)
+    return { dir, file: path.join(dir, 'SKILL.md'), command: cli + ' memory overview --scope personal', events: [] }
+  }
   return {
     file:
       name === 'claude' ? path.join(claude, 'settings.json') : path.join(name === 'agy' ? agy : codex, 'hooks.json'),
@@ -209,7 +214,7 @@ async function inspect(paths: Install, name: ClientName) {
   const skillRoot = path.relative(paths.home, spec.dir).startsWith('..') ? settingsRoot : paths.home
   await guardParents(receipt, paths.home)
   await guardParents(spec.file, settingsRoot)
-  const original = await read(spec.file)
+  const original = name === 'dsh' ? undefined : await read(spec.file)
   const raw = await read(receipt)
   const prior = parse(raw)
   const previous = typeof prior.command === 'string' && prior.target === digest(spec.file) ? prior.command : undefined
@@ -229,7 +234,7 @@ async function inspect(paths: Install, name: ClientName) {
     }),
   )
   const hooks = doc[name === 'agy' ? marker : 'hooks']
-  const installed =
+  const installed = name === 'dsh' ? !!previous && files.every(f => f.old !== undefined) :
     object(hooks) &&
     spec.events.every((e) => {
       const rows = hooks[e]
@@ -299,7 +304,7 @@ export async function connect(paths: Install, name: ClientName, enable: boolean)
   const nextSettings =
     !enable && created && !Object.keys(next).length ? undefined : JSON.stringify(next, null, 2) + '\n'
   changes.push([receipt, raw, enable ? JSON.stringify({ ...receiptData, created }) : undefined])
-  changes.push([spec.file, original, nextSettings])
+  if (name !== 'dsh') changes.push([spec.file, original, nextSettings])
   const written: typeof changes = []
   try {
     for (const change of changes) {
@@ -329,6 +334,21 @@ export class MemoryService {
     private projects: () => MemoryRoot[],
     private reveal: (file: string) => void,
   ) {}
+  // Initialize before reading grants or opt-outs, even if the first action is a chat.
+  private ready?: Promise<void>
+  private prepare() {
+    return this.ready ??= (async () => {
+      const p = this.paths
+      await guardParents(path.join(p.bank, 'agentos.json'), p.home)
+      if (await read(path.join(p.home, '.agentos', '.memory-initialized')) === undefined &&
+          await read(path.join(p.home, '.userbank', 'agentos.json')) !== undefined) {
+        await invoke(p, p.cli, ['memory', 'init'], {}, p.home, 15000)
+      }
+    })().catch(error => {
+      this.ready = undefined
+      throw error
+    })
+  }
   private modeFile(thread: string) {
     if (!thread.trim() || thread.length > 500) throw Error('对话编号无效')
     return path.join(this.paths.bank, 'no-memory', createHash('sha256').update(thread).digest('hex'))
@@ -336,6 +356,7 @@ export class MemoryService {
   async isolated(thread: string): Promise<boolean> {
     // A missing marker is the normal fast path. Read errors fail closed for memory.
     try {
+      await this.prepare()
       return (await read(this.modeFile(thread))) !== undefined
     } catch {
       return true
@@ -344,6 +365,7 @@ export class MemoryService {
   // Project grants outlive the app and are also consumed by standalone
   // processes. Revoke before dropping any previously trusted directory.
   async detachProject(id: string) {
+    await this.prepare()
     const raw = await read(path.join(this.paths.bank, 'agentos.json'))
     if (!raw) return
     const grants = parse(raw).projects
@@ -358,6 +380,9 @@ export class MemoryService {
       const grant = parse(await read(path.join(p.bank, 'agentos.json')))
       const projectEnabled =
         Array.isArray(grant.projects) && grant.projects.some((item) => object(item) && item.id === t.projectId)
+      // Cheap prefilter only. Rust matches the whole question and verifies every shared revision.
+      const profile = !!t.prompt && t.prompt.length <= 120 &&
+        /我是谁|我叫什么|我的(?:身份|个人信息|个人画像|用户画像|画像|职业|写作风格|偏好|目标|需求|关注方向|读者|受众|记忆)|你对我|你记得我|你知道我的|who am i|what do you know about me|my (?:profile|preferences|goals|writing style)/i.test(t.prompt)
       const wantsGuide =
         t.prompt &&
         /记住|记下来|纠正.{0,6}记忆|忘记|忘掉|遗忘|(?:整理|查询|查看|修改|更新|列出|查看|搜索|有哪些).{0,8}记忆|记忆.{0,8}(?:内容|有哪些|整理)|\b(?:remember|forget|recall|(?:list|organize|search|update) (?:my )?memories)\b/i.test(
@@ -366,12 +391,12 @@ export class MemoryService {
         !/(?:不|别|无|跳过|禁用|关闭).{0,6}(?:记住|记忆|记录)|独立(?:审查|评审|验收)|隐私模式|不留痕|\b(?:without|don.t|do not|no) (?:use )?(?:remember|memory)\b|independent (?:review|audit|verification)/i.test(
           t.prompt,
         )
-      if (!projectEnabled && !(grant.personal === true && wantsGuide)) return ''
+      if (!projectEnabled && !profile && !wantsGuide) return ''
       // Rust checks the canonical working directory and project id together. Display paths
       // can differ from their physical forms (for example /var and /private/var on macOS).
       const active = this.projects().find((item) => item.id === t.projectId)
       if (!active || ![active.root, ...active.additional].includes(t.cwd)) return ''
-      const data = projectEnabled
+      const data = projectEnabled || profile
         ? await invoke(
             p,
             p.cli,
@@ -391,8 +416,10 @@ export class MemoryService {
           )
         : null
       const context = object(data) && object(data.hookSpecificOutput) && data.hookSpecificOutput.additionalContext
+      if (typeof context === 'string' && context.startsWith('AgentOS 已通过记忆 CLI')) return context
       const sections = typeof context === 'string' ? [context] : []
       if (wantsGuide) {
+        sections.push(grant.personal === true ? '个人记忆允许直接写入，遗忘须本人确认。' : '个人记忆未授权直接写入，只可提出建议。')
         const guide = await read(path.join(p.skill, 'SKILL.md'))
         if (guide)
           sections.push(guide.replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n/, '').replaceAll('{{CLI}}', () => quote(p.cli)))
@@ -409,6 +436,7 @@ export class MemoryService {
   async action(op: string, raw: unknown) {
     if (!memoryOperations.some((k) => k === op) || !object(raw) || JSON.stringify(raw).length > 1024 * 1024)
       throw Error('记忆请求无效')
+    await this.prepare()
     const paths = this.paths
     if (op === 'memory_isolate_thread') {
       if (typeof raw.thread !== 'string') throw Error('请选择对话')

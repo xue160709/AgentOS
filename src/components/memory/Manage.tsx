@@ -327,9 +327,94 @@ export function Connections({
         </button>
       )}
       <h3>
+        <Link2 size={16} />
+        {tr('Agent 接入', 'Agent connections')}
+      </h3>
+      <p>
+        {tr(
+          'AgentOS 内自动接续已授权项目。独立使用时，按客户端提示信任 Hook。',
+          'AgentOS handles chat handoffs. Install a Skill for standalone clients and review hook trust where supported.',
+        )}
+      </p>
+      {data.connections.map((c) => (
+        <section key={c.name} className="mem-connection">
+          <div className="mem-buttons">
+            <strong>{label(c.name)}</strong>
+            <small>{c.name === 'dsh' ? 'Skill' : 'Skill + Hook'}</small>
+            <small>
+              {c.conflict
+                ? tr('检测到自定义配置', 'Custom configuration')
+                : c.disabled
+                  ? tr('客户端已禁用', 'Disabled by client')
+                  : c.repair
+                    ? tr('需要更新', 'Update required')
+                    : c.configured && c.skill
+                      ? tr('已配置', 'Configured')
+                      : tr('未接入', 'Not connected')}
+            </small>
+            <span className="mem-grow" />
+            <button
+              data-mm-sensitive="true"
+              data-mm-label={tr('复制命令', 'Copy command')}
+              title={c.command}
+              aria-label={tr('复制命令', 'Copy command')}
+              onClick={() =>
+                void run(async () => {
+                  await navigator.clipboard.writeText(c.command)
+                  setCopied(c.name)
+                })
+              }
+            >
+              {copied === c.name ? <Check size={15} /> : <Copy size={15} />}
+            </button>
+            <button
+              data-mm-sensitive="true"
+              data-mm-label={
+                c.configured && (c.skill || c.conflict)
+                  ? tr('断开', 'Disconnect')
+                  : c.repair
+                    ? tr('更新', 'Update')
+                    : tr('接入', 'Connect')
+              }
+              disabled={busy || (c.conflict && !c.configured)}
+              onClick={() =>
+                void run(async () => {
+                  await call('memory_connect', { name: c.name, enabled: !(c.configured && (c.skill || c.conflict)) })
+                  await reload()
+                })
+              }
+            >
+              {c.configured && (c.skill || c.conflict)
+                ? tr('断开', 'Disconnect')
+                : c.repair
+                  ? tr('更新', 'Update')
+                  : tr('接入', 'Connect')}
+            </button>
+          </div>
+          {c.name === 'dsh' && <small>{tr('独立 DSH 使用 Skill 和 CLI。自动交接仅在 AgentOS 聊天中可用。','Standalone DSH uses Skill and CLI. Automatic handoff is available in AgentOS chats only.')}</small>}
+          {c.configured && c.name !== 'dsh' && (
+            <small>
+              {c.name === 'codex'
+                ? tr('在 Codex 的 /hooks 中检查信任。', 'Review trust in Codex /hooks.')
+                : 'Skill · SessionStart · ' + (c.name === 'agy' ? 'PreInvocation' : 'UserPromptSubmit') + ' · Stop'}
+            </small>
+          )}
+          {c.configured && c.name !== 'dsh' && (
+            <div>
+              <small>
+                {data.observed[c.name]
+                  ? tr('最近触发', 'Last triggered') + ' · ' + new Date(data.observed[c.name]! * 1000).toLocaleString()
+                  : tr('近 24 小时未观察到项目交接事件', 'No project hook observed in the last 24h')}
+              </small>
+            </div>
+          )}
+        </section>
+      ))}
+      <h3>
         <ShieldCheck size={16} />
         {tr('本机权限', 'Local access')}
       </h3>
+      <p>{tr('共享一次，已接入的客户端即可跨会话按需读取该版本。撤回后停止提供。遗忘请求需在「待确认」中批准。','Shared versions are available across sessions until revoked. Review removal requests in Suggestions.')}</p>
       <label>
         <input
           data-mm-sensitive="true"
@@ -420,88 +505,6 @@ export function Connections({
           ))}
         </select>
       </details>
-      <h3>
-        <Link2 size={16} />
-        {tr('Agent 接入', 'Agent connections')}
-      </h3>
-      <p>
-        {tr(
-          '接入将为所选客户端安装 Skill 和三个 Hook。请在客户端确认信任，再新开会话。已配置不代表实际触发。',
-          'Install a Skill and three hooks. Review trust in the client and start a new session. Configuration alone does not prove execution.',
-        )}
-      </p>
-      {data.connections.map((c) => (
-        <section key={c.name} className="mem-connection">
-          <div className="mem-buttons">
-            <strong>{label(c.name)}</strong>
-            <small>
-              {c.conflict
-                ? tr('检测到自定义配置', 'Custom configuration')
-                : c.disabled
-                  ? tr('客户端已禁用', 'Disabled by client')
-                  : c.repair
-                    ? tr('需要更新', 'Update required')
-                    : c.configured && c.skill
-                      ? tr('已配置', 'Configured')
-                      : tr('未接入', 'Not connected')}
-            </small>
-            <span className="mem-grow" />
-            <button
-              data-mm-sensitive="true"
-              data-mm-label={tr('复制命令', 'Copy command')}
-              title={c.command}
-              aria-label={tr('复制命令', 'Copy command')}
-              onClick={() =>
-                void run(async () => {
-                  await navigator.clipboard.writeText(c.command)
-                  setCopied(c.name)
-                })
-              }
-            >
-              {copied === c.name ? <Check size={15} /> : <Copy size={15} />}
-            </button>
-            <button
-              data-mm-sensitive="true"
-              data-mm-label={
-                c.configured && (c.skill || c.conflict)
-                  ? tr('断开', 'Disconnect')
-                  : c.repair
-                    ? tr('更新', 'Update')
-                    : tr('接入', 'Connect')
-              }
-              disabled={busy || (c.conflict && !c.configured)}
-              onClick={() =>
-                void run(async () => {
-                  await call('memory_connect', { name: c.name, enabled: !(c.configured && (c.skill || c.conflict)) })
-                  await reload()
-                })
-              }
-            >
-              {c.configured && (c.skill || c.conflict)
-                ? tr('断开', 'Disconnect')
-                : c.repair
-                  ? tr('更新', 'Update')
-                  : tr('接入', 'Connect')}
-            </button>
-          </div>
-          {c.configured && (
-            <small>
-              {c.name === 'codex'
-                ? tr('在 Codex 的 /hooks 中检查信任。', 'Review trust in Codex /hooks.')
-                : 'Skill · SessionStart · ' + (c.name === 'agy' ? 'PreInvocation' : 'UserPromptSubmit') + ' · Stop'}
-            </small>
-          )}
-          {c.configured && (
-            <div>
-              <small>
-                {data.observed[c.name]
-                  ? tr('最近触发', 'Last triggered') + ' · ' + new Date(data.observed[c.name]! * 1000).toLocaleString()
-                  : tr('近 24 小时未观察到项目交接事件', 'No project hook observed in the last 24h')}
-              </small>
-            </div>
-          )}
-        </section>
-      ))}
       <details>
         <summary data-mm-sensitive="true" data-mm-label={tr('本机只读来源', 'Local read-only sources')}>
           {tr('本机只读来源', 'Local read-only sources')}

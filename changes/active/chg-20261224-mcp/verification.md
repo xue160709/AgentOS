@@ -101,3 +101,25 @@ macOS · Node 26.8.1 · Electron 30.5.1 · Vite 5.4.21 · MCP SDK 1.32.3。以�
 隔离版类型检查、控件审计与生产构建通过，W1 离线 11 项、W2 离线主进程和 W3 空项目窗口均通过。首次与构建同时进行的回归中，工作台慢启动用例超时。单独复跑该文件 28/28，通过后以 `node --test --test-concurrency=3 --test-timeout=45000 electron/*.test.mjs` 重跑，717/717 通过。见[提交前结果](evidence/commit-checks.txt)。
 
 这些记录属于开发自检。修订 1 的正式桌面验收按 `project-verify` 单独绑定完整实现提交。本次未安装应用、发布或改动个人项目配置。
+
+<a id="mcp-current-connection"></a>
+
+## 2026-12-26 · 当前对话能否使用 MCP
+
+**开发自检，覆盖 AC-MCP-005、010、011。** 用户截图中的 `chrome-dev` 上次测试发现 38 个工具。测试结束会关闭临时连接，聊天也会在每轮回复结束后关闭连接。原页面没有单独显示此刻的状态。
+
+| 在窗口中做的操作 | 实际结果 |
+| --- | --- |
+| [打开设置](screenshots/mcp-14-idle.png) | 工具名旁显示「未连接」，下方说明发消息时自动连接、回复结束后断开。另列上次测试、工具数和时间。 |
+| [等待连接](screenshots/mcp-19-connecting.png) → [连接成功](screenshots/mcp-15-active.png) | 蓝色「连接中」自动切换到绿色「已连接」。本轮加载 3 个工具，上次测试有 38 个。另核对本轮明确为 0 个时会说明暂无可用工具，服务未报告数量时不虚填 0。[管理页](screenshots/mcp-16-active-details.png)也注明工具清单来自测试。 |
+| 读取中断、更换配置、结束聊天 | 尚未收到本轮结果或配置版本不同，显示「状态待确认」。收到本轮成功结果才恢复绿色。回复结束后恢复「未连接」。 |
+| [本轮加载失败](screenshots/mcp-17-failed.png) | 当前状态显示失败，历史测试通过仍单独保留。需要登录、Agent 不支持和项目未启用均有对应说明。 |
+| [在列表里测试和取消](screenshots/mcp-18-testing.png) | 本机命令先确认。拒绝后未改动上次记录。确认后用临时 Node 服务核对时间更新和取消时的进程退出。[失败详情](screenshots/mcp-status-recovery.png)直接给出修复办法。 |
+| [深色窄窗口](screenshots/mcp-status-narrow.png)和[英文界面](screenshots/mcp-20-english.png) | 770 × 690 窗口按钮移到下一行，1100 × 720 英文窗口显示完整的状态、历史和操作。检查了截图和水平溢出。 |
+
+在 `4169ab2` 的隔离副本中仅复制本次涉及的 12 个源码和测试文件。使用临时项目、账号和服务，未执行用户保存的 `chrome-dev` 命令。聊天状态由测试数据驱动，另用本机替身进程验证 Claude Code 适配器与命令行之间的实际通信。未向真实模型发消息，未登录第三方。
+
+- 先复现了结束后沿用旧的已连接状态、查询失败后仍然亮绿灯。修复后两条回归均通过。窗口初验发现失败详情仍指向「管理」，已改为在当前页直接展示原因。
+- `npm run typecheck`、`npm run audit:omni-controls`、`./node_modules/.bin/vite build` 通过。MCP、Claude Code 适配器和桌面接口专项 49 项通过。
+- `./node_modules/.bin/electron scripts/verify-voice-window.cjs --mcp` 离线 17 项通过。隔离窗口没有注册微信的 IPC 处理程序，启动日志有对应提示。另用 `scripts/verify-mcp-main.cjs` 启动完整主进程，常规及 `--empty-project` 两个流程均通过，覆盖授权、取消、重开和空项目。
+- 首次 Electron 全量并发回归 956/957，失败项为开发服务器 Next 锁检查。该用例所在文件在并发期间单跑仍失败。锁查询限时 1 秒，另测同机 `lsof` 读取临时文件耗时 1.25 至 1.52 秒。空闲后该文件 28/28，`node --test --test-concurrency=1 --test-timeout=45000 electron/*.test.mjs` 串行回归 957/957。未改动锁检测及其断言。最后调整状态文字对比度、零工具和模型提示后，重新通过类型检查、控件审计、构建、49 项专项、17 项窗口检查与两条主进程流程。
