@@ -86,7 +86,7 @@ export function ShelfView() {
 
 export function ShelfContents({ shelf, pins, result }: { shelf: Shelf; pins: Pin[]; result?: Resolution[] }) {
   const { materials, uses, relations } = shelf
-  const { call, writingAvailable } = useReaderHost()
+  const { call, writingAvailable, sharedDesk } = useReaderHost()
   const [filter, setFilter] = useState('')
   const matches = (p: Pin) => p.title.toLowerCase().includes(filter.trim().toLowerCase())
   const checked = new Map(pins.map((p, i) => [pinKey(p), result?.[i]]))
@@ -99,7 +99,7 @@ export function ShelfContents({ shelf, pins, result }: { shelf: Shelf; pins: Pin
   )
   return (
     <div className="lk">
-      {!writingAvailable && <small>素材和关联仅保存在本项目。点击“送到写作”并确认摘录，才能在写作项目中引用。</small>}
+      {!writingAvailable && <small>{sharedDesk ? '素材与关联在已关联的项目中可见。' : '素材和关联仅保存在本项目。'}点击“送到写作”并确认摘录，才能在写作项目中引用。</small>}
       {!pins.length ? (
         <p>打开日报，点击“加入写作素材”，或在“查找关联”里连接两条资料。</p>
       ) : (

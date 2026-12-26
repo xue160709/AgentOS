@@ -59,6 +59,8 @@ export function Editor(props: Props) {
   const [menu, setMenu] = useState<Menu>()
   const [composing, setComposing] = useState(false)
   const pending = useRef(new Map<string, Attachment>())
+  const activeVersion = useRef(0)
+  useLayoutEffect(() => () => { activeVersion.current++ }, [active, article.id])
   const reload = useRef<(text: string) => void>(undefined)
   useLayoutEffect(() => {
     latest.current = props
@@ -72,12 +74,16 @@ export function Editor(props: Props) {
   async function readFiles(files: File[]) {
     const existing = latest.current.draft?.images.length ?? 0
     if (files.length + existing > 32) throw new Error('请先保存已粘贴的图片，再继续添加。')
+    const version = activeVersion.current
     const images = await Promise.all(files.map(attachment))
+    // 文件读取结束时页面可能已经切走又返回，不把旧图片写入新的编辑位置。
+    if (version !== activeVersion.current || !latest.current.active) throw Error('已切换编辑位置，请重新选择图片。')
     for (const file of images) pending.current.set('attachments/' + file.name, file)
     return images
   }
   async function addImages(view: EditorView, files: File[], at?: number) {
     const doc = view.state.doc
+    const version = activeVersion.current
     const { from, to } = view.state.selection
     try {
       const images = await readFiles(files)
@@ -90,7 +96,7 @@ export function Editor(props: Props) {
       view.dispatch(commit(tr))
       view.focus()
     } catch (error) {
-      if (!view.isDestroyed) onError(message(error))
+      if (!view.isDestroyed && version === activeVersion.current) onError(message(error))
     }
   }
 

@@ -1,10 +1,17 @@
 import { createInterface } from 'node:readline'
 import { once } from 'node:events'
-import { createReader } from './service.mjs'
+import { createReader, snapshotRequest } from './service.mjs'
 
 // The host fixes the root at process creation. IPC accepts only a request ID and
 // one of two business calls. There is no root override, SQL, sync or mutation RPC.
-const reader = createReader(process.env.AGENTOS_READER_ROOT, process.env.AGENTOS_READER_SNAPSHOT_ROOT)
+const prefixStats = new Map(JSON.parse(process.env.AGENTOS_READER_PREFIX_STATS ?? '[]').map(
+  ([path,info]) => [path,{ ...info, isDirectory:() => true }],
+))
+const reader = createReader(
+  process.env.AGENTOS_READER_ROOT, process.env.AGENTOS_READER_SNAPSHOT_ROOT,
+  process.env.AGENTOS_READER_AGENT_ROOT, process.env.AGENTOS_READER_AGENT_SNAPSHOT_ROOT,
+  process.env.AGENTOS_READER_SOURCES ? JSON.parse(process.env.AGENTOS_READER_SOURCES) : undefined, prefixStats,
+)
 async function request(line) {
   let id = null
   try {
@@ -17,7 +24,8 @@ async function request(line) {
         Object.keys(msg).some(k => !['id','method','args'].includes(k))) {
       return { id, ok:false, error:'无效的只读请求。' }
     }
-    return { id, ok:true, value:await reader[msg.method](...msg.args) }
+    const value = await reader[msg.method](...msg.args)
+    return value[snapshotRequest] ? { id, ok:true, snapshots:value[snapshotRequest] } : { id, ok:true, value }
   } catch {
     return { id, ok:false, error:'无法处理此读取请求。' }
   }

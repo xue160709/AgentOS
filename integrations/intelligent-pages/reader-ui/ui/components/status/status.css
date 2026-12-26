@@ -1,0 +1,96 @@
+.agentos-reader .readerStatus {
+  max-width: 840px;
+  overflow-wrap: anywhere;
+}
+.agentos-reader .readerStatus p {
+  margin: 8px 0;
+  font: var(--text-base)/1.7 var(--sans);
+  color: inherit;
+}
+.agentos-reader .readerStatus :is(.muted, small, .filePath),
+.agentos-reader .readerStatus .statusControls span {
+  color: var(--soft);
+  font-size: var(--text-sm);
+}
+.agentos-reader .readerStatus .statusWarning { color: var(--color-token-warning-foreground); }
+.agentos-reader .readerStatus :is(.sourceActions, .statusControls) { margin: 10px 0; }
+.agentos-reader .readerStatus table {
+  border-collapse: collapse;
+  font-size: var(--text-sm);
+  line-height: 1.6;
+}
+.agentos-reader .readerStatus :is(th, td) {
+  border-bottom: 1px solid var(--stroke);
+  padding: 9px 10px 9px 0;
+  text-align: start;
+  white-space: nowrap;
+}
+.agentos-reader .readerStatus td:first-child { min-width: 145px; max-width: 240px; white-space: normal; }
+.agentos-reader .statusShelves {
+  display: grid;
+  grid-template-columns: repeat(auto-fill,minmax(min(218px,100%),1fr));
+  column-gap: 24px;
+}
+.agentos-reader .statusShelves a {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--stroke);
+}
+.agentos-reader .statusShelves span { font: var(--text-sm)/1.6 var(--digits); color: var(--soft); }
+.agentos-reader .statusReview {
+  border-block: 1px solid var(--stroke);
+  margin: 22px 0;
+  padding: 10px 0;
+}
+.agentos-reader .readerStatus .statusControls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+}
+.agentos-reader .readerStatus .statusControls h2 { margin: 0 auto 0 0; }
+.agentos-reader .statusReview :is(button, select) {
+  padding: 5px 10px;
+  border: 1px solid var(--stroke);
+  border-radius: 6px;
+  font: var(--text-sm)/1.5 var(--sans);
+  color: var(--ink);
+  background: var(--bg);
+  cursor: pointer;
+}
+.agentos-reader .statusReview button[aria-pressed="true"],
+.agentos-reader .statusReview button:hover:not(:disabled) { background: var(--pale); color: var(--olive); }
+.agentos-reader .statusReview button:disabled { opacity: .5; cursor: default; }
+.agentos-reader .statusFact { border-top: 1px solid var(--stroke); }
+.agentos-reader .statusFact .statusFactToggle {
+  width: 100%;
+  display: grid;
+  gap: 5px;
+  text-align: start;
+  padding: 12px 6px;
+  border: 0;
+  font-size: var(--text-base);
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.agentos-reader .statusDetail { padding: 0 6px 12px; }
+.agentos-reader .statusExcerpt { border-inline-start: 2px solid var(--stroke-strong); padding-inline-start: 12px; }
+.agentos-reader .statusExcerpt p { white-space: pre-wrap; }
+.agentos-reader .statusDetail fieldset { border: 0; min-width: 0; padding: 10px 0 0; }
+.agentos-reader .statusDetail textarea {
+  width: 100%;
+  min-height: 74px;
+  resize: vertical;
+  border: 1px solid var(--stroke);
+  border-radius: 6px;
+  background: var(--bg);
+  color: var(--ink);
+  font: var(--text-base)/1.6 var(--sans);
+  padding: 8px 12px;
+}
+.agentos-reader .statusDetail input[type=radio] { appearance: auto; }
+.agentos-reader .readerStatus .crumb button:last-child { margin-inline-start: auto; }
+.agentos-reader .filePath { overflow-wrap: anywhere; }

@@ -1,0 +1,40 @@
+/* The same controls appear on reading, research, pitch and desk surfaces. */
+.agentos-reader :is(.rp-controls,.rp-panel,.rp-today,.rp-archive) {
+  min-width:0; color:var(--ink); font:14px/1.65 var(--sans); overflow-wrap:anywhere;
+}
+.agentos-reader .rp-controls { margin-block:12px; display:grid; gap:6px }
+.agentos-reader .rp-line { display:flex; align-items:center; flex-wrap:wrap; gap:7px 10px }
+.agentos-reader .rp-line strong { margin-inline-end:6px }
+.agentos-reader :is(.rp-controls,.rp-panel,.rp-today,.rp-archive) a { color:var(--olive) }
+.agentos-reader :is(.rp-controls,.rp-panel,.rp-today,.rp-archive) button:not(.solid) {
+  border:1px solid var(--stroke); border-radius:var(--radius-md,6px); padding:4px 11px;
+  font-size:13px; background:var(--paper); text-align:start;
+}
+.agentos-reader :is(.rp-controls,.rp-panel,.rp-today,.rp-archive) button:is([aria-pressed=true],:hover:not(:disabled)) {
+  color:var(--olive); background:color-mix(in oklab,var(--olive) 8%,var(--bg)); border-color:var(--olive); opacity:1;
+}
+.agentos-reader :is(.rp-controls,.rp-panel,.rp-today,.rp-archive) :is(small,summary,.rp-muted) { font-size:13px;color:var(--soft) }
+.agentos-reader :is(.rp-controls,.rp-panel,.rp-archive) [role=alert] { color:var(--color-token-warning-foreground) }
+.agentos-reader :is(.rp-controls,.rp-panel) textarea {
+  display:block; width:100%; border:1px solid var(--stroke); resize:vertical; background:var(--paper);
+  border-radius:var(--radius-md,6px); padding:9px 12px; margin-block:8px; line-height:1.65;
+}
+.agentos-reader .rp-reason summary::before { content:'＋ '; }
+.agentos-reader .rp-reason[open] summary::before { content:'− '; }
+.agentos-reader :is(.rp-panel,.rp-today,.rp-archive) { margin-block:22px; padding-block:18px; border-block:1px solid var(--stroke) }
+.agentos-reader :is(.rp-panel,.rp-today,.rp-archive) h2 { font-size:21px }
+.agentos-reader :is(.rp-panel,.rp-today,.rp-archive) h3 { font-size:17px }
+.agentos-reader :is(.rp-panel,.rp-today,.rp-archive) > :where(p,details,div,h3) { margin-block:8px }
+.agentos-reader :is(.rp-panel,.rp-today,.rp-archive) .rp-card { padding-block:14px; border-top:1px solid var(--stroke) }
+.agentos-reader .rp-card > p { white-space:pre-line; margin-block:7px }
+.agentos-reader .rp-card .rp-line time { color:var(--soft); font-size:12px }
+.agentos-reader .rp-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(230px,100%),1fr)); gap:12px; margin-block:10px }
+.agentos-reader .rp-grid > div { border-inline-start:2px solid var(--stroke); padding-inline-start:12px }
+.agentos-reader .rp-grid p { margin-block:5px; font-size:13px }
+.agentos-reader .rp-today .rp-ask { display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:center; gap:6px 24px }
+.agentos-reader .rp-today .rp-ask > .rp-line { grid-column:1/-1; justify-content:space-between }
+.agentos-reader .rp-today .rp-ask .rp-controls { margin:0 }
+@container reader (max-width:780px) {
+  .agentos-reader .rp-today .rp-ask { grid-template-columns:minmax(0,1fr) }
+}
+

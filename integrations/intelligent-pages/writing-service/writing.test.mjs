@@ -421,3 +421,34 @@ test('an empty destination never recreates a missing project or adopts a replace
   await assert.rejects(call('saveCopy',copy))
   assert.equal(existsSync(project),false)
 })
+
+test('a linked newAgentOS only contributes read-only writing and daily report sources', async t => {
+  const { write, options, start, project, approvals } = setup(t)
+  const source = join(project, 'newAgentOS')
+  const original = write('newAgentOS/ai-writing/drafts/original.md', '原稿')
+  write('newAgentOS/daily-reports/2026-12-24/report.md', '报告')
+  write('newAgentOS/private/hidden.md', '不属于写作资料')
+  write('newAgentOS/README.md', '不属于写作资料')
+  options.folders.push({ id:'linked', name:'资料', path:source, primary:false })
+  const {call} = start()
+  const {library} = await call('open')
+  assert.equal(library.warnings.length, 0)
+  assert.deepEqual(library.articles.filter(item => item.readonly).map(item => item.name).sort(), ['ai-writing','daily-reports'])
+  for (const filename of ['hidden.md','README.md']) assert.equal(lookup(library.articles,filename), undefined)
+  for (const filename of ['original.md','report.md']) {
+    const doc = await call('read',lookup(library.articles,filename).id)
+    assert.equal(doc.readonly,true)
+    await assert.rejects(call('save',save(doc,'不允许覆盖')))
+  }
+  assert.equal(readFileSync(original,'utf8'),'原稿')
+  assert.deepEqual(approvals,[])
+})
+
+test('a stale deep link never opens an unrelated article from the same library', async t => {
+  const { call, write } = setup(t)
+  write('无关原稿.md', '另一篇稿件')
+  const stale = await call('open', 'a'.repeat(64))
+  assert.equal(stale.document, undefined)
+  assert.match(stale.error, /当前资料库/)
+  assert.equal((await call('open')).document.text, '另一篇稿件')
+})

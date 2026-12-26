@@ -1,10 +1,11 @@
+import { useRef } from 'react'
 import { DayUses } from '../links/PublicationFeedback'
 import type { Attributes } from '../client/types'
 import { useReaderNavigation } from '../runtime/client-router'
 import Flow, { label } from './runs/flow'
 import { useReaderHost } from '../../host'
 import { bulletin } from '../client/research'
-import { route } from '../../shared/catalog.js'
+import { href, route } from '../../shared/catalog.js'
 import { ArrowUpRight } from 'lucide-react'
 
 const mix = (token: string, pct: number, base = 'var(--color-token-main-surface-secondary)') =>
@@ -54,7 +55,7 @@ const fmt = (k: string, n: number) =>
       : k === 'cost'
         ? '$' + num(n)
         : num(n)
-const short = (a: string[]) => a.map((n) => n.replace('日报', '')).join('、')
+const short = (a: string[] = []) => a.map((n) => n.replace('日报', '')).join('、')
 
 function Calendar({
   days,
@@ -77,7 +78,7 @@ function Calendar({
   const checked = visible.filter((x) => x.checked)
   const alerts = metric === 'failures' || metric === 'deferred'
   const scale = alerts ? alertScale : palette
-  const max = Math.max(0, ...visible.map((x) => x[metric] || 0))
+  const max = metric === 'state' ? 0 : Math.max(0, ...visible.map((x) => Number(x[metric]) || 0))
   return (
     <aside>
       <div className="run-row">
@@ -97,6 +98,7 @@ function Calendar({
       </div>
       <div className="run-row run-month">
         <button
+          type="button"
           data-mm-label="上个月"
           disabled={!start}
           aria-label="上个月"
@@ -112,6 +114,7 @@ function Calendar({
             <option key={key} value={key}>{key.slice(0, 4)} 年 {+key.slice(-2)} 月</option>)}
         </select>
         <button
+          type="button"
           data-mm-label="下个月"
           disabled={end === days.length}
           aria-label="下个月"
@@ -137,9 +140,10 @@ function Calendar({
             x.date +
             ' · ' +
             (metric === 'state' ? x.state : metrics[metric] + ' ' + fmt(metric, n)) +
-            (x.state !== '无记录' && x.missing.length ? ' · 缺 ' + short(x.missing) : '')
+            (x.state !== '无记录' && x.missing?.length ? ' · 缺 ' + short(x.missing) : '')
           return (
             <button
+              type="button"
               data-mm-label={tip}
               key={x.date}
               style={{ gridColumn: i && +visible[i-1].date.slice(-2) + 1 === +x.date.slice(-2) ? undefined : (i ? (new Date(x.date).getUTCDay() + 6) % 7 : offset) + 1, background: swatch.bg, color: swatch.fg }}
@@ -176,14 +180,15 @@ function Calendar({
         )}
       </div>
       <p>
-        本月晨检 {checked.length} 天，四报准时 {checked.filter((x) => !x.late.length).length} 天
+        本月晨检 {checked.length} 天，四报准时 {checked.filter((x) => Array.isArray(x.late) && !x.late.length).length} 天
       </p>
       <details className="run-missing">
         <summary data-mm-label="历史缺报">
-          历史缺报 · {missing.length} 天，{missing.reduce((n, x) => n + x.missing.length, 0)} 份
+          历史缺报 · {missing.length} 天，{missing.reduce((n, x) => n + (x.missing?.length || 0), 0)} 份
         </summary>
         {missing.map((x) => (
           <button
+            type="button"
             data-mm-label={'查看 ' + x.date + ' 缺报'}
             key={x.date}
             onClick={() => select(days.indexOf(x))}
@@ -199,13 +204,22 @@ function Calendar({
 export default function Dashboard({ days, selectedDay }: { days: Attributes[]; selectedDay: string }) {
   const nav = useReaderNavigation()
   const { sourceSelector } = useReaderHost()
+  const detailRef = useRef<HTMLDivElement>(null)
   const selected = days.findIndex((x) => x.date === selectedDay)
   const mostRecent = days.reduce((latest, day, i) => (day.state !== '无记录' ? i : latest), -1)
   const fallback = mostRecent >= 0 ? mostRecent : days.length - 1
   const index = selected < 0 ? fallback : selected
   const d = days[index]
-  const reports = d.state === '无记录' ? [] : bulletin(d.date)
+  // 统计库和报告索引可独立同步，缺少统计时仍应保留这一天的报告入口。
+  const reports = bulletin(d.date)
+  const canRead = reports.some(r => r.id || r.local)
   function select(i: number) {
+    if (i < 0 || i >= days.length) return
+    const detail = detailRef.current
+    const pane = detail?.closest('.agentos-reader')
+    if (detail && pane && detail.getBoundingClientRect().top < pane.getBoundingClientRect().top) {
+      detail.scrollIntoView({ block: 'start', behavior: 'instant' })
+    }
     nav.replace('/runs?day=' + days[i].date)
   }
   const stats = [
@@ -219,7 +233,7 @@ export default function Dashboard({ days, selectedDay }: { days: Attributes[]; s
   return (
     <div className="runbook">
       <Calendar days={days} index={index} select={select} />
-      <div id="run-detail">
+      <div id="run-detail" ref={detailRef}>
         {selectedDay && selected < 0 && <p role="status">所选日期不在统计范围内，已显示最近一天。</p>}
         {!selectedDay && index !== days.length - 1 && (
           <p className="run-as-of" role="status">
@@ -234,6 +248,7 @@ export default function Dashboard({ days, selectedDay }: { days: Attributes[]; s
           <div className="run-actions">
             {sourceSelector}
             <button
+              type="button"
               data-mm-label="前一天"
               disabled={!index}
               aria-label="前一天"
@@ -241,10 +256,11 @@ export default function Dashboard({ days, selectedDay }: { days: Attributes[]; s
             >
               前一天
             </button>
-            <button data-mm-label="今天" onClick={() => select(days.length - 1)}>
+            <button type="button" data-mm-label="今天" onClick={() => select(days.length - 1)}>
               今天
             </button>
             <button
+              type="button"
               data-mm-label="后一天"
               disabled={index === days.length - 1}
               aria-label="后一天"
@@ -257,18 +273,21 @@ export default function Dashboard({ days, selectedDay }: { days: Attributes[]; s
         <div className="run-meta">
           {d.start ? d.start + ' – ' + d.end + '　日任务' + label(d.run) : '无日任务调度回执'}
           {d.updated && '　·　同步于 ' + d.updated.slice(5, 16).replace('T', ' ')}
-          {reports.some((r) => r.id) && (
+          {canRead && (
             <a data-mm-label={'查看 ' + d.date + ' 选读'} href={'/?day=' + d.date}>
               当日选读 <ArrowUpRight size={13} />
             </a>
           )}
         </div>
         <DayUses day={d.date} key={d.date}/>
+        {d.invalid && <p className="notice" role="status">这一天的统计记录无法解析，其他日期仍可查看。</p>}
         {d.state === '无记录' ? (
           <p>
-            这一天还没有运行记录。
+            {!d.invalid && '这一天还没有运行记录。'}
+            {canRead && <a data-mm-label="查看当日报告" href={href('/library/report', {day:d.date})}>查看当日报告 →</a>}{' '}
+            <a data-mm-label="查看当日回执" href={href('/research', {view:'methods', day:d.date})}>核对当日交付 →</a>{' '}
             {mostRecent >= 0 && (
-              <button className="run-recent" data-mm-label="回到最近运行" onClick={() => select(mostRecent)}>
+              <button type="button" className="run-recent" data-mm-label="回到最近运行" onClick={() => select(mostRecent)}>
                 回到 {days[mostRecent].date} 的运行记录
               </button>
             )}
@@ -291,7 +310,7 @@ export default function Dashboard({ days, selectedDay }: { days: Attributes[]; s
                 </a>
               </div>
               <div className="run-files">
-                {d.files.map((f: Attributes) => {
+                {(d.files || []).map((f: Attributes) => {
                   const report = reports.find((r) => r.day === d.date && r.grp === f.name)
                   const state = report?.state
                   return (
@@ -319,9 +338,13 @@ export default function Dashboard({ days, selectedDay }: { days: Attributes[]; s
                           <ArrowUpRight size={13} />
                         </a>
                       ) : (
-                        f.exists && (
-                          <small>{state === 'awaiting_index' ? '正文待索引' : '暂无可读版本'}</small>
-                        )
+                        state === 'ambiguous' ?
+                          <a data-mm-label={'核对同日版本 ' + f.name} href={href('/library/report', { group:f.name, day:d.date })}>核对同日版本</a>
+                          : report?.local ?
+                            <a data-mm-label={'阅读原稿 ' + f.name} href={href('/library/report', { view:'local', issue:report.local })}>
+                              原稿 · 待核版
+                            </a>
+                            : f.exists && <small>{state === 'awaiting_index' ? '正文待索引' : '暂无可读版本'}</small>
                       )}
                     </div>
                   )

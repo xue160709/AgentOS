@@ -1,20 +1,23 @@
+import { peerLink } from './peer-link'
 import { lazy, Suspense, useCallback, useLayoutEffect, useState } from 'react'
 import { createPageSession, type HostCall } from './writing-ui/bridge'
 import ReaderPage from './reader-ui'
 import './kit.css'
 
 const Writer = lazy(() => import('./writing-ui'))
-const reading = new Set(['readerQuery', 'readerStatus', 'readerFolders', 'readerSelectFolder', 'syncDailyReports', 'cite', 'exportMarkdown'])
+const reading = new Set(['readerQuery', 'readerStatus', 'readerFolders', 'readerSelectFolder', 'syncDailyReports', 'cite', 'exportMarkdown', 'exportCsv', 'linkCollection'])
 const shared = new Set(['openExternal', 'copy'])
 type Props = {
   page: 'calendar' | 'reports' | 'writing'
   initialUrl?: string
+  entryUrl?: string
+  openPeer?: (url: string) => Promise<boolean>
   request: (method: string, args: unknown[]) => Promise<unknown>
 }
 
 // Only the host can load these modules. Each mount gets its own revocable call
 // function. Project code receives neither document contents nor this function.
-export default function IntelligentPage({ page, initialUrl, request }: Props) {
+export default function IntelligentPage({ page, initialUrl, entryUrl, request, openPeer }: Props) {
   const [reference, open] = useState<string>()
   const [documentUrl, setDocumentUrl] = useState(initialUrl)
   const [call, setCall] = useState<HostCall>()
@@ -22,6 +25,9 @@ export default function IntelligentPage({ page, initialUrl, request }: Props) {
   const dispatch = useCallback<HostCall>(async (method, ...args) => {
     if (method === 'navigate') {
       const url = String(args[0] ?? '')
+      const target = peerLink(url)
+      if (target && openPeer && (target.slug === 'followers' || !writing) && await openPeer(target.url)) return
+      if (!writing && target) throw Error('请先打开目标项目并关联阅读资料。')
       if (!writing || !/^\/(?!\/)[^\0\\\r\n]{0,4096}$/.test(url)) throw new Error('不支持此资料链接')
       if (/^\/writing(?:[?#]|$)/.test(url)) {
         setDocumentUrl(url)
@@ -33,7 +39,7 @@ export default function IntelligentPage({ page, initialUrl, request }: Props) {
     if (reading.has(method)) return request('reading.call', [method, args])
     if (!writing && !shared.has(method)) throw new Error('阅读界面不允许此操作')
     return request(writing ? 'writing.call' : 'reading.call', [method, args])
-  }, [writing, request])
+  }, [writing, request, openPeer])
   useLayoutEffect(() => {
     const session = createPageSession(dispatch)
     setCall(() => session)
@@ -41,7 +47,7 @@ export default function IntelligentPage({ page, initialUrl, request }: Props) {
   }, [dispatch])
   if (!call) return null
   if (page !== 'writing') return <div className="ip-root">
-    <ReaderPage page={page} initialUrl={initialUrl} call={call} />
+    <ReaderPage page={page} initialUrl={initialUrl} entryUrl={entryUrl} call={call} />
   </div>
   return <div className="ip-root">
     <div className="ip-root" hidden={!!reference} inert={!!reference}>

@@ -11,7 +11,6 @@ import {
 import {
   kindOf,
   missingLabels,
-  pathOf,
   pinKey,
   samePin,
   type DocumentInfo,
@@ -19,6 +18,8 @@ import {
   type Pin,
 } from '../../agentos/ui/links/types'
 import { Button } from './Controls'
+import { citationUrl } from '../../hci/citations'
+import { verifiedSourcePath } from './sourcePath'
 
 function options(pin: Pin, passages?: Passage[]) {
   if (pin.kind === 'note') {
@@ -52,7 +53,7 @@ export function MaterialList({
   disabled,
 }: {
   doc: DocumentInfo
-  insert: (pin: Pin, text: string) => void
+  insert: (pin: Pin, text: string, href?: string, end?: boolean) => void
   navigate: (path: string) => void
   disabled: boolean
 }) {
@@ -71,13 +72,15 @@ export function MaterialList({
     },
     [doc.id],
   )
-  async function checked(pin: Pin, run: (current: Pin) => void) {
+  async function checked(pin: Pin, run: (path: string) => void) {
     const token = ++active.current
     setBusy(true)
     setError('')
     try {
       const result = await verifyPin(pin)
-      if (token === active.current && result.pin) run(result.pin)
+      const path = verifiedSourcePath(pin, result)
+      if (!path) throw Error()
+      if (token === active.current) run(path)
     } catch {
       if (token === active.current) {
         setError('资料发生变化或暂时无法核对，已停止操作。')
@@ -112,7 +115,9 @@ export function MaterialList({
       )}
       {pins.map((pin, i) => {
         const r = result?.[i]
+        const available = !!(r && verifiedSourcePath(pin, r))
         const queued = i < materials.length
+        const href = pin.space === 'paper' ? citationUrl(pin.id) : undefined
         const bound = shelf.uses.some((u) => u.doc.id === doc.id && !u.marker && samePin(u.pin, pin))
         const cited = shelf.uses.some((u) => u.doc.id === doc.id && u.marker && samePin(u.pin, pin))
         return (
@@ -122,16 +127,16 @@ export function MaterialList({
               {kindOf(pin)} {pin.day} {bound && ' · 本文参考'} {cited && ' · 正文已引用'}
             </p>
             {!r && !failed && <small>核对中…</small>}
-            {r && !r.pin && (
+            {r && !available && (
               <p role="alert">
-                {missingLabels[r.status as keyof typeof missingLabels]}，保留旧记录，暂停插入。
+                {missingLabels[r.status as keyof typeof missingLabels] || '暂时无法核对来源'}，保留旧记录，暂停插入。
               </p>
             )}
-            {r?.status === 'moved' && <p>原编号已变，已按相同内容定位。</p>}
+            {available && r?.status === 'moved' && <p>原编号已变，已按相同内容定位。</p>}
             <footer>
               {queued && (
                 <Button
-                  label={'移出素材 ' + pin.title}
+                  label={'移出素材 ' + pin.title} disabled={busy}
                   onClick={() => void updateShelf(setMaterial(pin, false))}
                 >
                   移出素材
@@ -139,13 +144,13 @@ export function MaterialList({
               )}
               {bound ? (
                 <Button
-                  label={'取消参考 ' + pin.title}
+                  label={'取消参考 ' + pin.title} disabled={busy}
                   onClick={() => void updateShelf(bindDocument(doc, pin, false))}
                 >
                   取消参考
                 </Button>
               ) : (
-                r?.pin && (
+                available && (
                   <Button
                     label={'设为本文参考 ' + pin.title}
                     disabled={busy}
@@ -155,27 +160,31 @@ export function MaterialList({
                   </Button>
                 )
               )}
-              {r?.pin && (
+              {available && (
                 <Button
                   label={'查看来源 ' + pin.title}
                   disabled={busy}
-                  onClick={() => void checked(pin, (p) => navigate(pathOf(p.id === pin.id && p.hash === pin.hash ? pin : p)))}
+                  onClick={() => void checked(pin, navigate)}
                 >
                   查看来源
                 </Button>
               )}
             </footer>
-            {queued &&
+            {queued && available &&
               r?.pin &&
               options(r.pin, r.passages).map((choice, j) => (
                 <div key={j}>
                   <p>{choice.text}</p>
                   <footer>
+                    <Button label={'在文末插入' + choice.label} disabled={disabled || busy}
+                      onClick={() => void checked(pin, () => insert(pin, choice.text, href, true))}>
+                      在文末插入
+                    </Button>
                     <Button
                       className="wr-primary"
                       label={'插入' + choice.label}
                       disabled={disabled || busy}
-                      onClick={() => void checked(pin, () => insert(pin, choice.text))}
+                      onClick={() => void checked(pin, () => insert(pin, choice.text, href))}
                     >
                       插入{choice.label}
                     </Button>

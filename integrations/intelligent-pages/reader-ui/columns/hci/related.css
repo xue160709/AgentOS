@@ -1,0 +1,58 @@
+.agentos-reader .hr {
+  min-width: 0;
+  margin-block: 10px;
+  overflow-wrap: anywhere;
+}
+.agentos-reader .hr .ks-fold {
+  margin: 0;
+  min-width: 0;
+}
+.agentos-reader .hr summary {
+  cursor: pointer;
+  color: var(--ks-sub);
+  font-size: var(--text-sm);
+  line-height: 1.65;
+  font-weight: 500;
+}
+.agentos-reader .hr summary:hover,
+.agentos-reader .hr details[open] > summary {
+  color: var(--ks-blue);
+}
+.agentos-reader .hr .ks-search {
+  flex: none;
+  width: 100%;
+  max-width: 420px;
+}
+.agentos-reader .hr .ks-stack {
+  gap: 8px;
+  min-width: 0;
+}
+.agentos-reader .hr .hr-row,
+.agentos-reader .hr .hr-editorial {
+  padding: 10px 0 4px;
+  border-top: 1px solid var(--ks-line);
+  font-size: var(--text-sm);
+  line-height: 1.6;
+}
+.agentos-reader .hr .hr-row p {
+  font-size: var(--text-sm);
+  line-height: 1.65;
+  margin: 4px 0 7px;
+  color: var(--ks-ink);
+  text-indent: 0;
+}
+.agentos-reader .hr .hr-title,
+.agentos-reader .hr .hr-editorial a {
+  display: block;
+  margin: 5px 0;
+  font-size: var(--text-sm);
+  line-height: 1.6;
+  color: var(--ks-blue);
+}
+.agentos-reader .hr .hr-why,
+.agentos-reader .hr .hr-meta,
+.agentos-reader .hr .hr-editorial small {
+  display: block;
+  color: var(--ks-sub);
+  font: var(--text-xs) / 1.65 var(--font-sans);
+}

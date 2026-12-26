@@ -1,3 +1,6 @@
+import { peerLink } from './peer-link'
+import { readingCollection } from './collection'
+import type { AppData } from '../../electron/project-app/data'
 import type { BrowserWindow } from 'electron'
 import type { PageHostContext } from '../../electron/project-app/engine'
 import { createReaderService } from './reader-host'
@@ -10,6 +13,7 @@ import { createIllustrationBridge } from './illustration'
 type PageOptions = PageHostContext & {
   window: () => BrowserWindow | undefined
   citations: string
+  collection?: Pick<Parameters<typeof readingCollection>[0], 'base' | 'projects'>
   pickFolder: NonNullable<WritingServiceOptions['pickFolder']>
   publishing: PublishingConfig
   illustration: () => ReturnType<typeof createIllustrationBridge>
@@ -27,20 +31,63 @@ export function createPageServices(options:PageOptions) {
   let illustration: ReturnType<typeof createIllustrationBridge> | undefined
   const outputs = createPageExports(options)
   const transfer = createCitations(options.citations,options)
+  // 首次请求在当前版本 ready 之后发出，此时才能按已生效的授权核对合集。
+  let group: ReturnType<typeof readingCollection> | null = null
+  function collection() {
+    if (group === null) group = options.collection ? readingCollection({ ...options, ...options.collection }) : undefined
+    return group
+  }
   let disposed = false
   function check(){
     if (disposed) throw new Error('当前项目页面已关闭')
     options.check()
   }
   return {
+    async preference(action: 'get' | 'set', args: unknown[], local: AppData) {
+      check()
+      const current = collection()
+      return current ? current.preference(action, args, local) : local.call('preferences.' + action, args)
+    },
     async call(request:string, args:unknown[]) {
       check()
       if (['reading.cite','writing.citations','writing.removeCitation'].includes(request)) return transfer(request,args)
-      if (request==='reading.exportMarkdown' || request==='reading.copy' || request==='reading.openExternal' || request==='writing.copy' ||
+      if (request==='reading.exportCsv' || request==='reading.exportMarkdown' || request==='reading.copy' || request==='reading.openExternal' || request==='writing.copy' ||
         request==='writing.openExternal' || request==='writing.pdf') return outputs.call(request.slice(request.indexOf('.')+1),args)
       if (request.startsWith('reading.')) {
-        reader ??= createReaderService(options)
-        return reader.call(request.slice(8),args)
+        // Reopen the host binding on an explicit reader reconnect. A removed
+        // member must not trap a healthy project in a permanently stale group.
+        if (request === 'reading.readerFolders' && !args.length && reader) {
+          reader.dispose()
+          reader = undefined
+          group = null
+        }
+        const current = collection()
+        if (request === 'reading.linkCollection' && args.length === 1 && typeof args[0] === 'boolean') {
+          if (!current) throw Error('没有可关联的已授权合集。')
+          const changed = await current.toggle(args[0])
+          if (changed) {
+            reader?.dispose()
+            reader = undefined
+          }
+          return changed
+        }
+        const scope = await current?.session()
+        check()
+        if (request === 'reading.peerTarget' && args.length === 1) {
+          const target = peerLink(args[0])
+          if (!target) throw Error('无法打开此项目链接。')
+          const id = target.slug === 'writing' ? scope?.writingId : scope?.followersId
+          if (!id || id === options.projectId) return null
+          if (dirty.has(key)) throw Error('请先保存文稿或等待暂存完成，再打开粉丝看板。')
+          return id
+        }
+        reader ??= createReaderService({ ...options, ...scope })
+        const result = await reader.call(request.slice(8),args)
+        if (scope && ['reading.readerFolders','reading.readerSelectFolder'].includes(request)) {
+          const { linked, count, writingId, followersId, pending, previousGroup } = scope
+          return { ...result as object, collection: { linked, count, pending, previousGroup, writing: Boolean(writingId), followers: Boolean(followersId && followersId !== options.projectId) } }
+        }
+        return result
       }
       if (!request.startsWith('writing.')) throw new Error('未开放此页面功能')
       const method=request.slice(8)

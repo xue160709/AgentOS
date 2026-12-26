@@ -57,3 +57,40 @@ test('an unindexed local manuscript requires the exact selected file, title and 
   await assert.rejects(verifyCitation(local, response('另一篇.md')), /未找到匹配/)
   await assert.rejects(verifyCitation({ ...local, text: '其他内容' }, response(issue)), /未找到匹配/)
 })
+
+const paper = {
+  doi: '10.1234/AB.cd', en: 'A Real Title', name: '中文题名', venue: 'CHI', year: 2026,
+  authors: ['A. Wang', 'C. Lee', 'J. Doe', 'L. Tan'],
+}
+const paperItem = {
+  id: 'queue-1', recordId: 'paper:10.1234/ab.cd', title: paper.en, source: paper.doi,
+  url: '/hci?tab=papers&doi=10.1234%2FAB.cd', text: 'A. Wang et al. · A Real Title · CHI 2026',
+}
+const paperPin = { id: '10.1234/ab.cd', hash: 'paper-version', title: paper.en, kind: 'paper', space: 'paper', day: '2026' }
+const paperSession = (d = paper, total = 1, resolution = { status: 'ok', pin: paperPin }) =>
+  async (method, { method: query, args }) => {
+    assert.equal(method, 'readerQuery')
+    if (query === 'columnHci.browse') {
+      assert.deepEqual(args, [{ tab: 'papers', doi: paperPin.id }])
+      return { ok: true, wire: encodeStructured({ data: { d, total } }) }
+    }
+    assert.equal(query, 'links.resolve')
+    assert.deepEqual(args, [[{
+      space: 'paper', id: paperPin.id, title: d.en, day: '2026', venue: 'CHI', authors: d.authors,
+    }]])
+    return { ok: true, wire: encodeStructured([resolution]) }
+  }
+
+test('queued HCI citations verify both the visible bibliographic record and the exact DOI fingerprint', async () => {
+  assert.deepEqual(await verifyCitation(paperItem, paperSession()), { ...paperPin, url: paperItem.url })
+  for (const variation of [
+    { recordId: 'paper:10.1234/other' }, { source: '10.1234/other' }, { url: '/read/other' },
+    { url: paperItem.url + '&doi=10.1234/other' }, { title: 'different' }, { text: 'wrong author' },
+  ]) await assert.rejects(verifyCitation({ ...paperItem, ...variation }, paperSession()), /论文/)
+  for (const session of [
+    paperSession({ ...paper, doi: '10.1234/other' }), paperSession({ ...paper, year: 2025 }),
+    paperSession(paper, 2), paperSession(paper, 0), paperSession(paper, 1, { status: 'ambiguous' }),
+    paperSession(paper, 1, { status: 'ok', pin: { ...paperPin, space: 'read' } }),
+    paperSession(paper, 1, { status: 'ok', pin: { ...paperPin, title: 'different' } }),
+  ]) await assert.rejects(verifyCitation(paperItem, session), /论文/)
+})

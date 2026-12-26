@@ -36,8 +36,11 @@ export function createWritingService(options: Options) {
     if (method === 'open') {
       documents.reset()
       const library = await catalog.scan()
-      const target = typeof a === 'string' && catalog.hasDocument(a)
-        ? a : first(library.articles) ?? first(library.podcasts)
+      // 从书桌或发布反馈回跳时，失效链接不能打开另一篇稿件。
+      if (typeof a === 'string' && a && !catalog.hasDocument(a)) {
+        return { library, error: '这篇稿件已移动、已移除或不在当前资料库中，请从资料库重新选择。' }
+      }
+      const target = typeof a === 'string' && a ? a : first(library.articles) ?? first(library.podcasts)
       if (!target) return { library }
       try { return { library, document: await documents.read(target) } }
       catch (error) { return { library, error: message(error) } }

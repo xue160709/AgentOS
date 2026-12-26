@@ -1,3 +1,4 @@
+import { peerLink } from '../../../peer-link'
 import { PublicationLog } from './PublicationLog'
 import type { EditorView } from 'prosemirror-view'
 import {
@@ -15,14 +16,14 @@ import { FilePlus2, FolderPlus, List, PanelLeft, X } from 'lucide-react'
 import { parseRecordLink } from '../../agentos/reader-link'
 import { message } from '../contract'
 import type { WritingProps } from '../entry'
-import { internalRoute } from '../routes'
+import { fileFromURL, internalRoute } from '../routes'
 import { copyText, desktop } from './client'
 import { Podcast } from './Podcast'
 import { Button, WritingSurface } from './Controls'
 import { Editor } from './Editor'
 import { dirty } from './draft'
 import { ArticleActions } from './ArticleActions'
-import { FolderManager, NewArticle, SaveCopy, Unsaved } from './LibraryDialogs'
+import { CompareDraft, FolderManager, NewArticle, SaveCopy, Unsaved } from './LibraryDialogs'
 import { LibraryPanel } from './LibraryPanel'
 import { Outline, jump } from './Markdown'
 import { IllustrationTool } from './Illustrate'
@@ -33,7 +34,8 @@ import './writing.css'
 const Publish = lazy(() => import('./Publish'))
 
 type Dialog =
-  | { type: 'copy' | 'history' | 'folders' | 'illustrate' | 'wechat' | 'website' }
+  | { type: 'history'; returnTo?: string; forDocument?: string }
+  | { type: 'copy' | 'compare' | 'folders' | 'illustrate' | 'wechat' | 'website' }
   | { type: 'new'; directory?: string; file?: File }
 
 export default function WritingPage(props: WritingProps) {
@@ -56,6 +58,11 @@ export default function WritingPage(props: WritingProps) {
     copying,
     recovered,
     recoveryError,
+    pendingDrafts,
+    keepDraft,
+    retryRecovery,
+    retrying,
+    useOriginal,
     select,
     guard,
     continuation,
@@ -72,7 +79,12 @@ export default function WritingPage(props: WritingProps) {
     busy,
     saving,
   } = useDocuments(props)
-  const [dialog, setDialog] = useState<Dialog>()
+  const [dialog, setDialog] = useState<Dialog | undefined>(() => {
+    const target = peerLink(url)
+    if (target?.slug === 'writing' && target.post && target.documentId && target.documentId === article?.id) {
+      return { type: 'history', returnTo: target.post, forDocument: target.documentId }
+    }
+  })
   const [dragging, setDragging] = useState(false)
   const [exporting, setExporting] = useState(false)
   const [width, setWidth] = useState(0)
@@ -81,6 +93,8 @@ export default function WritingPage(props: WritingProps) {
   const [hasSections, setHasSections] = useState(false)
   const [paused, pauseSave] = useState(false)
   const root = useRef<HTMLDivElement>(null)
+  const libraryWrap = useRef<HTMLDivElement>(null)
+  const wasDrawer = useRef(false)
   const scroll = useRef<HTMLDivElement>(null)
   const rendered = useRef<HTMLElement>(null)
   const editorRef = useRef<EditorView | null>(null)
@@ -132,22 +146,68 @@ export default function WritingPage(props: WritingProps) {
     return () => owner.removeEventListener('pointerdown', outside, true)
   }, [active, showOutline, wide])
   useEffect(() => {
+    const prev = wasDrawer.current
+    wasDrawer.current = drawer
+    if (!active) return
+    const focused = document.activeElement
+    const inPage = !focused || focused === document.body || root.current?.contains(focused)
+    if (drawer && !prev && inPage && !libraryWrap.current?.contains(focused)) {
+      const target = libraryWrap.current?.querySelector<HTMLElement>(
+        '[aria-current="true"],button:not(:disabled)',
+      )
+      target?.focus({ preventScroll: true })
+    } else if (!drawer && prev && (!focused || focused === document.body)) {
+      root.current
+        ?.querySelector<HTMLElement>('.wr-document-bar button:not(:disabled)')
+        ?.focus({ preventScroll: true })
+    }
+  }, [active, drawer])
+  useEffect(() => {
     if (!active) {
       setDragging(false)
-      setDialog(undefined)
+      // 来回核对来源和看板时保留发布记录；如果读者已切换稿件，不能带到新文章。
+      setDialog(current => current?.type === 'history' && current.returnTo ? current : undefined)
       setContinuation(null)
-    } else if (hash) jump(rendered.current, hash)
+    } else {
+      setDialog(current => current?.type === 'history' && current.forDocument &&
+        current.forDocument !== doc?.id ? undefined : current)
+      if (hash) jump(rendered.current, hash)
+    }
   }, [active, hash, doc?.id, setContinuation])
   useEffect(() => {
     if (!notice) return
     const timer = window.setTimeout(() => setNotice(''), 2400)
     return () => clearTimeout(timer)
   }, [notice, setNotice])
+  const selectFile = useCallback(
+    (id: string) => {
+      if (busy) return
+      if (drawer) setLibraryOpen(false)
+      select(id)
+    },
+    [busy, drawer, select],
+  )
+  const selectDraft = useCallback((id: string) => {
+    if (id !== doc?.id) return selectFile(id)
+    if (drawer) setLibraryOpen(false)
+    setDialog({ type: 'compare' })
+  }, [doc?.id, drawer, selectFile])
   useEffect(() => {
     if (!active || dialog || continuation) return
     function shortcut(event: KeyboardEvent) {
       if (event.isComposing || event.defaultPrevented) return
       if (event.target instanceof Element && event.target.closest('.wr-dialog,.wr-link-form')) return
+      if (article && !busy && !paused && !exporting && position >= 0 && !event.repeat &&
+          event.ctrlKey && event.altKey && !event.metaKey && !event.shiftKey &&
+          (event.key === 'ArrowUp' || event.key === 'ArrowDown')) {
+        if (event.target instanceof Element && event.target.closest('input,textarea,select,.wr-popup')) return
+        const target = list[position + (event.key === 'ArrowUp' ? -1 : 1)]
+        if (!target) return
+        event.preventDefault()
+        event.stopPropagation()
+        selectFile(target.id)
+        return
+      }
       if (event.key === 'Escape') {
         if (drawer) setLibraryOpen(false)
         if (!wide && showOutline) setOutlineOpen(false)
@@ -164,7 +224,7 @@ export default function WritingPage(props: WritingProps) {
     const owner = root.current!
     owner.addEventListener('keydown', shortcut, true)
     return () => owner.removeEventListener('keydown', shortcut, true)
-  }, [active, changed, busy, paused, dialog, continuation, saveDraft, setError, drawer, wide, showOutline, copyOnly])
+  }, [active, changed, busy, paused, dialog, continuation, saveDraft, setError, drawer, wide, showOutline, copyOnly, article, exporting, list, position, selectFile])
 
   const saveNow = useCallback(() => {
     if (!busy && changed) void saveDraft().catch((error) => setError(message(error)))
@@ -188,19 +248,20 @@ export default function WritingPage(props: WritingProps) {
       ),
     [guard, current],
   )
-  const selectFile = useCallback(
-    (id: string) => {
-      if (busy) return
-      if (drawer) setLibraryOpen(false)
-      select(id)
-    },
-    [busy, drawer, select],
-  )
   const onLink = useCallback(
     (href: string) => {
       const record = parseRecordLink(href)
       if (record) return navigate('/read/' + encodeURIComponent(record))
-      if (internalRoute(href)) return navigate(href)
+      if (internalRoute(href)) {
+        if (/^\/writing(?:[?#]|$)/.test(href)) {
+          const target = fileFromURL(href)
+          const targetHash = href.includes('#') ? href.slice(href.indexOf('#')) : ''
+          if (target && target === doc?.id) return targetHash ? jump(rendered.current, targetHash) : undefined
+          if (target) return select(target, targetHash)
+          return guard(() => navigate(href))
+        }
+        return navigate(href)
+      }
       if (href.startsWith('#')) return jump(rendered.current, href)
       if (/^https?:\/\//i.test(href)) {
         void api.openExternal(href).catch((error) => setError(message(error)))
@@ -212,7 +273,7 @@ export default function WritingPage(props: WritingProps) {
         .then((id) => select(id, href.includes('#') ? href.slice(href.indexOf('#')) : ''))
         .catch((error) => setError(message(error)))
     },
-    [api, article, navigate, select, setError],
+    [api, article, doc?.id, guard, navigate, select, setError],
   )
 
   async function output(action: 'copy' | 'pdf' | 'markdown') {
@@ -291,6 +352,7 @@ export default function WritingPage(props: WritingProps) {
         />
       )}
       <div
+        ref={libraryWrap}
         className={'wr-library-wrap' + (drawer ? ' is-drawer' : '')}
         hidden={!libraryVisible}
         inert={!libraryVisible}
@@ -298,6 +360,8 @@ export default function WritingPage(props: WritingProps) {
         <LibraryPanel
           library={library}
           current={current}
+          pendingDrafts={pendingDrafts}
+          onDraft={selectDraft}
           busy={busy}
           onSelect={selectFile}
           onNew={openNew}
@@ -315,7 +379,7 @@ export default function WritingPage(props: WritingProps) {
           {!libraryVisible && (
             <Button label="新建文章" icon={FilePlus2} disabled={busy} onClick={() => openNew()} />
           )}
-          <span className="wr-name-label" title={current?.name || library.title}>
+          <span className="wr-name-label" title={current?.location || current?.name || library.title}>
             {current?.name || library.title}
           </span>
           {article?.readonly && <span className="wr-access" title="修改会保留为本机草稿，原文只读">
@@ -351,6 +415,9 @@ export default function WritingPage(props: WritingProps) {
               hasText={!!source}
               copyOnly={copyOnly}
               save={copyOnly ? () => setDialog({ type: 'copy' }) : saveNow}
+              retry={saveFailed && changed && !article.readonly && !draft?.base.readonly
+                ? () => void retrySave().catch((error) => setError(message(error)))
+                : undefined}
               output={(action) => void output(action)}
               open={(type) => setDialog({ type })}
             />
@@ -358,9 +425,17 @@ export default function WritingPage(props: WritingProps) {
         </div>
         {(warning || (recovered && doc?.id !== acknowledged)) && <div className="wr-host-notice" role="status">
           <span>{warning || '已恢复上次编辑的草稿。保存前请核对内容。'}</span>
+          {!warning && draft && <Button label="对照原稿" disabled={busy} onClick={() => setDialog({ type: 'compare' })}>
+            对照原稿
+          </Button>}
           <Button label="关闭通知" icon={X} onClick={() => warning ? dismissWarning?.() : acknowledge(doc?.id)} />
         </div>}
-        {recoveryError && <div className="wr-error" role="alert">{recoveryError}</div>}
+        {recoveryError && <div className="wr-error" role="alert">
+          <span>{recoveryError}</span>
+          <Button label="重试同步恢复草稿" disabled={retrying} onClick={() => void retryRecovery()}>
+            {retrying ? '重试中…' : '重试同步'}
+          </Button>
+        </div>}
         {error && (
           <div role="alert" className="wr-error">
             <span>{error}</span>
@@ -445,6 +520,11 @@ export default function WritingPage(props: WritingProps) {
       {continuation && draft && active && (
         <Unsaved
           cancel={() => setContinuation(null)}
+          keep={keepDraft ? async () => {
+            await keepDraft()
+            setContinuation(null)
+            continuation()
+          } : undefined}
           discard={() => {
             discard(draft.base.id)
             setContinuation(null)
@@ -458,13 +538,22 @@ export default function WritingPage(props: WritingProps) {
           }}
         />
       )}
+      {active && draft && dialog?.type === 'compare' && (
+        <CompareDraft key={draft.base.id} draft={draft} name={name || '未命名文章'} close={close}
+          copy={() => setDialog({ type: 'copy' })}
+          discard={current => { useOriginal(current); close() }} />
+      )}
       {article && active && dialog?.type === 'copy' && (
         <SaveCopy name={name || '未命名文章'} destinations={listing.destinations}
           managed={library.mounts.find(mount => mount.managed && mount.kind === 'article')?.id}
           save={(title, directory) => saveCopy(title, false, directory)} close={close} />
       )}
       {article && active && name && dialog?.type === 'history' && (
-        <PublicationLog key={'history-' + article.id} article={article} name={name} close={close} navigate={navigate}/>
+        <PublicationLog key={'history-' + article.id} article={article} name={name} close={close}
+          returnTo={dialog.returnTo} navigate={(path, postId) => {
+            setDialog({ type: 'history', returnTo: postId, forDocument: article.id })
+            navigate(path)
+          }} />
       )}
       {dialog?.type === 'folders' && active && (
         <FolderManager library={library} update={replaceLibrary} close={close} refresh={() => { close(); void refresh() }} />

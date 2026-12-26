@@ -34,6 +34,7 @@ export function ArticleActions({
   busy,
   hasText,
   save,
+  retry,
   copyOnly,
   output,
   open,
@@ -49,6 +50,7 @@ export function ArticleActions({
   busy: boolean
   hasText: boolean
   save: () => void
+  retry?: () => void
   copyOnly: boolean
   output: (kind: 'copy' | 'pdf' | 'markdown') => void
   open: (kind: 'copy' | 'history' | 'illustrate' | 'wechat' | 'website') => void
@@ -104,6 +106,13 @@ export function ArticleActions({
                 id: 'next', label: '下一篇', icon: ChevronRight, disabled: busy || !next,
                 run: () => { dismiss(); next?.() },
               },
+              ...(retry ? [{
+                id: 'retry-save',
+                label: '重试保存',
+                icon: CloudOff,
+                disabled: busy,
+                run: () => { dismiss(); retry() },
+              }] : []),
               {
                 id: 'save-copy',
                 label: '另存为本地副本',

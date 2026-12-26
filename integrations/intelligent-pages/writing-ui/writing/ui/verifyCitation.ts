@@ -1,6 +1,7 @@
 import { decodeStructured } from '../../agentos/runtime/structured-wire.js'
 import type { Pin, Resolution } from '../../agentos/ui/links/types'
 import type { HostCall } from '../../bridge'
+import { citationText, citationUrl } from '../../hci/citations'
 import { internalRoute } from '../routes'
 import { openMarkdown } from './blocks/markdown'
 
@@ -27,6 +28,38 @@ async function read<T>(session: HostCall, method: string, ...args: unknown[]) {
   return decodeStructured(response.wire) as T
 }
 
+type Paper = {
+  doi: string; en?: string; name: string; year?: number; venue?: string
+  authors?: string[]; people?: { name: string }[]
+}
+
+// 先核对待引用中可见的题录，再用完整作者列表核对来源版本，避免同 DOI 的多条记录被误用。
+async function verifyPaper(item: QueuedCitation, url: URL, id: string, session: HostCall): Promise<Pin> {
+  const mismatch = () => Error('论文题录已变、DOI 不唯一或未找到原文，请回到论文页核对。')
+  const doi = id.slice(6).toLowerCase()
+  if (!citationUrl(doi) || url.pathname !== '/hci' || url.searchParams.get('tab') !== 'papers' ||
+      url.searchParams.getAll('doi').length !== 1 || url.searchParams.get('doi')?.toLowerCase() !== doi ||
+      item.source?.toLowerCase() !== doi) throw mismatch()
+  const { data } = await read<{ data?: { total: number; d?: Paper } }>(
+    session, 'columnHci.browse', { tab: 'papers', doi },
+  )
+  const d = data?.d
+  if (data?.total !== 1 || !d || d.doi?.toLowerCase() !== doi) throw mismatch()
+  const title = d.en || d.name
+  const authors = d.authors?.length ? d.authors : (d.people ?? []).map(p => p.name)
+  const venue = d.venue || ''
+  const year = d.year || 0
+  if (!title || plain(title) !== plain(item.title) ||
+      plain(citationText({ doi, title, authors, venue, year })) !== plain(item.text)) throw mismatch()
+  const [result] = await read<Resolution[]>(session, 'links.resolve', [
+    { space: 'paper', id: doi, title, day: String(year), venue, authors },
+  ])
+  const pin = result?.pin
+  if (result?.status !== 'ok' || !pin?.hash || pin.space !== 'paper' || pin.id !== doi ||
+      pin.title !== title || pin.day !== String(year)) throw mismatch()
+  return { ...pin, url: item.url }
+}
+
 // A queue id identifies an excerpt, never the original article. A reused record id or a
 // resolved bookmark alone is insufficient proof of a quote in another project's library.
 export async function verifyCitation(item: QueuedCitation, session: HostCall): Promise<Pin | undefined> {
@@ -35,6 +68,8 @@ export async function verifyCitation(item: QueuedCitation, session: HostCall): P
   const id = item.recordId || decodeURIComponent(url.pathname.match(/^\/read\/([^/]+)$/)?.[1] || '')
   const mismatch = () => Error('当前资料库中未找到匹配的原文和摘录。')
   if (!id || !item.text.trim()) throw mismatch()
+
+  if (id.startsWith('paper:')) return verifyPaper(item, url, id, session)
 
   if (id.startsWith('local:')) {
     const issue = id.slice(6)

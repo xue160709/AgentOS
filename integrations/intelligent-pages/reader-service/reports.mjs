@@ -5,6 +5,8 @@ import { reportLinks, registeredCards, cardMentions } from './report-links.mjs'
 import { readOriginal, selectedOriginal } from './originals.mjs'
 import { localReports } from './local-reports.mjs'
 import { readerHash, validId, visible } from './link-records.mjs'
+import { draftIndex, indexedLinks, sourceSiblings, traceDossiers } from './report-navigation.mjs'
+import { readingLinks, topicBook, trendAtlas } from './columns/library-editorial.mjs'
 
 const fields = 'id,kind,grp,title,substr(lead,1,220) lead,day'
 const full = 'id,kind,grp,title,lead,day,payload'
@@ -75,8 +77,8 @@ export function reportQueries(library) {
   function sourceEntries(id) {
     const db = book()
     if (!validId(id) || !hasTable(db,'source') || !hasTable(db,'source_file')) return []
-    return db.prepare(`SELECT s.path,f.sha256,f.proof FROM source s JOIN source_file f USING(path)
-      WHERE s.id=? ORDER BY s.path`).all(id)
+    return db.prepare(`SELECT DISTINCT s.path,f.sha256,f.proof FROM source s JOIN source_file f USING(path)
+      JOIN item i ON i.id=s.id WHERE s.id=? AND ${visible} ORDER BY s.path`).all(id)
   }
   function detail(id) {
     if (!validId(id)) return null
@@ -98,12 +100,14 @@ export function reportQueries(library) {
     const db = book()
     if (!db) return null
     const item = db.prepare(`SELECT ${full} FROM item WHERE id=? AND ${visible}`).get(id)
-    if (!item) return null
+    if (!item) {
+      if (!/^pitch-\d{4}-\d\d-\d\d-topic-/.test(id) || !hasTable(db,'meta')) return null
+      const prior = db.prepare("SELECT i.id,i.title FROM meta m JOIN item i ON i.id=m.v WHERE m.k=? AND i.kind='topic'").get('prior:' + id)
+      return prior && validId(prior.id) ? { prior, title:prior.title } : null
+    }
     const data = JSON.parse(item.payload || '{}') || {}
-    const links = hasTable(db, 'edge') ? db.prepare(`WITH ids AS (
-      SELECT b target,reason,weight FROM edge WHERE a=? UNION ALL SELECT a,reason,weight FROM edge WHERE b=?
-    ) SELECT ${fields},reason,weight,ord FROM ids JOIN item ON item.id=ids.target
-      WHERE ${visible} ORDER BY weight DESC,ord`).all(id,id) : []
+    const links = readingLinks(library, id)
+    traceDossiers(db,item,links)
     if (item.kind === 'report') {
       const related = new Set([id, ...links.map(x => x.id)])
       const others = db.prepare(`SELECT ${fields} FROM item WHERE ${report} AND day=? ORDER BY grp`).all(item.day)
@@ -113,7 +117,8 @@ export function reportQueries(library) {
     const archive = ids.length ? library.archive() : null
     const materials = hasTable(archive,'records') ? archive.prepare(`SELECT 'record-'||id id, kind grp, title, d day
       FROM records WHERE id IN (${ids.map(() => '?').join(',')})`).all(...ids) : []
-    return { ...item, ...data, blocks:Array.isArray(data.blocks) ? data.blocks : [],
+    return { ...data, ...item, blocks:Array.isArray(data.blocks) ? data.blocks : [],
+      reportLinks:item.kind === 'report' ? indexedLinks(db,data) : undefined,
       md:typeof data.md === 'string' ? data.md : '', links, materials, linkHash:readerHash(item,sourceEntries(id)) }
   }
   function neighbours(item) {
@@ -140,18 +145,35 @@ export function reportQueries(library) {
         !/^[1-9]\d{0,7}$/.test(query.at))) return null
     const body = raw.replace(/\r\n/g,'\n')
     const parent = detail(id)
-    const cited = parent?.citations?.filter(o => o.ref === entry.path).map(o => ({line:o.line,text:o.fact})) || []
-    const ranges = pinned ? selectedLines(body, [Number(query.at)]) : citedRanges(body,cited)
+    if (!parent || parent.id !== id) return null
+    const topic = parent.kind === 'topic' ? topicBook(library)?.index.get(id) : null
+    const citations = Array.isArray(parent.citations) ? parent.citations : []
+    const cited = topic ? topic.raw.originals.filter(o => o.src === entry.path)
+      : citations.filter(o => o?.ref === entry.path).map(o => ({line:o.line,text:o.fact}))
+    // 观澜标注另有自己的版本。旧版的行号不能套用到摘要已经变化的原文上。
+    const refs = parent.kind === 'trend' ? trendAtlas(library)?.changes.get(id)?.refs : null
+    const mark = refs?.find(r => r.path === entry.path)
+    const sameFile = !!mark && mark.sha === entry.sha256 && Array.isArray(mark.lines)
+    const ranges = pinned ? selectedLines(body, [Number(query.at)]) : mark
+      ? (sameFile ? selectedLines(body,mark.lines) : []) : citedRanges(body,cited)
     if (pinned && !ranges.length) return null
-    return { entry, body, hasTopic:false, parentKind:parent?.kind, citedCount:cited.length, ref:null, sameFile:false, ranges, pinned }
+    return { entry, body, hasTopic:!!topic, parentKind:parent.kind, citedCount:cited.length,
+      ref:mark ? { title:mark.title, lines:mark.lines } : null, sameFile, ranges, pinned,
+      siblings:sourceSiblings(book(),entry,id) }
   }
   const cards = () => hasTable(book(),'report_card')
   return {
     'data.stats': stats,
     'data.latestReports': latest,
     'data.recent': recent,
-    'data.localReports': (series, issue) => localReports(library,
-      typeof series === 'string' ? series.slice(0,512) : '', typeof issue === 'string' ? issue.slice(0,1024) : ''),
+    'data.localReports': (series, issue, day) => {
+      const draft = localReports(library, typeof series === 'string' ? series.slice(0,512) : '',
+        typeof issue === 'string' ? issue.slice(0,1024) : '', day)
+      if (draft.error || !draft.selected) return draft
+      // 阅读站暂不可用时仍可独立阅读授权目录中的原稿。
+      try { return draftIndex(book(), draft) }
+      catch { return { ...draft, indexUnavailable:true } }
+    },
     'data.browse': browse,
     'data.detail': detail,
     'data.neighbours': neighbours,

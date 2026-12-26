@@ -1,0 +1,77 @@
+/* Adapted from IntelligentOS-APP agentos/ui/reader-base.css (MIT). */
+.agentos-reader .article-review .reviewBlock { margin:28px 0 0;padding:18px 20px;background:var(--paper);border:1px solid var(--stroke);border-radius:6px }
+.agentos-reader .article-review .reviewCompact { margin:24px 0 0;padding:11px 15px;background:var(--paper);border:1px solid var(--stroke);border-radius:6px }
+.agentos-reader .article-review .reviewCompact>summary { display:flex;align-items:baseline;gap:10px;flex-wrap:wrap;font-size:14.5px;color:var(--ink) }
+.agentos-reader .article-review .reviewCompact>summary span { color:var(--soft);font-size:13.5px }
+.agentos-reader .article-review .reviewCompact>summary:after { content:"＋";margin-left:auto;color:var(--olive) }
+.agentos-reader .article-review .reviewCompact[open]>summary:after { content:"−" }
+.agentos-reader .article-review .reviewHead { display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:12px }
+.agentos-reader .article-review .reviewHead h2 { font-size:21px }
+.agentos-reader .article-review .reviewTag { font-size:12px;color:var(--soft);background:var(--pale);padding:3px 9px;border-radius:99px }
+.agentos-reader .article-review .focusBanner { padding:11px 14px;border-radius:5px;border-left:3px solid var(--olive);background:var(--bg);margin-bottom:12px }
+.agentos-reader .article-review .focusBanner.tone-stopped { border-left-color:var(--red);background:var(--color-token-danger-background) }
+.agentos-reader .article-review .focusBanner.tone-waiting { border-left-color:var(--color-token-warning-foreground);background:var(--color-token-warning-background) }
+.agentos-reader .article-review .focusBanner.tone-trial { border-left-color:var(--olive);background:var(--pale) }
+.agentos-reader .article-review .focusBanner.tone-maintained { border-left-color:var(--color-token-info-foreground);background:var(--color-token-info-background) }
+.agentos-reader .article-review .focusBanner p { font-size:15px;line-height:1.65;margin-top:5px;color:var(--ink) }
+.agentos-reader .article-review .pillTag { display:inline-block;font-size:12px;font-weight:600;padding:1px 8px;border-radius:99px;background:var(--paper);border:1px solid var(--stroke);color:var(--olive);vertical-align:middle }
+.agentos-reader .article-review .tone-stopped .pillTag, .agentos-reader .article-review .isStopped .pillTag { color:var(--red);border-color:color-mix(in oklab, var(--color-token-danger-foreground) 35%, transparent) }
+.agentos-reader .article-review .tone-waiting .pillTag, .agentos-reader .article-review .isWaiting .pillTag { color:var(--color-token-warning-foreground);border-color:color-mix(in oklab, var(--color-token-warning-foreground) 35%, transparent) }
+.agentos-reader .article-review .digestGrid { display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin-bottom:12px }
+.agentos-reader .article-review .digestItem { padding:10px 12px;background:var(--bg);border:1px solid var(--stroke);border-radius:5px;min-width:0 }
+.agentos-reader .article-review .digestLabel { display:block;font-size:12px;font-weight:600;color:var(--olive);margin-bottom:3px }
+.agentos-reader .article-review .digestItem p { font-size:14px;line-height:1.55;color:var(--ink) }
+.agentos-reader .article-review .digestItem small { display:block;font-size:12.5px;line-height:1.5;color:var(--soft);margin-top:3px }
+.agentos-reader .article-review .sepHint { color:var(--red)!important }
+.agentos-reader .article-review .origBar { margin:0 0 12px }
+.agentos-reader .article-review .origRow { display:flex;gap:7px;flex-wrap:wrap;margin-top:5px }
+.agentos-reader .article-review .origChip { display:inline-flex;align-items:center;font-size:13px;padding:4px 10px;border-radius:4px;background:var(--bg);border:1px solid var(--stroke);color:var(--olive);max-width:100% }
+.agentos-reader .article-review .origChip:hover { border-color:var(--color-token-link);color:var(--color-token-link) }
+.agentos-reader .article-review .origChip.isWarn { color:var(--color-token-warning-foreground);background:var(--color-token-warning-background);border-color:color-mix(in oklab, var(--color-token-warning-foreground) 35%, transparent) }
+.agentos-reader .article-review .moreHint { font-size:12.5px;color:var(--soft);align-self:center }
+.agentos-reader .article-review .nestedOriginals { margin-top:8px;padding-top:6px;border-top:1px dashed var(--stroke) }
+.agentos-reader .article-review .nestedOriginals>summary { font-size:13.5px;color:var(--olive);font-weight:550 }
+.agentos-reader .article-review .nestedOriginals>summary:after { content:" ＋" }
+.agentos-reader .article-review .nestedOriginals[open]>summary:after { content:" −" }
+.agentos-reader .article-review .readonlyBox { background:var(--bg) }
+.agentos-reader .article-review .reviewCard a, .agentos-reader .article-review .reviewMissing a, .agentos-reader .article-review .inlineLink { color:var(--olive);text-decoration:underline;text-underline-offset:3px }
+.agentos-reader .article-review .reviewSection { border-top:1px solid var(--stroke);padding:8px 0 }
+.agentos-reader .article-review .reviewSection>summary { font-weight:650;font-size:15.5px;padding:5px 0;color:var(--ink) }
+.agentos-reader .article-review .reviewSection>summary:after { content:"＋";float:right;color:var(--olive) }
+.agentos-reader .article-review .reviewSection[open]>summary:after { content:"−" }
+.agentos-reader .article-review .reviewSection>summary small { font-weight:400;color:var(--soft);font-size:13px;margin-left:8px }
+.agentos-reader .article-review .reviewBody { display:grid;gap:10px;margin-top:10px }
+.agentos-reader .article-review .relGrid { display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px }
+.agentos-reader .article-review .reviewCard { padding:12px 14px;background:var(--bg);border-left:3px solid var(--olive);border-radius:4px;min-width:0 }
+.agentos-reader .article-review .reviewCard.isStopped { border-left-color:var(--red);background:var(--color-token-danger-background) }
+.agentos-reader .article-review .reviewCard.isWaiting { border-left-color:var(--color-token-warning-foreground);background:var(--color-token-warning-background) }
+.agentos-reader .article-review .reviewCard h4 { font:650 15.5px/1.55 var(--serif);margin:5px 0 }
+.agentos-reader .article-review .reviewCard p { font-size:14px;line-height:1.65;margin-top:4px }
+.agentos-reader .article-review .reviewMeta { display:flex;gap:5px 10px;flex-wrap:wrap;font-size:12.5px;color:var(--soft);align-items:center }
+.agentos-reader .article-review .reviewMeta b { color:var(--ink) }
+.agentos-reader .article-review .stopBadge { background:var(--color-token-danger-background);color:var(--color-token-danger-foreground);border:1px solid color-mix(in oklab, var(--color-token-danger-foreground) 38%, transparent);padding:1px 7px;border-radius:var(--radius-xs);font-size:11.5px;font-weight:600 }
+.agentos-reader .article-review .splitVerdict { display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin:8px 0;padding:9px 11px;background:var(--paper);border:1px solid var(--stroke);border-radius:4px }
+.agentos-reader .article-review .splitVerdict strong { display:block;font-size:12px;color:var(--olive) }
+.agentos-reader .article-review .splitVerdict p { font-size:13.5px;margin-top:2px }
+.agentos-reader .article-review .reviewNote { font-size:13px;color:var(--red);background:var(--color-token-danger-background);padding:6px 10px;border-radius:4px }
+.agentos-reader .article-review .reviewWarn { font-size:13.5px;color:var(--color-token-warning-foreground) }
+.agentos-reader .article-review .reviewDiff, .agentos-reader .article-review .reviewSub, .agentos-reader .article-review .reviewEmpty, .agentos-reader .article-review .reviewMissing { font-size:13.5px;color:var(--soft);line-height:1.6 }
+.agentos-reader .article-review .reviewMissing { margin-top:10px;padding-top:9px;border-top:1px dashed var(--stroke) }
+.agentos-reader .article-review .reviewList { margin:6px 0 0;padding-left:18px;font-size:13.5px;line-height:1.6 }
+.agentos-reader .article-review .reviewList li { margin-bottom:4px }
+.agentos-reader .article-review .reviewLinks { display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-top:8px;font-size:13px;color:var(--soft) }
+.agentos-reader .article-review .techId { display:block;font-size:12px;color:var(--soft);margin-top:4px;word-break:break-all }
+.agentos-reader .article-review .techMeta { font-size:12px;color:var(--soft);margin-top:6px }
+@container reader (max-width: 660px) {
+.agentos-reader .article-review .reviewBlock { padding:14px 15px }
+.agentos-reader .article-review .digestGrid, .agentos-reader .article-review .splitVerdict, .agentos-reader .article-review .relGrid { grid-template-columns:minmax(0,1fr) }
+}
+.agentos-reader .article-research-links { display:flex;align-items:center;gap:8px 17px;flex-wrap:wrap;background:var(--pale);border-left:2px solid var(--olive);padding:10px 14px;font:14px/1.7 var(--sans);color:var(--olive);margin:18px 0 }
+.agentos-reader .article-research-links a { display:inline-block }
+.agentos-reader .article-review { min-width:0;overflow-wrap:anywhere;scroll-margin-top:var(--space-5) }
+.agentos-reader .article-review summary { cursor:pointer }
+.agentos-reader .article-review .origChip { max-width:100%;white-space:normal }
+.agentos-reader .article-review .reviewList { list-style:disc }
+.agentos-reader .article-review ol.reviewList { list-style:decimal }
+.agentos-reader .article-research-links a { min-width:0;overflow-wrap:anywhere }
+.agentos-reader .article-research-links a:hover { color:var(--color-token-text-link-active-foreground) }

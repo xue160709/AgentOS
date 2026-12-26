@@ -188,6 +188,11 @@ function BlockInput({
   const [text, setText] = useState<string>(original)
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
+  const mounted = useRef(false)
+  useLayoutEffect(() => {
+    mounted.current = true
+    return () => { mounted.current = false }
+  }, [])
   const submit = (value: string) => {
     if (language && !/^[\w.+#-]*$/.test(value)) {
       setError('语言名称请使用字母、数字或 . + # -')
@@ -226,11 +231,11 @@ function BlockInput({
                 setBusy(true)
                 try {
                   const [item] = await readFiles([file])
-                  submit('attachments/' + item.name)
+                  if (mounted.current) submit('attachments/' + item.name)
                 } catch (error) {
-                  setError(message(error))
+                  if (mounted.current) setError(message(error))
                 } finally {
-                  setBusy(false)
+                  if (mounted.current) setBusy(false)
                 }
               }}
             />
@@ -244,7 +249,10 @@ function BlockInput({
               data-mm-label={title}
               value={text}
               placeholder={language ? '例如 python，留空为纯文本' : '例如 attachments/chart.png'}
-              onChange={(e) => setText(e.target.value)}
+              onChange={(e) => {
+                setText(e.target.value)
+                setError('')
+              }}
             />
           </label>
         ) : (
@@ -257,7 +265,10 @@ function BlockInput({
             spellCheck={false}
             className="wr-block-source"
             value={text}
-            onChange={(e) => setText(e.target.value)}
+            onChange={(e) => {
+              setText(e.target.value)
+              setError('')
+            }}
             onKeyDown={(e) => {
               if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && !e.nativeEvent.isComposing) {
                 e.preventDefault()
@@ -319,6 +330,7 @@ export function BlockTools(props: Props) {
     run(applyKind(tr, target, kind, insert, extra))
   }
   function input(value: string) {
+    if (view.isDestroyed || view.state.doc !== state.doc) throw Error('正文已经变化，请重新选择要编辑的块。')
     if (type === 'language')
       return run(state.tr.setNodeMarkup(block.from, undefined, { ...block.node.attrs, lang: value }))
     if (type === 'source') {

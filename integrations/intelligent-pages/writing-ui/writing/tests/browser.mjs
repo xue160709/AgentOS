@@ -99,7 +99,7 @@ async function check(width, locale, mode) {
         for (const type of ['mousePressed','mouseReleased'])
           await send('Input.dispatchMouseEvent',{type,x,y,button:'left',clickCount:1},sessionId)
       }
-      if (shots && ['step showcase','step feedback','step blocks'].includes(result) && !captured.has(result)) {
+      if (shots && ['step showcase','step feedback','step blocks','step compare'].includes(result) && !captured.has(result)) {
         captured.add(result)
         const {data} = await send('Page.captureScreenshot',{format:'png'},sessionId)
         await writeFile(join(shots,'writing-'+mode+'-'+locale+'-'+result.slice(5)+'.png'),Buffer.from(data,'base64'))

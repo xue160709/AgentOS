@@ -1,0 +1,377 @@
+/* Shared by the two native knowledge views inside the existing Reader surface. */
+.agentos-reader .ks {
+  --ks-line: var(--color-token-border);
+  --ks-bg: var(--color-token-main-surface-primary);
+  --ks-fill: var(--color-token-main-surface-secondary);
+  --ks-hover: var(--color-token-list-hover-background);
+  --ks-blue: var(--color-token-link);
+  --ks-sub: var(--color-token-text-secondary);
+  --ks-ink: var(--color-token-text-primary);
+  --ks-control: 28px;
+  color: var(--ks-ink);
+  font: var(--text-base) / 1.55 var(--font-sans);
+  min-width: 0;
+  overflow-wrap: anywhere;
+  user-select: text;
+  font-variant-numeric: tabular-nums;
+}
+.agentos-reader .ks :is(h1, h2, h3, h4) {
+  line-height: 1.4;
+  letter-spacing: normal;
+  font-weight: var(--font-weight-semibold);
+  color: var(--ks-ink);
+}
+.agentos-reader .ks h1 {
+  font-size: var(--text-heading-sm);
+}
+.agentos-reader .ks h2 {
+  font-size: var(--text-lg);
+}
+.agentos-reader .ks h3,
+.agentos-reader .ks h4 {
+  font-size: var(--text-base);
+}
+.agentos-reader .ks code {
+  font: var(--text-xs) / 1.5 var(--font-mono);
+  color: var(--ks-sub);
+  white-space: normal;
+  word-break: break-word;
+}
+.agentos-reader .ks p {
+  max-width: 80ch;
+  line-height: 1.7;
+}
+.agentos-reader .ks :is(a, button, select, summary) {
+  -webkit-app-region: no-drag;
+}
+.agentos-reader .ks :is(button, a):active {
+  opacity: 0.78;
+}
+.agentos-reader .ks :focus-visible {
+  outline: 2px solid var(--color-token-focus-border);
+  outline-offset: 2px;
+}
+.agentos-reader .ks .ks-link,
+.agentos-reader .ks a:hover {
+  color: var(--ks-blue);
+}
+.agentos-reader .ks .ks-link:hover {
+  text-decoration: underline;
+}
+.agentos-reader
+  .ks
+  :is(
+    .ks-link,
+    .ks-fold summary,
+    .ks-btn,
+    .ks-filter,
+    .ks-meta,
+    .ks-search,
+    .ks-chip,
+    .ks-chips button,
+    .ks-pill,
+    .ks-caption
+  ) {
+  font-size: var(--text-sm);
+}
+.ks .ks-meta,
+.ks .ks-caption {
+  color: var(--ks-sub);
+}
+.ks .ks-caption {
+  line-height: 1.65;
+  max-width: 90ch;
+}
+.ks .ks-split,
+.ks .ks-line,
+.ks .ks-tools,
+.ks .ks-chips,
+.ks .ks-tabs {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+  min-width: 0;
+}
+.ks .ks-split {
+  justify-content: space-between;
+}
+.ks .ks-tools {
+  margin-block: var(--space-3);
+}
+.ks .ks-tabs {
+  gap: var(--space-1);
+  font-size: var(--text-sm);
+  margin-block: var(--space-3);
+}
+.ks .ks-tabs a,
+.ks .ks-tabs button,
+.agentos-reader .ks .ks-btn,
+.ks .ks-pill,
+.ks .ks-chip {
+  display: inline-flex;
+  gap: var(--space-1);
+  align-items: center;
+  justify-content: center;
+  max-width: 100%;
+  min-height: var(--ks-control);
+  padding: var(--space-1) var(--space-2);
+  border-radius: var(--radius-sm);
+  color: var(--ks-sub);
+  line-height: 1.4;
+}
+.ks .ks-tabs [aria-current],
+.ks .ks-tabs [aria-pressed='true'],
+.agentos-reader .ks .ks-btn[aria-pressed='true'] {
+  background: var(--color-token-list-active-selection-background);
+  font-weight: var(--font-weight-semibold);
+  color: var(--ks-ink);
+}
+.agentos-reader .ks :is(.ks-btn, .ks-filter, .ks-search) {
+  display: inline-flex;
+  gap: var(--space-1);
+  align-items: center;
+  border: 1px solid var(--color-token-input-border);
+  border-radius: var(--radius-sm);
+  min-height: 32px;
+  padding: 0 var(--space-2);
+  max-width: 100%;
+  color: var(--ks-ink);
+  background: var(--ks-bg);
+}
+.agentos-reader .ks .ks-icon {
+  width: 32px;
+  padding: 0;
+}
+.ks .ks-search {
+  flex: 1 1 190px;
+  min-width: 0;
+}
+.agentos-reader .ks .ks-search button {
+  min-width: 24px;
+  min-height: var(--ks-control);
+  color: var(--ks-sub);
+  justify-content: center;
+}
+.ks .ks-search input {
+  flex: 1;
+  min-width: 0;
+  height: var(--ks-control);
+}
+.ks .ks-filter span {
+  color: var(--ks-sub);
+  flex: none;
+}
+.ks .ks-filter select {
+  max-width: min(38cqw, 265px);
+  min-height: var(--ks-control);
+  text-overflow: ellipsis;
+}
+.ks .ks-filter:focus-within,
+.ks .ks-search:focus-within {
+  outline: 2px solid var(--color-token-focus-border);
+}
+.agentos-reader .ks .ks-filter select:focus,
+.agentos-reader .ks .ks-search input:focus {
+  outline: none;
+}
+.ks .ks-stack,
+.ks .ks-section,
+.ks .ks-list,
+.ks .ks-row,
+.ks .ks-evidence {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: var(--space-2);
+  min-width: 0;
+}
+.ks .ks-section {
+  margin-block: var(--space-5);
+  gap: var(--space-3);
+}
+.ks .ks-list {
+  gap: 0;
+}
+.ks .ks-row {
+  padding: var(--space-3) 0;
+  border-bottom: 1px solid var(--ks-line);
+}
+.ks .ks-row:last-child {
+  border-bottom: 0;
+}
+.ks .ks-tile {
+  border: 1px solid var(--ks-line);
+  border-radius: var(--radius-md);
+  padding: var(--space-4);
+  min-width: 0;
+}
+.ks .ks-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr));
+  gap: var(--space-3);
+}
+.ks .ks-chips {
+  gap: var(--space-1);
+}
+.ks .ks-chip,
+.ks .ks-pill {
+  background: var(--ks-fill);
+  color: var(--ks-ink);
+  text-align: start;
+}
+.ks .ks-pill {
+  min-height: 22px;
+  color: var(--ks-sub);
+}
+.agentos-reader .ks :is(.ks-btn, .ks-chip, .ks-tabs a, .ks-tabs button, .ks-tile[href]):hover {
+  background: var(--ks-hover);
+  color: var(--ks-ink);
+}
+.ks .ks-empty {
+  padding: var(--space-6) 0;
+  color: var(--ks-sub);
+  font-size: var(--text-base);
+}
+.ks .ks-warning {
+  padding: var(--space-3);
+  background: var(--color-token-warning-background);
+  color: var(--color-token-warning-foreground);
+  border-radius: var(--radius-sm);
+  margin-block: var(--space-2);
+  font-size: var(--text-sm);
+}
+.ks .ks-fold > summary {
+  padding: var(--space-1) 0;
+  min-height: var(--ks-control);
+  font-weight: var(--font-weight-medium);
+  color: var(--ks-sub);
+}
+.ks .ks-fold > summary:before {
+  content: '›';
+  display: inline-block;
+  margin-right: var(--space-2);
+  font-size: var(--text-base);
+  line-height: 1;
+}
+.ks .ks-fold[open] > summary:before {
+  transform: rotate(90deg);
+}
+.ks .ks-fold[open] > .ks-stack {
+  margin: var(--space-2) 0 var(--space-2) var(--space-2);
+  padding-left: var(--space-3);
+  border-left: 1px solid var(--color-token-border-heavy);
+}
+.ks .ks-evidence {
+  font-size: var(--text-sm);
+  padding-block: var(--space-2);
+}
+.agentos-reader .ks blockquote {
+  margin: 0;
+  background: var(--ks-fill);
+  padding: var(--space-3);
+  font: var(--text-sm) / 1.65 var(--font-sans);
+  border: none;
+  border-radius: var(--radius-sm);
+  white-space: pre-wrap;
+  color: var(--ks-ink);
+}
+.ks .ks-spacer {
+  margin-left: auto;
+}
+@container reader (max-width:600px) {
+  .agentos-reader .reader-content:has(> .ks) {
+    padding-inline: var(--space-4);
+  }
+  .ks .ks-filter select {
+    max-width: 60cqw;
+  }
+  .ks .ks-tools {
+    align-items: stretch;
+  }
+  .ks .ks-search {
+    flex-basis: 100%;
+  }
+  .ks .ks-spacer {
+    margin-left: 0;
+  }
+}
+@media (pointer: coarse) {
+  .agentos-reader .ks {
+    --ks-control: var(--size-target-touch);
+  }
+}
+.agentos-reader .ks.ks-article {
+  display: flex;
+  gap: var(--space-2);
+  align-items: center;
+  flex-wrap: wrap;
+  margin-block: var(--space-3);
+}
+.agentos-reader .ks.ks-article .ks-chip {
+  font-size: var(--text-sm);
+  line-height: 1.4;
+  margin: 0;
+  text-decoration: none;
+}
+.agentos-reader .ks:is(.ont, .ws) > .localNav {
+  position: sticky;
+  top: 0;
+  z-index: 6;
+  background: var(--ks-bg);
+}
+.agentos-reader:has(.ks:is(.ont, .ws) > .localNav) {
+  scroll-padding-top: 64px;
+}
+.agentos-reader .ks .ont-groups,
+.agentos-reader .ks .ont-structure aside {
+  top: 60px;
+}
+.agentos-reader[aria-busy='true'] .ks > .localNav::after {
+  content: '';
+  position: absolute;
+  bottom: 0;
+  left: 0;
+  height: 2px;
+  width: 100%;
+  background: var(--ks-blue);
+  opacity: 0;
+  animation: ks-progress 1.3s ease-out 180ms forwards;
+  transform-origin: left;
+}
+@keyframes ks-progress {
+  from {
+    transform: scaleX(0.05);
+    opacity: 0.35;
+  }
+  to {
+    transform: scaleX(0.92);
+    opacity: 0.8;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .agentos-reader[aria-busy='true'] .ks > .localNav::after {
+    animation: none;
+    opacity: 0.6;
+  }
+}
+@container reader (max-width:640px) {
+  .agentos-reader .ks .ont-groups {
+    top: auto;
+  }
+  .agentos-reader .ks > .localNav {
+    position: static;
+  }
+}
+
+.ks .ks-loading {
+  animation: ks-loading 180ms step-end;
+}
+@keyframes ks-loading {
+  from {
+    visibility: hidden;
+  }
+  to {
+    visibility: visible;
+  }
+}

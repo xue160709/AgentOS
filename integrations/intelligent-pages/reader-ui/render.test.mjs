@@ -45,13 +45,13 @@ function loadView() {
                 <ReaderQueryContext.Provider value={cache}>
                   {options.shelf
                     ? <ShelfContents shelf={options.shelf} pins={shelfPins(options.shelf)} result={options.resolved}/>
-                    : <ReaderRoute url={url}/>}
+                    : <ReaderRoute url={url} board={options.board}/>}
                 </ReaderQueryContext.Provider>
               </ReaderNavigationContext.Provider>
             </ReaderHost.Provider>,
             { onError: () => {} }
           )
-          return new Response(stream).text()
+          return (await new Response(stream).text()).replaceAll('<!-- -->', '')
         }
       `,
     },
@@ -120,6 +120,9 @@ test('calendar, delivery receipts and report details render using only the scope
   const latest = await render(call, '/library/report')
   assert.match(latest, /各栏最新一期/)
   assert.match(latest, /今日主线/)
+  const search = await render(call, '/library/report?q=交接')
+  assert.match(search, /在今日主线中查找/)
+  assert.ok(search.includes('/library/thread?q=' + encodeURIComponent('交接')))
   const byIssue = await render(call, '/library/report?view=archive&day=' + last)
   assert.match(byIssue, /archiveGrid/)
   assert.ok(byIssue.includes('/read/' + ids[last].brief))
@@ -127,6 +130,8 @@ test('calendar, delivery receipts and report details render using only the scope
   for (const label of ['原稿期次', '原稿栏目', '筛选原稿', '源码', '复制此块 Markdown']) assert.ok(draft.includes(label), label)
   const doc = await render(call, '/read/' + ids[last].brief)
   for (const label of ['复制全文', '加入待引用', '关联材料', '核对本期交付', '原件', '上一期']) assert.ok(doc.includes(label), label)
+  assert.match(doc, /href="#sources"/)
+  assert.match(doc, /href="#related"/)
   assert.ok(doc.includes('/original/' + ids[last].brief + '?ref=' + ref + '&amp;digest=' + digest))
   assert.ok(!doc.includes('?n=0'))
   assert.ok(!/<script|<iframe| src="https?:/i.test(doc))
@@ -195,6 +200,13 @@ test('switching the native reader session discards stale reads and pending shelf
 
 test('source, selection and report links return to their parent without trapping the reader', () => {
   const home = { url: '/runs?day=2026-12-24' }
+  assert.deepEqual(openEntry([home], '/runs?day=2026-12-23', 112, true), [{ url: '/runs?day=2026-12-23', top: 112 }])
+  const day = openEntry([home], '/?day=2026-12-24', 164)
+  const all = openEntry(day, '/library/report?day=2026-12-24', 420)
+  const filtered = openEntry(all, '/library/report?group=brief', 10)
+  const thread = openEntry(filtered, '/library/thread', 25)
+  assert.deepEqual(thread, [{ ...home, top: 164 }, { url: '/?day=2026-12-24', top: 420 }, { url: '/library/thread' }])
+  assert.equal(returnLabel(thread.at(-2).url), '返回当日选读')
   const reading = openEntry([home], '/read/report-1', 272)
   const source = openEntry(reading, '/original/report-1?ref=abc', 510)
   const back = openEntry(source, '/read/report-1#sources', 42)
@@ -323,6 +335,11 @@ test('a verified briefing opens its historical judgment, current revision and qu
     assert.match(forbidden, /不属于这条情报|请从当日情报进入/)
     assert.doesNotMatch(forbidden, /恢复阅读还要定位到原段落|原文改版后/)
   }
+  // The independent research project can open a public question directly.
+  const board = await render(call, '/research/q-20261224-1', false, {board: true})
+  assert.match(board, /原文改版后/)
+  const unrelated = await render(call, '/research/q-20261224-9?entry=' + origin, false, {board: true})
+  assert.doesNotMatch(unrelated, /原文改版后/)
   const empty = await render(call, '/research/B-2026-12-23-1')
   assert.match(empty, /此条暂未关联待查问题/)
   assert.match(empty, /当时没有可核对的判断版本/)
@@ -345,9 +362,10 @@ test('manual linking persists verified pins to AppData, never transient fields f
   assert.ok(from && await updateShelf(setMaterial(from, true), call))
   const [hit] = await queryLinks('search', '技术日报', 'reader')
   assert.ok(hit.id && hit.id !== from.id)
-  assert.ok(Object.hasOwn(hit, 'preview'))
-  assert.equal(hit.preview, undefined)
-  const to = hit
+  // New search results omit empty previews. A result retained by an older
+  // renderer can still carry an explicit undefined when the user links it.
+  assert.equal(Object.hasOwn(hit, 'preview'), false)
+  const to = { ...hit, preview: undefined }
   const prior = await call('get', 'reader.shelf.v1')
   await assert.rejects(call('set', 'reader.shelf.v1', linkPair(from, to, '复现旧数据')(prior)), /仅支持 JSON 数据/)
   const matches = pin => pin.id === from.id
@@ -360,7 +378,12 @@ test('manual linking persists verified pins to AppData, never transient fields f
   assert.equal(stored.relations[0].note, note)
   assert.equal(stored.relations[0].to.id, hit.id)
   assert.equal(Object.hasOwn(stored.relations[0].to, 'preview'), false)
-  await connectMaterials(call, from, { ...hit, preview: '临时预览' }, '更新理由', stored.relations, matches)
+  await connectMaterials(call, from, hit, '重新核对', stored.relations, matches)
+  const refreshed = await call('get', 'reader.shelf.v1')
+  assert.equal(refreshed.relations.length, 1)
+  assert.equal(refreshed.relations[0].note, '重新核对')
+  assert.equal(Object.hasOwn(refreshed.relations[0].to, 'preview'), false)
+  await connectMaterials(call, from, { ...hit, preview: '临时预览' }, '更新理由', refreshed.relations, matches)
   const updated = await call('get', 'reader.shelf.v1')
   assert.equal(updated.relations.length, 1)
   assert.equal(updated.relations[0].note, '更新理由')
@@ -369,4 +392,177 @@ test('manual linking persists verified pins to AppData, never transient fields f
   const removed = await call('get', 'reader.shelf.v1')
   assert.equal(removed.relations.length, 0)
   assert.equal(removed.materials.length, 1)
+})
+
+test('report library filters, period context, cross-search and local issue stepping render expected interactions', async t => {
+  const root = mkdtempSync(join(here, '.ui-test-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const { last } = seedReader(root)
+  const call = readerCall(root)
+  const latest = await render(call, '/library/report')
+  assert.match(latest, /data-mm-label="各栏最新" href="\/library\/report"/)
+  const archive = await render(call, '/library/report?view=archive')
+  assert.match(archive, /本栏最新资料日期/)
+  assert.ok(archive.includes('data-mm-label="只看最新资料日期"'))
+  assert.ok(archive.includes('day=' + last))
+  const missing = await render(call, '/library/report?group=' + encodeURIComponent('技术日报') + '&day=2026-12-21')
+  assert.match(missing, /2026-12-21 · 未出刊/)
+  assert.match(missing, /查看这个栏目的其他日期/)
+  assert.match(missing, /class="library-reset"/)
+  assert.ok(missing.includes('href="/library/report?group=' + encodeURIComponent('技术日报') + '"'))
+  const searched = await render(call, '/library/report?q=' + encodeURIComponent('上次'))
+  assert.match(searched, /在今日主线中查找/)
+  assert.ok(searched.includes('href="/library/thread?q=' + encodeURIComponent('上次') + '"'))
+  const threadList = await render(call, '/library/thread?day=bad-date')
+  assert.match(threadList, /从同一条主线读情报、技术、需求痛点和产品四份日报/)
+  assert.doesNotMatch(threadList, /value="bad-date"/)
+  const localMid = await render(call, '/library/report?view=local&issue=' + encodeURIComponent('今日主线/2026-12-23.md'))
+  assert.match(localMid, /翻阅同栏原稿/)
+  assert.match(localMid, /上一期　2026-12-22/)
+  assert.match(localMid, /下一期　2026-12-24/)
+  const localOnlyHome = await render(readerCall(join(root, 'daily-reports')), '/library/report')
+  assert.match(localOnlyHome, /data-mm-label="各栏最新" href="\/library\/report\?view=latest"/)
+})
+
+test('report detail jump bar, pinned original markdown links, multi-line original jumps and draft provenance render safely', async t => {
+  const root = mkdtempSync(join(here, '.ui-test-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const { last, ids } = seedReader(root)
+  const body = '第一行引言。\n第二行关键事实甲。\n第三行过渡。\n第四行关键事实乙。\n'
+  const digest = sha(body)
+  const path = 'raw/bodies/' + last + '/0123456789abcdef-' + digest.slice(0, 16) + '.md'
+  const ref = sha(path).slice(0, 20)
+  const pinnedId = 'report-0123456789abcdef0123'
+  mkdirSync(join(root, 'raw/bodies', last), { recursive: true })
+  writeFileSync(join(root, path), body)
+  const db = new DatabaseSync(join(root, 'learningOS/personal/weread/阅读站.sqlite'))
+  try {
+    db.prepare('INSERT INTO source_file VALUES(?,?,?)').run(path, digest, 'body')
+    db.prepare('INSERT INTO source VALUES(?,?)').run(ids[last].brief, path)
+    db.prepare('INSERT INTO source VALUES(?,?)').run(pinnedId, path)
+    const md = [
+      '# 核对测试日报',
+      '',
+      '## 摘要',
+      `[核对第2行](/original/${pinnedId}?ref=${ref}&sha=${digest}&at=2#line-2)`,
+      `[非法链接](/original/${pinnedId}?n=0)`,
+    ].join('\n')
+    db.prepare('INSERT INTO item VALUES (?,?,?,?,?,?,?,?,?)').run(
+      pinnedId, 'report', '情报日报', '核对测试日报', '摘要', last, 1, '核对测试日报',
+      JSON.stringify({
+        filename: '情报日报/' + last + '.md',
+        md,
+        citations: [
+          { ref: path, line: 2, fact: '第二行关键事实甲。' },
+          { ref: path, line: 4, fact: '第四行关键事实乙。' },
+        ],
+      }),
+    )
+    db.prepare('INSERT INTO item VALUES (?,?,?,?,?,?,?,?,?)').run(
+      'story-fixture', 'story', '选题', '自动采写选题样本', '待核对线索', last, 2, '自动采写选题样本',
+      JSON.stringify({ blocks: [] }),
+    )
+  } finally { db.close() }
+  const call = readerCall(root)
+  const doc = await render(call, '/read/' + ids[last].brief)
+  const jumpNav = doc.match(/<nav class="jumps" aria-label="跳到本文段落">[\s\S]*?<\/nav>/)?.[0] || ''
+  for (const label of ['核对交付', '当日运行', '本地原稿', '材料与原件 1', '关联材料']) {
+    assert.ok(jumpNav.includes(label), label)
+  }
+  assert.match(doc, /data-state="copy"/)
+  assert.match(doc, /打开已登记的本地原件时，将重新核对路径和完整文件摘要/)
+  const pinnedDoc = await render(call, '/read/' + pinnedId)
+  assert.ok(pinnedDoc.includes(`href="/original/${pinnedId}?ref=${ref}&amp;sha=${digest}&amp;at=2#line-2"`))
+  assert.ok(!pinnedDoc.includes(`href="/original/${pinnedId}?n=0"`))
+  const original = await render(call, `/original/${pinnedId}?ref=${ref}&digest=${digest}`)
+  for (const label of ['已按登记路径和完整文件摘要核对，与入库原文一致', '原文引用所在行 · 2 处', 'href="#line-2"', 'href="#line-4"', 'id="line-2"', 'id="line-4"']) {
+    assert.ok(original.includes(label), label)
+  }
+  const threadDoc = await render(call, '/read/' + ids[last].thread)
+  assert.match(threadDoc, /data-mm-label="今日主线" href="\/library\/thread"/)
+  assert.match(threadDoc, /class="along" aria-label="延伸阅读"/)
+  assert.match(threadDoc, /data-mm-label="检索相近内容" href="\/library\/thread\?q=/)
+  const storyDoc = await render(call, '/read/story-fixture')
+  assert.match(storyDoc, /自动整理的采写线索，仍需核对来源和适用范围/)
+})
+
+test('report parity: navigate a day without run statistics, compare indexed drafts and trace dated links', async t => {
+  const root = mkdtempSync(join(here, '.ui-test-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const { first, last, ids } = seedReader(root)
+  const call = readerCall(root)
+  const db = new DatabaseSync(join(root, 'runs/schedule/run-stats.sqlite'))
+  try { db.prepare('DELETE FROM daily WHERE day=?').run(last) } finally { db.close() }
+  const day = await render(call, '/runs?day=' + last)
+  assert.match(day, /这一天还没有运行记录/)
+  assert.ok(day.includes('href="/?day=' + last + '"'))
+  assert.ok(day.includes('href="/research?view=methods&amp;day=' + last + '"'))
+  const methods = await render(call, '/research?view=methods&day=' + last)
+  assert.match(methods, /全部交付日期/)
+  assert.ok(methods.includes('<option value="' + first + '"'))
+  assert.doesNotMatch(methods, /href="#resources"/)
+  const selection = await render(call, '/?day=' + last)
+  assert.ok(selection.includes('href="/today?day=' + last + '"'))
+  assert.ok(selection.includes('href="/research?view=questions&amp;day=' + last + '"'))
+  const filter = await render(call, '/library/report?day=' + last)
+  assert.ok(filter.includes('href="/library/thread?day=' + last + '"'))
+  const search = await render(call, '/library/report?q=' + encodeURIComponent('上次'))
+  assert.ok(search.includes('href="/library/all?q=' + encodeURIComponent('上次') + '"'))
+  const local = await render(call, '/library/report?view=local')
+  assert.match(local, /原稿与收录时的版本一致/)
+  assert.ok(local.includes('href="/read/' + ids[last].threads + '"'))
+  const indexed = await render(call, '/read/' + ids[last].threads)
+  assert.ok(indexed.includes('data-mm-label="阅读关联报告" href="/read/' + ids[last].tech + '"'))
+  writeFileSync(join(root,'daily-reports/今日主线',last + '.md'), '# 修改后的原稿\n\n原稿正文。')
+  assert.match(await render(call, '/library/report?view=local'), /原稿与收录版未能对齐/)
+})
+
+test('report parity: a question keeps prior rounds separate and exposes only verified source-line links', async t => {
+  const root = mkdtempSync(join(here,'.ui-test-'))
+  t.after(() => rmSync(root,{recursive:true,force:true}))
+  const {last, ids} = seedReader(root)
+  const origin = 'B-' + last + '-1', question = 'q-20261224-1'
+  const quote = 'RAW_QUOTE 这是只应在原件中出现的引文。'
+  const body = '# 来源\n\n' + quote + '\n', digest = sha(body)
+  const path = 'raw/bodies/' + last + '/0123456789abcdef-' + digest.slice(0,16) + '.md'
+  mkdirSync(join(root,'raw/bodies',last),{recursive:true})
+  writeFileSync(join(root,path),body)
+  const db = new DatabaseSync(join(root,'learningOS/personal/weread/阅读站.sqlite'))
+  try {
+    db.prepare('INSERT INTO source_file VALUES (?,?,?)').run(path,digest,'body')
+    db.prepare('INSERT INTO source VALUES (?,?)').run(ids[last].brief,path)
+  } finally { db.close() }
+  const {readFileSync} = await import('node:fs')
+  const file = join(root,'cortexOS/pending/' + question + '.json')
+  const row = JSON.parse(readFileSync(file,'utf8'))
+  const proof = {path,sha256:digest,quote,line:3}
+  row.round = 2
+  row.events[1] = {...row.events[1],kind:'reopen',evidence:[proof,{...proof,line:2}]}
+  row.facets = [
+    {id:'F1',text:'选填条件',required:false,status:'partial',remaining:'有待追问'},
+    {id:'F2',text:'必要条件',status:'open',evidence:[proof],completion_criteria:'核对原始版本'},
+    {id:'F3',text:'此前问题',status:'answered',note:'分项已答复'},
+  ]
+  writeFileSync(file,JSON.stringify(row))
+  const doc = await render(readerCall(root), '/research/' + question + '?entry=' + origin)
+  for (const label of ['上轮留存材料','核对原始版本','分项已答复','沿回执核对原文','href="#receipt-2"',
+    'href="/read/' + ids[last].brief + '#' + origin + '"',
+    'href="/original/' + ids[last].brief + '?ref=' + sha(path).slice(0,20) + '&amp;sha=' + digest + '&amp;at=3#line-3"'])
+    assert.ok(doc.includes(label),label)
+  assert.ok(doc.indexOf('必要条件') < doc.indexOf('选填条件'))
+  assert.doesNotMatch(doc,/RAW_QUOTE|raw\/bodies|&amp;at=2#line-2/)
+})
+
+test('report parity: date links in a drafts-only binding stay on that day without implying delivery', async t => {
+  const root=mkdtempSync(join(here,'.ui-test-'))
+  t.after(()=>rmSync(root,{recursive:true,force:true}))
+  const {first,last}=seedReader(root)
+  const call=readerCall(join(root,'daily-reports'))
+  const doc=await render(call,'/library/report?day='+first)
+  assert.match(doc,/原稿日期/)
+  assert.ok(doc.includes('本地原稿 · 今日主线/' + first + '.md'))
+  assert.ok(!doc.includes('本地原稿 · 今日主线/' + last + '.md'))
+  assert.doesNotMatch(doc,/已核对|href="\/read\/report-/)
+  const missing=await render(call,'/library/report?day=2025-12-01')
+  assert.match(missing,/这一天未找到匹配的本地原稿/)
 })

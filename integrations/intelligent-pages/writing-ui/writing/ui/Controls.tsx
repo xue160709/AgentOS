@@ -87,7 +87,8 @@ export function LocalForm({ onSubmit, ...props }: LocalFormProps) {
     }}
     onKeyDown={event => {
       if (event.defaultPrevented || event.nativeEvent.isComposing || event.key !== 'Enter' ||
-        !(event.target instanceof HTMLInputElement)) return
+        !(event.target instanceof HTMLInputElement) ||
+        ['file', 'button', 'submit', 'reset', 'image'].includes(event.target.type)) return
       const button = event.currentTarget.querySelector<HTMLButtonElement>('button:not([type]),button[type="submit"],input[type="submit"]')
       if (button?.disabled) event.preventDefault()
       else submit(event)

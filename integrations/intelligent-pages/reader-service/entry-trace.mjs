@@ -67,7 +67,7 @@ function isPrivateRecord(raw){
   return containsPrivateLeak(raw)
 }
 
-function normalizeFacets(raw,defaultSr='',itemRound=1){
+function normalizeFacets(raw,defaultSr='',itemRound=1,proofs){
   if(!Array.isArray(raw)||!raw.length)return []
   const out=[],seen=new Set()
   for(let i=0;i<raw.length&&out.length<40;i++){
@@ -97,7 +97,8 @@ function normalizeFacets(raw,defaultSr='',itemRound=1){
       answered_at:answeredAt,
       answered_day:localDay(f.answered_at),
       hasPriorRoundMaterial,
-      evidenceCount
+      evidenceCount,
+      ...(proofs ? {sources:list(f.claims).length, proofs:proofs(f.evidence,f.claims)} : {})
     })
   }
   return out
@@ -113,7 +114,7 @@ function extractPendingRound(q){
   }
   return 1
 }
-function projectQuestion(q,id){
+function projectQuestion(q,id,proofs){
   if(q?.id!==id||!words(q.question)||!iso(q.since)||!Array.isArray(q.events)||isPrivateRecord(q)||
      isPrivateRecord(q.condition)||isPrivateRecord(q.origin))return null
   if(q.events.length>4096||list(q.rounds).length>4096)throw new ReaderLimit()
@@ -146,7 +147,8 @@ function projectQuestion(q,id){
         applicableScope:words(e.applicable_scope,300),
         responsible:words(e.responsible,120),
         outcome:words(e.outcome,40),
-        evidenceCount:rawEvidence.length
+        evidenceCount:rawEvidence.length,
+        ...(proofs ? {proofs:proofs(rawEvidence,e.claims)} : {})
       }
     })
   const day=events.at(-1)?.day||q.since
@@ -188,7 +190,7 @@ function projectQuestion(q,id){
   const curRoundInfo=roundByNum.get(round)
   const roundSince=curRoundInfo?.roundSince||(round===1?q.since:'')
   const roundStartedAt=curRoundInfo?.startedAt||''
-  const facets=normalizeFacets(q.facets,condition,round)
+  const facets=normalizeFacets(q.facets,condition,round,proofs)
   const unresolved=facets.filter(f=>f.status!=='answered')
   const facetStats={
     total:facets.length,
@@ -244,7 +246,7 @@ function projectJudgment(row, id, version, index) {
   }
 }
 
-export function entryQueries(library, bulletin) {
+export function entryQueries(library, bulletin, proofs) {
   // Request-scoped caches, discarded when the batch finishes. Only linked records
   // are opened, never a directory traversal of all judgments or pending questions.
   let registry
@@ -298,11 +300,15 @@ export function entryQueries(library, bulletin) {
     if (version > live.version || !pins.some(p => p.version === version)) return null
     return judgmentFile(id, version)
   }
-  function question(id, source) {
+  function question(id, source, detail = false) {
     if (typeof id !== 'string' || !qid.test(id) || !entry(source)?.questions?.includes(id)) return null
     const raw = library.json('cortexOS/pending/'+id+'.json',1024*1024)
     if (raw?.origin?.entry && raw.origin.entry !== source) return null
-    return projectQuestion(raw,id)
+    // 旧档案有时同时标注来源文件和情报编号，两者不得指向不同日期或栏目。
+    const path = raw?.origin?.path
+    if (typeof path === 'string' && path.startsWith('daily-reports/') &&
+        path !== 'daily-reports/情报日报/' + entryId.exec(source)[1] + '.md') return null
+    return projectQuestion(raw,id,detail ? proofs : undefined)
   }
   function dailyEntries(day) {
     const brief = verified(day)
@@ -315,6 +321,9 @@ export function entryQueries(library, bulletin) {
     }))
   }
   return {
-    'research.dailyEntries':dailyEntries, 'research.judgment':judgment, 'research.question':question,
+    'research.dailyEntries':dailyEntries, 'research.judgment':judgment, 'research.question':(id,source) => question(id,source,true),
   }
 }
+
+// Reuse the same privacy checks for the read-only research column.
+export { projectQuestion, projectJudgment, isPrivateRecord }

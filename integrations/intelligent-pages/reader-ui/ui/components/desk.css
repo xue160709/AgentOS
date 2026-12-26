@@ -1,0 +1,118 @@
+/* Adapted from IntelligentOS-APP agentos/ui/reading-flow.css (MIT). */
+.agentos-reader .desk-result {
+  justify-content: space-between;
+  align-items: flex-start;
+}
+.agentos-reader .desk-result details {
+  max-width: 100%;
+  cursor: auto;
+}
+.agentos-reader .desk-result summary {
+  line-height: var(--height-control-compact);
+  cursor: pointer;
+  color: var(--accent);
+}
+.agentos-reader .desk-activity article > p {
+  font-weight: var(--font-weight-medium);
+  margin-bottom: var(--space-1);
+}
+.agentos-reader .desk-note {
+  color: var(--quiet);
+  font-size: var(--text-sm);
+}
+.agentos-reader .activity-detail {
+  padding: var(--space-3) var(--space-4);
+  color: var(--ink);
+  background: var(--row-bg);
+  border-radius: var(--radius-md);
+}
+.agentos-reader .activity-detail ol {
+  list-style: decimal;
+  margin: var(--space-2) 0 var(--space-3);
+  padding-inline-start: var(--space-5);
+  line-height: 1.65;
+}
+.agentos-reader .activity-detail li + li {
+  margin-top: var(--space-2);
+}
+.agentos-reader .activity-source {
+  margin-top: var(--space-3);
+  border-top: 1px solid var(--hairline);
+  padding-top: var(--space-3);
+  font-size: var(--text-base);
+  line-height: 1.65;
+  overflow-x: auto;
+}
+.agentos-reader .activity-source :is(td, th) {
+  padding: var(--space-1) var(--space-3);
+  border: 1px solid var(--hairline);
+}
+.agentos-reader .desk-result details[open] {
+  flex-basis: 100%;
+}
+.agentos-reader .desk-filters {
+  gap: var(--space-2);
+  margin-bottom: var(--space-2);
+}
+.agentos-reader :is(.desk-search, .desk-filters select) {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  color: var(--quiet);
+  font: inherit;
+  min-width: 0;
+  height: var(--height-control-default);
+  background: var(--paper);
+  border-radius: var(--radius-md);
+  border: 1px solid var(--hairline);
+  padding: 0 var(--space-2);
+}
+.agentos-reader .desk-search {
+  flex: 0 1 300px;
+}
+.agentos-reader .desk-search input {
+  min-width: 0;
+  width: 100%;
+  font: inherit;
+  padding: 0;
+  border: 0;
+  color: var(--ink);
+  background: transparent;
+}
+.agentos-reader .desk-search:focus-within {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+.agentos-reader .desk-search input:focus-visible {
+  outline: 0;
+}
+.agentos-reader .saved-desk .desk-origin {
+  font-size: var(--text-sm);
+  color: var(--quiet);
+  margin: var(--space-3) 0;
+}
+.agentos-reader .desk-origin button,
+.agentos-reader .saved-desk .desk-angle :is(a, button) {
+  min-height: var(--height-control-compact);
+  color: var(--accent);
+  font-size: var(--text-sm);
+  margin-right: var(--space-3);
+}
+.agentos-reader .saved-desk .desk-angle {
+  margin: var(--space-3) 0;
+  padding: var(--space-3) var(--space-4);
+  background: var(--row-bg);
+  border-radius: var(--radius-md);
+}
+.agentos-reader button.choose {
+  min-height: var(--height-control-compact);
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-md);
+  color: var(--accent);
+  padding: var(--space-1) var(--space-3);
+  font-size: var(--text-sm);
+}
+.agentos-reader button.choose[aria-pressed=true] {
+  background: var(--color-token-button-background);
+  color: var(--color-token-button-foreground);
+}

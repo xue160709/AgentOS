@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useState, useRef, type RefObject } from 'react'
+import { useContext, useEffect, useLayoutEffect, useState, useRef, type RefObject } from 'react'
 import { BookMarked } from 'lucide-react'
 import { isPageCurrent, pageSession } from '../../bridge'
 import { internalRoute } from '../routes'
@@ -7,7 +7,7 @@ import { copyText } from './client'
 import type { EditorView } from 'prosemirror-view'
 import { TextSelection } from 'prosemirror-state'
 import { citationText, citationUrl, toggleCitation, useCitations, type Citation } from '../../hci/citations'
-import { resolvePins } from '../../agentos/ui/links/client'
+import { Edition, resolvePins } from '../../agentos/ui/links/client'
 import { MaterialList } from './MaterialList'
 import { trackInsertion, useShelf, sourcesFor } from '../../agentos/ui/links/store'
 import { type DocumentInfo, type Pin } from '../../agentos/ui/links/types'
@@ -29,8 +29,10 @@ export function CitationTool({
 }) {
   const items = useCitations()
   const shelf = useShelf()
+  const { generation } = useContext(Edition)
   const [session] = useState(() => pageSession())
   const [unverified, markUnverified] = useState<{ id: string; end: boolean }>()
+  const [copied, setCopied] = useState<string>()
   const [queued, setQueued] = useState<QueuedCitation[]>([])
   const count = shelf.materials.length + items.length + queued.length
   const label = '写作素材与引用'
@@ -38,18 +40,44 @@ export function CitationTool({
   const [error, setError] = useState('')
   const [checking, wait] = useState(false)
   const request = useRef(0)
+  const queueRevision = useRef(0)
   useEffect(() => {
     let live = true
-    void session('citations').then(list => {
-      if (live) setQueued(Array.isArray(list) ? list : [])
-    }, error => { if (live && open) setError(message(error)) })
-    return () => { live = false }
-  }, [open, doc.id, session])
+    const load = (reportError: boolean) => {
+      if (!isPageCurrent(session)) return
+      const revision = ++queueRevision.current
+      void session('citations').then(list => {
+        if (live && revision === queueRevision.current && isPageCurrent(session)) setQueued(Array.isArray(list) ? list : [])
+      }, error => { if (live && revision === queueRevision.current && reportError && isPageCurrent(session)) setError(message(error)) })
+    }
+    load(open)
+    const refresh = () => {
+      if (!document.hidden) load(false)
+    }
+    window.addEventListener('focus', refresh)
+    document.addEventListener('visibilitychange', refresh)
+    return () => {
+      live = false
+      window.removeEventListener('focus', refresh)
+      document.removeEventListener('visibilitychange', refresh)
+    }
+  }, [open, doc.id, session, generation])
+  useEffect(() => {
+    if (!copied) return
+    const timer = window.setTimeout(() => setCopied(undefined), 2000)
+    return () => window.clearTimeout(timer)
+  }, [copied])
   async function remove(item: QueuedCitation) {
     try {
       await session('removeCitation', item.id)
+      if (!isPageCurrent(session)) return
+      ++queueRevision.current
       setQueued(list => list.filter(row => row.id !== item.id))
-    } catch (error) { setError(message(error)) }
+      if (unverified?.id === item.id) {
+        markUnverified(undefined)
+        setError('')
+      }
+    } catch (error) { if (isPageCurrent(session)) setError(message(error)) }
   }
   const excerpt = (item: QueuedCitation) => item.text.trim().replace(/\s+/g, ' ') + '（' + item.title + '）'
   async function insertQueued(item: QueuedCitation, end: boolean) {
@@ -61,11 +89,12 @@ export function CitationTool({
       if (!internalRoute(item.url)) throw Error('资料链接无效，请回到阅读页重新选择。')
       const verified = await verifyCitation(item, session)
       if (request.current !== token || !isPageCurrent(session)) return
-      insertText(verified, excerpt(item), item.url, end)
+      if (verified?.space === 'paper') insertText(verified, item.text, citationUrl(verified.id), end)
+      else insertText(verified, excerpt(item), item.url, end)
     } catch (error) {
       if (request.current === token && isPageCurrent(session)) {
         setError(message(error))
-        if (internalRoute(item.url)) markUnverified({ id: item.id, end })
+        if (internalRoute(item.url) && !item.recordId?.startsWith('paper:')) markUnverified({ id: item.id, end })
       }
     } finally {
       if (request.current === token) wait(false)
@@ -91,13 +120,16 @@ export function CitationTool({
       venue: c.venue,
     }
     wait(true)
+    setError('')
+    markUnverified(undefined)
     try {
       const [result] = await resolvePins([target])
-      if (request.current !== token) return
+      if (request.current !== token || !isPageCurrent(session)) return
       if (!result.pin) throw Error()
       insertText(result.pin, citationText(c), href)
     } catch {
-      if (request.current === token) setError('论文暂不可用、信息已变或 DOI 不唯一，请回到论文页核对。')
+      if (request.current === token && isPageCurrent(session))
+        setError('论文暂不可用、信息已变或 DOI 不唯一，请回到论文页核对。')
     } finally {
       if (request.current === token) wait(false)
     }
@@ -158,6 +190,8 @@ export function CitationTool({
           {error && <p role="alert">{error}</p>}
 
           {!!queued.length && <p>待引用内容保存在本机。移除待引用条目不会更改正文。</p>}
+          {queued.some(item => item.recordId?.startsWith('paper:')) &&
+            <p>插入论文前会核对 DOI 和题录。正文保留 DOI 链接，来源记录可回到论文页。</p>}
           {queued.map(item => (
             <section key={item.id} className="wr-citation wr-material">
               <strong>{item.title}</strong>
@@ -179,8 +213,11 @@ export function CitationTool({
                 }}>查看原文</Button>
                 <Button label={'移除 ' + item.title} disabled={checking} onClick={() => void remove(item)}>移除</Button>
                 <Button label={'复制待引用文字 ' + item.title} onClick={() => {
-                  void copyText(item.text).catch(e => setError(message(e)))
-                }}>复制文字</Button>
+                  void copyText(item.text).then(
+                    () => { if (isPageCurrent(session)) setCopied(item.id) },
+                    e => { if (isPageCurrent(session)) setError(message(e)) },
+                  )
+                }}>{copied === item.id ? '已复制' : '复制文字'}</Button>
                 <Button label={'在文末插入 ' + item.title} disabled={disabled || checking}
                   onClick={() => void insertQueued(item, true)}>在文末插入</Button>
                 <Button label={'插入引用 ' + item.title} disabled={disabled || checking}

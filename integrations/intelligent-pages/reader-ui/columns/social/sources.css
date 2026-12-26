@@ -1,0 +1,37 @@
+.social-source-manager {
+  margin: 0 0 20px;
+  padding: 12px 16px;
+  border: 1px solid var(--color-token-border);
+  border-radius: 12px;
+  overflow-wrap: anywhere;
+}
+.social-source-manager h2 { margin: 0; font-size: 16px; font-weight: 600 }
+.social-source-manager p, .social-source-manager summary, .social-source-manager small {
+  margin: 6px 0; font-size: 13px; color: var(--color-token-text-secondary);
+}
+.social-source-manager summary { cursor: pointer }
+.social-source-heading, .social-source-line, .social-source-action {
+  display: flex; gap: 8px; align-items: center; flex-wrap: wrap;
+}
+.social-source-action { margin-block: 6px; font-size: 13px; white-space: normal; overflow-wrap: anywhere }
+.social-source-heading, .social-source-line { justify-content: space-between }
+.social-source-line { padding-block: 10px; border-bottom: 1px solid var(--color-token-border); font-size: 14px }
+.social-source-manager :is(input,select,button), .social-source-action button {
+  min-width: 0; border-radius: 7px; border: 1px solid var(--color-token-border);
+  font: inherit; font-size: 13px; color: inherit; background: var(--color-token-main-surface-secondary);
+  padding: 5px 9px; line-height: 1.5;
+}
+.social-source-manager button, .social-source-action button { cursor: pointer }
+.social-source-manager button:disabled, .social-source-action button:disabled { cursor: default; opacity: .55 }
+.social-source-manager input:not([type=checkbox]), .social-source-manager select { display:block; width: 100%; margin-top: 5px }
+.social-source-manager dialog {
+  position: fixed; margin: auto; padding: 20px;
+  width: min(100% - 32px, 460px); max-height: min(88dvh,700px); overflow: auto;
+  color: inherit; background: var(--color-token-main-surface-primary, Canvas);
+  border: 1px solid var(--color-token-border); border-radius: 14px;
+}
+.social-source-manager dialog::backdrop { background: rgb(0 0 0 / 35%) }
+.social-source-manager fieldset { margin: 0; padding: 0; min-width: 0; border: none }
+.social-source-manager label { display: block; margin-block: 14px; font-size: 14px }
+.social-source-manager dialog .social-source-action { justify-content: flex-end }
+.social-source-manager [role=alert] { font-weight: 600; color: var(--color-token-text-primary) }

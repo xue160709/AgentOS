@@ -115,7 +115,7 @@ export function restoreInsertions(id: string, rows?: Use[]) {
 export function trackInsertion(doc: DocumentInfo, pin: Pin, marker: string, quote?: string) {
   const rows = pending.get(doc.id) || []
   if (!rows.some((r) => samePin(r.pin, pin) && r.marker === marker && r.quote === quote))
-    pending.set(doc.id, [{ doc, pin, marker, quote, day: localDate() }, ...rows])
+    pending.set(doc.id, [{ doc, pin, marker, ...(quote !== undefined ? { quote } : {}), day: localDate() }, ...rows])
 }
 
 const plain = (s: string) =>

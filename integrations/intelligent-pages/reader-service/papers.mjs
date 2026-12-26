@@ -2,9 +2,12 @@
 import {hasTable, sha} from './library.mjs'
 const digest = value => sha(JSON.stringify(value))
 
-// A paper index is optional. It must be inside the granted tree.
+// An explicit atlas binding takes precedence over a legacy embedded index.
+// No sibling or parent path is ever inferred from a project directory.
 function atlas(library, query) {
-  const db = library.database('data/atlas.sqlite') || library.database('new-hci/data/atlas.sqlite')
+  const source = library.forSource?.('atlas')
+  const db = source ? source.database('data/atlas.sqlite')
+    : library.database('data/atlas.sqlite') || library.database('new-hci/data/atlas.sqlite')
   return hasTable(db, 'papers') ? query(db) : []
 }
 const fields = 'doi,title,en,venue,year,authorText'
@@ -33,7 +36,10 @@ function paper(row) {
 }
 
 export function paperRecord(library, target) {
-  if (!valid(target.id)) return { status: 'missing' }
+  if (!valid(target.id) || target.version != null ||
+      (target.hash != null && (typeof target.hash !== 'string' || !/^[a-f0-9]{64}$/.test(target.hash)))) {
+    return { status: 'missing' }
+  }
   try {
     const found = atlas(library, (db) =>
       db.prepare('SELECT ' + fields + ' FROM papers WHERE doi=? COLLATE NOCASE LIMIT 2').all(target.id),
@@ -43,10 +49,10 @@ export function paperRecord(library, target) {
     if (!entry) return { status: 'missing' }
     if (
       (target.hash && target.hash !== entry.pin.hash) ||
-      (target.title && target.title !== entry.pin.title) ||
-      (target.day && target.day !== entry.pin.day) ||
+      (target.title != null && target.title !== entry.pin.title) ||
+      (target.day != null && target.day !== entry.pin.day) ||
       (target.venue != null && target.venue !== entry.row.venue) ||
-      (target.authors && JSON.stringify(target.authors) !== JSON.stringify(entry.row.authors))
+      (target.authors != null && JSON.stringify(target.authors) !== JSON.stringify(entry.row.authors))
     )
       return { status: 'changed' }
     return { status: 'ok', entry }
@@ -56,12 +62,13 @@ export function paperRecord(library, target) {
 }
 
 export function searchPapers(library, term) {
+  term = term.replace(/^https?:\/\/(?:dx\.)?doi\.org\//i,'')
   return atlas(library, (db) => {
     const rows = db
       .prepare(
         'SELECT ' +
           fields +
-          " FROM papers WHERE doi IS NOT NULL AND doi<>'' AND (doi=? COLLATE NOCASE OR instr(lower(title || ' ' || coalesce(en,'')),?)>0) ORDER BY doi=? COLLATE NOCASE DESC, year DESC, id LIMIT 12",
+          " FROM papers WHERE doi IS NOT NULL AND doi<>'' AND (doi=? COLLATE NOCASE OR instr(lower(coalesce(title,'') || ' ' || coalesce(en,'')),?)>0) ORDER BY doi=? COLLATE NOCASE DESC, year DESC, id LIMIT 12",
       )
       .all(term, term, term)
     const count = db.prepare('SELECT COUNT(*) n FROM papers WHERE doi=? COLLATE NOCASE')

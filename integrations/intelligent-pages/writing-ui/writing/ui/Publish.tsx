@@ -41,7 +41,7 @@ export default function Publish({
     if (!isPageCurrent(session)) return
     void updateShelf(savePublication({
       id: [state, doc.id, doc.revision, account, localDate()].join(':'),
-      doc: { id: doc.id, name }, revision: doc.revision, day: localDate(), state, platform, account,
+      doc: { id: doc.id, name }, revision: doc.revision, day: localDate(), state, platform, ...(account ? { account } : {}),
     }), session)
   }
   async function draft(outro: boolean) {

@@ -1,10 +1,8 @@
-import { useState } from 'react'
+import { useLayoutEffect, useRef, useState } from 'react'
 import {
   channels,
   channelName,
-  metric,
   statusText,
-  validPublicationDay,
 } from '../../agentos/ui/links/feedback'
 import {
   savePublication,
@@ -13,7 +11,10 @@ import {
   useShelf,
   useShelfWarning,
 } from '../../agentos/ui/links/store'
-import { localDate, pathOf, type Publication } from '../../agentos/ui/links/types'
+import { localDate, missingLabels, pinKey, type Pin, type Publication } from '../../agentos/ui/links/types'
+import { useResolved, verifyPin } from '../../agentos/ui/links/client'
+import { publicationRecord, publicationProblem, publicationUnchanged } from './publication'
+import { verifiedSourcePath } from './sourcePath'
 import type { Article } from '../contract'
 import { Button, Modal, LocalForm } from './Controls'
 
@@ -22,11 +23,13 @@ export function PublicationLog({
   name,
   close,
   navigate,
+  returnTo,
 }: {
   article: Article
   name: string
   close: () => void
-  navigate: (path: string) => void
+  navigate: (path: string, postId: string) => void
+  returnTo?: string
 }) {
   const shelf = useShelf()
   const warning = useShelfWarning()
@@ -41,9 +44,12 @@ export function PublicationLog({
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const [confirming, setConfirming] = useState<string>()
-  const [feedback, setFeedback] = useState<Publication>()
+  const [selected, setFeedback] = useState<string | undefined>(returnTo)
+  const feedback = rows.find(p => p.id === selected && p.state === 'published')
+  const running = useRef(false)
   const sources = editing?.sources ?? basis?.sources ?? sourcesFor(shelf, article.id)
   function edit(p?: Publication) {
+    setConfirming(undefined)
     setEditing(p)
     setBasis(undefined)
     setDay(p?.day || localDate())
@@ -54,40 +60,50 @@ export function PublicationLog({
     setError('')
   }
   async function save() {
-    if (busy) return
+    if (running.current) return
+    running.current = true
     setBusy(true)
     setError('')
     try {
-      if (!validPublicationDay(day)) throw Error('请填写不晚于今天的实际发布日期。')
-      if (
-        rows.some(
-          (r) =>
-            r.state === 'published' &&
-            r.id !== editing?.id &&
-            r.day === day &&
-            r.platform === platform &&
-            (r.account || '') === account.trim(),
-        )
-      )
-        throw Error('这篇文章已有同平台、同账号、同日的记录，请编辑原记录。')
-      const record = {
-        id: editing?.id ?? crypto.randomUUID(),
-        doc: editing?.doc ?? basis?.doc ?? { id: article.id, name },
-        revision: editing?.revision || basis?.revision || article.revision,
-        platform,
-        day,
-        account: account.trim(),
-        views: metric(views),
-        interactions: metric(interactions),
-        state: 'published' as const,
-      }
-      if (await updateShelf(savePublication(record, basis))) edit()
+      const record = publicationRecord({ day, platform, account, views, interactions },
+        { id: article.id, name }, article.revision, editing, basis)
+      let conflict = ''
+      const stored = await updateShelf(s => {
+        conflict = publicationProblem(s.posts, record, editing, basis)
+        return conflict ? s : savePublication(record, basis)(s)
+      })
+      if (conflict) setError(conflict)
+      else if (stored) edit()
     } catch (e) {
       setError((e as Error).message)
     } finally {
+      running.current = false
       setBusy(false)
     }
   }
+  async function remove(p: Publication) {
+    if (running.current) return
+    running.current = true
+    setBusy(true)
+    setError('')
+    try {
+      let changed = false
+      const stored = await updateShelf(s => {
+        changed = !publicationUnchanged(s.posts, p)
+        if (changed) return s
+        return { ...s, posts: s.posts.filter(t => t.id !== p.id) }
+      })
+      if (stored) {
+        if (editing?.id === p.id || basis?.id === p.id) edit()
+        setConfirming(undefined)
+        if (changed) setError('原记录已变化，未移除。请重新核对。')
+      }
+    } finally {
+      running.current = false
+      setBusy(false)
+    }
+  }
+  const followers = (p: Publication) => navigate('/followers?post=' + encodeURIComponent(p.id), p.id)
   if (feedback) {
     const rate = feedback.views && feedback.interactions != null
       ? (feedback.interactions / feedback.views).toLocaleString('zh-CN', { style: 'percent', maximumFractionDigits: 2 })
@@ -101,13 +117,12 @@ export function PublicationLog({
         <div>互动占比<strong>{rate}</strong></div>
       </div>
       <p>数据来自本机登记。互动占比按互动量除以阅读或播放量计算。</p>
-      {!!feedback.sources.length && <strong>发布时的参考资料</strong>}
-      {feedback.sources.map(pin => <Button key={pin.id + pin.hash}
-        label={'查看来源 ' + pin.title} onClick={() => { close(); navigate(pathOf(pin)) }}>
-        {pin.title} →
-      </Button>)}
+      {feedback.revision !== article.revision && <p>稿件已有修改，以下来源保留发布时的版本。</p>}
+      {!!feedback.sources.length && <FeedbackSources key={feedback.id} pins={feedback.sources}
+        navigate={path => navigate(path, feedback.id)} />}
       <footer>
         <Button label="返回发布记录" caption="返回" onClick={() => setFeedback(undefined)} />
+        <Button label="到粉丝页看反馈" caption="粉丝看板 →" onClick={() => followers(feedback)} />
         <Button label="更新反馈" className="wr-primary" caption="更新反馈"
           onClick={() => { edit(feedback); setFeedback(undefined) }} />
       </footer>
@@ -133,7 +148,7 @@ export function PublicationLog({
         <div className="wr-post-fields">
           <label>
             发布平台
-            <select value={platform} data-mm-label="发布平台" onChange={(e) => select(e.target.value)}>
+            <select disabled={busy} value={platform} data-mm-label="发布平台" onChange={(e) => select(e.target.value)}>
               {channels.map((p) => (
                 <option key={p.id} value={p.id}>
                   {p.name}
@@ -144,6 +159,7 @@ export function PublicationLog({
           <label>
             发布日期
             <input
+              disabled={busy}
               type="date"
               data-mm-label="发布日期"
               required
@@ -155,6 +171,7 @@ export function PublicationLog({
           <label>
             账号（可选）
             <input
+              disabled={busy}
               data-mm-label="发布账号"
               maxLength={64}
               value={account}
@@ -164,6 +181,7 @@ export function PublicationLog({
           <label>
             阅读或播放（可选）
             <input
+              disabled={busy}
               data-mm-label="阅读或播放"
               inputMode="numeric"
               value={views}
@@ -173,6 +191,7 @@ export function PublicationLog({
           <label>
             互动（可选）
             <input
+              disabled={busy}
               data-mm-label="互动量"
               inputMode="numeric"
               value={interactions}
@@ -183,7 +202,7 @@ export function PublicationLog({
         {(error || warning) && <p role="alert">{error || warning}</p>}
         <footer>
           {(editing || basis) && (
-            <Button label="取消编辑" onClick={() => edit()}>
+            <Button disabled={busy} label="取消编辑" onClick={() => edit()}>
               取消编辑
             </Button>
           )}
@@ -212,32 +231,28 @@ export function PublicationLog({
           <footer>
             {confirming === p.id ? <>
               <span>只移除本机记录，已发布内容保留。</span>
-              <Button label="取消移除记录" onClick={() => setConfirming(undefined)}>取消</Button>
-              <Button label="确认移除记录" disabled={busy} className="wr-danger" onClick={async () => {
-                setBusy(true)
-                try {
-                  if (await updateShelf(s => ({ ...s, posts: s.posts.filter(t => t.id !== p.id) }))) {
-                    if (editing?.id === p.id || basis?.id === p.id) edit()
-                    setConfirming(undefined)
-                  }
-                } finally { setBusy(false) }
-              }}>确认移除</Button>
-            </> : <Button label="移除本地发布记录" onClick={() => setConfirming(p.id)}>移除</Button>}
+              <Button disabled={busy} label="取消移除记录" onClick={() => setConfirming(undefined)}>取消</Button>
+              <Button label="确认移除记录" disabled={busy} className="wr-danger"
+                onClick={() => void remove(p)}>确认移除</Button>
+            </> : <Button disabled={busy} label="移除本地发布记录" onClick={() => setConfirming(p.id)}>移除</Button>}
             {p.state === 'published' ? (
               <>
-                <Button label="编辑发布记录" onClick={() => edit(p)}>
+                <Button disabled={busy} label="编辑发布记录" onClick={() => edit(p)}>
                   编辑
                 </Button>
                 <Button
-                  label="查看发布反馈"
-                  onClick={() => setFeedback(p)}
+                  label="查看发布反馈" disabled={busy}
+                  onClick={() => setFeedback(p.id)}
                 >
-                  查看反馈 →
+                  查看反馈
+                </Button>
+                <Button disabled={busy} label="在粉丝看板查看这次发布" onClick={() => followers(p)}>
+                  粉丝看板 →
                 </Button>
               </>
             ) : (
               <Button
-                label="填写实际发布日期"
+                label="填写实际发布日期" disabled={busy}
                 onClick={() => {
                   edit()
                   setBasis(p)
@@ -253,4 +268,44 @@ export function PublicationLog({
       ))}
     </Modal>
   )
+}
+
+function FeedbackSources({ pins, navigate }: { pins: Pin[]; navigate: (path: string) => void }) {
+  const { result, failed, retry } = useResolved(pins)
+  const [error, setError] = useState('')
+  const [busy, setBusy] = useState(false)
+  const sequence = useRef(0)
+  useLayoutEffect(() => () => { sequence.current++ }, [])
+  async function visit(pin: Pin) {
+    const token = ++sequence.current
+    setBusy(true)
+    setError('')
+    try {
+      const target = verifiedSourcePath(pin, await verifyPin(pin))
+      if (token !== sequence.current) return
+      if (!target) throw Error()
+      navigate(target)
+    } catch {
+      if (token === sequence.current) {
+        setError('资料发生变化或暂时无法核对，已保留登记时的来源。')
+        retry()
+      }
+    } finally { if (token === sequence.current) setBusy(false) }
+  }
+  return <section className="wr-citation">
+    <strong>发布时的参考资料</strong>
+    {error && <p role="alert">{error}</p>}
+    {failed && <p role="status">无法核对当前资料。<Button label="重新核对来源" onClick={retry}>重试</Button></p>}
+    {pins.map((pin, i) => {
+      const r = result?.[i]
+      const link = r && verifiedSourcePath(pin, r)
+      return <div key={pinKey(pin)}>
+        <Button disabled={busy || !link} label={'查看来源 ' + pin.title}
+          onClick={() => void visit(pin)}>{pin.title}{link ? ' →' : ''}</Button>
+        {!r && !failed && <small>核对中…</small>}
+        {r && !link && <small>{missingLabels[r.status as keyof typeof missingLabels] || '资料已变化，请复核'}</small>}
+        {r?.status === 'moved' && link && <small>已按相同内容定位到新编号</small>}
+      </div>
+    })}
+  </section>
 }

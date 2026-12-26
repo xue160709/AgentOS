@@ -34,7 +34,7 @@ const library: Library = { title:'试用资料', articles:[source,writable,autho
   {id:'drafts',name:'我的草稿',managed:true,path:'应用内',kind:'article',available:true},
 ],warnings:[] }
 function make(dir:Directory, name:string, text?:string) {
-  const id = 'article-' + sources.size
+  const id = sources.size.toString(16).padStart(64, '0')
   const file:LibraryFile = { id, name:name+'.md', kind:'article', parent:dir.id, modified:1 }
   dir.children.push(file)
   dir.count++
@@ -47,6 +47,12 @@ const first = original.article.id
 let holdDraft: ((id: string, draft: Draft | null) => Promise<void>) | undefined
 let fail = false
 let pin = [{id:'unique-excerpt-hash',recordId:'news-1', title:'引用材料',url:'/read/news-1?view=original#section', text:'一则待引用的内容',source:'示例'}]
+const paper = {
+  doi: '10.1234/ab.cd', en: 'HCI Test', authors: ['A. Author'], venue: 'CHI', year: 2026,
+}
+let paperCount = 1
+const book = { space: 'read', id: 'note-1', kind: 'note', title: '阅读笔记', hash: 'book-version', day: '2026-01-02' }
+let bookCurrent = true
 const wrap = <T,>(value:T):T => structuredClone(value)
 async function call(method:string,...args:any[]) {
   const [a,b] = args
@@ -56,7 +62,12 @@ async function call(method:string,...args:any[]) {
     case 'read': return wrap(sources.get(a))
     case 'image': return dot
     case 'get': return wrap(contents.get(a))
-    case 'set': contents.set(a,wrap(b)); return
+    case 'set':
+      JSON.stringify(b, (_key, value) => {
+        if (value === undefined) throw Error('未提供的字段不能写入本机存储')
+        return value
+      })
+      contents.set(a,wrap(b)); return
     case 'setDirty': return
     case 'drafts': return wrap(Object.fromEntries(drafts))
     case 'saveDraft': if (holdDraft) return holdDraft(a,b)
@@ -69,7 +80,17 @@ async function call(method:string,...args:any[]) {
     case 'navigate': return
     case 'readerQuery': if (a.method === 'data.detail')
       return {ok:true,wire:{id:'news-1',title:'引用材料',md:'# 引用材料\n\n一则待引用的内容',linkHash:'one'}}
-      return {ok:true,wire:[{status:'ok',pin:{space:'read',id:'news-1',kind:'report',title:'引用材料',day:'2026-12-24',hash:'one'}}]}
+      if (a.method === 'columnHci.browse') return { ok: true, wire: { data: { total: paperCount, d: paper } } }
+      return { ok: true, wire: a.args[0].map((t: { space: string; id: string }) => t.id === book.id
+        ? bookCurrent ? { status: 'ok', pin: book, passages: [
+          { label: '书中原文', text: '来自作者的记录', by: '作者', chapter: '第三章' },
+          { label: '我的想法', text: '这是我的看法' },
+        ] } : { status: 'changed' }
+        : ({ status: 'ok',
+        pin: t.space === 'paper' ?
+          {space:'paper',id:paper.doi,kind:'paper',title:paper.en,day:'2026',hash:'verified-paper'} :
+          {space:'read',id:'news-1',kind:'report',title:'引用材料',day:'2026-12-24',hash:'one'},
+      })) }
     case 'saveCopy': return wrap({...make(a.directory === authorised.id ? authorised : writable,a.name || '副本',a.text), library})
     case 'create': return wrap(make(a.directory === authorised.id ? authorised : writable,a.name,a.text))
     case 'save': {
@@ -87,8 +108,8 @@ async function call(method:string,...args:any[]) {
 
 const root = createRoot(document.querySelector('#root')!)
 let session = createPageSession(call)
-const paint = (key: string, id = first) => flushSync(() => root.render(
-  <Writer key={key} initialUrl={'/writing?file=' + id} call={session} />
+const paint = (key: string, id = first, active = true) => flushSync(() => root.render(
+  <Writer key={key} active={active} initialUrl={'/writing?file=' + id} call={session} />
 ))
 const q = <T extends Element=HTMLElement,>(selector:string) => document.querySelector<T>(selector)
 const body = () => q<HTMLElement>('[data-testid=writing-article]')!
@@ -151,20 +172,51 @@ async function check() {
   if (parent !== window) expect(blocked,'unexpected storage')
   expect(!q('.wr-host-header,.wr-host-history,.wr-paging,.wr-library-bar [aria-label="刷新资料库"]'), 'browser chrome')
   expect(q('.wr-document-bar .wr-actions'), 'inline article tools')
+  expect(q('.wr-name-label')?.getAttribute('title') === '只读目录/试写稿.md', 'location title')
   expect(q('.wr-document-bar')!.scrollWidth <= q('.wr-document-bar')!.clientWidth + 1, 'toolbar overflow')
   expect(q('.wr-page')!.clientHeight>200 && q('.wr-page')!.scrollWidth <= innerWidth+1, 'layout')
   await wait(()=>q<HTMLImageElement>('.wr-media img')?.naturalWidth,'image')
+  if (parent !== window) {
+    // Chromium blocks programmatic focus in a sandbox until a real user activation.
+    const paragraph = body().querySelector('p')!
+    paragraph.scrollIntoView({ block: 'center' })
+    const bounds = paragraph.getBoundingClientRect()
+    progress('activate ' + Math.round(bounds.left + 10) + ' ' + Math.round(bounds.top + bounds.height / 2))
+    await wait(() => document.hasFocus() && navigator.userActivation.hasBeenActive, 'activate editor')
+    body().querySelector('h1')?.scrollIntoView({ block: 'start' })
+  }
   progress('showcase')
   await delay(440)
   if (innerWidth < 680) {
     await click('打开资料库')
     expect(q('.wr-library-wrap.is-drawer'),'narrow drawer')
+    await wait(() => q('.wr-library-wrap')?.contains(document.activeElement), 'drawer focus')
+    document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
+    await wait(() => !q('.wr-library-wrap.is-drawer'), 'drawer escape')
+    await click('打开资料库')
+    expect(q('.wr-library-wrap.is-drawer'),'narrow drawer reopen')
     await click('收起资料库')
   }
   if (!q('.wr-outline')) await click('文章目录')
   await wait(()=>q('.wr-outline'), 'outline')
   await click('文章目录')
   progress('layout')
+  ;(document.activeElement as HTMLElement | null)?.blur?.()
+  const firstPara = body().querySelector('p')!
+  firstPara.scrollIntoView({ block: 'center' })
+  await delay()
+  const paraRect = firstPara.getBoundingClientRect()
+  firstPara.dispatchEvent(new PointerEvent('pointermove', {
+    bubbles: true, clientX: paraRect.left + 10, clientY: paraRect.top + Math.min(10, paraRect.height / 2),
+  }))
+  await click('块菜单')
+  await wait(() => q('.wr-popup [role="listbox"][aria-label="块操作"]'), 'gutter block menu')
+  expect(q('.wr-page')?.contains(document.activeElement), 'gutter focus in page')
+  const firstActive = q('[role="listbox"][aria-label="块操作"]')?.getAttribute('aria-activedescendant')
+  document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true }))
+  await wait(() => q('[role="listbox"][aria-label="块操作"]')?.getAttribute('aria-activedescendant') !== firstActive, 'gutter menu keyboard')
+  document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
+  await wait(() => !q('.wr-popup'), 'gutter menu escape')
   await atEnd()
   await type('测试内容')
   await wait(()=>drafts.get(first)?.text.includes('测试内容'),'recovery save')
@@ -195,6 +247,10 @@ async function check() {
   paint('b')
   await wait(()=>body()?.textContent?.includes('测试内容'),'recovery reopen')
   expect(q('.wr-host-notice'),'recovery notice')
+  await click('对照原稿')
+  await wait(() => q<HTMLTextAreaElement>('[aria-label="磁盘原稿"]')?.value === sample, 'compare original')
+  expect(q<HTMLTextAreaElement>('[aria-label="本机草稿"]')?.value.includes('测试内容'), 'missing recovered text')
+  await click('继续编辑草稿')
   await click('另存副本')
   const target = q<HTMLSelectElement>('select[aria-label="副本保存位置"]')!
   expect(!target.value && target.options.length===2 && ![...target.options].some(option => option.value===source.id),'copy locations')
@@ -233,6 +289,39 @@ async function check() {
   await key('s',true)
   await wait(()=>button('已保存') && count('save')===2, 'save unconfirmed quote')
   expect((contents.get('reader.shelf.v1') as any).uses.length===1, 'unconfirmed citation registered as verified')
+  pin = [...pin, { source: '示例', id: 'extra-quote', recordId: 'news-1', title: '补充材料', url: '/read/news-1', text: '补充摘录' }]
+  window.dispatchEvent(new Event('focus'))
+  await wait(() => button('写作素材与引用')?.textContent?.includes('2'), 'focus refreshes citation count')
+  await click('写作素材与引用')
+  await click('复制待引用文字 补充材料')
+  await wait(() => button('复制待引用文字 补充材料')?.textContent === '已复制' && latest('copy')?.[0]?.text === '补充摘录', 'citation copy feedback')
+  await click('移除 补充材料')
+  await wait(() => !button('移除 补充材料'), 'remove queued citation')
+  await click('关闭')
+  progress('paper')
+  const paperLink = '/hci?tab=papers&doi=' + encodeURIComponent(paper.doi)
+  pin = [{ id: 'paper-citation-1', recordId: 'paper:' + paper.doi, url: paperLink, source: paper.doi,
+    text: 'A. Author · HCI Test · CHI 2026', title: paper.en }]
+  await click('写作素材与引用')
+  await click('查看原文 HCI Test')
+  expect(latest('navigate')?.[0] === paperLink, 'HCI source lookup')
+  await click('写作素材与引用')
+  paperCount = 2
+  await click('在文末插入 HCI Test')
+  await wait(() => q('.wr-dialog [role=alert]')?.textContent?.includes('DOI 不唯一'), 'ambiguous DOI')
+  expect(!button('以待核对摘录插入 HCI Test') && !body().textContent?.includes('HCI Test'), 'unsafe DOI insert')
+  paperCount = 1
+  await click('在文末插入 HCI Test')
+  await wait(() => body().querySelector('a[href="https://doi.org/10.1234/ab.cd"]'), 'verified DOI insert')
+  await key('s',true)
+  const paperSaved = () => (contents.get('reader.shelf.v1') as any).uses.some((u: any) => u.pin.space === 'paper')
+  await wait(() => button('已保存') && paperSaved(), 'DOI recorded only after save')
+  await key('z',true)
+  await key('s',true)
+  await wait(() => button('已保存') && !paperSaved(), 'DOI removed after undo and save')
+  await key('z',true,true)
+  await key('s',true)
+  await wait(() => button('已保存') && paperSaved(), 'DOI restored after redo and save')
   await click('更多文章操作')
   await click('发布与反馈')
   await field('阅读或播放','85')
@@ -243,7 +332,30 @@ async function check() {
   await wait(()=>q('.wr-result-grid')?.textContent?.includes('4.71%'),'feedback summary')
   progress('feedback')
   await delay(400)
-  await click('返回发布记录')
+  const feedbackId = (contents.get('reader.shelf.v1') as any).posts[0].id
+  await click('查看来源 HCI Test')
+  expect(latest('navigate')?.[0] === paperLink, 'feedback returns to DOI')
+  paint('restored-citation', recorded!.base.id, false)
+  await wait(() => !q('.wr-dialog'), 'release modal over reader')
+  paint('restored-citation', recorded!.base.id)
+  await wait(() => q('.wr-result-grid'), 'restore feedback after reader')
+  await click('到粉丝页看反馈')
+  expect(latest('navigate')?.[0] === '/followers?post=' + feedbackId, 'followers must select exact publication')
+  // A linked followers project owns its own page. The return opens the same
+  // document and publication after the previous writer has been unmounted.
+  paint('return-from-followers', recorded!.base.id + '&post=' + feedbackId)
+  await wait(() => q('.wr-result-grid')?.textContent?.includes('4.71%'), 'return to the exact registered publication')
+  await click('更新反馈')
+  await field('阅读或播放', '0')
+  await field('互动量', '')
+  await click('保存发布记录')
+  await wait(() => {
+    const post = (contents.get('reader.shelf.v1') as any).posts[0]
+    return post.views === 0 && !('interactions' in post) && post.sources.length === 2
+  }, 'editing keeps publication sources, zero and missing metric')
+  await click('登记已发布')
+  await wait(() => q('.wr-dialog [role=alert]')?.textContent?.includes('已有同平台'), 'duplicate publication guard')
+  expect((contents.get('reader.shelf.v1') as any).posts.length === 1, 'duplicate publication recorded')
   await click('移除本地发布记录')
   await click('确认移除记录')
   await wait(()=>(contents.get('reader.shelf.v1') as any)?.posts?.length===0,'remove local receipt')
@@ -281,6 +393,18 @@ async function check() {
   await click('重试保存')
   await wait(()=>button('已保存') && count('save')===declined+1, 'manual retry')
   expect(latest('save')![0].revision===revision,'manual retry changed revision')
+  await atEnd()
+  await type('关闭提示后重试')
+  fail = true
+  await key('s', true)
+  await wait(() => button('关闭提示'), 'retry error banner')
+  const dismissed = count('save')
+  await click('关闭提示')
+  expect(!q('.wr-error'), 'error dismissed')
+  fail = false
+  await click('更多文章操作')
+  await click('重试保存')
+  await wait(() => button('已保存') && count('save') === dismissed + 1, 'menu retry save')
   await atEnd()
   await type('冲突')
   fail = true
@@ -326,6 +450,19 @@ async function check() {
     [...body().querySelectorAll('p')].map(p=>p.textContent).join('|').includes('首行正文|第二行，自动保存'), 'new article typing')
   await wait(()=>latest('save')?.[0]?.text?.includes('自动保存') && !drafts.size,'autosave')
   expect(latest('save')![0].text.startsWith('# 新写作\n\n首行正文\n\n第二行，自动保存'), 'typed paragraphs saved incorrectly')
+  await atEnd()
+  await key('/', true)
+  await click('创建副本')
+  await wait(() => body()?.textContent?.split('第二行，自动保存').length === 3, 'duplicate current block')
+  await key('/', true)
+  await click('编辑此块的 Markdown')
+  await field('编辑此块的 Markdown', '调整后的**段落**')
+  await click('应用')
+  await wait(() => body().querySelector('strong')?.textContent === '段落', 'edit block Markdown')
+  await key('z', true)
+  await key('z', true)
+  await wait(() => !body().querySelector('strong') && body().textContent?.split('第二行，自动保存').length === 2,
+    'undo source edit and duplicate')
   await atEnd()
   await type(' /')
   await click('表格')
@@ -373,6 +510,16 @@ async function check() {
   await wait(()=>body()?.textContent?.includes('本次只用样例。'),'import markdown')
   expect(!publications.some(name=>count(name)), 'unexpected publication')
   progress('import')
+  await atEnd()
+  await type('[回试写稿](/writing?file=' + first)
+  await type(')')
+  await wait(() => body().querySelector('a[href="/writing?file=' + first + '"]'), 'internal writing link')
+  body().querySelector('a[href="/writing?file=' + first + '"]')!.dispatchEvent(
+    new MouseEvent('click', { bubbles: true, cancelable: true, ctrlKey: true }),
+  )
+  await wait(() => q('.wr-dialog')?.textContent?.includes('要保存修改吗'), 'internal writing link guard')
+  await click('放弃修改')
+  await wait(() => q('.wr-name-label')?.textContent === '试写稿.md' && !q('.wr-dialog'), 'discard and follow writing link')
   if (innerWidth < 680) await click('打开资料库')
   expect(button('导入 Markdown'), 'import action')
   await click('管理文件夹')
@@ -409,8 +556,96 @@ async function check() {
   await type('C')
   await wait(() => q('.wr-error')?.textContent?.includes('模拟空间不足'), 'active draft failure warning')
   holdDraft = undefined
+  await click('重试同步恢复草稿')
+  await wait(() => drafts.get(first)?.text.includes('ABC') && !q('.wr-error'), 'draft sync retry without typing')
+  await atEnd()
   await type('D')
   await wait(() => drafts.get(first)?.text.includes('ABCD') && !q('.wr-error'), 'draft warning recovered')
+  progress('multiple-recovery')
+  const old = make(writable, '另一篇恢复稿', '# 原文旧版\n\n起始段落').article
+  drafts.set(old.id, { base: old, text: old.text + ' · 本机新增', images: [] })
+  sources.set(old.id, { ...old, text: '# 原文已更新', revision: 'changed-after-edit' })
+  paint('multiple')
+  await wait(() => body()?.textContent?.includes('ABCD'), 'initial draft visible')
+  if (innerWidth < 680) await click('打开资料库')
+  await click('查看草稿 另一篇恢复稿')
+  holdDraft = async () => { throw Error('模拟暂存失败') }
+  await click('暂存草稿并切换')
+  await wait(() => q('.wr-dialog [role=alert]')?.textContent?.includes('未能暂存'), 'failure prevents switch')
+  expect(body().textContent?.includes('ABCD'), 'changed to another draft on failed sync')
+  holdDraft = undefined
+  const beforeRecovery = count('save')
+  await click('暂存草稿并切换')
+  await wait(() => body()?.textContent?.includes('本机新增') && q('.wr-error')?.textContent?.includes('原文件已有新版本'),
+    'non-landing conflict detection')
+  expect(drafts.has(first) && drafts.has(old.id) && button('另存副本'), 'multiple draft preservation')
+  await click('对照原稿')
+  await wait(() => q<HTMLTextAreaElement>('[aria-label="磁盘原稿"]')?.value === '# 原文已更新', 'compare latest version')
+  progress('compare')
+  await delay(300)
+  await click('放弃本机草稿')
+  sources.set(old.id, { ...old, text: '# 原文再次更新', revision: 'changed-again' })
+  await click('确认放弃本机草稿')
+  await wait(() => q('.wr-dialog [role=alert]')?.textContent?.includes('原稿刚刚发生变化'), 'late version rejection')
+  expect(drafts.has(old.id), 'lost draft while source changed')
+  await click('放弃本机草稿')
+  await click('确认放弃本机草稿')
+  await wait(() => body().textContent?.includes('原文再次更新') && !drafts.has(old.id), 'discard only the selected draft')
+  expect(drafts.has(first) && count('save') === beforeRecovery, 'recovery unexpectedly overwrote another document')
+  if (innerWidth < 680) await click('打开资料库')
+  await click('查看草稿 试写稿')
+  await wait(() => body()?.textContent?.includes('ABCD'), 'reopen kept draft')
+  progress('materials')
+  flushSync(() => root.render(null))
+  session.dispose()
+  contents.set('reader.shelf.v1', { materials: [book], uses: [], relations: [], posts: [] })
+  session = createPageSession(call)
+  paint('book', old.id)
+  await click('写作素材与引用')
+  await wait(() => button('设为本文参考 阅读笔记'), 'reader materials loaded')
+  await click('设为本文参考 阅读笔记')
+  await wait(() => button('取消参考 阅读笔记'), 'book reference established')
+  expect(!body()?.textContent?.includes('来自作者的记录'), 'reference changed document')
+  await click('取消参考 阅读笔记')
+  bookCurrent = false
+  await click('在文末插入书中原文')
+  await wait(() => q('.wr-dialog')?.textContent?.includes('暂停插入'), 'changed book blocked')
+  expect(!body()?.textContent?.includes('来自作者的记录'), 'old material inserted after replacement')
+  bookCurrent = true
+  await click('关闭')
+  await click('写作素材与引用')
+  await click('在文末插入书中原文')
+  expect(body()?.textContent?.includes('「来自作者的记录」——作者《阅读笔记》，第三章') &&
+    !body().textContent?.includes('这是我的看法'), 'book passage and thought mixed')
+  await key('s',true)
+  await wait(() => (contents.get('reader.shelf.v1') as any).uses.length === 1, 'saved book citation')
+  await click('写作素材与引用')
+  await click('在文末插入我的想法')
+  await wait(() => body()?.textContent?.includes('读《阅读笔记》时的个人想法：这是我的看法'), 'labeled personal thought')
+  await key('s',true)
+  await wait(() => (contents.get('reader.shelf.v1') as any).uses.length === 2, 'saved personal thought')
+  await click('写作素材与引用')
+  await click('移出素材 阅读笔记')
+  await wait(() => !button('移出素材 阅读笔记') && button('查看来源 阅读笔记'), 'saved references survive removal from materials')
+  await click('查看来源 阅读笔记')
+  expect(latest('navigate')?.[0] === '/read/note-1', 'incorrect book reference route')
+  progress('late-image')
+  await atEnd()
+  const beforePaste = body().querySelectorAll('img').length
+  let finishReader: () => void
+  const originalRead = FileReader.prototype.readAsDataURL
+  FileReader.prototype.readAsDataURL = function (blob: Blob) { finishReader = () => originalRead.call(this, blob) }
+  try {
+    body().dispatchEvent(new ClipboardEvent('paste', { clipboardData: transfer, bubbles: true, cancelable: true }))
+    await wait(() => !!finishReader, 'paste start')
+    paint('book', old.id, false)
+    await delay()
+    paint('book', old.id)
+    finishReader!()
+    await delay(100)
+    expect(body().querySelectorAll('img').length === beforePaste && !drafts.has(old.id), 'late image changed inactive manuscript')
+  } finally { FileReader.prototype.readAsDataURL = originalRead }
+  expect(!publications.some(name => count(name)), 'unexpected external action')
   root.unmount()
   session.dispose()
 }

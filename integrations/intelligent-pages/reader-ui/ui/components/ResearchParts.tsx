@@ -61,43 +61,47 @@ const deliveryLabels: Record<string, string> = {
   confirmed_empty: '确认空',
   awaiting_index: '待入阅读站',
   archive: '档案 · 待核版',
+  ambiguous: '收录版本有冲突',
   unavailable: '尚无已核版',
 }
-export function Issues({ day, full = false }: { day: string; full?: boolean }) {
+export function Issues({ day, full = false, checking = false }: { day: string; full?: boolean; checking?: boolean }) {
   const rows = bulletin(day)
   return (
     <section className="r-issues" id="edition-reports">
       <Title title="当日底稿" link={href('/library/report', { day })} action="按日期查阅" />
       <div className="r-issues-grid">
         {rows.map((r) => {
-          const Tag = r.id ? 'a' : 'div'
+          const target = r.id ? route(r.id) : r.state === 'ambiguous' ? href('/library/report', { group:r.grp, day })
+            : r.local ? href('/library/report', { view:'local', issue:r.local }) : ''
+          const Tag = target ? 'a' : 'div'
           return (
             <Tag
               key={r.key}
-              data-mm-label={r.id ? r.grp : undefined}
-              href={r.id ? route(r.id) : undefined}
+              data-mm-label={target ? r.grp : undefined}
+              href={target || undefined}
               className={'r-issue ' + r.state}
             >
               <div>
                 <FileText size={16} />
                 <strong>{r.grp}</strong>
-                {r.id && <ArrowUpRight size={15} />}
+                {target && <ArrowUpRight size={15} />}
               </div>
               <span>
                 {deliveryLabels[r.state]} {r.time && '· ' + time(r.time)}
               </span>
-              {full && r.summary && <p>{r.summary}</p>}
+              {full && (r.summary || r.reason) && <p>{r.summary || r.reason}</p>}
+              {!r.id && target && <p>{r.state === 'ambiguous' ? '查看同日版本 →' : '阅读本地原稿 →'}</p>}
             </Tag>
           )
         })}
       </div>
       {!rows.length && <p className="r-quiet">本项目未提供该日的交付回执。</p>}
-      {rows.some((r) => ['archive', 'unavailable', 'awaiting_index'].includes(r.state)) && (
+      {rows.some((r) => ['archive', 'unavailable', 'awaiting_index', 'ambiguous'].includes(r.state)) && (
         <p className="r-quiet">
           未核齐的版本只作档案入口。
-          <a data-mm-label="核对交付时间与缺口" href={hub('methods', { day })}>
+          {!checking && <a data-mm-label="核对交付时间与缺口" href={hub('methods', { day })}>
             核对交付时间与缺口 →
-          </a>
+          </a>}
         </p>
       )}
     </section>

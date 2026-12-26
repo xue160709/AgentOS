@@ -141,6 +141,50 @@ function Judgment({ entry, id, version }: { entry: DailyEntry; id: string; versi
   </div>
 }
 
+function ProofLinks({ item, title }: { item: Attributes; title: string }) {
+  const expected = (item.evidenceCount || 0) + (item.sources || 0)
+  const links: Attributes[] = Array.isArray(item.proofs) ? item.proofs : []
+  if (!expected) return null
+  return <Fold title={title} count={links.length + ' / ' + expected + ' 处'}>
+    {links.map(({id,ref,sha,at},i) => <a className="r-inline" key={i} data-mm-label={'核对原文第' + at + '行'}
+      href={href('/original/' + id, {ref,sha,at}) + '#line-' + at}>
+      原件 {i + 1} · 核对第 {at} 行 ↗
+    </a>)}
+    {links.length < expected && <p className="r-quiet">
+      还有 {expected - links.length} 处未能在已登记原件中核对位置和版本。
+    </p>}
+  </Fold>
+}
+
+function QuestionFacets({ facets }: { facets: Attributes[] }) {
+  const open = facets.filter(f => f.status !== 'answered').sort((a,b) => Number(b.required) - Number(a.required))
+  const done = facets.filter(f => f.status === 'answered')
+  function facet(f: Attributes) {
+    const complete = f.status === 'answered'
+    return <div className="r-row" key={f.id}>
+      <div className="r-meta">
+        <strong>{f.id} · {complete && f.outcome === 'negative' ? '负结果' : stateName(f.status)}</strong>
+        <span>{f.required ? '必需项' : '选填项'}</span>
+        {f.round > 1 && <span>第 {f.round} 轮</span>}
+        {complete && f.answered_day && <span>{f.answered_day} {time(f.answered_at)} 回答</span>}
+      </div>
+      <p>{f.text}</p>
+      {f.scope && <p className="r-quiet">范围　{f.scope}</p>}
+      {!complete && f.remaining && <p>剩余待查条件　{f.remaining}</p>}
+      {!complete && f.source_requirement && <p className="r-quiet">来源要求　{f.source_requirement}</p>}
+      {!complete && f.completion_criteria && <p className="r-quiet">完成条件　{f.completion_criteria}</p>}
+      {complete && f.note && <p className="r-quiet">结项说明　{f.note}</p>}
+      {f.hasPriorRoundMaterial && <p className="r-warning">上轮留存材料，本轮已重开，需重新核实。</p>}
+      <ProofLinks item={f} title={complete ? '核对该分项依据' : '查看该分项已有材料'} />
+    </div>
+  }
+  return <>
+    <Title small title={'分项核查进度（未解决 ' + open.length + ' 项 · 已答 ' + done.length + ' 项）'} />
+    {open.map(facet)}
+    {!!done.length && <Fold title="已回答分项" count={done.length}>{done.map(facet)}</Fold>}
+  </>
+}
+
 function Question({ entry, id }: { entry: DailyEntry; id: string }) {
   if (!entry.questions.some(item => item.id === id)) return <p className="notice">该问题不属于这条情报。</p>
   const row = question(id, entry.id)
@@ -149,6 +193,8 @@ function Question({ entry, id }: { entry: DailyEntry; id: string }) {
   const facets: Attributes[] = Array.isArray(row.facets) ? row.facets : []
   const source = text(row.sourceRequirement) || text(row.condition?.source_requirement) || text(row.condition)
   const subject = text(row.subject) || text(row.condition?.subject)
+  const claims = entry.claims.filter(claim => claim.id === row.judgment && claim.version === row.version)
+  const rounds: Attributes[] = Array.isArray(row.rounds) ? row.rounds : []
   return <div className="r-cover">
     <article className="r-feature">
       <div className="r-kicker">{stateName(row.status)}<span>{row.id} · {row.since} 登记{row.round > 1 && ' · 第 ' + row.round + ' 轮'}</span></div>
@@ -159,11 +205,17 @@ function Question({ entry, id }: { entry: DailyEntry; id: string }) {
         <p className="r-warning">当前状态为「{stateName(row.status)}」。到期、暂停、停止或结案归档不计作已回答。</p>}
       {row.status === 'negative' && <p className="r-warning">当前问题已记为「负结果」，不代表正向证实。</p>}
       {row.remaining && <div className="r-action"><b>还需核对</b><p>{row.remaining}</p></div>}
-      {!!facets.length && <Fold title="问题分项" count={facets.length}>
-        {facets.map(f => <div className="r-row" key={f.id}><b>{f.id} · {stateName(f.status)}</b>
-          <p>{f.text}</p>{f.remaining && <p className="r-quiet">{f.remaining}</p>}</div>)}
-      </Fold>}
+      {!!facets.length && <QuestionFacets facets={facets} />}
       <Title title="每次查到了什么" small/>
+      {rounds.length > 1 && <nav aria-label="按轮次查看回执" className="edition-jumps">
+        {rounds.map(round => {
+          const first = events.findIndex(e => e.round === round.round)
+          return first < 0 ? null : <a key={round.round} data-mm-label={'第' + round.round + '轮回执'}
+            href={'#receipt-' + (first + 1)}>第 {round.round} 轮　{round.roundSince}</a>
+        })}
+      </nav>}
+      {events.some(e => e.sources || e.evidenceCount) &&
+        <p className="r-quiet">原件按本机当前文件核对位置和摘要，历史补漏另列来源可得日。</p>}
       {!events.length && <p className="r-quiet">尚未收录进展回执。</p>}
       <ol className="r-timeline">{events.map((event,i) =>
         <li key={i} id={'receipt-' + (i + 1)}>
@@ -182,6 +234,7 @@ function Question({ entry, id }: { entry: DailyEntry; id: string }) {
           {event.remaining && <p className="r-quiet">此次后剩余待查　{event.remaining}</p>}
           {event.applicableScope && <p className="r-quiet">适用范围　{event.applicableScope}</p>}
           {event.responsible && <p className="r-quiet">责任方　{event.responsible}</p>}
+          <ProofLinks item={event} title={event.kind === 'backfill' ? '核对补漏原件' : '沿回执核对原文'} />
         </li>)}</ol>
     </article>
     <aside className="r-rail">
@@ -190,7 +243,13 @@ function Question({ entry, id }: { entry: DailyEntry; id: string }) {
       {source && <p>{source}</p>}
       <p className="r-quiet">{row.expires || '未设到期日'}
         {['open','partial'].includes(row.status) && row.expires && row.expires < dateKey() ? ' · 待复核' : ''}</p>
-      <JudgmentLinks entry={entry} />
+      {row.round > 1 && row.roundSince && <p className="r-quiet">本轮开始于 {row.roundSince}</p>}
+      <a className="r-inline" data-mm-label="查看问题出处" href={route(entry.report) + '#' + entry.id}>
+        {row.report?.day || dailyId.exec(entry.id)?.[1]} · 回到情报原文 ↗
+      </a>
+      <a className="r-inline" data-mm-label="同日登记的问题" href={href('/research',{view:'questions',day:row.since})}>同日登记的问题 ↗</a>
+      {!!claims.length && <JudgmentLinks entry={{...entry,claims}} />}
+      {row.judgment && !claims.length && <p className="r-quiet">问题所记版本与当期引用未能对齐。</p>}
     </aside>
   </div>
 }
@@ -217,11 +276,11 @@ export default function ResearchRecordView({ id, query }: { id: string; query: R
         : main ? <BriefEntry key={entry.id} entry={entry} day={day} entries={entries} />
           : id.startsWith('judgment-') ? <Judgment entry={entry} id={id.slice(9)} version={query.v}/>
           : <Question entry={entry} id={id}/>}
-      <div className="handLinks">
+      <nav className="edition-jumps" aria-label="当日核对">
         <a data-mm-label="当日运行" href={href('/runs', { day })}>当日运行</a>
         <a data-mm-label="核对交付" href={href('/research', { view:'methods', day })}>核对交付</a>
         <a data-mm-label="查看同期全部报告" href={href('/library/report', {day})}>查看同期全部报告</a>
-      </div>
+      </nav>
       {main && <Issues day={day} full/>}
     </div>
   </Section>

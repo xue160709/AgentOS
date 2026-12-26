@@ -1,8 +1,10 @@
 import type { Attributes, Params } from '../client/types'
 import { ArrowRight } from 'lucide-react'
+import { href } from '../../shared/catalog.js'
 import { dailyRun, libraryDays, experiment, readerExperiment, linkExperiment } from '../client/research'
 import { dateKey, iso, localDay } from '../model/research/records-shared'
 import { warmQueries } from '../runtime/client-query'
+import { useReaderNavigation } from '../runtime/client-router'
 import { Issues, Title, Fold, time, num, briefDate, hub } from './ResearchParts'
 import { ReadCost } from './Scenario'
 
@@ -26,24 +28,26 @@ const percent = (a: number, b: number) => (b ? ((100 * a) / b).toFixed(1) + '%' 
 const compared = (base: number, newSize: number) =>
   base === newSize ? '相同' : (base > newSize ? '少 ' : '多 ') + percent(Math.abs(newSize - base), base)
 function Timeline({ day, info }: { day: string; info: Attributes }) {
-  const steps = [{ key: 'start', at: info.start, status: info.start ? 'complete' : '' }, ...info.flow]
+  const flow = Array.isArray(info?.flow) ? info.flow : []
+  const steps = [{ key: 'start', at: info?.start, status: info?.start ? 'complete' : '' }, ...flow]
   const label = (s: string) =>
-    ({ complete: '完成', pending: '待完成', failed: '失败', blocked: '受阻', skipped: '跳过', running: '执行中' })[
+    ({ complete: '完成', completed: '完成', partial: '部分完成', pending: '待完成', failed: '失败', blocked: '受阻', skipped: '跳过', running: '执行中' })[
       s
     ] || '无回执'
-  const { deadline } = info
+  const deadline = info?.deadline
   const miss = Array.isArray(deadline?.missing) ? deadline.missing : null
   return (
     <>
       <Title title="从采集到交付" link={'/runs?day=' + day} action="运行日历" />
-      {steps.some((s) => s.at) ? (
+      {steps.some((s) => s.at || s.status) ? (
         <ol className="r-run">
           {steps.map(({ key, at, status }) => (
             <li key={key} className={status === 'complete' ? 'done' : ''}>
-              <b>{key === 'start' ? '开始采集' : names[key]}</b>
+              <b>{key === 'start' ? '开始采集' : names[key] || key}</b>
               <span>
-                {status === 'complete' && at
-                  ? (day === localDay(at) ? '' : briefDate(localDay(at)) + ' ') + time(at)
+                {localDay(at)
+                  ? (status === 'complete' || status === 'completed' ? '' : label(status) + ' · ') +
+                    (day === localDay(at) ? '' : briefDate(localDay(at)) + ' ') + time(at)
                   : label(status)}
               </span>
             </li>
@@ -52,6 +56,7 @@ function Timeline({ day, info }: { day: string; info: Attributes }) {
       ) : (
         <p className="r-quiet">缺少该日运行记录。</p>
       )}
+      {info?.invalidDeadline && <p className="r-warning">晨检回执的日期、时间或缺报名单不完整，无法确认当时交付情况。</p>}
       {miss && (
         <div className={'r-deadline' + (miss.length ? ' late' : '')}>
           <b>{time(deadline.checked_at) || '截止'} 检查</b>
@@ -66,7 +71,7 @@ function Timeline({ day, info }: { day: string; info: Attributes }) {
       <p className="r-quiet">
         以上海时间列出各阶段最近一次完成时刻。并行环节和重试可能重叠。下方按当前交付版本核对，保留早间检查的历史结果。
       </p>
-      <Issues day={day} full />
+      <Issues day={day} full checking />
     </>
   )
 }
@@ -647,8 +652,10 @@ function ReaderMeasure({ data: r }: { data: Attributes }) {
   )
 }
 export function Methods({ opts }: { opts: Params }) {
+  const nav = useReaderNavigation()
   const days = libraryDays()
-  const day = iso(opts.day) && opts.day <= dateKey() ? opts.day : days[0] || dateKey()
+  const requested = typeof opts.day === 'string' ? opts.day : ''
+  const day = iso(requested) && requested <= dateKey() ? requested : days[0] || dateKey()
   warmQueries([
     ['research.dailyRun', [day]],
     ['research.experiment', []],
@@ -660,32 +667,56 @@ export function Methods({ opts }: { opts: Params }) {
     archive = experiment(),
     measurement = readerExperiment(),
     links = linkExperiment()
+  const hasMeasurements = !!(archive || measurement || links)
+  const dates = [...new Set([day, ...days])].sort().reverse()
   return (
-    <>
+    <div className="researchDesk">
       <div className="r-head">
         <div>
           <div className="r-kicker">运行与方法</div>
-          <h1>今天交付了什么？</h1>
+          <h1>{day === dateKey() ? '今天' : day + ' '}交付了什么？</h1>
           <p>保留每日底稿的核对记录，也检查重复分析花了多少资源。</p>
         </div>
-        <a data-mm-label="跳到重复分析实测" href="#resources" className="r-inline">
+        {hasMeasurements && <a data-mm-label="跳到重复分析实测" href="#resources" className="r-inline">
           跳到重复分析实测 ↓
-        </a>
+        </a>}
       </div>
+      {requested && requested !== day && (
+        <p className="r-warning" role="status">
+          指定日期不可用，已显示最近一期。
+        </p>
+      )}
       <nav className="r-options" aria-label="交付日期">
-        {Array.from(new Set([...days.slice(0, 7), day])).map((d) => (
-          <a
-            data-mm-label={briefDate(d)}
-            key={d}
-            href={hub('methods', { day: d })}
-            aria-current={d === day ? 'date' : undefined}
-          >
-            {briefDate(d)}
-          </a>
-        ))}
+        <select aria-label="全部交付日期" data-mm-label="全部交付日期" value={day}
+          onChange={event => nav.replace(hub('methods', { day:event.target.value }))}>
+          {dates.map(d => <option key={d} value={d}>{d}</option>)}
+        </select>
+        {Array.from(new Set([...days.slice(0, 7), day])).map((d) => {
+          const target = hub('methods', { day: d })
+          return (
+            <a
+              data-mm-label={briefDate(d)}
+              key={d}
+              href={target}
+              aria-current={d === day ? 'date' : undefined}
+              onClick={(e) => {
+                if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return
+                e.preventDefault()
+                nav.replace(target)
+              }}
+            >
+              {briefDate(d)}
+            </a>
+          )
+        })}
+      </nav>
+      <nav className="edition-jumps" aria-label="查阅当天资料">
+        <a data-mm-label="回看当日选读" href={href('/', {day})}>当日选读</a>
+        <a data-mm-label="当日主线" href={href('/library/thread', {day})}>当日主线</a>
+        <a data-mm-label="当日全部报告" href={href('/library/report', {day})}>当日全部报告</a>
       </nav>
       <Timeline info={info} day={day} />
-      <section id="resources" className="r-bottom">
+      {hasMeasurements ? <section id="resources" className="r-bottom">
         <Title title="重复分析，究竟省在哪？" />
         <TaskSummary data={archive} />
         <nav className="r-options" aria-label="查看资源实测">
@@ -715,12 +746,12 @@ export function Methods({ opts }: { opts: Params }) {
             </a>
           )}
         </nav>
-      </section>
+      </section> : <p className="r-quiet">当前资料中没有可核对的重复分析实测记录。</p>}
       <ReaderMeasure data={measurement} />
       <EvidenceMeasure data={measurement?.evidence} />
       <LinkMeasure data={links} />
       <RelayMeasure data={archive} />
       <Replay data={archive} />
-    </>
+    </div>
   )
 }

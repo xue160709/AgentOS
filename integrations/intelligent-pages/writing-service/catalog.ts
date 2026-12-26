@@ -1,3 +1,4 @@
+import { readingFolders } from './writing-sources'
 // Adapted from IntelligentOS-APP/writing/main/{library,config}.ts (MIT, see LICENSE).
 import fs from 'node:fs/promises'
 import path from 'node:path'
@@ -37,6 +38,11 @@ export class Catalog {
       try {
         await checked(folder.path, true)
         const children = await fs.readdir(folder.path, { withFileTypes: true })
+        const reading = readingFolders(folder.path, children)
+        if (reading) {
+          for (const source of reading) add(source)
+          continue
+        }
         const existing = children.filter(item => item.isFile() && !skipped(item.name))
         const direct = existing.some(item => articleExt.test(item.name))
         const drafts = children.find(item => item.isDirectory() && isDraftFolder(item.name))

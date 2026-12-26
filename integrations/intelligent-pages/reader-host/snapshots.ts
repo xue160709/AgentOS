@@ -1,3 +1,4 @@
+import { readerDatabases } from '../reader-service/extra-sources.mjs'
 import {
   closeSync, constants, fstatSync, lstatSync, mkdirSync, mkdtempSync, openSync, realpathSync, rm, writeFileSync,
   type BigIntStats,
@@ -7,13 +8,7 @@ import { basename, dirname, join } from 'node:path'
 
 // Only the databases understood by the bundled reader. In particular, the
 // renderer never supplies a file name to this code.
-const paths = [
-  'learningOS/personal/weread/阅读站.sqlite',
-  'learningOS/personal/weread/选题库/索引.sqlite',
-  'runs/schedule/run-stats.sqlite',
-  'data/atlas.sqlite',
-  'new-hci/data/atlas.sqlite',
-]
+const agentPaths = ['worldOS/library/library.sqlite', 'learningOS/personal/weread/阅读站.sqlite']
 const busy = '资料正在更新，请稍后重新读取。'
 const unsafe = '无法安全读取当前数据库。'
 export class SnapshotChanged extends Error {
@@ -21,7 +16,7 @@ export class SnapshotChanged extends Error {
 }
 type Image = { path: string; key: string; stamp: number[] }
 type Pair = { relative: string; db: Image; wal: Image }
-type Plan = { key: string; pairs: Pair[] }
+type Plan = { key: string; pairs: Pair[]; agent: boolean; requested?: readonly number[] }
 export type Snapshot = { key: string; directory?: string; dispose: () => void }
 const fingerprint = (s: BigIntStats) => [s.dev, s.ino, s.size, s.ctimeNs, s.mtimeNs, s.nlink].join(':')
 
@@ -36,8 +31,17 @@ function inspect(file: string): Image | undefined {
   return { path: file, key: fingerprint(precise), stamp: [stat.dev, stat.ino, stat.size, stat.ctimeMs, stat.mtimeMs] }
 }
 
-export function walPlan(root: string): Plan {
-  const names = basename(root) === 'runs' ? ['schedule/run-stats.sqlite'] : basename(root) === 'daily-reports' ? [] : paths
+export function walPlan(root: string, agent = false, requested?: readonly number[]): Plan {
+  const names = readerDatabases.flatMap((name, index) => {
+    if (requested && !requested.includes(index)) return []
+    if (basename(root) === 'daily-reports') return []
+    if (basename(root) === 'runs') return name === 'runs/schedule/run-stats.sqlite' ? ['schedule/run-stats.sqlite'] : []
+    if (agent && !agentPaths.includes(name)) return []
+    // The legacy default plan excludes the large annotation DB. The worker
+    // requests its numeric ID only if a handler actually opens it.
+    if (!agent && !requested && name === 'worldOS/library/library.sqlite') return []
+    return [name]
+  })
   const pairs: Pair[] = []
   try {
     for (const relative of names) {
@@ -60,7 +64,7 @@ export function walPlan(root: string): Plan {
     throw new Error(unsafe)
   }
   const key = JSON.stringify(pairs.map(({ relative, db, wal }) => [relative, db.key, wal.key, db.stamp, wal.stamp]))
-  return { key, pairs }
+  return { key, pairs, agent, requested }
 }
 
 async function clone(image: Image, dest: string, check: () => void) {
@@ -100,7 +104,7 @@ export async function captureWal(root: string, plan: Plan, appDirectory: () => s
       sources[relative] = [db.stamp, wal.stamp]
     }
     check()
-    if (walPlan(root).key !== plan.key) throw new SnapshotChanged()
+    if (walPlan(root, plan.agent, plan.requested).key !== plan.key) throw new SnapshotChanged()
     writeFileSync(join(directory, 'source.json'), JSON.stringify(sources), { flag: 'wx', mode: 0o600 })
     return { key: plan.key, directory, dispose }
   } catch (error) {

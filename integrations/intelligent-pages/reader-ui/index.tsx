@@ -1,3 +1,11 @@
+import { peerLink } from '../peer-link'
+import { ReaderMenu, type GroupInfo } from './ReaderMenu'
+import { updateShelf } from '../writing-ui/agentos/ui/links/store'
+import SourceView from './ui/views/SourceView'
+import StatusView from './ui/views/StatusView'
+import { LocalParticipationHistory } from './columns/research/participation'
+import { columnRoute } from './columns'
+import { isColumnHome } from './column-names'
 import {
   Component, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useTransition,
   type MouseEvent, type ReactNode,
@@ -25,13 +33,14 @@ import './ui/reading-flow.css'
 import './ui/links/links.css'
 import './integration.css'
 
-type Props = { page: 'calendar' | 'reports'; call: HostCall; initialUrl?: string; writingAvailable?: boolean }
+type Props = { page: 'calendar' | 'reports'; call: HostCall; initialUrl?: string; entryUrl?: string; writingAvailable?: boolean }
 type Source = { id: string; name: string; available: boolean; primary: boolean; reports: boolean; reader: boolean; calendar: boolean }
-type Sources = { selectedId: string; folders: Source[] }
+type Sources = { selectedId: string; folders: Source[]; collection?: GroupInfo }
 const base = 'https://reader.invalid'
 const normalize = (source: string) => {
+  if (source.length > 4096 || /[\\\x00-\x1f]/.test(source) || source.startsWith('//')) throw Error('本地页面地址无效')
   const url = new URL(source, base)
-  if (url.origin !== base) throw Error('本地页面地址无效')
+  if (url.origin !== base || url.pathname.startsWith('//')) throw Error('本地页面地址无效')
   return url.pathname + url.search + url.hash
 }
 const scopeKey = (folder: string, page: string) => 'reader.' + page + '.' + folder.replace(/[^\w.-]/g, '_').slice(-70)
@@ -51,11 +60,16 @@ class Boundary extends Component<{ children: ReactNode; retry(): void; home(): v
   }
 }
 
-export function ReaderRoute({ url }: { url: URL }) {
+export function ReaderRoute({ url, board = false }: { url: URL; board?: boolean }) {
+  const column = columnRoute(url, board)
+  if (column) return column
   const searchParams = Object.fromEntries(url.searchParams.entries())
   const { pathname } = url
   if (pathname === '/runs') return <RunCalendarView params={{}} searchParams={searchParams} />
-  if (pathname === '/desk') return <Bookmarks view={searchParams.view} />
+  if (pathname === '/desk') return <Bookmarks view={searchParams.view} localParticipation={<LocalParticipationHistory />} />
+  if (pathname === '/status') return <StatusView />
+  const source = /^\/read\/([^/]+)\/source$/.exec(pathname)
+  if (source) return <SourceView params={{ id: decode(source[1]) }} searchParams={searchParams} />
   if (pathname === '/research' && searchParams.view === 'methods') {
     return <Section kind="research" compact><Subnav kind="methods" /><Methods opts={searchParams}/></Section>
   }
@@ -96,10 +110,17 @@ function RestoreScroll({ container, entry, cache }: {
   return null
 }
 
-function Reader({ page, call, initialUrl, writingAvailable = false, sources, selectSource, busy }: Props & {
-  sources: Sources; selectSource: (id: string) => void; busy: boolean
+function Reader({ page, call, initialUrl, entryUrl, writingAvailable = false, sources, selectSource, busy }: Props & {
+  sources: Sources; selectSource: (id?: string) => Promise<void>; busy: boolean
 }) {
-  const home = page === 'calendar' ? '/runs' : '/library/report'
+  const dedicated = page === 'reports' && !writingAvailable && initialUrl && isColumnHome(initialUrl)
+  const home = page === 'calendar' ? '/runs' : dedicated ? initialUrl : '/library/report'
+  const sharedDesk = !!sources.collection?.linked
+  const canWrite = writingAvailable || !!sources.collection?.writing
+  const privateSaved = useRef<Preferences['saved']>([])
+  const [preferenceError, setPreferenceError] = useState('')
+  const [attempt, retryPreferences] = useState(0)
+  const [linking, setLinking] = useState(false)
   const stored = scopeKey(sources.selectedId, page)
   const pane = useRef<HTMLElement>(null)
   const selection = useRef(new Map<string, string>())
@@ -113,43 +134,83 @@ function Reader({ page, call, initialUrl, writingAvailable = false, sources, sel
   const [history, setHistory] = useState<Entry[]>([{ url: home }])
   const current = history[history.length - 1]
   const url = new URL(current.url, base)
-  const cache = useMemo(() => new ReaderQueries(call), [revision, call])
+  // 核对原件时不能复用上次进入详情的读取结果。
+  const sourceUrl = /^\/(original\/|read\/[^/]+\/source$)/.test(url.pathname) ? current.url : ''
+  const cache = useMemo(() => new ReaderQueries(call), [revision, call, sourceUrl])
   const position = useRef('')
   const save = useCallback((key: string, value: unknown) => {
     // Register the latest snapshot with the host immediately. A component-local
     // promise chain would try to send pending changes after its port was closed.
     void checkedCall(call, 'set', key, value).catch(error => notify('未保存到本地。' + message(error)))
   }, [call])
-  const patch = useCallback((update: Partial<Preferences>) => {
+  const savingPreferences = useRef(false)
+  const patch = useCallback(async (update: Partial<Preferences>) => {
+    if (savingPreferences.current) {
+      notify('上一项更改正在保存，请稍后再试。')
+      return false
+    }
+    savingPreferences.current = true
     const next = { ...preferences.current, ...update }
-    preferences.current = next
-    setSettings(next)
-    save(stored + '.settings', next)
-  }, [save, stored])
+    try {
+      if (sharedDesk && update.saved) await checkedCall(call, 'set', 'reader.saved.v1', next.saved)
+      if (!sharedDesk || update.metric !== undefined || update.raw !== undefined) {
+        await checkedCall(call, 'set', stored + '.settings', sharedDesk ? { ...next, saved: privateSaved.current } : next)
+      }
+      preferences.current = next
+      setSettings(next)
+      return true
+    } catch (error) {
+      notify('更改未保存，请重试。' + message(error))
+      return false
+    } finally { savingPreferences.current = false }
+  }, [call, stored, sharedDesk])
   useEffect(() => {
     let active = true
-    void Promise.allSettled([call('get', stored + '.settings'), call('get', stored + '.last')]).then(([prefs, last]) => {
+    setPreferenceError('')
+    void Promise.allSettled([
+      checkedCall(call, 'get', stored + '.settings'), checkedCall(call, 'get', stored + '.last'),
+      sharedDesk ? checkedCall(call, 'get', 'reader.saved.v1') : Promise.resolve(null),
+      checkedCall(call, 'get', stored + '.trail'),
+    ]).then(([prefs, last, desk, trail]) => {
       if (!active) return
-      const data = prefs.status === 'fulfilled' ? prefs.value : null
-      const saved = Array.isArray(data?.saved) ? data.saved.filter((item: any) => item && typeof item.id === 'string' && typeof item.url === 'string' && item.url.startsWith('/')) : []
+      if (prefs.status === 'rejected' || desk.status === 'rejected') {
+        setPreferenceError('无法读取本机书桌。为保护已有笔记，请重新读取。')
+        return
+      }
+      const data = prefs.value
+      const marks = (value: any) => Array.isArray(value) ? value.filter((item: any) => item && typeof item.id === 'string' &&
+        typeof item.url === 'string' && /^\/(?![\\/])/.test(item.url)) : []
+      privateSaved.current = marks(data?.saved)
+      const saved = sharedDesk ? marks(desk.value) : privateSaved.current
       preferences.current = { metric: data?.metric || 'state', raw: data?.raw === true, saved }
       setSettings(preferences.current)
       const previous = last.status === 'fulfilled' && typeof last.value === 'string' ? last.value : ''
       if (last.status === 'rejected' && !initialUrl) notify('未能读取上次阅读位置。')
       let next = home
-      try { next = normalize(initialUrl || previous || home) } catch { notify('无法恢复上次阅读位置。') }
+      try { next = normalize(entryUrl || (dedicated ? previous || home : initialUrl || previous || home)) } catch { notify('无法恢复上次阅读位置。') }
       // A temporary read failure must never write the fallback over the saved location.
       position.current = next
-      setHistory([{ url: next }])
+      const entries: Entry[] = []
+      if (next === previous && trail.status === 'fulfilled' && Array.isArray(trail.value) && trail.value.at(-1)?.url === next) {
+        try {
+          for (const item of trail.value.slice(-12)) {
+            if (typeof item?.url !== 'string' || !item.url.startsWith('/')) throw Error()
+            const url = normalize(item.url)
+            entries.push(Number.isFinite(item.top) && item.top >= 0 ? { url, top: item.top } : { url })
+          }
+        } catch { entries.length = 0 }
+      }
+      setHistory(entryUrl && entryUrl !== home ? [{url:home},{url:next}] : entries.length ? entries : [{ url: next }])
       setLoading(false)
     })
     return () => { active = false }
-  }, [call, home, initialUrl, stored])
+  }, [call, home, initialUrl, entryUrl, stored, sharedDesk, attempt, dedicated])
   useLayoutEffect(() => {
     if (loading || position.current === current.url) return
     position.current = current.url
     save(stored + '.last', current.url)
-  }, [loading, current.url, stored, save])
+    save(stored + '.trail', history.slice(-12))
+  }, [loading, current.url, stored, save, history])
   useEffect(() => {
     if (!notice) return
     const timer = setTimeout(() => notify(''), 4500)
@@ -162,12 +223,16 @@ function Reader({ page, call, initialUrl, writingAvailable = false, sources, sel
       void checkedCall(call, 'openExternal', target).catch(error => notify(message(error)))
       return
     }
-    if (!/^([/#?])/.test(target)) return
+    if (!/^([/#?])/.test(target) || target.startsWith('//') || /[\\\x00-\x1f]/.test(target)) return
     const next = new URL(target, url)
-    if (next.origin !== base) return
+    if (next.origin !== base || next.pathname.startsWith('//') || next.href.length > 4096) return
     const value = normalize(next.href)
+    if (peerLink(value)?.slug === 'followers' && sources.collection?.followers) {
+      void checkedCall(call, 'navigate', value).catch(error => notify(message(error)))
+      return
+    }
     if (next.pathname === '/writing') {
-      if (!writingAvailable) return notify('请从写作项目查看已保存的文章。')
+      if (!canWrite) return notify('请从写作项目查看已保存的文章。')
       void checkedCall(call, 'navigate', value).catch(error => notify(message(error)))
       return
     }
@@ -191,37 +256,59 @@ function Reader({ page, call, initialUrl, writingAvailable = false, sources, sel
     try {
       await checkedCall(call, 'syncDailyReports')
       revise(r => r + 1)
-    } catch (error) { notify(message(error)) }
-    finally { setRefreshing(false) }
+    } catch (error) {
+      if (/授权|目录已变|重新打开项目|服务已停止/.test(message(error))) await selectSource()
+      else notify(message(error))
+    } finally { setRefreshing(false) }
+  }
+  async function toggleCollection() {
+    if (linking || busy || !sources.collection) return
+    if (savingPreferences.current) return notify('正在保存书桌，请稍后再关联。')
+    setLinking(true)
+    try {
+      if (await checkedCall(call, 'linkCollection', !sharedDesk)) {
+        await updateShelf(undefined, call)
+        await selectSource()
+      }
+    } catch (error) {
+      notify(message(error))
+      if (/授权|目录已变|重新打开项目/.test(message(error))) await selectSource()
+    } finally { setLinking(false) }
   }
   const nav = {
     url: current.url, pathname: url.pathname, search: url.search, hash: url.hash,
     push: go, replace: (target: string) => go(target, 'replace'), refresh, goBack,
+    hasOrigin: history.length > 1 || (home === '/library/report' ? !['/library/report', '/library/thread'].includes(url.pathname) : url.pathname !== home),
     returnLabel: returnLabel(history.at(-2)?.url ||
-      (url.pathname.startsWith('/research/') ? (url.searchParams.has('entry') ? '/research/B-' : '/') :
+      (dedicated ? home : url.pathname.startsWith('/research/') ? (url.searchParams.has('entry') ? '/research/B-' : '/') :
         url.pathname === '/' ? '/runs' : home)),
     selection: selection.current,
   }
   const edition = useMemo(() => ({ generation: revision, check: async () => { await checkedCall(call, 'readerStatus') } }), [call,revision])
-  const label = url.pathname === '/runs' ? '统计库所在文件夹' : '日报所在文件夹'
-  const sourceSelector = sources.folders.length > 1 && <select className="reader-source" data-mm-label={label} aria-label={label}
+  const label = url.pathname === '/runs' ? '统计库所在文件夹' : dedicated ? '资料所在文件夹' : '日报所在文件夹'
+  const sourceSelector = !sharedDesk && sources.folders.filter(f => f.available).length > 1 && <select className="reader-source" data-mm-label={label} aria-label={label}
     value={sources.selectedId} disabled={busy || refreshing} onChange={e => selectSource(e.target.value)}>
     {!sources.selectedId && <option disabled value="">选择资料文件夹</option>}
     {sources.folders.map(f => <option key={f.id} value={f.id} disabled={!f.available}>
       {f.name}{f.available ? '' : '（无可用资料）'}
     </option>)}
   </select>
-  return <ReaderHost.Provider value={{ settings, call, patch, notify, writingAvailable, sourceSelector }}>
+  return <ReaderHost.Provider value={{ sourceId: sources.selectedId, settings, call, patch, notify, writingAvailable: canWrite, sharedDesk, sourceSelector }}>
     <ReaderQueryContext.Provider value={cache}><ReaderNavigationContext.Provider value={nav}><Edition.Provider value={edition}>
       <div className="reader-application" onClick={handleLink} onAuxClick={handleLink}>
+        {!writingAvailable && !loading && <ReaderMenu collection={sources.collection} home={home}
+          names={sources.folders.filter(f => sharedDesk ? f.available : f.id === sources.selectedId).map(f => f.name)}
+          busy={busy || linking || refreshing} toggle={toggleCollection}/>}
         {notice && <button type="button" role="status" className="reader-toast" data-mm-label="关闭提示" onClick={() => notify('')}>{notice}</button>}
         <main ref={pane} className="agentos-reader" aria-busy={loading || pending || busy || refreshing}>
           <div className="agentos-reader-page">
             <ShelfWarning />
-            {loading || busy ? <p className="reader-wait">正在读取项目…</p> :
+            {preferenceError ? <div className="reader-wait" role="alert">{preferenceError}
+              <button type="button" onClick={() => { void selectSource().then(() => retryPreferences(n => n + 1)) }}>重新读取书桌</button></div> :
+              loading || busy ? <p className="reader-wait">正在读取项目…</p> :
               <Boundary key={revision + ':' + url.pathname} home={() => { revise(n => n+1); go(home,'replace') }} retry={refresh}>
                 <Suspense fallback={<p className="reader-wait">正在读取资料…</p>}>
-                  <ReaderRoute url={url} />
+                  <ReaderRoute url={url} board={!!dedicated || writingAvailable || sharedDesk} />
                   <RestoreScroll container={pane} cache={cache} entry={current} />
                 </Suspense>
               </Boundary>}
@@ -246,7 +333,7 @@ export default function ReaderUI(props: Props) {
   return call ? <ConnectedReader {...props} call={call} /> : <div className="reader-wait" role="status">正在连接本地资料…</div>
 }
 
-function ConnectedReader({ call, page, initialUrl, writingAvailable }: Props) {
+function ConnectedReader({ call, page, initialUrl, entryUrl, writingAvailable }: Props) {
   const epoch = useRef(0)
   const [sources, setSources] = useState<Sources>()
   const [failure, fail] = useState('')
@@ -279,6 +366,6 @@ function ConnectedReader({ call, page, initialUrl, writingAvailable }: Props) {
     </select>}
     <button type="button" data-mm-label="重新读取" onClick={() => void selectSource()}>重新读取</button>
   </div>
-  return <Reader key={sources.selectedId + ':' + page} page={page} writingAvailable={writingAvailable} call={call} initialUrl={initialUrl}
-    sources={sources} selectSource={selectSource} busy={busy} />
+  return <Reader key={sources.selectedId + ':' + page + ':' + !!sources.collection?.linked} page={page} writingAvailable={writingAvailable} call={call} initialUrl={initialUrl}
+    sources={sources} entryUrl={entryUrl} selectSource={selectSource} busy={busy} />
 }

@@ -1,6 +1,7 @@
 import { BrowserWindow, clipboard, dialog, session, shell } from 'electron'
 import { randomUUID } from 'node:crypto'
 import { cleanArticle, plainText, printArticle, PRINT_CSP, webAddress } from './article'
+import { platforms } from '../writing-ui/agentos/ui/model/followers'
 import { exportName, saveExport, selectDestination } from './destination'
 
 type Options = {
@@ -17,8 +18,8 @@ function fields(input: unknown, keys: string[]) {
   return input as Record<string, unknown>
 }
 
-async function chooseDestination(owner: BrowserWindow, check: () => void, name: string, extension: 'pdf' | 'md') {
-  const format = extension === 'md' ? 'Markdown' : 'PDF'
+async function chooseDestination(owner: BrowserWindow, check: () => void, name: string, extension: 'pdf' | 'md' | 'csv') {
+  const format = extension === 'md' ? 'Markdown' : extension === 'csv' ? 'CSV' : 'PDF'
   const save = await dialog.showSaveDialog(owner, {
     title: '导出 ' + format, defaultPath: name, filters: [{ name: format, extensions: [extension] }],
     showsTagField: false, properties: ['dontAddToRecent'],
@@ -26,6 +27,31 @@ async function chooseDestination(owner: BrowserWindow, check: () => void, name: 
   if (save.canceled || !save.filePath) return
   check()
   return selectDestination(save.filePath, extension)
+}
+
+// The spreadsheet export is strictly the six-platform numeric timeline, never
+// a free-form payload. Blank input cells are allowed only in the fixed template.
+function followersCsv(input: Record<string, unknown>) {
+  const text = plainText(input.text).replaceAll('\r\n','\n')
+  const header = '日期,平台,粉丝总数'
+  const template = header + '\n' + platforms.map(([,name]) => ',' + name + ',\n').join('')
+  const invalid = () => new Error('粉丝记录格式无效，请核对日期、平台和人数。')
+  if (input.title === '粉丝模板' && text === template) return text
+  if (input.title !== '粉丝记录') throw invalid()
+  const [first, ...lines] = text.replace(/\n$/, '').split('\n')
+  if (first !== header || !lines.length) throw invalid()
+  const seen = new Set<string>()
+  for (const line of lines) {
+    const match = /^(\d{4}-\d{2}-\d{2}),([a-z]+),(0|[1-9]\d{0,15})$/.exec(line)
+    if (!match) throw invalid()
+    const [,day,channel,count] = match
+    const key = day + ':' + channel
+    if (seen.has(key) || !platforms.some(([id]) => channel === id) ||
+        !Number.isSafeInteger(Number(count)) || !Number.isFinite(Date.parse(day)) ||
+        new Date(day).toISOString().slice(0,10) !== day) throw invalid()
+    seen.add(key)
+  }
+  return text
 }
 
 export function createPageExports(options: Options) {
@@ -134,6 +160,14 @@ export function createPageExports(options: Options) {
         check()
         await shell.openExternal(address)
         return
+      }
+      if (method === 'exportCsv' && args.length === 1) {
+        const input = fields(args[0], ['title','text'])
+        const text = followersCsv(input)
+        const destination = await chooseDestination(owner, check, exportName(input.title,'csv'), 'csv')
+        if (!destination) return false
+        await saveExport(destination, Buffer.from('\ufeff' + text, 'utf8'), check)
+        return true
       }
       if (method === 'exportMarkdown' && args.length === 1) {
         const input = fields(args[0], ['title', 'text'])

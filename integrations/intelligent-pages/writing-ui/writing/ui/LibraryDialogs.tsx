@@ -1,9 +1,10 @@
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { FolderPlus, Headphones, MinusCircle } from 'lucide-react'
-import { articleName, message, type CreateInput, type Kind, type Library, type Mount } from '../contract'
+import { articleName, message, type Article, type CreateInput, type Kind, type Library, type Mount } from '../contract'
 import { Button, Modal, LocalForm } from './Controls'
 import { desktop } from './client'
 import type { Destination } from './tree'
+import type { Draft } from './draft'
 
 export function FolderManager({
   library,
@@ -196,6 +197,7 @@ export function NewArticle({
 }
 
 export function Unsaved({
+  keep,
   cancel,
   discard,
   save,
@@ -205,6 +207,7 @@ export function Unsaved({
   discard: () => void
   save: () => Promise<void>
   copyOnly: boolean
+  keep?: () => Promise<void>
 }) {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
@@ -215,6 +218,12 @@ export function Unsaved({
       <footer>
         <Button label="放弃修改" caption="放弃修改" className="wr-danger" disabled={busy} onClick={discard} />
         <Button label="返回编辑" caption="返回编辑" disabled={busy} onClick={cancel} />
+        {keep && <Button label="暂存草稿并切换" disabled={busy} onClick={async () => {
+          setBusy(true)
+          try { await keep() }
+          catch (error) { setError(message(error)) }
+          finally { setBusy(false) }
+        }}>暂存并切换</Button>}
         <Button
           label={copyOnly ? '另存副本并继续' : '保存并继续'}
           caption={copyOnly ? '另存副本并继续' : '保存并继续'}
@@ -248,15 +257,21 @@ export function SaveCopy({ name, save, close, destinations, managed }: {
   const [title, setTitle] = useState(() => name + ' - 副本')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+  const running = useRef(false)
   async function submit() {
-    if (busy) return
+    if (running.current) return
+    running.current = true
     setBusy(true)
+    setError('')
     try {
       await save(articleName(title), directory || undefined)
       close()
     } catch (error) {
       setError(message(error))
-    } finally { setBusy(false) }
+    } finally {
+      setBusy(false)
+      running.current = false
+    }
   }
   return <Modal title="另存副本" onClose={close} busy={busy}>
     <p>原文件保留，之后在副本上继续编辑。{directory ? '写入所选目录前会请求确认。' : '副本默认保存在本机「我的草稿」。'}</p>
@@ -270,7 +285,7 @@ export function SaveCopy({ name, save, close, destinations, managed }: {
       </label>}
       <label>副本名称
         <span className="wr-name"><input aria-label="副本名称" data-mm-label="副本名称" data-initial value={title}
-          onChange={e => setTitle(e.target.value)} disabled={busy} required />.md</span>
+          onChange={e => { setTitle(e.target.value); setError('') }} disabled={busy} required />.md</span>
       </label>
       {error && <p role="alert">{error}</p>}
       <footer>
@@ -278,5 +293,80 @@ export function SaveCopy({ name, save, close, destinations, managed }: {
         <Button type="submit" className="wr-primary" label="保存副本" caption="保存副本" disabled={!title.trim() || busy} />
       </footer>
     </LocalForm>
+  </Modal>
+}
+
+
+export function CompareDraft({ draft, name, close, copy, discard }: {
+  draft: Draft
+  name: string
+  close: () => void
+  copy: () => void
+  discard: (current: Article) => void
+}) {
+  const [api] = useState(() => desktop())
+  const [current, setCurrent] = useState<Article>()
+  const [error, setError] = useState('')
+  const [attempt, retry] = useState(0)
+  const [confirming, confirm] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const id = draft.base.id
+  const mounted = useRef(false)
+  useEffect(() => {
+    mounted.current = true
+    let live = true
+    setError('')
+    setCurrent(undefined)
+    void api.read(id).then(doc => {
+      if (!live) return
+      if (doc?.id === id && 'text' in doc) setCurrent(doc)
+      else setError('未能找到这篇稿件的原文。')
+    }, e => { if (live) setError(message(e)) })
+    return () => { live = false; mounted.current = false }
+  }, [api, id, attempt])
+  async function discardAfterCheck() {
+    if (!current || busy) return
+    setBusy(true)
+    try {
+      // 只有原稿仍与用户刚核对的版本一致时才清除本机草稿。
+      const latest = await api.read(id)
+      if (!mounted.current) return
+      if (latest?.id !== id || !('text' in latest)) throw Error('原文暂不可用，已保留本机草稿。')
+      if (latest.revision !== current.revision) {
+        setCurrent(latest)
+        throw Error('原稿刚刚发生变化，已更新下方原稿，请再次核对。')
+      }
+      discard(latest)
+    } catch (e) {
+      if (mounted.current) {
+        setError(message(e))
+        confirm(false)
+      }
+    } finally { if (mounted.current) setBusy(false) }
+  }
+  return <Modal title="对照原稿" onClose={close} busy={busy}>
+    <p>《{name}》 · 本机草稿{draft.images.length ? '含 ' + draft.images.length + ' 张待保存图片' : ''}。
+      {current && (current.revision !== draft.base.revision ? '原稿已有新版本。' : '原稿版本未变。')}</p>
+    <label>本机草稿<textarea readOnly rows={6} spellCheck={false} value={draft.text}
+      data-mm-label="本机草稿" aria-label="本机草稿" /></label>
+    {current && <label>磁盘原稿<textarea readOnly rows={6} spellCheck={false} value={current.text}
+      data-mm-label="磁盘原稿" aria-label="磁盘原稿" /></label>}
+    {!current && !error && <p role="status">正在读取原稿…</p>}
+    {error && <p role="alert">{error}
+      <Button label="重新核对原稿" disabled={busy} onClick={() => retry(n => n + 1)}>重试</Button></p>}
+    {confirming && <p role="alert">将清除这篇稿件的本机修改和未保存图片，磁盘原稿保留。</p>}
+    <footer>
+      {confirming ? <>
+        <Button label="取消放弃" disabled={busy} onClick={() => confirm(false)}>取消</Button>
+        <Button label="确认放弃本机草稿" className="wr-danger" disabled={busy}
+          onClick={() => void discardAfterCheck()}>确认放弃本机草稿</Button>
+      </> : <>
+        <Button label="放弃本机草稿" className="wr-danger" disabled={!current} onClick={() => confirm(true)}>
+          放弃本机草稿
+        </Button>
+        <Button label="另存这份草稿" onClick={copy}>另存副本</Button>
+        <Button label="继续编辑草稿" className="wr-primary" onClick={close}>继续编辑</Button>
+      </>}
+    </footer>
   </Modal>
 }

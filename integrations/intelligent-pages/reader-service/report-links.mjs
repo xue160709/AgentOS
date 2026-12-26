@@ -1,5 +1,9 @@
 // Adapted from IntelligentOS-APP (MIT), see LICENSE and README.md.
 import {reportBody} from './format.mjs'
+import {visible} from './link-records.mjs'
+const visibleIssue=visible.replace('kind','i.kind').replace('payload','i.payload')
+const cardVersion=`c.kind=case substr(r.token,2,2) when 'P:' then 'product' when 'T:' then 'tech' else 'case' end and
+  ((r.role='prior' and c.kind='product' and c.day<i.day) or (r.role in ('day','snapshot') and c.day=i.day))`
 const kinds={case:'需求卡',tech:'技术卡',product:'产品卡'}
 
 export function registeredCards(db,issue) {
@@ -7,9 +11,7 @@ export function registeredCards(db,issue) {
     select r.token original,r.role,c.id,c.kind,c.title,c.day
     from report_card r join item c on c.id=r.card join item i on i.id=r.issue
     where r.issue=? and i.kind='report'
-      and c.kind=case substr(r.token,2,2) when 'P:' then 'product' when 'T:' then 'tech' else 'case' end and
-      ((r.role='prior' and c.kind='product' and c.day<i.day) or
-       (r.role in ('day','snapshot') and c.day=i.day))
+      and ${visibleIssue} and ${cardVersion}
     order by r.pos
   `).all(issue)
   return new Map(rows.map(({original,role,id,kind,title,day},index)=>[original,{
@@ -22,10 +24,11 @@ export function cardMentions(db,x,later=false) {
   if(!Object.hasOwn(kinds,x.kind)||!x.day)return []
   return db.prepare(`
     select i.id,i.title,i.day,r.token original,'cite-'||r.card anchor
-    from report_card r join item i on i.id=r.issue
-    where r.card=? and i.kind='report' and (r.role='prior')=?
+    from report_card r join item i on i.id=r.issue join item c on c.id=r.card
+    where r.card=? and c.kind=? and c.day=? and i.kind='report' and (r.role='prior')=?
+      and ${visibleIssue} and ${cardVersion}
     order by i.day desc,i.ord
-  `).all(x.id,Number(later))
+  `).all(x.id,x.kind,x.day,Number(later))
 }
 
 // Join the same dated card to a real hyperlink or its ID in a report, never by date,
@@ -54,8 +57,10 @@ export function reportLinks(db,day) {
     }
   }
   if(!candidates.length)return []
-  const issues=db.prepare("select id,title,grp,json_extract(payload,'$.md') md from item where kind='report' and day=? order by ord").all(day)
+  const issues=db.prepare(`select id,title,grp,json_extract(payload,'$.md') md from item
+    where kind='report' and day=? and ${visible} order by ord`).all(day)
   return issues.flatMap(({id,title,grp,md})=>{
+    if(typeof md!=='string')return []
     const body=reportBody(md),seen=new Set(),matches=[]
     for(const {pitch,card,url} of candidates.filter(v=>v.url)){
       if(seen.has(pitch.id))continue

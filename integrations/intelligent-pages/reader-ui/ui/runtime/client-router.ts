@@ -9,6 +9,7 @@ export interface ReaderNavigationValue {
   replace: (target: string) => void
   refresh: () => void
   returnLabel?: string
+  hasOrigin?: boolean
   goBack: (fallback?: string) => void
   selection?: Map<string, string>
 }

@@ -143,6 +143,7 @@ export function Gutter({
   function start(e: PointerEvent<HTMLButtonElement>) {
     if (e.button !== 0 || !hit) return
     e.preventDefault()
+    if (!view.hasFocus()) e.currentTarget.focus({ preventScroll: true })
     moved.current = false
     const source = hit.block
     const x = e.clientX,
@@ -227,7 +228,10 @@ export function Gutter({
           title="在下方插入块"
           aria-label="在下方插入块"
           data-mm-label="在下方插入块"
-          onClick={(e) => open('plus', hit.block, e.currentTarget.getBoundingClientRect())}
+          onClick={(e) => {
+            if (!view.hasFocus()) e.currentTarget.focus({ preventScroll: true })
+            open('plus', hit.block, e.currentTarget.getBoundingClientRect())
+          }}
         >
           <Plus size={17} />
         </button>
@@ -238,7 +242,10 @@ export function Gutter({
           data-mm-label="块菜单"
           onPointerDown={start}
           onClick={(e) => {
-            if (!moved.current || e.detail === 0) open('block', hit.block, e.currentTarget.getBoundingClientRect())
+            if (!moved.current || e.detail === 0) {
+              if (!view.hasFocus()) e.currentTarget.focus({ preventScroll: true })
+              open('block', hit.block, e.currentTarget.getBoundingClientRect())
+            }
           }}
         >
           <GripVertical size={17} />

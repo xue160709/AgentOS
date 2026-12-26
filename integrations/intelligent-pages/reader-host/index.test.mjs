@@ -1,5 +1,6 @@
+import { createOntologyFixture } from '../reader-service/columns/ontology/fixture.mjs';
 import assert from 'node:assert/strict'
-import { existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
+import { existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
@@ -7,6 +8,7 @@ import test, { after } from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { build } from 'esbuild'
+import { Library } from '../reader-service/library.mjs'
 import { decodeStructured } from '../reader-service/structured-wire.mjs'
 
 const temp = realpathSync(mkdtempSync(join(tmpdir(), 'agentos-reader-')))
@@ -318,4 +320,283 @@ test('a stuck request times out and the next request starts a fresh worker', asy
   const pid = await reader.query('pid')
   await assert.rejects(reader.query('hold'), /超时/)
   assert.notEqual(await reader.query('pid'), pid)
+})
+
+test('columnOntology prefers HCI root and switches to reader root', async (t) => {
+  const f = setup(t);
+  const { root, reader } = createOntologyFixture(f.base);
+  const host = f.create([root, reader]);
+
+  const listed = await host.list();
+  assert.equal(listed.selectedId, 'root-0');
+
+  const catalogResponse = await host.query('columnOntology.catalog', {});
+  assert.equal(catalogResponse.ok, true, catalogResponse.error);
+  assert.equal(decodeStructured(catalogResponse.wire).data.used, 2);
+
+  const articleResponse = await host.query('columnOntology.article', 'same');
+  assert.equal(articleResponse.ok, true, articleResponse.error);
+  assert.equal(decodeStructured(articleResponse.wire).data.length, 2);
+
+  await host.select('root-1');
+  const status = await host.status();
+  assert.equal(status.rootPath, reader);
+
+  const activityResponse = await host.query('columnOntology.activity', {});
+  assert.equal(activityResponse.ok, true, activityResponse.error);
+  assert.ok(decodeStructured(activityResponse.wire).problem);
+});
+
+test('columnOntology supports single HCI root catalog and activity', async (t) => {
+  const f = setup(t);
+  const { root } = createOntologyFixture(f.base);
+  const host = f.create([root]);
+
+  const catalogResponse = await host.query('columnOntology.catalog', {});
+  assert.equal(catalogResponse.ok, true, catalogResponse.error);
+  assert.equal(decodeStructured(catalogResponse.wire).data.all, 3);
+
+  const activityResponse = await host.query('columnOntology.activity', {});
+  assert.equal(activityResponse.ok, true, activityResponse.error);
+  assert.ok(decodeStructured(activityResponse.wire).problem);
+});
+
+test('columnOntology handles open WAL database in agent reader root', async (t) => {
+  const f = setup(t);
+  const { root, reader } = createOntologyFixture(f.base);
+  const dbPath = join(reader, 'worldOS', 'library', 'library.sqlite');
+  const db = new DatabaseSync(dbPath);
+  try {
+    db.exec(
+      'PRAGMA journal_mode=WAL; CREATE TABLE extra(x INTEGER); INSERT INTO extra(x) VALUES (1);',
+    );
+
+    const target = 'worldOS/library/library.sqlite';
+    const hasTarget = (plan) =>
+      plan.pairs.some((pair) => pair.relative.replace(/\\/g, '/') === target);
+
+    assert.equal(hasTarget(walPlan(reader)), false);
+    assert.equal(hasTarget(walPlan(reader, true)), true);
+
+    const host = f.create([root, reader]);
+    const articleResponse = await host.query('columnOntology.article', 'same');
+    assert.equal(articleResponse.ok, true, articleResponse.error);
+    assert.equal(decodeStructured(articleResponse.wire).data.length, 2);
+  } finally {
+    db.close();
+  }
+});
+
+test('ambiguous and revoked ontology grants never expose a second library', async (t) => {
+  const f = await setup(t);
+  const { root, reader } = await createOntologyFixture(f.base);
+  const second = await createOntologyFixture(join(f.base, 'second'));
+
+  const ambiguous = await f.create([root, reader, second.reader]);
+  const ambiguousRes = await ambiguous.query('columnOntology.activity', {});
+  assert.equal(ambiguousRes.ok, true);
+  const ambiguousPayload = decodeStructured(ambiguousRes.wire);
+  assert.ok(ambiguousPayload.problem);
+
+  const folders = [
+    { id: 'a', name: 'a', path: root, primary: true },
+    { id: 'b', name: 'b', path: reader, primary: false },
+  ];
+  const revocable = await f.create([], { folders });
+  const catalogRes = await revocable.query('columnOntology.catalog', {});
+  assert.equal(catalogRes.ok, true);
+  const catalogPayload = decodeStructured(catalogRes.wire);
+  assert.equal(catalogPayload.data.used, 2);
+
+  folders.pop();
+  const revokedRes = await revocable.query('columnOntology.activity', {});
+  assert.equal(revokedRes.ok, true);
+  const revokedPayload = decodeStructured(revokedRes.wire);
+  assert.ok(revokedPayload.problem);
+});
+
+const siteFile = 'db/hci_questions.db'
+const atlasFile = 'data/atlas.sqlite'
+const knowledgeFile = 'Core-Ontology/dist/ontology_unified.sqlite'
+const annotationFile = 'worldOS/library/library.sqlite'
+function markerDb(root, name, value) {
+  const file = join(root, name)
+  mkdirSync(join(file, '..'), { recursive: true })
+  const db = new DatabaseSync(file)
+  try {
+    db.exec('CREATE TABLE example(label TEXT)')
+    db.prepare('INSERT INTO example VALUES (?)').run(value)
+  } finally { db.close() }
+}
+function fourSources(f) {
+  const { root:knowledge, reader } = createOntologyFixture(f.base)
+  const atlas = folder(f.base, 'new-hci')
+  const site = folder(f.base, 'new-hci-website')
+  markerDb(atlas, atlasFile, 'atlas')
+  markerDb(atlas, siteFile, 'atlas-local')
+  markerDb(site, siteFile, 'standalone')
+  return { reader, knowledge, atlas, site }
+}
+
+test('a linked Library reuses member transactions, tracks changes and preserves the narrow legacy annotation grant', t => {
+  const f = setup(t)
+  const { reader,knowledge,atlas,site } = fourSources(f)
+  const legacy = new Library(knowledge, undefined, reader)
+  assert.ok(legacy.agent)
+  assert.equal(legacy.forSource('reader'), null)
+  assert.equal(legacy.agent.database(siteFile), null)
+  assert.equal(legacy.agent.json('private.json'), null)
+  assert.equal(legacy.agent.root, undefined)
+  assert.equal(legacy.agent.forSource, undefined)
+  legacy.close()
+
+  const main = new Library(reader, undefined, undefined, undefined, {
+    knowledge:{ root:knowledge }, atlas:{ root:atlas }, site:{ root:site },
+  })
+  t.after(() => main.close())
+  const book = main.forSource('reader')
+  const core = main.forSource('knowledge')
+  const questions = core.forSource('site')
+  assert.equal(book,main)
+  assert.equal(main.forSource('unknown'), null)
+  assert.equal(core.forSource('reader'),main)
+  assert.equal(questions.forSource('atlas').root,atlas)
+  assert.equal(questions.root,site)
+  assert.equal(questions.database(siteFile).prepare('SELECT label FROM example').get().label, 'standalone')
+  assert.equal(core.agent.book(), main.book())
+  assert.equal(core.agent.database(annotationFile), main.database(annotationFile))
+  assert.equal(core.agent.database(siteFile), null)
+  assert.throws(() => questions.database(siteFile).prepare('INSERT INTO example VALUES (?)').run('forbidden'), /read.?only/i)
+  assert.throws(() => main.database('../' + siteFile), /unsupported/)
+  assert.equal(main.recordsChanged(), false)
+  assert.equal(questions.json('changed.json'),null)
+  writeFileSync(join(site,'changed.json'),'{}')
+  assert.equal(main.recordsChanged(), true)
+  const db = questions.database(siteFile)
+  main.close()
+  assert.throws(() => db.prepare('SELECT 1'), /closed|not open/i)
+})
+
+test('four-role linking is opt-in, respects selected subtrees, and never returns secondary paths in the catalog', async t => {
+  const f = setup(t)
+  const roots = fourSources(f)
+  const all = Object.values(roots)
+  const ordinary = f.create([roots.reader,roots.atlas,roots.site])
+  const ordinaryStatus = await ordinary.status()
+  assert.equal(ordinaryStatus.rootPath,roots.reader)
+  assert.deepEqual(ordinaryStatus.sources,{reader:true,knowledge:false,atlas:false,site:false})
+  const enabled = {reader:true,knowledge:true,atlas:true,site:true}
+  for (const [role,path] of Object.entries(roots)) {
+    const service = f.create(all, {preferredSource:role})
+    const status = await service.status()
+    assert.equal(status.rootPath,path)
+    assert.deepEqual(status.sources,enabled)
+    assert.equal(status.dbExists,true)
+    assert.equal(JSON.stringify(await service.list()).includes(f.base),false)
+    service.dispose()
+  }
+  const selected = f.create([...all,f.runs,f.reports],{preferredSource:'reader'})
+  await selected.select('root-1')
+  assert.deepEqual((await selected.status()).sources,enabled)
+  await selected.select('root-4')
+  assert.deepEqual((await selected.status()).sources,{reader:false,knowledge:false,atlas:false,site:false})
+  assert.equal((await selected.status()).runsExist,true)
+  await selected.select('root-5')
+  assert.equal((await selected.status()).dbExists,false)
+  assert.equal((await selected.status()).reportsExist,true)
+  const reopened = f.create([...all,f.runs,f.reports],{preferredSource:'reader'})
+  assert.equal((await reopened.status()).rootPath,f.reports)
+})
+
+test('site fallback needs a granted atlas, a unique standalone site wins, and ambiguous candidates fail closed', async t => {
+  const f = setup(t)
+  const { reader,knowledge,atlas,site } = fourSources(f)
+  const second = folder(f.base,'另一个站点')
+  markerDb(second,siteFile,'another')
+  const linked = sources => new Library(reader,undefined,undefined,undefined,sources)
+  const embedded = linked({atlas:{root:atlas}})
+  assert.equal(embedded.forSource('site'),embedded.forSource('atlas'))
+  assert.equal(embedded.forSource('site').database(siteFile).prepare('SELECT label FROM example').get().label,'atlas-local')
+  embedded.close()
+  assert.equal(linked({atlas:{root:atlas},site:null}).forSource('site'),null)
+  assert.equal(linked({site:{root:knowledge}}).forSource('site'),null)
+  assert.equal(linked({atlas:{root:join(reader,'runs')}}).forSource('atlas'),null)
+  const alias = join(f.base,'站点别名')
+  symlinkSync(site,alias,'dir')
+  assert.equal(linked({site:{root:alias}}).forSource('site'),null)
+  const fallback = f.create([reader,atlas],{preferredSource:'site'})
+  assert.equal((await fallback.status()).rootPath,atlas)
+  assert.equal((await fallback.status()).sources.site,true)
+  const ambiguous = f.create([atlas,site,second],{preferredSource:'atlas'})
+  assert.equal((await ambiguous.status()).sources.site,false)
+  const pick = f.create([atlas,site,second],{preferredSource:'site'})
+  assert.equal((await pick.list()).selectedId,'')
+  assert.equal((await pick.status()).ok,false)
+  await pick.select('root-2')
+  assert.equal((await pick.status()).rootPath,second)
+  assert.equal((await pick.status()).sources.site,true)
+})
+
+test('revocation and same-path replacement invalidate the whole in-flight batch and never rebind a new directory silently', async t => {
+  const f = setup(t)
+  const { reader,knowledge,atlas,site } = fourSources(f)
+  const folders = [reader,knowledge,atlas,site].map((path,i) => ({ id:String(i), name:String(i), path, primary:i === 0 }))
+  const host = folder(f.base,'延迟服务')
+  writeFileSync(join(host,'reader-worker.cjs'),diagnostic)
+  const slow = f.create([], {runtime:host,folders,preferredSource:'reader'})
+  const real = f.create([], {folders,preferredSource:'reader'})
+  const first = await slow.query('pid')
+  assert.equal((await real.status()).sources.site,true)
+  const pending = assert.rejects(slow.query('order','stale',50), /已变更/)
+  folders.pop()
+  await pending
+  assert.notEqual(await slow.query('pid'),first)
+  assert.equal((await real.status()).sources.site,false)
+  renameSync(atlas,atlas + '-old')
+  markerDb(atlas,atlasFile,'replacement')
+  const reduced = await real.status()
+  assert.equal(reduced.sources.atlas,false)
+  assert.equal(reduced.sources.knowledge,true)
+  assert.equal((await real.list()).folders[2].available,false)
+  renameSync(reader,reader + '-old')
+  markerDb(reader,'learningOS/personal/weread/阅读站.sqlite','replacement')
+  assert.equal((await real.status()).ok,false)
+  assert.equal((await real.query('data.stats')).unavailable,true)
+})
+
+test('multi-source WALs are copied on demand, never for status or an unused secondary database', async t => {
+  const f = setup(t)
+  const roots = fourSources(f)
+  const paths = [join(roots.knowledge,knowledgeFile),join(roots.reader,annotationFile),join(roots.atlas,atlasFile),join(roots.site,siteFile)]
+  const writers = paths.map(path => new DatabaseSync(path))
+  t.after(() => writers.forEach(db => db.close()))
+  for (const db of writers) db.exec('PRAGMA journal_mode=WAL; PRAGMA wal_autocheckpoint=0; CREATE TABLE extra(n); INSERT INTO extra VALUES (1)')
+  // The catalog joins annotations and, when explicitly available, the atlas for
+  // its HCI counts. Neither variant reads the website questions database.
+  for (const withAtlas of [false,true]) {
+    const before = paths.map(filesOfLiveDb)
+    const grants = [roots.knowledge, roots.reader, roots.site, ...(withAtlas ? [roots.atlas] : [])]
+    const expected = [knowledgeFile, annotationFile, ...(withAtlas ? [atlasFile] : [])]
+    const service = f.create(grants,{preferredSource:'knowledge'})
+    assert.equal((await service.status()).ok,true)
+    assert.equal(copies(f).length,0)
+    const read = async () => {
+      const result = await service.query('columnOntology.catalog',{})
+      assert.equal(result.ok,true,result.error)
+      assert.equal(decodeStructured(result.wire).data.used,2)
+    }
+    await Promise.all([read(),read(),read()])
+    await waitFor(() => copies(f).length === expected.length)
+    const names = copies(f).flatMap(name => Object.keys(JSON.parse(readFileSync(join(f.directory,name,'source.json'),'utf8'))))
+    assert.deepEqual(names.sort(),expected.sort())
+    assert.deepEqual(paths.map(filesOfLiveDb),before)
+    writers[1].exec('INSERT INTO extra VALUES (2)')
+    const updated = paths.map(filesOfLiveDb)
+    assert.equal((await service.status()).ok,true)
+    await waitFor(() => !copies(f).length)
+    await read()
+    assert.deepEqual(paths.map(filesOfLiveDb),updated)
+    service.dispose()
+    await waitFor(() => !copies(f).length)
+  }
 })

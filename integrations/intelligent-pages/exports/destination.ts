@@ -10,11 +10,11 @@ function protectedPath(value: string) {
   return folded.includes('newagentos') || /(?:^|[\\/])newage~[0-9]+(?:[\\/]|$)/.test(folded)
 }
 
-type Extension = 'pdf' | 'md'
+type Extension = 'pdf' | 'md' | 'csv'
 
 export function exportName(input: unknown, extension: Extension): string {
   if (typeof input !== 'string' || input.length > 2048) throw new Error('文章标题无效。')
-  const suffix = extension === 'pdf' ? /\.pdf$/i : /\.md$/i
+  const suffix = extension === 'pdf' ? /\.pdf$/i : extension === 'csv' ? /\.csv$/i : /\.md$/i
   const clean = input.replace(/[<>:"/\\|?*\p{Cc}\p{Cf}]/gu, '').trim().replace(suffix, '').replace(/^\.+|\.+$/g, '')
   const safe = !clean || protectedPath(clean) ? '文章' : Array.from(clean).slice(0, 60).join('')
   return safe + '.' + extension

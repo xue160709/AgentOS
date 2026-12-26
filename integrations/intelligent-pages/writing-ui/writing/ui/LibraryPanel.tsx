@@ -16,6 +16,8 @@ import { Button } from './Controls'
 type Props = {
   library: Library
   current?: ListedFile
+  pendingDrafts: ListedFile[]
+  onDraft: (id: string) => void
   busy: boolean
   onSelect: (id: string) => void
   onNew: (directory?: string, file?: File) => void
@@ -25,6 +27,8 @@ type Props = {
 export const LibraryPanel = memo(function LibraryPanel({
   library,
   current,
+  pendingDrafts,
+  onDraft,
   busy,
   onSelect,
   onNew,
@@ -125,6 +129,17 @@ export const LibraryPanel = memo(function LibraryPanel({
         <Button label="管理文件夹" icon={FolderCog} disabled={busy} onClick={onSettings} />
       </div>
       <div className="wr-tree" ref={list}>
+        {!!pendingDrafts.length && <>
+          <div className="wr-section">未保存的草稿 · {pendingDrafts.length}</div>
+          {pendingDrafts.map(file => (
+            <button key={file.id} type="button" className="wr-tree-row" disabled={busy}
+              title={file.location} aria-label={'查看草稿 ' + titleOf(file)} data-mm-label={'查看草稿 ' + titleOf(file)}
+              onClick={() => onDraft(file.id)}>
+              <FileText size={14} aria-hidden />
+              <span>{titleOf(file)}<small>{file.location}</small></span>
+            </button>
+          ))}
+        </>}
         {library.podcasts.length > 0 && (
           <>
             <div className="wr-section">播客</div>

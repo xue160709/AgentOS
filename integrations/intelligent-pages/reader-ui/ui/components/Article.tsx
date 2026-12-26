@@ -17,6 +17,7 @@ export function Prose({
   md,
   report = false,
   localLinks,
+  reportLinks,
   shared = [],
   cards,
   entries = [],
@@ -25,6 +26,7 @@ export function Prose({
 }: {
   report?: boolean
   localLinks?: Record<string, string>
+  reportLinks?: Record<string, string>
   md: string
   shared?: Attributes[]
   cards?: Map<string, Attributes> | null
@@ -55,10 +57,13 @@ export function Prose({
           a: ({ href, children, node, title, id, className }) => {
             const researchURL = href && researchLinks?.get(href.split(/[?#]/)[0])
             if (researchURL) return <a data-mm-label="查看关联研究" href={researchURL}>{children}</a>
+            const reportId = href && reportLinks?.[href.split('#')[0]]
+            if (typeof reportId === 'string' && reportId)
+              return <a data-mm-label="阅读关联报告" href={route(reportId)}>{children}</a>
             const issue = href && localLinks?.[href.split('#')[0]]
             if (typeof issue === 'string' && issue)
               return <a data-mm-label="阅读同期原稿" href={readerHref('/library/report', { view: 'local', issue })}>{children}</a>
-            if (/^\/original\/report-[a-f0-9]{20}\?ref=[a-f0-9]{20}$/.test(href || ''))
+            if (/^\/original\/report-[a-f0-9]{20}\?ref=[a-f0-9]{20}(?:&(?:digest=[a-f0-9]{64}|sha=[a-f0-9]{64}&at=[1-9]\d{0,7}))?(?:#line-[1-9]\d{0,7})?$/.test(href || ''))
               return (
                 <a data-mm-label="查看登记的本地原件" href={href} title="查看登记的本地原件">
                   {children}
@@ -271,7 +276,8 @@ export function Body({
           const ref = change?.refs?.find((v: Attributes) => v.title === b.title && v.body === b.body)
           const citation = x.citations?.find((v: Attributes) => v.fact === b.quote)
           const n = ref ? sources.indexOf(ref.path) : citation ? sources.indexOf(citation.ref) : -1
-          const report = x.kind === 'thread' && threadReports(x).find((v) => v.grp === b.title)
+          const matches = x.kind === 'thread' ? threadReports(x).filter((v) => v.grp === b.title) : []
+          const report = matches.length === 1 && matches[0]
           return (
             <Passage b={b} key={i} id={'passage-' + i}>
               {report && (
@@ -300,6 +306,7 @@ export function Body({
             report={x.kind === 'report'}
             briefDay={x.kind === 'report' && x.grp === '情报日报' ? x.day : undefined}
             shared={shared}
+            reportLinks={x.reportLinks}
             cards={cards}
             entries={
               x.kind === 'report' && x.grp === '情报日报'

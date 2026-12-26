@@ -24,11 +24,12 @@ import {
 } from '../../../writing-ui/agentos/ui/links/types'
 
 export function ShelfWarning() {
+  const { call } = useReaderHost()
   const warning = useShelfWarning()
   return warning ? (
     <p role="alert">
       {warning}{' '}
-      <button type="button" data-mm-label="重读本机关联" onClick={() => void updateShelf()}>
+      <button type="button" data-mm-label="重读本机关联" onClick={() => void updateShelf(undefined, call)}>
         重新读取
       </button>
     </p>
@@ -46,7 +47,7 @@ export function Retry({ retry }: { retry: () => void }) {
   )
 }
 
-const referenceURL = (pin: Pin) => pin.space === 'paper' ? citationUrl(pin.id) : pathOf(pin)
+const referenceURL = (pin: Pin) => pathOf(pin) || (pin.space === 'paper' ? citationUrl(pin.id) : '')
 
 export function CheckedLink({ pin, children }: { pin: Pin; children?: ReactNode }) {
   const nav = useReaderNavigation()
@@ -109,8 +110,8 @@ function AddMaterial({ target, local }: { target: Target; local: ReturnType<type
   const [busy, wait] = useState(false)
   const [error, warn] = useState('')
   const { found, pending, failed, retry } = local
-  const { writingAvailable, call } = useReaderHost()
-  const action = found ? (writingAvailable ? '已加到写作' : '已加入本项目素材') : '加入写作素材'
+  const { writingAvailable, call, sharedDesk } = useReaderHost()
+  const action = found ? (writingAvailable ? '已加到写作' : sharedDesk ? '已加入共享书桌' : '已加入本项目素材') : '加入写作素材'
   const { check } = useContext(Edition)
   async function toggle() {
     wait(true)
@@ -140,16 +141,16 @@ function AddMaterial({ target, local }: { target: Target; local: ReturnType<type
         disabled={busy || pending || failed}
         aria-pressed={!!found}
         data-mm-label={action}
-        title={found ? '从本项目素材中移除' : '保存到本项目。跨项目引用请用“加入待引用”。'}
+        title={found ? '从素材中移除' : writingAvailable ? '加入写作素材，在编辑器中核对后使用' : sharedDesk ? '保存到已关联的书桌。' : '保存到本项目。跨项目引用请用“加入待引用”。'}
         onClick={() => void toggle()}
       >
         {found ? <Check size={14} /> : <BookMarked size={14} />} {busy || pending ? '核对中…' : action}
       </button>
       {failed && <Retry retry={retry} />}
       {!writingAvailable && (found ? <>
-        <a data-mm-label="查看本项目素材" href="/desk?view=links">查看项目素材</a>
+        <a data-mm-label={sharedDesk ? '查看共享素材' : '查看本项目素材'} href="/desk?view=links">{sharedDesk ? '查看共享素材' : '查看项目素材'}</a>
         <SendToWriting pin={found} />
-      </> : <small>素材仅保存在本项目</small>)}
+      </> : <small>{sharedDesk ? '素材在已关联的项目中可见' : '素材仅保存在本项目'}</small>)}
       {found && writingAvailable && (
         <a data-mm-label="去写作" href={WRITING_PATH}>
           去写作 →
@@ -250,6 +251,7 @@ function Attach({ from, matches }: { from: Pin; matches: CheckPin }) {
   const [q, search] = useState('')
   const [note, setNote] = useState('')
   const [message, say] = useState('')
+  const [busy, setBusy] = useState(false)
   const { result, failed, retry } = useLookup(
     group + ':' + q,
     () => queryLinks<(Pin & { preview?: string })[]>('search', q, group),
@@ -259,6 +261,8 @@ function Attach({ from, matches }: { from: Pin; matches: CheckPin }) {
   const targets = q ? (result ?? []) : shelf.materials.slice(0, 8)
   const choices = targets.filter((t) => !matches(t))
   async function connect(to: Pin) {
+    if (busy) return
+    setBusy(true)
     try {
       const other = await connectMaterials(call, from, to, note, shelf.relations, matches)
       if (other) {
@@ -269,6 +273,8 @@ function Attach({ from, matches }: { from: Pin; matches: CheckPin }) {
       }
     } catch {
       say('资料有变化，请重新查找。')
+    } finally {
+      setBusy(false)
     }
   }
   return (
@@ -293,12 +299,16 @@ function Attach({ from, matches }: { from: Pin; matches: CheckPin }) {
           }}
         >
           <option value="reader">阅读库</option>
+          <option value="research">研究与判断</option>
+          <option value="finding">新发现</option>
+          <option value="entity">关注档案</option>
           <option value="paper">HCI 论文</option>
         </select>
         <input
           data-mm-label="查找关联对象"
           aria-label="查找关联对象"
-          placeholder={group === 'paper' ? '论文标题或 DOI' : '输入至少两个字'}
+          placeholder={group === 'paper' ? '论文标题或 DOI' : group === 'research' ? '标题或问题编号' :
+            group === 'finding' ? '发现标题' : group === 'entity' ? '人物或机构名称' : '输入至少两个字'}
           value={text}
           maxLength={80}
           onChange={(e) => {
@@ -339,7 +349,7 @@ function Attach({ from, matches }: { from: Pin; matches: CheckPin }) {
                 <CheckedLink pin={p} />
                 {'preview' in p && typeof p.preview === 'string' && <small>{p.preview}</small>}
               </div>
-              <button type="button" data-mm-label={'关联' + p.title} onClick={() => void connect(p)}>
+              <button type="button" disabled={busy} data-mm-label={'关联' + p.title} onClick={() => void connect(p)}>
                 <Link2 size={14} />
                 关联
               </button>
@@ -393,6 +403,7 @@ function Connections({
   data: Related
   children: ReactNode
 }) {
+  const { call } = useReaderHost()
   const shelf = useShelf()
   const pairs = shelf.relations.filter((r) => matches(r.from) || matches(r.to))
   const others = pairs.map((r) => (matches(r.from) ? r.to : r.from))
@@ -415,7 +426,7 @@ function Connections({
               <button
                 type="button"
                 data-mm-label={'解除与' + others[i].title + '的关联'}
-                onClick={() => void updateShelf(linkPair(r.from, r.to, '', false))}
+                onClick={() => void updateShelf(linkPair(r.from, r.to, '', false), call)}
               >
                 解除
               </button>

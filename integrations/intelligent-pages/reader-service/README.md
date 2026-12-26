@@ -1,6 +1,6 @@
 # 项目阅读服务
 
-宿主使用 Node.js 22.13 或更高版本运行打包后的 `reader-worker.cjs`。服务只查询用户为当前项目选择的一份资料。日历、日报和写作引用共用同一份读取契约。
+宿主使用 Node.js 22.13 或更高版本运行打包后的 `reader-worker.cjs`。默认读取项目选中的资料。经用户确认的合集还可按阅读、知识库、HCI 图谱、问题库分别查证。入口由宿主根据授权确定，查询参数不能指定磁盘路径。
 
 ## 资料与范围
 
@@ -11,11 +11,14 @@
 | `learningOS/personal/weread/选题库/索引.sqlite` | 报告引用的历史资料。按 `record-数字` 读取摘要、作者、标签、引文和来源。 |
 | `daily-reports/` | 本地原稿与交付投影。仅展示实际发现的期次，不将原稿自动标成已收录。 |
 | `runs/delivery/`、`runs/schedule/`、`runs/pipeline/` | 发布回执、晨检与流水线记录。发布版本、内容指纹以及主线引用的依赖全部一致时才显示已核对。 |
-| `cortexOS/index.json`、`cortexOS/judgments/<id>/versions/<8位版本>.json`、`cortexOS/pending/<id>.json` | 仅从已核对的情报条目追踪当时引用的判断、当前索引版及待查问题进度。 |
+| `cortexOS` 中的 `index.json`、`cortexOS/judgments/<id>/versions/<8位版本>.json`、`cortexOS/pending/<id>.json` | 仅从已核对的情报条目追踪当时引用的判断、当前索引版及待查问题进度。 |
 | `raw/`、`wiki/sources/`、`researchOS/sources/` | 只按已登记来源核对文件摘要。打开原件时还要满足来源类别、注册路径及可选行号的限制。 |
 | `data/atlas.sqlite` 或 `new-hci/data/atlas.sqlite` | 可选的本地论文索引。按唯一 DOI 和已保存的元数据核对。 |
+| `worldOS/library/library.sqlite` | 知识动态与标注。与本体资料分别授权。 |
+| `World-State` 中的 `domains.json`、`Core-Ontology/dist/ontology_unified.sqlite`、`reports/v7-library/db/catalog.sqlite` | 世界状态、概念与精读资料。缺一种来源时保留其余可核对的证据。 |
+| `db/hci_questions.db` | 本地问题库。可使用图谱目录内的库，或通过项目设置另行授权独立目录。 |
 
-可直接选择 `runs` 或 `daily-reports` 子目录。子目录模式不会查找上级或其他资料库。只选原稿时由调用方根据 `data.stats().localOnly` 打开原稿页。关联阅读范围为授权索引的读物与论文，其他来源按未找到处理。原版的档案编写、外部研究服务、版本同步和 Git 命令未接入此服务。
+可直接选择 `runs` 或 `daily-reports` 子目录。子目录模式不会查找上级或其他资料库。只选原稿时由调用方根据 `data.stats().localOnly` 打开原稿页。书桌支持核对读物、论文、研究判断和问题等多种来源。缺少权限、版本或精确证据时不以相近记录代替。原版的档案编写、外部研究服务、版本同步和 Git 命令未接入此服务。
 
 ## 只读边界
 

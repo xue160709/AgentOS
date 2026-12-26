@@ -8,6 +8,17 @@ import { desktop } from './client'
 import { catalog, insertFile } from './tree'
 import { dirty, type Draft } from './draft'
 
+const conflictNotice = '原文件已有新版本。已恢复未保存的编辑，可对照原稿或另存副本。'
+
+// 基于编辑开始时的版本恢复。读取权限来自本次挂载，旧草稿不能扩大它。
+function restoreBase(draft: Draft, current: Article): Article {
+  return {
+    ...draft.base,
+    readonly: !!(draft.base.readonly || current.readonly),
+    canIllustrate: current.canIllustrate && !draft.base.readonly,
+  }
+}
+
 export function useDocuments({ initial, url, navigate, active }: WritingProps) {
   const [session] = useState(() => pageSession())
   const api = desktop(session)
@@ -15,12 +26,20 @@ export function useDocuments({ initial, url, navigate, active }: WritingProps) {
   const restored = initial.document && initial.drafts[initial.document.id]
   const conflict = restored && initial.document && 'text' in initial.document &&
     initial.document.revision !== restored.base.revision
-  const [doc, setDoc] = useState<Document | undefined>(restored?.base ?? initial.document)
-  const [error, setError] = useState(conflict ? '原文件已有新版本。已恢复未保存的编辑，可另存副本。' : initial.error || '')
+  const [doc, setDoc] = useState<Document | undefined>(() =>
+    restored && initial.document && 'text' in initial.document ? restoreBase(restored, initial.document) : initial.document)
+  const [error, setError] = useState(conflict ? conflictNotice : initial.error || '')
   const [notice, setNotice] = useState('')
   const [loading, setLoading] = useState(false)
   const [saving, setSaving] = useState(false)
-  const [failedId, setFailedId] = useState<string | undefined>(conflict ? restored?.base.id : undefined)
+  const [failed, setFailed] = useState(() => new Set(conflict ? [restored!.base.id] : []))
+  const markFailed = useCallback((id: string, hasFailed: boolean) => setFailed(previous => {
+    if (previous.has(id) === hasFailed) return previous
+    const next = new Set(previous)
+    if (hasFailed) next.add(id)
+    else next.delete(id)
+    return next
+  }), [])
   const [drafts, setDrafts] = useState<Record<string, Draft>>(initial.drafts)
   useLayoutEffect(() => {
     if (isPageCurrent(session))
@@ -34,6 +53,7 @@ export function useDocuments({ initial, url, navigate, active }: WritingProps) {
     next.delete(id)
     return next
   }), [])
+  const [canKeep, setCanKeep] = useState(false)
   const [continuation, setContinuation] = useState<(() => void) | null>(null)
   const sequence = useRef(0)
   const lock = useRef(false)
@@ -42,10 +62,16 @@ export function useDocuments({ initial, url, navigate, active }: WritingProps) {
   const current = doc && listing.entries.get(doc.id)
   const article = doc && 'text' in doc ? doc : undefined
   const draft = doc && drafts[doc.id]
-  const unsaved = Object.values(drafts).some(dirty)
+  // 只有未保存的文件集合变动时才重绘文件树，避免每次输入都遍历整份资料库。
+  const pendingIds = Object.keys(drafts).filter(id => dirty(drafts[id])).join('\0')
+  const pendingDrafts = useMemo(() => pendingIds.split('\0').flatMap(id => {
+    const file = listing.entries.get(id)
+    return file ? [file] : []
+  }), [pendingIds, listing])
+  const unsaved = !!pendingIds
   // Keep the landing document when the host opens the bare /writing route.
   const landing = initial.document?.id
-  const requested = fileFromURL(url) ?? (landing && listing.entries.has(landing) ? landing : files[0]?.id)
+  const requested = fileFromURL(url) ?? (landing && listing.entries.has(landing) ? landing : initial.error ? undefined : files[0]?.id)
   const live = useRef({ active, id: doc?.id, draft, url })
   useLayoutEffect(() => {
     live.current = { active, id: doc?.id, draft, url }
@@ -63,28 +89,49 @@ export function useDocuments({ initial, url, navigate, active }: WritingProps) {
     const versions = recoveryVersions.current
     return () => versions.clear()
   }, [])
+  const [retrying, setRetrying] = useState(false)
+  const persistRecovery = useCallback(async (id: string, current?: Draft) => {
+    const payload = current && dirty(current) ? { ...current, insertions: snapshotInsertions(id) } : null
+    const stamp = Symbol()
+    recoveryVersions.current.set(id, stamp)
+    let failure = ''
+    try {
+      await api.saveDraft(id, payload)
+    } catch (error) {
+      failure = (payload ? '本地恢复草稿未能同步。' : '上次恢复草稿未能清除。') + message(error)
+    }
+    // 过时的保存或清除回包都不能覆盖同一稿件更晚的结果。
+    if (!isPageCurrent(session) || recoveryVersions.current.get(id) !== stamp) return false
+    recoveryVersions.current.delete(id)
+    if (failure) recoveryErrors.current.set(id, failure)
+    else recoveryErrors.current.delete(id)
+    setRecoveryError([...new Set(recoveryErrors.current.values())].join(' '))
+    return !failure
+  }, [api, session])
   useLayoutEffect(() => {
     const previous = openDrafts.current
     openDrafts.current = drafts
     for (const id of new Set([...Object.keys(previous), ...Object.keys(drafts)])) {
       const current = drafts[id]
       if (current === previous[id]) continue
-      const payload = current && dirty(current) ? { ...current, insertions: snapshotInsertions(id) } : null
-      if (!payload && !(previous[id] && dirty(previous[id]))) continue
-      const stamp = Symbol()
-      recoveryVersions.current.set(id, stamp)
-      const finish = (failure?: string) => {
-        if (!isPageCurrent(session) || recoveryVersions.current.get(id) !== stamp) return
-        recoveryVersions.current.delete(id)
-        if (failure) recoveryErrors.current.set(id, failure)
-        else recoveryErrors.current.delete(id)
-        setRecoveryError([...new Set(recoveryErrors.current.values())].join(' '))
-      }
-      void api.saveDraft(id, payload).then(() => finish(), error => {
-        finish((payload ? '本地恢复草稿未能同步。' : '上次恢复草稿未能清除。') + message(error))
-      })
+      if (!(current && dirty(current)) && !(previous[id] && dirty(previous[id]))) continue
+      void persistRecovery(id, current)
     }
-  }, [drafts, api, session])
+  }, [drafts, persistRecovery])
+  const retryRecovery = useCallback(async () => {
+    if (retrying) return
+    setRetrying(true)
+    try {
+      const ids = [...recoveryErrors.current.keys()]
+      await Promise.all(ids.map(id => persistRecovery(id, openDrafts.current[id])))
+    } finally { setRetrying(false) }
+  }, [retrying, persistRecovery])
+  const keepDraft = useCallback(async () => {
+    const current = live.current.draft
+    if (!current || !await persistRecovery(current.base.id, current) || live.current.draft !== current)
+      throw Error('草稿未能暂存，请返回编辑或稍后重试。')
+    setRecovered(ids => new Set([...ids, current.base.id]))
+  }, [persistRecovery])
   useEffect(() => {
     if (!article) return
     const id = article.id
@@ -99,19 +146,21 @@ export function useDocuments({ initial, url, navigate, active }: WritingProps) {
   const discard = useCallback((id: string) => {
     if (isPageCurrent(session)) forgetInsertions(id)
     acknowledge(id)
-    setFailedId((previous) => (previous === id ? undefined : previous))
+    markFailed(id, false)
     setDrafts((prev) => {
       const next = { ...prev }
       delete next[id]
       return next
     })
-  }, [acknowledge, session])
+  }, [acknowledge, markFailed, session])
   const guard = useCallback(
-    (run: () => void) => {
+    (run: () => void, allowKeep = false) => {
       if (lock.current) return
       const draft = live.current.draft
-      if (draft && dirty(draft)) setContinuation(() => run)
-      else {
+      if (draft && dirty(draft)) {
+        setCanKeep(allowKeep)
+        setContinuation(() => run)
+      } else {
         if (draft) discard(draft.base.id)
         run()
       }
@@ -121,13 +170,13 @@ export function useDocuments({ initial, url, navigate, active }: WritingProps) {
   const select = useCallback(
     (id: string, hash = '') => {
       if (id === doc?.id && !hash) return
-      guard(() => navigate(writingURL(id) + hash))
+      guard(() => navigate(writingURL(id) + hash), id !== doc?.id)
     },
     [doc?.id, guard, navigate],
   )
 
   const read = useCallback(
-    async (id: string) => {
+    async (id: string, recovering?: Draft) => {
       const request = ++sequence.current
       setError('')
       setNotice('')
@@ -135,6 +184,15 @@ export function useDocuments({ initial, url, navigate, active }: WritingProps) {
       try {
         const next = await api.read(id)
         if (sequence.current === request) {
+          if (!next || next.id !== id) throw Error('这篇文章不在当前资料库中。')
+          if (recovering && 'text' in next) {
+            if (next.revision !== recovering.base.revision) {
+              markFailed(id, true)
+              setError(conflictNotice)
+            }
+            setDoc(restoreBase(recovering, next))
+            return
+          }
           const openDraft = live.current.draft
           if (openDraft?.base.id !== id || !dirty(openDraft)) {
             if (openDraft?.base.id === id) discard(id)
@@ -151,7 +209,7 @@ export function useDocuments({ initial, url, navigate, active }: WritingProps) {
         if (sequence.current === request) setLoading(false)
       }
     },
-    [navigate, discard, api],
+    [navigate, discard, api, markFailed],
   )
 
   // A reading link can select another file while the editor is hidden.
@@ -165,13 +223,8 @@ export function useDocuments({ initial, url, navigate, active }: WritingProps) {
       navigate(writingURL(doc?.id), true)
       return
     }
-    if (drafts[requested]) {
-      setDoc(drafts[requested].base)
-      setError('')
-      setNotice('')
-      return
-    }
-    void read(requested)
+    // 对每篇恢复稿重新核对版本，不能只检查启动时打开的第一篇。
+    void read(requested, drafts[requested])
     return () => {
       sequence.current++
     }
@@ -196,7 +249,7 @@ export function useDocuments({ initial, url, navigate, active }: WritingProps) {
       savedArticle(saved.id, saved.text)
       acknowledge(saved.id)
       if (live.current.id === saved.id) setDoc(saved)
-      setFailedId((previous) => (previous === saved.id ? undefined : previous))
+      markFailed(saved.id, false)
       // A disk write can finish after another keystroke. Advance the base
       // revision, keeping the newer text and only uncommitted attachments.
       setDrafts((previous) => {
@@ -213,13 +266,13 @@ export function useDocuments({ initial, url, navigate, active }: WritingProps) {
         return next
       })
     } catch (error) {
-      setFailedId(base.id)
+      markFailed(base.id, true)
       throw error
     } finally {
       lock.current = false
       setSaving(false)
     }
-  }, [acknowledge, api, session])
+  }, [acknowledge, api, markFailed, session])
 
   // 副本始终获得新的文档身份，不覆盖旧文件，也不给只读文档授予写入权限。
   const saveCopy = useCallback(async (name?: string, stay = false, directory?: string) => {
@@ -254,18 +307,18 @@ export function useDocuments({ initial, url, navigate, active }: WritingProps) {
 
   const retrySave = useCallback(async () => {
     if (!draft || !dirty(draft) || draft.base.readonly || article?.readonly ||
-        failedId !== draft.base.id || lock.current) return
+        !failed.has(draft.base.id) || lock.current) return
     // A declined write may be retried once by the user. Keep the original revision and the
     // failed flag until the host confirms success, so auto-save cannot repeat the prompt.
     await save(draft.base, draft.text, draft.images)
-  }, [draft, article, failedId, save])
+  }, [draft, article, failed, save])
 
   const saveDraft = useCallback(async (stay = false) => {
     if (!draft) return
     if (!dirty(draft)) discard(draft.base.id)
-    else if (draft.base.readonly || failedId === draft.base.id) await saveCopy(undefined, stay)
+    else if (draft.base.readonly || article?.readonly || failed.has(draft.base.id)) await saveCopy(undefined, stay)
     else await save(draft.base, draft.text, draft.images)
-  }, [draft, save, discard, saveCopy, failedId])
+  }, [draft, save, discard, saveCopy, failed, article?.readonly])
 
   const refresh = useCallback(async () => {
     const request = ++sequence.current
@@ -336,7 +389,11 @@ export function useDocuments({ initial, url, navigate, active }: WritingProps) {
     article,
     draft,
     update,
-    saveFailed: !!doc && doc.id === failedId,
+    saveFailed: !!doc && failed.has(doc.id),
+    pendingDrafts,
+    keepDraft: canKeep ? keepDraft : undefined,
+    retryRecovery,
+    retrying,
     saveDraft,
     retrySave,
     saveCopy,
@@ -348,6 +405,13 @@ export function useDocuments({ initial, url, navigate, active }: WritingProps) {
     continuation,
     setContinuation,
     discard,
+    useOriginal: (current: Article) => {
+      if (live.current.id !== current.id || lock.current) return
+      discard(current.id)
+      setDoc(current)
+      setError('')
+      setNotice('已重新打开磁盘原稿')
+    },
     create,
     refresh,
     replaceLibrary,

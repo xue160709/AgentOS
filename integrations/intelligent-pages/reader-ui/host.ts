@@ -7,10 +7,12 @@ export type Preferences = { metric: string; raw: boolean; saved: Mark[] }
 export const defaults: Preferences = { metric: 'state', raw: false, saved: [] }
 
 export const ReaderHost = createContext<{
+  sourceId?: string
+  sharedDesk?: boolean
   settings: Preferences
   writingAvailable?: boolean
   sourceSelector?: ReactNode
-  patch: (update: Partial<Preferences>) => void
+  patch: (update: Partial<Preferences>) => void | Promise<boolean>
   call: HostCall
   notify: (message: string) => void
 } | null>(null)

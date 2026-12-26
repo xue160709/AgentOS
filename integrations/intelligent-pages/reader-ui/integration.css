@@ -35,8 +35,8 @@
 .reader-application .issue-results { max-height: 180px; overflow: auto; margin-bottom: var(--space-4); }
 .reader-application .run-month select { font-weight: var(--font-weight-semibold); }
 .reader-application .reader-toast {
-  position: absolute; z-index: 50; right: var(--space-4); bottom: var(--space-4);
-  padding: var(--space-2) var(--space-3); max-width: min(480px,82vw); text-align: start;
+  position: absolute; z-index: 50; right: calc(var(--space-4) + 48px); bottom: var(--space-4);
+  padding: var(--space-2) var(--space-3); max-width: min(480px, calc(100% - 90px)); text-align: start;
   font: var(--text-sm)/1.5 var(--font-sans); color: var(--color-token-button-foreground); cursor: pointer;
   border: 0; border-radius: var(--radius-lg); background: var(--color-token-button-background);
 }
@@ -61,3 +61,53 @@
   color: var(--color-token-text-secondary); font-size: var(--text-sm); white-space: nowrap;
 }
 .reader-application .agentos-reader [data-reader-back]:hover { color: var(--color-token-text-primary); }
+.reader-application .agentos-reader .jumps {
+  display: flex; gap: 6px 17px; flex-wrap: wrap; margin: 0 0 22px; padding-bottom: 14px;
+  border-bottom: 1px solid var(--stroke);
+}
+.reader-application .agentos-reader .jumps a { color: var(--olive); font-size: 14px; font-weight: 550; }
+.reader-application .agentos-reader .jumps a:hover { color: var(--color-token-text-link-active-foreground); }
+.reader-application .agentos-reader .along {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(min(260px, 100%), 1fr));
+  padding: 14px 18px; gap: 12px 18px; background: var(--pale); margin: 14px 0 18px; border-radius: 5px;
+}
+.reader-application .agentos-reader .along a { display: flex; gap: 9px; align-items: center; min-width: 0; line-height: 1.6; }
+.reader-application .agentos-reader .along a b { color: var(--olive); white-space: nowrap; font-size: 13px; font-weight: 550; }
+.reader-application .agentos-reader .along span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 14px; }
+.reader-application .agentos-reader .along svg { margin-left: auto; }
+.reader-application .agentos-reader .relatedGroup > .sourceActions { margin-top: 0; padding: 12px; }
+.reader-application .agentos-reader .report-block > button[data-state='done'],
+.reader-application .agentos-reader .report-block > button[data-state='failed'] { opacity: 1; }
+.reader-application .agentos-reader .local-report > .issues { margin: 12px 0 4px; }
+.agentos-reader .library-tools .library-reset, .agentos-reader .library-cross a {
+  font-size: var(--text-sm); color: var(--olive);
+}
+.agentos-reader .library-cross, .agentos-reader .library-hint {
+  color: var(--quiet); font-size: var(--text-sm); margin: var(--space-2) 0;
+}
+
+.reader-actions {
+  position: absolute; z-index: 60; right: var(--space-4); bottom: var(--space-4);
+  max-width: calc(100% - 2 * var(--space-4)); font: var(--text-sm)/1.45 var(--font-sans);
+}
+.reader-actions nav, .reader-actions .reader-actions-trigger {
+  background: var(--color-token-main-surface-primary);
+  border: 1px solid var(--color-token-border); border-radius: var(--radius-lg);
+  box-shadow: 0 4px 18px #0001, 0 1px 4px #0001;
+}
+.reader-actions button, .reader-actions label {
+  display: flex; align-items: center; gap: var(--space-2); min-height: 32px;
+  padding: var(--space-1) var(--space-2); color: var(--color-token-text-primary); font: inherit;
+  border: 0; border-radius: var(--radius-md); background: none; cursor: pointer;
+}
+.reader-actions button:hover, .reader-actions button:focus-visible { background: var(--color-token-list-hover-background); }
+.reader-actions button:disabled { opacity: .6; }
+.reader-actions .reader-actions-trigger { margin-inline-start: auto; color: var(--color-token-text-secondary); }
+.reader-actions nav {
+  position: absolute; bottom: calc(100% + var(--space-2)); right: 0;
+  display: flex; flex-direction: column; align-items: stretch; width: min(246px, 74vw);
+  padding: var(--space-1); max-height: min(70vh, 420px); overflow: auto;
+}
+.reader-actions hr { border: 0; border-top: 1px solid var(--color-token-border); margin: var(--space-1); }
+.reader-actions small { color: var(--color-token-text-secondary); padding: var(--space-2); overflow-wrap: anywhere; font-size: var(--text-xs); }
+.reader-actions select { max-width: 135px; color: inherit; background: var(--color-token-input-background); }

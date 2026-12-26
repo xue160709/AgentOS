@@ -39,7 +39,7 @@ export function DayUses({ day }: { day: string }) {
             <a
               key={p.id}
               data-mm-label={'查看当日发布文章' + p.doc.name}
-              href={writingURL(p.doc.id)}
+              href={'/followers?post=' + encodeURIComponent(p.id)}
             >
               {channelName(p.platform)} · {p.doc.name} →
             </a>

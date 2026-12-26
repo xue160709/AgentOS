@@ -1,0 +1,152 @@
+.agentos-reader :is(.pitch-page, .pitch-panel) {
+  min-width: 0;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+  font: var(--text-base, 14px)/1.65 var(--sans);
+}
+.agentos-reader .pitch-page .localNav small {
+  margin-inline-start: 6px;
+  color: var(--quiet);
+  font-size: var(--text-xs, 12px);
+  font-variant-numeric: tabular-nums;
+}
+.agentos-reader :is(.pitch-intro,.pitch-buttons,.pitch-evidence,.pitch-pager,.pitch-meta,.pitch-connections) {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  min-width: 0;
+}
+.agentos-reader .pitch-intro { gap: 7px 18px; margin-block: 0 8px }
+.agentos-reader .pitch-intro h1 { font-size: var(--text-xl,20px); margin: 0 auto 0 0; font-weight: 600 }
+.agentos-reader :is(.pitch-intro,.pitch-pager,.pitch-buttons,.pitch-evidence,.pitch-note,.pitch-filter,.pitch-empty,.pitch-panel) a {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--olive);
+  font: var(--text-sm,13px)/1.55 var(--sans);
+  text-decoration: none;
+}
+.agentos-reader :is(.pitch-page,.pitch-panel) a:hover { text-decoration: underline; text-underline-offset: 3px }
+.agentos-reader .pitch-page .pitch-note,
+.agentos-reader .pitch-meta,
+.agentos-reader :is(.pitch-panel,.pitch-page) small {
+  font: var(--text-sm,13px)/1.6 var(--sans);
+  color: var(--quiet);
+}
+.agentos-reader .pitch-note { margin: 0 0 8px }
+.agentos-reader .pitch-filter { margin-block: 16px 6px }
+.agentos-reader .pitch-filter :is(select,input[type=date]) {
+  max-width: min(260px,100%);
+  font: var(--text-sm,13px)/1.5 var(--sans);
+  color: var(--ink);
+  padding: 3px 8px;
+}
+.agentos-reader .pitch-filter input[type=date] {
+  min-width: 136px;
+  max-width: 164px;
+  height: 30px;
+  flex: 0 1 auto;
+  border-radius: var(--radius-md,6px);
+  border: 1px solid var(--color-token-input-border);
+  background: var(--color-token-input-background);
+}
+.agentos-reader .pitch-row { padding-block: 17px; border-block-start: 1px solid var(--hairline) }
+.agentos-reader .pitch-head { display:flex; gap:16px; justify-content:space-between; align-items:flex-start }
+.agentos-reader .pitch-head > div { min-width: 0 }
+.agentos-reader .pitch-head .save { flex-shrink: 0 }
+.agentos-reader .pitch-head h2 { font-size: var(--text-lg,17px); font-weight: 600; line-height: 1.5; margin: 4px 0 }
+.agentos-reader .pitch-head h2 a { color: var(--ink); text-decoration: none }
+.agentos-reader .pitch-meta span,
+.agentos-reader .pitch-evidence small.pitch-chosen { color: var(--olive) }
+.agentos-reader .pitch-row > p { margin-block: 4px; max-width: 86ch; white-space: pre-line }
+.agentos-reader .pitch-panel { margin-block: 12px 6px; display: grid; gap: 10px }
+.agentos-reader .pitch-panel :is(p,dl,h4) { margin-block: 3px 7px; line-height: 1.65; font-size: var(--text-sm,13px) }
+.agentos-reader .pitch-choice { display: grid; gap: 3px; min-width: 0 }
+.agentos-reader .pitch-choice strong { font-weight: 550; margin-inline-end: 4px; font-size: var(--text-sm,13px) }
+.agentos-reader :is(.pitch-buttons,.pitch-evidence) button,
+.agentos-reader :is(.pitch-page,.pitch-panel) :is([role=alert],.notice) button {
+  display:inline-flex;
+  align-items:center;
+  justify-content:center;
+  gap: 4px;
+  min-height: 28px;
+  padding: 3px 10px;
+  font: var(--text-sm,13px)/1.45 var(--sans);
+  color: var(--ink);
+  background: transparent;
+  border: 1px solid var(--stroke);
+  border-radius: var(--radius-md,6px);
+  cursor: pointer;
+}
+.agentos-reader :is(.pitch-buttons,.pitch-evidence) button:hover:not(:disabled) { background: var(--row-bg) }
+.agentos-reader .pitch-buttons button[aria-pressed=true] { color: var(--olive); background: var(--selected-bg); opacity: 1 }
+.agentos-reader :is(.pitch-buttons,.pitch-evidence) button:disabled { cursor: default }
+.agentos-reader .pitch-panel summary {
+  display: list-item;
+  width: fit-content;
+  max-width: 100%;
+  cursor: pointer;
+  color: var(--quiet);
+  font: var(--text-sm,13px)/1.65 var(--sans);
+}
+.agentos-reader .pitch-panel details[open] > summary,
+.agentos-reader .pitch-panel summary:hover { color: var(--ink) }
+.agentos-reader .pitch-panel details[open] > summary { margin-block-end: 7px }
+.agentos-reader .pitch-panel .pitch-vote h3 { margin-block: 3px 10px; font-size: var(--text-base,14px) }
+.agentos-reader .pitch-vote > .pitch-choice { margin-block-end: 6px }
+.agentos-reader .pitch-panel .pitch-prep-body {
+  padding: 13px 16px;
+  border-inline-start: 2px solid var(--stroke-strong);
+  background: var(--pale);
+}
+.agentos-reader .pitch-prep-body > section + section { margin-block-start: 13px }
+.agentos-reader .pitch-prep-body > .pitch-buttons { margin-block: 8px }
+.agentos-reader .pitch-facts, .agentos-reader .pitch-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(270px,100%),1fr));
+  gap: 8px 18px;
+}
+.agentos-reader .pitch-facts dt { color: var(--quiet) }
+.agentos-reader .pitch-facts dd { white-space: pre-wrap; margin: 0 }
+.agentos-reader .pitch-edit { margin-block: 8px 12px }
+.agentos-reader .pitch-edit label { display:grid; gap: 4px; font-size: var(--text-sm,13px); min-width: 0 }
+.agentos-reader .pitch-edit textarea {
+  width: 100%;
+  resize: vertical;
+  font: inherit;
+  color: var(--ink);
+  border: 1px solid var(--color-token-input-border);
+  background: var(--color-token-input-background);
+  padding: 6px 9px;
+  border-radius: var(--radius-md,6px);
+}
+.agentos-reader .pitch-edit .pitch-buttons { margin-top: 10px }
+.agentos-reader .pitch-edit .pitch-buttons button[type=submit] {
+  color: var(--color-token-button-foreground); background: var(--color-token-button-background)
+}
+.agentos-reader .pitch-evidence { padding-block: 3px; font-size: var(--text-sm,13px) }
+.agentos-reader .pitch-evidence input[type=checkbox] { appearance: auto; width: 16px; height: 16px; accent-color: var(--olive) }
+.agentos-reader .pitch-evidence button { margin-inline-start: auto; min-height: 26px }
+.agentos-reader .pitch-excerpt { padding-block-end: 6px; border-block-start: 1px solid var(--stroke) }
+.agentos-reader .pitch-excerpt p { white-space: pre-wrap; max-height: 12em; overflow: auto }
+.agentos-reader .pitch-connections { gap: 6px 16px; align-items: baseline }
+.agentos-reader .pitch-connections > .lk { margin: 0; padding: 0; border: 0 }
+.agentos-reader .pitch-pager { justify-content:center; font-size:var(--text-sm,13px); gap:18px; padding-block: 16px }
+.agentos-reader .pitch-empty { padding: 26px 0; color: var(--quiet) }
+.agentos-reader .pitch-empty a { margin-inline-start: 12px }
+.agentos-reader .pitch-receipt {
+  position:sticky; top: 0; z-index: 2;
+  min-height: 40px; padding: 7px 10px; font-size:var(--text-sm,13px);
+  background: var(--paper); border-block: 1px solid var(--stroke);
+}
+.agentos-reader .pitch-receipt span { flex: 1 1 220px }
+.agentos-reader :is(.pitch-page,.pitch-panel) [role=alert] { color:var(--color-token-warning-foreground) }
+@container reader (max-width: 600px) {
+  .agentos-reader .pitch-panel .pitch-prep-body { padding: 8px 9px }
+  .agentos-reader .pitch-intro { gap: 6px 12px }
+  .agentos-reader .pitch-filter form { flex-basis:100% }
+  .agentos-reader .pitch-filter select { max-width: 45% }
+  .agentos-reader .pitch-buttons { gap: 5px 7px }
+  .agentos-reader .pitch-buttons button { padding-inline: 8px }
+}

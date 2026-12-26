@@ -1,8 +1,9 @@
 // Adapted from IntelligentOS-APP (MIT), see LICENSE and README.md.
 import { posix } from 'node:path'
+import { iso } from './library.mjs'
 // Only open a dated issue discovered under the fixed root. Never open a path
 // supplied by the renderer, or follow links to other parts of the library.
-export function localReports(root, series = '', issue = '') {
+export function localReports(root, series = '', issue = '', day = '') {
   const base = 'daily-reports'
   const files = new Map()
   let incomplete = false
@@ -23,8 +24,12 @@ export function localReports(root, series = '', issue = '') {
     }
   }
   if (root.inspect(base, true)) scan(base, '', 0)
-  const groups = new Map()
+  const groups = new Map(), days = new Set()
+  const filterDay = iso(day) ? day : ''
   for (const key of [...files.keys()].sort().reverse()) {
+    const date = posix.basename(key).replace(/\.md$/i,'')
+    if (iso(date)) days.add(date)
+    if (filterDay && date !== filterDay) continue
     const group = posix.dirname(key)
     if (!groups.has(group)) groups.set(group, [])
     groups.get(group).push(key)
@@ -32,7 +37,8 @@ export function localReports(root, series = '', issue = '') {
   const current = issue ? posix.dirname(issue) : series || (groups.has('今日主线') ? '今日主线' : groups.keys().next().value)
   const issues = groups.get(current) || []
   const selected = issue || issues[0]
-  const result = { groups: [...groups.keys()].sort(), current, issues, selected, incomplete, count: files.size }
+  const result = { groups: [...groups.keys()].sort(), current, issues, selected, incomplete, count: filterDay ? [...groups.values()].reduce((n,items) => n + items.length,0) : files.size, days:[...days].sort().reverse() }
+  if (filterDay && !issues.includes(selected)) return { ...result, error: '这一天未找到匹配的本地原稿。' }
   const path = files.get(selected)
   if (!path) return { ...result, error: files.size ? '未找到这份原稿。' : '未找到本地日报，请检查 daily-reports 目录。' }
   try {

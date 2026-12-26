@@ -1,0 +1,296 @@
+.ks.ont .ont-directory {
+  display: grid;
+  grid-template-columns: clamp(156px, 18cqw, 208px) minmax(0, 1fr);
+  gap: var(--space-6);
+  align-items: start;
+}
+.ont .ont-groups {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  position: sticky;
+  top: var(--space-3);
+  max-height: 76vh;
+  overflow: auto;
+}
+.ont .ont-groups a,
+.ont .ont-network .ks-split {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  min-height: 32px;
+  padding: var(--space-2);
+  border-radius: var(--radius-sm);
+  font-size: var(--text-sm);
+}
+.ont .ont-groups a span,
+.ont .ont-groups .ks-meta {
+  color: var(--ks-sub);
+}
+.ont .ont-groups .ks-meta {
+  padding: var(--space-3) var(--space-2);
+}
+.ont .ont-groups a:hover,
+.ont .ont-network .ks-split:hover,
+.ont a.ont-result:hover {
+  background: var(--ks-hover);
+}
+.ont .ont-groups a[aria-current],
+.ont .ont-network [aria-current],
+.ont .ks-chip[aria-current] {
+  background: var(--color-token-list-active-selection-background);
+  color: var(--ks-ink);
+  font-weight: var(--font-weight-semibold);
+}
+.ont .ont-result p {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  color: var(--ks-sub);
+  font-size: var(--text-sm);
+}
+.ont a.ont-result {
+  padding-inline: var(--space-2);
+  margin-inline: calc(-1 * var(--space-2));
+  gap: var(--space-1);
+}
+.ont .ont-result h3 span,
+.ont .ont-heading h1 span {
+  font-size: var(--text-sm);
+  color: var(--ks-sub);
+  font-weight: var(--font-weight-normal);
+  margin-left: var(--space-1);
+}
+.ont .ont-text {
+  white-space: pre-line;
+}
+.ont .ont-fields {
+  margin: 0;
+  display: grid;
+  gap: var(--space-2);
+  font-size: var(--text-sm);
+}
+.ont .ont-fields > div {
+  display: grid;
+  grid-template-columns: minmax(88px, 18%) minmax(0, 1fr);
+  gap: var(--space-2);
+}
+.ont .ont-fields :is(dt, dd) {
+  margin: 0;
+}
+.ont .ont-fields dt {
+  color: var(--ks-sub);
+}
+.ont .ont-fields .ont-fields > div {
+  display: block;
+}
+.ont .ont-concept {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) clamp(310px, 31cqw, 430px);
+  gap: var(--space-6);
+  border-top: 1px solid var(--ks-line);
+  padding-block: var(--space-4);
+}
+.ont .ont-concept aside {
+  border-left: 1px solid var(--ks-line);
+  padding-left: var(--space-5);
+  gap: var(--space-5);
+}
+.ont .ont-histogram {
+  display: flex;
+  gap: var(--space-2);
+  align-items: end;
+  overflow: auto;
+  margin-block: var(--space-2);
+}
+.ont .ont-histogram a {
+  flex: 1;
+  min-width: 44px;
+  max-width: 94px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-1);
+  font-size: var(--text-xs);
+  color: var(--ks-sub);
+}
+.ont .ont-histogram i {
+  width: 80%;
+  min-height: 2px;
+  border-radius: var(--radius-xs) var(--radius-xs) 0 0;
+  background: color-mix(in oklab, var(--ks-blue) 48%, var(--ks-fill));
+}
+.ont .ont-histogram a:is([aria-current], :hover) i {
+  background: var(--ks-blue);
+}
+.ont .ont-network {
+  display: grid;
+  grid-template-columns: 30% 36% 34%;
+  width: min(100%, 640px);
+  margin: var(--space-4) auto var(--space-6);
+  align-items: center;
+}
+.ont .ont-hub {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-1);
+  background: var(--ks-fill);
+}
+.ont .ont-edges {
+  position: relative;
+  align-self: stretch;
+}
+.ont .ont-network svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+.ont .ont-targets {
+  display: grid;
+  grid-auto-rows: 1fr;
+}
+.ont .ont-network path {
+  stroke: color-mix(in oklab, var(--ks-blue) 35%, var(--ks-fill));
+}
+.ont .ont-network .selected {
+  stroke: var(--ks-blue);
+}
+.ont .ont-network .ks-split {
+  min-height: 36px;
+  margin-block: 4px;
+  background: var(--ks-fill);
+}
+.ont .ont-network .ks-split[aria-current] {
+  outline: 2px solid var(--ks-blue);
+}
+@container reader (max-width:880px) {
+  .ont .ont-concept {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .ont .ont-concept aside {
+    grid-row: 1;
+    border: 0;
+    padding: 0;
+  }
+}
+@container reader (max-width:640px) {
+  .ks.ont .ont-directory {
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--space-3);
+  }
+  .ont .ont-groups {
+    position: static;
+    flex-direction: row;
+    flex-wrap: wrap;
+    max-height: none;
+  }
+  .ont .ont-groups a {
+    min-height: var(--ks-control);
+    padding: var(--space-1) var(--space-2);
+  }
+  .ont .ont-groups .ks-meta {
+    display: none;
+  }
+  .ont .ont-network {
+    grid-template-columns: 32% 26% 42%;
+  }
+  .ont .ont-fields > div {
+    display: block;
+  }
+}
+.ont .ont-structure {
+  display: grid;
+  grid-template-columns: minmax(0, 1.6fr) minmax(260px, 1fr);
+  gap: var(--space-5);
+  align-items: start;
+}
+.ont .ont-structure aside {
+  position: sticky;
+  top: var(--space-4);
+  max-height: 80vh;
+  overflow: auto;
+}
+.ont .ont-structure [data-adjacent] {
+  outline: 1px solid var(--color-token-border-heavy);
+}
+.ont .ont-structure [aria-current] {
+  outline: 2px solid var(--ks-blue);
+}
+@container reader (max-width:759px) {
+  .ont .ont-structure {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .ont .ont-structure aside {
+    grid-row: 1;
+    position: static;
+    max-height: 42vh;
+  }
+}
+.ont .ont-reading {
+  display: grid;
+  grid-template-columns: clamp(170px, 18cqw, 230px) minmax(0, 1fr);
+  gap: var(--space-5);
+  align-items: start;
+}
+.ont .ont-rail {
+  position: sticky;
+  top: 60px;
+  max-height: calc(100vh - 150px);
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  padding-right: var(--space-2);
+  border-right: 1px solid var(--ks-line);
+}
+.ont .ont-rail > div {
+  position: sticky;
+  top: 0;
+  background: var(--ks-bg);
+  padding: var(--space-2);
+}
+.ont .ont-rail a {
+  display: grid;
+  gap: var(--space-1);
+  padding: var(--space-2);
+  border-radius: var(--radius-sm);
+}
+.ont .ont-rail a:hover {
+  background: var(--ks-hover);
+}
+.ont .ont-rail [aria-current] {
+  background: var(--color-token-list-active-selection-background);
+}
+.ont .ont-rail strong {
+  font-weight: var(--font-weight-medium);
+}
+.ont .ont-siblings {
+  display: none;
+}
+.ont .ont-reading .ont-heading {
+  margin-block: var(--space-2);
+}
+@container reader (min-width:881px) {
+  .ont .ont-reading .ont-concept {
+    grid-template-columns: minmax(0, 1fr) clamp(220px, 24cqw, 320px);
+  }
+}
+@container reader (max-width:760px) {
+  .ont .ont-reading {
+    display: block;
+  }
+  .ont .ont-rail {
+    display: none;
+  }
+  .ont .ont-siblings {
+    display: flex;
+    align-self: flex-end;
+    margin-bottom: -28px;
+    z-index: 1;
+  }
+}

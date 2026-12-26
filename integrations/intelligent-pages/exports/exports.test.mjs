@@ -337,3 +337,26 @@ test('disposing the page aborts a pending export and prevents queued side effect
   assert.equal(h.clipboard.length,0)
   await assert.rejects(h.call('openExternal',['https://example.com']),/已关闭/)
 })
+
+test('followers CSV exports exact blank templates or numeric local counts, never formulas or a private path', async t => {
+  const h = harness(t)
+  const data = '日期,平台,粉丝总数\n2026-01-01,xhs,0\n2026-01-02,xhs,13\n'
+  const template = '日期,平台,粉丝总数\n,B站,\n,小红书,\n,抖音,\n,视频号,\n,公众号,\n,YouTube,\n'
+  const save = (text, title='粉丝记录') => h.call('exportCsv',[{title,text}])
+  for (const bad of ['=1+1','2026-02-30,xhs,1','2026-01-02,xhs,-1','2026-02-22,=a1,0','2026-01-01,xhs,9']) {
+    await assert.rejects(save(data+bad),/格式无效/)
+  }
+  assert.equal(h.panels.length,0)
+  h.destination = null
+  assert.equal(await save(data),false)
+  h.destination = join(h.root,'newAgentOS','never.csv')
+  await assert.rejects(save(data),/受保护/)
+  h.destination = join(h.root,'records.csv')
+  assert.equal(await save(data),true)
+  assert.equal(readFileSync(h.destination,'utf8'),'\ufeff'+data)
+  await assert.rejects(save(data),/已存在/)
+  h.destination = join(h.root,'template.csv')
+  assert.equal(await save(template,'粉丝模板'),true)
+  assert.equal(readFileSync(h.destination,'utf8'),'\ufeff'+template)
+  assert.equal(h.panels.at(-1).defaultPath,'粉丝模板.csv')
+})
