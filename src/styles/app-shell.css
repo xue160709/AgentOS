@@ -1,6 +1,10 @@
 /* 外壳骨架、侧栏、项目与会话列表、导航 */
 .app-shell.is-sidebar-collapsed .app-body {
   --sidebar-current-width: 0px;
+  --chrome-safe-left: calc(
+    max(var(--padding-panel), var(--spacing-token-safe-header-left)) +
+      var(--width-chrome-toolbar) + var(--padding-panel) * 2
+  );
 }
 
 .app-shell.is-sidebar-collapsed .app-sidebar {
@@ -39,10 +43,7 @@
 }
 
 .app-shell.is-sidebar-collapsed .app-workspace-header {
-  padding-left: calc(
-    max(var(--padding-panel), var(--spacing-token-safe-header-left)) +
-      var(--width-chrome-toolbar) + var(--padding-panel) * 2
-  );
+  padding-left: var(--chrome-safe-left);
 }
 
 .app-chrome-toolbar {

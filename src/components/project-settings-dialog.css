@@ -17,6 +17,8 @@
 html[data-windows-titlebar-overlay='true'] .app-workspace:has(.project-app-home)::before {
   content: '';
   flex: 0 0 max(var(--height-toolbar-pane), var(--spacing-token-safe-header-top));
+  /* Electron treats overlapping drag regions as native window hits, regardless of z-index. */
+  margin-left: var(--chrome-safe-left, 0px);
   -webkit-app-region: drag;
 }
 

@@ -82,6 +82,13 @@ test('sidebar chrome keeps stable drag regions without swallowing interactive co
   assert.match(styleSource, /\.draggable \[draggable='true'\][^{]*\{\s*-webkit-app-region:\s*no-drag/s)
 })
 
+test('collapsed project titlebar drag strip leaves the window navigation clickable', () => {
+  const shell = readStylesheet()
+  const project = readFileSync(resolve(dirname(fileURLToPath(import.meta.url)), '../src/components/project-settings-dialog.css'), 'utf8')
+  assert.match(shell, /\.is-sidebar-collapsed \.app-body\s*\{[^}]*--chrome-safe-left:[^;]*var\(--spacing-token-safe-header-left\)[^;]*var\(--width-chrome-toolbar\)/)
+  assert.match(project, /\.is-sidebar-collapsed \.app-workspace:has\(\.project-app-home\)::before[^{]*\{[^}]*margin-left: var\(--chrome-safe-left, 0px\)/)
+})
+
 test('sidebar menu excludes the entire popup from the native drag region, including the last workbench close action', () => {
   const sidebar = readFileSync(resolve(dirname(fileURLToPath(import.meta.url)), '../src/components/AppShellSidebar.tsx'), 'utf8')
   const menu = sidebar.indexOf('className="app-sidebar-context-menu"')
