@@ -15,6 +15,7 @@ import type {
   HomePluginTaskRunResult,
   HomePluginTaskSaveResult,
   HomePluginTaskStopResult,
+  OmniDirectoryResult,
   OmniIntentResolveResult,
   ProjectContextAddMode,
   ProjectContextAddResult,
@@ -471,6 +472,9 @@ const desktopAdapter = {
   },
   openExternal(url: string) {
     return ipcRenderer.invoke(DESKTOP_INVOKE_CHANNELS.openExternal, url) as Promise<void>
+  },
+  resolveOmniNavigation(requestId: string) {
+    return ipcRenderer.invoke(DESKTOP_INVOKE_CHANNELS.resolveOmniNavigation, requestId) as Promise<OmniDirectoryResult>
   },
   resolveOmniIntent(payload: { requestId: string; utterance: string; prompt: string }) {
     return ipcRenderer.invoke(DESKTOP_INVOKE_CHANNELS.resolveOmniIntent, payload) as Promise<OmniIntentResolveResult>

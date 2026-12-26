@@ -38,7 +38,7 @@ jobs:
       - name: Setup Node
         uses: actions/setup-node@v4
         with:
-          node-version: '20'
+          node-version: '22'
           cache: npm
 
       - name: Sync version from tag
@@ -53,6 +53,12 @@ jobs:
 
       - name: Install dependencies
         run: npm ci
+
+      - name: Verify OmniUI directory and control inventory
+        run: |
+          npm run audit:omni-controls -- --check
+          npm run audit:omni-discovery
+          npm run audit:omni-discovery -- --check
 
       - name: Test the pinned UserBank CLI and the AgentOS desktop adapter
         run: npm run test:memory

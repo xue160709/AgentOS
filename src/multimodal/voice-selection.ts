@@ -1,23 +1,44 @@
 import { createSnapshotAnchor } from '@xue160709/omni-ui-core'
+import { hasSetReference, ordinalMatches, preferRenderedEntities } from '@xue160709/omni-ui-core/advanced'
 import type { InteractionObject, InteractionSnapshot, LocalInteractionRule, ResolvedInteraction } from '@xue160709/omni-ui-react'
+import type { ThreadMetadata, WorkspaceProject } from '../components/types'
 import { parseVoiceSearch } from './voice-routing'
 import { normalizeExternalUrl, spokenName } from './voice-targets'
 
 export type VoiceSelection =
   | { kind: 'resolved'; resolution: ResolvedInteraction }
   | { kind: 'choose'; options: ResolvedInteraction[] }
-  | { kind: 'blocked'; reason: 'targetMissing' | 'invalidUrl' | 'emptyText' | 'ambiguousTarget' }
+  | { kind: 'blocked'; reason: 'targetMissing' | 'invalidUrl' | 'emptyText' | 'ambiguousTarget'
+      | 'emptySearch' | 'ambiguousSearch' | 'invalidSearchLength' }
+
+export type NavigationMatch = { actionId: string; params?: Record<string, unknown> }
+type WorkspaceRows = { projects: readonly WorkspaceProject[]; threads: readonly ThreadMetadata[] }
+
+// A directory entry grants no execution privileges. Only page actions with
+// navigation parameters can continue through the normal local dispatcher.
+const navigationFields = new Map<string, readonly string[]>([
+  ['settings.open', ['category']], ['app.navigate', ['view']], ['search.open', ['scope']],
+  ['agent-status.open', ['refresh']], ['side-panel.open', ['panel', 'open']], ['sidebar.set', ['collapsed']],
+])
+
+function isNavigation({ actionId, params = {} }: NavigationMatch) {
+  const fields = navigationFields.get(actionId)
+  return fields && Object.keys(params).every((key) => fields.includes(key)) &&
+    params.category !== 'weixin' && params.view !== 'weixin' && params.refresh !== true
+}
 
 // Normalization moves some verbs in front of the name. Match complete
 // visible titles before treating “我写” or “的” as optional qualifiers.
-export function namedThreadCommand(text: string, snapshot: InteractionSnapshot) {
+export function namedThreadCommand(text: string, snapshot: InteractionSnapshot, rows?: WorkspaceRows) {
   const suffix = /^把(.+?)那(?:一)?条(?:对话)?(放到最前面|放到最上面)$/.exec(text)
   const prefix = /^(收起来|归档|置顶|取消置顶)(.+?)那(?:一)?条(?:对话)?$/.exec(text)
   const phrase = suffix?.[1] ?? prefix?.[2]
   if (!phrase) return
+  const named = (label: string) => ['', '我写', '我写的'].some((lead) => phrase === lead + label || phrase === lead + label + '的')
   const matches = snapshot.visibleObjects.filter(({ entity, label, state }) =>
-    entity?.type === 'thread' && label && !state?.archived &&
-    ['', '我写', '我写的'].some((lead) => phrase === lead + label || phrase === lead + label + '的'))
+    entity?.type === 'thread' && label && !state?.archived && named(label))
+  if (rows?.threads.some(thread => !thread.archivedAt && named(thread.title) &&
+      !matches.some(item => item.entity?.id === thread.id))) return { kind: 'ambiguous' as const }
   if (!matches.length) return
   if (matches.length > 1) return { kind: 'ambiguous' as const }
   const [target] = matches
@@ -25,11 +46,47 @@ export function namedThreadCommand(text: string, snapshot: InteractionSnapshot) 
   return { kind: 'named' as const, id: target.id, text: suffix ? '把' + name + suffix[2] : prefix![1] + name }
 }
 
+function unavailable(row: InteractionObject) {
+  return row.state?.archived || row.state?.disabled || row.state?.enabled === false || row.state?.sensitive
+}
+
+// A click may identify a nested button. Only follow SDK parent links to the
+// owning thread. A conflicting selection, stale focus or multiple rows stops.
+function focusedThread(snapshot: InteractionSnapshot, actionId: string, requireSelection: boolean, rows?: WorkspaceRows) {
+  const { semanticFocus, inputFocus, selectedObjectIds } = snapshot.unifiedFocus
+  if (selectedObjectIds.length > 1 || (!selectedObjectIds.length && (requireSelection || !semanticFocus))) return
+  const now = Date.now()
+  for (const focus of [semanticFocus, inputFocus]) {
+    if (focus && (!focus.objectId || (focus.expiresAt !== undefined && !(focus.expiresAt > now)) || focus.confidence === 0)) return
+  }
+  const objects = new Map(snapshot.visibleObjects.map(row => [row.id, row]))
+  const candidates = new Set<InteractionObject>()
+  for (const id of [semanticFocus?.objectId, inputFocus?.objectId, ...selectedObjectIds]) {
+    if (id === undefined) continue
+    let row = objects.get(id)
+    const visited = new Set<string>()
+    while (row?.type === 'raw' && row.parent && !visited.has(row.id)) {
+      if (unavailable(row)) return
+      visited.add(row.id)
+      row = objects.get(row.parent)
+    }
+    if (row?.entity?.type !== 'thread' || !row.entity.id || unavailable(row) || !row.actions?.includes(actionId)) return
+    const threadId = row.entity.id
+    const projectId = row.state?.projectId
+    if (rows && !rows.threads.some(thread => thread.id === threadId && !thread.archivedAt &&
+      (!projectId || thread.projectId === projectId))) return
+    candidates.add(row)
+  }
+  if (candidates.size === 1) return [...candidates][0]
+}
+
 export function explicitVoiceSelection(
   text: string,
   snapshot: InteractionSnapshot,
   rules: LocalInteractionRule[],
   requestId: string,
+  navigation?: NavigationMatch,
+  rows?: WorkspaceRows,
 ): VoiceSelection | undefined {
   const page = snapshot.page
   if (!page) return { kind: 'blocked', reason: 'targetMissing' }
@@ -44,14 +101,29 @@ export function explicitVoiceSelection(
     }
   }
 
-  // The rule engine folds punctuation and spaces. Free text and URL payloads
-  // must be extracted from the user's original spelling instead.
+  // Never let a navigation hint replace a literal query or its scope.
   const search = parseVoiceSearch(text)
   if (search) {
-    const query = unquote(search.query).trim()
-    if (!query) return { kind: 'blocked', reason: 'emptyText' }
-    return { kind: 'resolved', resolution: resolve('search.open', page.id, { ...search, query }) }
+    if ('error' in search) return { kind: 'blocked', reason: search.error }
+    return { kind: 'resolved', resolution: resolve('search.open', page.id, search) }
   }
+  if (navigation) {
+    return isNavigation(navigation)
+      ? { kind: 'resolved', resolution: resolve(navigation.actionId, page.id, navigation.params) }
+      : { kind: 'blocked', reason: 'targetMissing' }
+  }
+  function point(actionId: string, requireSelection: boolean, params?: Record<string, unknown>): VoiceSelection {
+    const thread = focusedThread(snapshot, actionId, requireSelection, rows)
+    return thread
+      ? { kind: 'resolved', resolution: resolve(actionId, thread.id, params) }
+      : { kind: 'blocked', reason: 'ambiguousTarget' }
+  }
+  if (/^(?:归档(?:这个|这条|所选(?:对话)?|选中的(?:对话)?)|archive (?:this|selected)(?: one)?)$/i.test(text)) {
+    return point('thread.archive', /所选|选中|selected/i.test(text))
+  }
+
+  // The rule engine folds punctuation and spaces. Free text and URL payloads
+  // must be extracted from the user's original spelling instead.
   const composer = text.match(/^(发送消息|提交消息|发送|把输入框设为|在输入框输入|输入|send message\b|submit message\b|send\b|type\b|write\b|set composer to\b)([\s\S]*)$/i)
   if (composer) {
     const send = /^(发送|提交|send|submit)/i.test(composer[1])
@@ -75,7 +147,19 @@ export function explicitVoiceSelection(
   // A similarly named raw button must not turn it into an extra choice.
   const pageRule = rules.find((rule) => rule.target === 'page.current' &&
     rule.patterns.some((p) => !p.includes('{') && p.toLowerCase() === lower))
-  if (pageRule?.actionId) {
+  // “This thread” has a legacy page alias. When there is any pointing
+  // evidence, only its corresponding entity rule may supply the action.
+  const focus = snapshot.unifiedFocus
+  const hasPointer = !!(focus.selectedObjectIds.length || focus.semanticFocus || focus.inputFocus)
+  const pointedAlias = pageRule?.actionId?.startsWith('thread.') && /这个对话$|\bthis (?:thread|chat)$/i.test(text)
+  if (pointedAlias && !hasPointer) {
+    const activeId = page.state?.activeThreadId
+    if (!activeId || (rows && !rows.threads.some(thread => thread.id === activeId && !thread.archivedAt)) ||
+        snapshot.visibleObjects.some(row => row.entity?.type === 'thread' && row.entity.id === activeId && unavailable(row))) {
+      return { kind: 'blocked', reason: 'targetMissing' }
+    }
+  }
+  if (pageRule?.actionId && !(pointedAlias && hasPointer)) {
     return { kind: 'resolved', resolution: resolve(pageRule.actionId, page.id, pageRule.params) }
   }
   const typeFirst = text.match(/^(打开|切换到|进入|置顶|取消置顶|归档|关闭)(项目|对话|会话|聊天)\s*[:：]?\s*(.+)$/)
@@ -89,15 +173,27 @@ export function explicitVoiceSelection(
     for (const pattern of rule.patterns) {
       const [start, end] = pattern.toLowerCase().split('{' + slot + '}')
       if (end === undefined || !entityLower.startsWith(start) || !entityLower.endsWith(end)) continue
-      const name = unquote(entityText.slice(start.length, entityText.length - end.length).trim())
+      const name = entityText.slice(start.length, entityText.length - end.length).trim()
       if (!name) continue
-      const targets = visibleMatches(snapshot, entityType, name)
-      if (!targets.length) return { kind: 'blocked', reason: 'targetMissing' }
+      if (entityType === 'thread' && unquote(name) === name) {
+        const reference = spokenName(name)
+        const selected = /^(?:所选的?|选中的|selected)$/.test(reference)
+        if (selected || (hasPointer && /^(?:这(?:一)?[条个]|this)$/.test(reference))) {
+          return point(rule.actionId, selected, rule.params)
+        }
+      }
+      if (unquote(name) === name && hasSetReference(name)) return { kind: 'blocked', reason: 'ambiguousTarget' }
+      const targets = visibleMatches(snapshot, entityType, name, rows)
+      if (!targets.length || targets.some((target) => target.state?.sensitive || target.state?.disabled ||
+        target.state?.enabled === false || !target.actions?.includes(rule.actionId!))) {
+        return { kind: 'blocked', reason: 'targetMissing' }
+      }
       if (targets.length > 8) return { kind: 'blocked', reason: 'ambiguousTarget' }
       const options = targets.map((target) => resolve(rule.actionId!, target.id, rule.params))
       return options.length === 1 ? { kind: 'resolved', resolution: options[0] } : { kind: 'choose', options }
     }
   }
+  if (pointedAlias) return { kind: 'blocked', reason: 'targetMissing' }
 }
 
 function unquote(value: string) {
@@ -105,17 +201,33 @@ function unquote(value: string) {
   return value.length >= 2 && pairs[value[0]] === value[value.length - 1] ? value.slice(1, -1) : value
 }
 
-export function visibleMatches(snapshot: InteractionSnapshot, type: string, name: string): InteractionObject[] {
-  const objects = snapshot.visibleObjects.filter((item) => item.entity?.type === type && !item.state?.archived)
-  const key = spokenName(name)
+// A collapsed preview must not turn a hidden duplicate into a unique hit or
+// make the last visible row stand for the end of the full collection.
+function hiddenRows(type: string, objects: InteractionObject[], rows?: WorkspaceRows): { label: string; projectId?: string }[] {
+  if (!rows) return []
+  const visibleIds = new Set(objects.map(item => item.entity?.id))
+  if (type === 'thread') return rows.threads.filter(t => !t.archivedAt && !visibleIds.has(t.id))
+    .map(t => ({ label: t.title, projectId: t.projectId }))
+  if (type === 'project') return rows.projects.filter(p => !visibleIds.has(p.id)).map(p => ({ label: p.name }))
+  return []
+}
+
+export function visibleMatches(snapshot: InteractionSnapshot, type: string, name: string, rows?: WorkspaceRows): InteractionObject[] {
+  const objects = preferRenderedEntities(snapshot.visibleObjects.filter((item) => item.entity?.type === type && !item.state?.archived))
+  const literal = unquote(name) !== name
+  const local = !literal && /^本页的?(?:第|最后)/u.test(name)
+  const key = spokenName(local ? name.replace(/^本页的?/u, '') : name)
   if (!key) return []
   const current = snapshot.page?.state
+  const hidden = hiddenRows(type, objects, rows)
   const relative = /^(?:上(?:一)?个|前一个|下(?:一)?个|previous|next|最后一个|last|当前|这个|current|this)$/i
   const ordinal = /^(?:第)?([零一二两三四五六七八九十\d]+)(?:个|张|条)?$/.exec(key)
   const indexes: Record<string, number> = { first: 1, second: 2, third: 3, fourth: 4, fifth: 5 }
-  if (relative.test(key) || ordinal || Object.prototype.hasOwnProperty.call(indexes, key)) {
+  if (!literal && (relative.test(key) || ordinal || Object.prototype.hasOwnProperty.call(indexes, key))) {
     const list = objects.filter((object) => !object.state?.projectId || object.state.projectId === current?.activeProjectId)
       .sort((a, b) => Number(a.state?.index ?? 0) - Number(b.state?.index ?? 0))
+    if (!local && hidden.some(row => !row.projectId || row.projectId === current?.activeProjectId) &&
+        !/^(?:当前|这个|current|this)$/.test(key)) return []
     const activeId = type === 'thread' ? current?.activeThreadId : type === 'project' ? current?.activeProjectId : undefined
     const activeIndex = list.findIndex((item) => activeId ? item.entity?.id === activeId : item.state?.active === true)
     let position: number
@@ -127,22 +239,27 @@ export function visibleMatches(snapshot: InteractionSnapshot, type: string, name
       position = activeIndex + (/^(上|前|previous)/.test(key) ? -1 : /^(下|next)/.test(key) ? 1 : 0)
     }
     // A missing first visible item must not shift the ordinal to the next row.
-    if (type !== 'task-card' && (ordinal || Object.prototype.hasOwnProperty.call(indexes, key))) {
-      return list.filter((item, i) => Number(item.state?.index ?? i + 1) === position + 1)
+    if (ordinal || Object.prototype.hasOwnProperty.call(indexes, key)) {
+      if (!Number.isSafeInteger(position) || position < 0) return []
+      return ordinalMatches(list, position + 1)
     }
     return list[position] ? [list[position]] : []
   }
-  const labels = (item: InteractionObject) => [item.label, item.entity?.id, ...(item.aliases ?? [])]
+  // A card's slug is a public command alias. Workspace and thread IDs are not.
+  const labels = (item: InteractionObject) => [item.label, type === 'task-card' ? item.entity?.id : undefined, ...(item.aliases ?? [])]
     .filter((label): label is string => typeof label === 'string' && !!label && !label.includes('/')).map(spokenName)
   const exact = objects.filter((item) => labels(item).includes(key))
-  if (exact.length) return exact
+  if (hidden.some(row => exact.length ? spokenName(row.label) === key : spokenName(row.label).includes(key))) return []
+  if (literal || exact.length) return exact
   return objects.filter((item) => spokenName(item.label ?? '').includes(key))
 }
 
 function ordinalNumber(text: string) {
   if (/^\d+$/.test(text)) return Number(text)
   const digit = (value: string) => '零一二三四五六七八九'.indexOf(value.replace('两', '二'))
-  if (!text.includes('十')) return digit(text)
-  const [tens, units] = text.split('十')
+  if (/^[一二两三四五六七八九]$/.test(text)) return digit(text)
+  const parts = /^([一二两三四五六七八九]?)十([一二三四五六七八九]?)$/.exec(text)
+  if (!parts) return NaN
+  const [, tens, units] = parts
   return (tens ? digit(tens) : 1) * 10 + (units ? digit(units) : 0)
 }

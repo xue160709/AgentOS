@@ -64,6 +64,7 @@ import type {
   ProjectContextResult,
   ProjectFilesChangedEvent,
   ProjectFileWatchResult,
+  OmniDirectoryResult,
   OmniIntentResolveResult,
   SpeechRecognitionCommandResult,
   SpeechRecognitionConsumer,
@@ -320,6 +321,7 @@ export type DesktopAPI = import('./collaboration').CollaborationAPI & import('./
   showItemInFolder?: (targetPath: string) => Promise<void>
   openPath?: (targetPath: string) => Promise<void>
   openExternal?: (url: string) => Promise<void>
+  resolveOmniNavigation?: (requestId: string) => Promise<OmniDirectoryResult>
   resolveOmniIntent?: (payload: { requestId: string; utterance: string; prompt: string }) => Promise<OmniIntentResolveResult>
   openApp?: (appName: string) => Promise<SystemOpenAppResult>
   copyPngToClipboard?: (dataUrl: string) => Promise<boolean>

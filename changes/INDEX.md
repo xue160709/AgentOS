@@ -3,6 +3,7 @@
 | Change ID | 标题 | 状态 | 路径 |
 |---|---|---|---|
 | `chg-20261227-page-plugins` | 项目页面插件 | 已归档（verified · 6/6） | [范围](archive/2026/chg-20261227-page-plugins/product.md) · [进度](archive/2026/chg-20261227-page-plugins/TODO.md) |
+| `chg-20261227-omni-discovery` | OmniUI 0.4 与跨页导航 | 已验收 · 修订 1 · 8/8 | [范围](active/chg-20261227-omni-discovery/product.md) · [清单](active/chg-20261227-omni-discovery/TODO.md) · [逐项验收](active/chg-20261227-omni-discovery/verification.md) |
 | `chg-20261226-shared-git` | CLI 共用 Git | 开发自检完成 | [方案](active/chg-20261226-shared-git/product.md) |
 | `chg-20261226-project-navigation` | 情报中心与项目导航 | 开发自检完成 | [方案](active/chg-20261226-project-navigation/product.md) · [自检](active/chg-20261226-project-navigation/TODO.md) |
 | `chg-20261226-project-awareness` | 项目认知与对话检索 | 已归档 · 开发自检 | [说明](archive/2026/chg-20261226-project-awareness/view.html) |

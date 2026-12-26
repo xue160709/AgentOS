@@ -26,7 +26,28 @@ const sdkChecks = process.argv.includes('--sdk')
 const dev = sdkChecks || process.argv.includes('--dev-fixture')
 const sequenceChecks = process.argv.includes('--sequence')
 const originChecks = process.argv.includes('--voice-origin')
-const broker = (liveChecks && !process.argv.includes('--legacy-live')) || mcpChecks || memoryChecks || websiteChecks || originChecks || process.argv.includes('--project-chat')
+const discoveryChecks = process.argv.includes('--omni-discovery')
+const background = process.env.AGENTOS_OMNI_BACKGROUND === '1'
+const conditional = process.env.AGENTOS_OMNI_CONDITIONAL
+if (conditional && (!background || !['workspace','decisions','panels','developer'].includes(conditional))) {
+  throw Error('Conditional checks require a supported suite in background mode')
+}
+if (background) {
+  app.dock?.hide()
+  if (process.platform === 'darwin') app.setActivationPolicy('accessory')
+  const allowed = new Set(['--omni-discovery', '--sdk', '--dev-fixture', '--sequence', '--voice-origin', '--project-chat'])
+  if (process.argv.slice(2).some(arg => !allowed.has(arg))) {
+    console.error('This fixture requires visible windows. Background run refused.')
+    app.exit(2)
+  }
+  app.on('browser-window-focus', () => {
+    console.error('Background verification must not take focus.')
+    app.exit(2)
+  })
+}
+const broker = (liveChecks && !process.argv.includes('--legacy-live')) || mcpChecks || memoryChecks || websiteChecks || originChecks || discoveryChecks || process.argv.includes('--project-chat')
+const discoveryLog = { commands: [], receipts: [], saves: [], navigations: [] }
+let discovery
 let rearrange
 const brokerWrites = [], applications = []
 const renderer = path.join(root, dev ? 'test-results/voice-reliability/dev' : 'dist')
@@ -105,7 +126,7 @@ let workspace = {
   projects: [['p1', '项目甲'], ['p2', '项目乙']].map(([id, name]) =>
     ({ id, name, path: path.join(profile, id), createdAt: 1, updatedAt: 1 })),
   threads: fixtures.map(([id, title, updatedAt]) => ({
-    id, projectId: 'p1', title, createdAt: 1, updatedAt,
+    id, projectId: 'p1', title, createdAt: 1, updatedAt, creationSource: { kind: 'user' },
     chatState: { model: pick.anthropicModel, modelPick: pick, items: [
       { id: id + '-message', type: 'message', role: 'user', status: 'done', content: title, createdAt: 1 },
     ] },
@@ -136,6 +157,7 @@ const shortcuts = new VoiceShortcutRegistration({
 shortcuts.change(preferences.read().voiceShortcut, () => {})
 let releaseIntent, releaseOldAck, deliverChoice, deferOldAck = false
 let main, voice, failSubmit = false, failRefresh = false, resolveFixture, countRefresh = 0, failSave = false
+let statusReads = 0, settingsReads = 0
 const results = [], lookups = [], commands = [], replies = [], chat = [], urls = [], operations = [], prompts = [], failures = [], passed = []
 const speech = new MacSpeechRecognitionService((id) => {
   if (!main || main.isDestroyed() || main.webContents.isLoadingMainFrame()) return false
@@ -154,6 +176,7 @@ const fakeSpeech = {
 }
 speech.ensureChild = async () => { speech.helper = fakeSpeech; return fakeSpeech }
 const sendVoice = (result) => {
+  if (discoveryChecks) discoveryLog.receipts.push({ id: result.id, time: Date.now() })
   liveFixture?.controller.result(result)
   results.push(result)
   voice.webContents.send(events.onVoiceCommandResult, result)
@@ -206,6 +229,7 @@ function handlers() {
         agentSettings.mcpServerOverrides = overrides
       } else Object.assign(agentSettings, patch)
       operations.push({ dir, patch })
+      if (discoveryChecks) discoveryLog.saves.push({ time: Date.now(), section: 'agent' })
       return { ok: true, settings: agentSettings }
     },
     getDesktopPreferences: () => ({ ...preferences.read(), voiceShortcutAvailable: !!shortcuts.current }),
@@ -232,12 +256,15 @@ function handlers() {
     cancelSpeechRecognition: (e) => speech.cancel(BrowserWindow.fromWebContents(e.sender)),
     submitVoiceCommand: async (event, request) => {
       assert.equal(event.sender, voice.webContents)
+      const verbatim = speech.isOriginalVoiceFinal?.(voice.id, request.captureId, request.utterance, request.transcriptEdited) === true
       if (!voice.isVisible() || (request.captureId !== undefined && !speech.consumeVoiceCapture(voice.id, request.captureId))) {
         return { ok: false, message: '这段录音已失效，请重新录音或输入命令。' }
       }
-      if (!gate.begin(request.id)) return { ok: false, message: 'busy' }
+      const utterance = request.utterance.trim()
+      if (!gate.begin(request.id, request.mode === 'chat' ? undefined : { utterance, verbatim })) return { ok: false, message: 'busy' }
+      if (discoveryChecks || originChecks || conditional) discoveryLog.commands.push({ id: request.id, time: Date.now(), verbatim })
       commands.push(request)
-      main.webContents.send(events.onVoiceCommandRequest, { ...request, source: 'voice-window' })
+      main.webContents.send(events.onVoiceCommandRequest, { ...request, utterance, source: 'voice-window' })
       if (deferOldAck) return new Promise((resolve) => { releaseOldAck = resolve })
       await wait(100) // A fast result can precede the invoke acknowledgement.
       return { ok: true, id: request.id }
@@ -255,13 +282,28 @@ function handlers() {
       assert.equal(event.sender, main.webContents)
       if (gate.receive(result)) sendVoice(result)
     },
+    resolveOmniNavigation: async (event, id) => {
+      if (event.sender !== main.webContents || !discovery) return null
+      const target = await gate.resolveNavigation(id, discovery.resolve)
+      if (discoveryChecks || originChecks) discoveryLog.navigations.push({ id, target })
+      return target
+    },
     resolveOmniIntent: async (event, request) => {
       assert.equal(event.sender, main.webContents)
       assert.equal(request.requestId, commands.at(-1).id)
       const { context } = JSON.parse(request.prompt)
       assert.equal(context.utterance, request.utterance)
       prompts.push(request)
-      const answer = (value) => ({ ok: true, content: JSON.stringify(typeof value === 'function' ? value(context) : value) })
+      const answer = (value) => {
+        try {
+          return { ok: true, content: JSON.stringify(typeof value === 'function' ? value(context) : value) }
+        } catch (error) {
+          // A fixture assertion thrown through IPC would look like a normal
+          // provider outage to the renderer. Never score it as a safe refusal.
+          failures.push('Invalid provider fixture: ' + error.message)
+          throw error
+        }
+      }
       return await gate.resolveIntent(request.requestId, async () => {
         if (resolveFixture === 'deferred') return new Promise((resolve) => {
           releaseIntent = (value) => resolve(answer(value))
@@ -275,11 +317,11 @@ function handlers() {
       countRefresh++
       if (failRefresh) return { ok: false, message: 'fixture-load-failed' }
       return { ok: true, plugins: [{
-        slug: 'weekly', rootPath: profile, pluginPath: '', status: 'ready', outputHash: 'test',
+        slug: 'weekly', rootPath: profile, pluginPath: '', status: 'ready', outputHash: conditional === 'workspace' ? 'test-' + countRefresh : 'test',
         manifest: { name: '进度', kind: 'data', preferredSize: 'small', description: 'fixture' },
         messages: [
           { version: 'v0.9', createSurface: { surfaceId: 'weekly', catalogId: 'https://a2ui.org/specification/v0_9/basic_catalog.json' } },
-          { version: 'v0.9', updateComponents: { surfaceId: 'weekly', components: [{ id: 'root', component: 'Text', text: '项目进度' }] } },
+          { version: 'v0.9', updateComponents: { surfaceId: 'weekly', components: [{ id: 'root', component: 'Text', text: conditional === 'workspace' ? '项目进度 ' + countRefresh : '项目进度' }] } },
         ],
       }] }
     },
@@ -293,6 +335,9 @@ function handlers() {
     load, profile, adapter, events, gate, speech, commands, renderer, main: () => main, panel: () => voice,
   })
   if (mcpChecks) mcpFixture = require('./verify-mcp-window.cjs').fixture({ load, profile, adapter, workspace })
+  if (discoveryChecks || originChecks || (background && !sdkChecks)) {
+    require('./verify-omni-discovery.cjs').fixture({ adapter, ipcMain, load, lookups, profile })
+  }
   const registered = new Set()
   for (const [name, channel] of Object.entries(invoke)) {
     if (name === 'getAppVersion' || registered.has(channel)) continue
@@ -300,6 +345,33 @@ function handlers() {
     ipcMain.handle(channel, adapter[name] ?? (() => ({ ok: false, currentVersion: 'test', message: 'fixture: ' + name })))
   }
   const { PROJECT_CHAT_INVOKE_CHANNELS: channel, PROJECT_CHAT_EVENT_CHANNELS: outgoing } = load('src/project-chat-ipc-seam.ts')
+  if (conditional === 'panels') {
+    // Keep the production search and IPC projection. Only the files and
+    // workspace roots belong to the fixture.
+    const { createScopedProjectFileSearch } = load('electron/project-chat-runtime-services.ts')
+    const { runProjectFileSearch } = load('electron/project-chat-ipc.ts')
+    const { searchProjectFiles } = load('electron/project-content.ts')
+    const roots = new Set()
+    for (const [id, filename] of [['p1', '周报预算-本项目.md'], ['p2', '周报预算-其他项目.md']]) {
+      const dir = path.join(profile, id)
+      roots.add(dir)
+      fs.mkdirSync(dir, { recursive: true })
+      fs.writeFileSync(path.join(dir, filename), 'fixture')
+      fs.writeFileSync(path.join(dir, '预算-不同词.md'), 'fixture')
+    }
+    const scoped = createScopedProjectFileSearch({
+      workspace: { read: () => workspace }, realpath: fs.promises.realpath,
+      searchProjectFiles: (dir, query) => {
+        assert.ok(roots.has(dir), 'Search must stay inside the fixture')
+        return searchProjectFiles(dir, query)
+      },
+    })
+    ipcMain.handle(channel.searchProjectFiles, (event, input) => {
+      assert.equal(event.sender, main.webContents)
+      assert.equal(event.senderFrame, main.webContents.mainFrame)
+      return runProjectFileSearch(input, scoped)
+    })
+  }
   // Use the production, profile-scoped store in both broker modes. Otherwise the
   // composer reports a read failure before a memory or settings check can begin.
   const { ComposerDraftStore, parseDraftRequest } = load('electron/composer-draft-store.ts')
@@ -411,12 +483,16 @@ function handlers() {
       defaultHaikuSupportsImages: false, defaultOpusSupportsImages: false, defaultSonnetSupportsImages: true,
     }],
   } }))
-  ipcMain.handle('claude-chat:get-status', (_, request) => ({
-    threadId: request?.threadId ?? '', cwd: request?.cwd, health: 'ready', active: false, configSource: 'settings',
-    authentication: 'api-key', baseUrl: '', endpointHost: '', configuredModel: 'MiniMax-M2', reportedModel: '',
-    permissionMode: 'default', tools: [], skills: [], plugins: [], mcpServers: [],
-    ...(mcpChecks ? mcpFixture.status : {}),
-  }))
+  ipcMain.handle('claude-chat:get-status', (_, request) => {
+    statusReads++
+    return {
+      threadId: request?.threadId ?? '', cwd: request?.cwd, health: 'ready', active: false, configSource: 'settings',
+      authentication: 'api-key', baseUrl: '', endpointHost: '', reportedModel: '',
+      configuredModel: conditional === 'panels' ? 'Fixture-' + statusReads : 'MiniMax-M2',
+      permissionMode: 'default', tools: [], skills: [], plugins: [], mcpServers: [],
+      ...(mcpChecks ? mcpFixture.status : {}),
+    }
+  })
   ipcMain.handle('claude-chat:submit', (_, request) => {
     chat.push(request)
     if (failSubmit) throw new Error('fixture: submission rejected')
@@ -452,9 +528,10 @@ function handlers() {
       projects:['项目甲'],threads:workspace.threads.filter(thread=>thread.chatState.modelPick?.providerId===id).length, skills:1,
     }))
   }
-  ipcMain.handle('claude-agent-settings:get', () => settings.getSnapshot())
+  ipcMain.handle('claude-agent-settings:get', () => { settingsReads++; return settings.getSnapshot() })
   ipcMain.handle('claude-agent-settings:save', (_, next) => {
     const saved = settings.save(next)
+    if (discoveryChecks) discoveryLog.saves.push({ time: Date.now(), section: 'models' })
     if (modelChecks) main.webContents.send('claude-agent-settings:catalog-changed')
     return saved
   })
@@ -464,11 +541,17 @@ function createWindow(kind) {
   const win = new BrowserWindow({
     width: kind === 'main' ? 1100 : 480, height: kind === 'main' ? 720 : 160,
     ...(kind === 'voice' ? { minWidth: 320, minHeight: 64 } : {}),
+    ...(background ? { opacity: 0, focusable: false, skipTaskbar: true, hasShadow: false } : {}),
     show: false, frame: false, resizable: kind === 'main', webPreferences: {
       preload: dev ? path.join(renderer, 'preload.cjs') : path.join(root, 'dist-electron/preload.mjs'),
       backgroundThrottling: false, contextIsolation: true,
+      ...(background ? { offscreen: true } : {}),
     },
   })
+  if (background) {
+    win.setIgnoreMouseEvents(true)
+    assert.ok(win.webContents.isOffscreen() && !win.isFocusable() && win.getOpacity() === 0, 'invisible, non-focusable window')
+  }
   bindSpeechOwner(win, () => speech, () => {
     if (kind === 'main') speech.revokeCommandContext()
     else liveFixture?.controller.stop()
@@ -738,7 +821,9 @@ async function verifyVoiceOrigin() {
   await finishVoice('这里有什么？')
   assert.equal((await submitFinal()).status, 'success')
   pass('AC-OMNI3-004 a delayed hide while both windows remain visible spares the current capture')
-  if (process.platform === 'darwin') {
+  if (process.platform === 'darwin' && background) {
+    console.log('SKIP native application hide/unhide requires foreground permission')
+  } else if (process.platform === 'darwin') {
     await startVoice()
     await finishVoice('归档当前对话')
     const captureId = speech.commandCapture.id
@@ -752,6 +837,32 @@ async function verifyVoiceOrigin() {
     assert.equal(prompts.length + chat.length + brokerWrites.length, 0)
     assert.deepEqual(failures, [])
     pass('AC-OMNI3-004 actual macOS app hide and unhide invalidate an idle final without executing it')
+  }
+  if (discovery) {
+    const before = await js(main, 'location.hash')
+    const source = '打开资料裤'
+    for (const edits of [['先别打开', source], [source + ' ']]) {
+      await startVoice()
+      await finishVoice(source)
+      for (const text of edits) await setValue(voice, input, text)
+      const result = await submitFinal()
+      const request = commands.at(-1)
+      assert.equal(request.transcriptEdited, true)
+      assert.equal(discoveryLog.commands.at(-1).verbatim, false)
+      assert.equal(discoveryLog.navigations.at(-1)?.id, request.id)
+      assert.equal(discoveryLog.navigations.at(-1).target, undefined)
+      assert.notEqual(result.status, 'success')
+      assert.equal(await js(main, 'location.hash'), before)
+    }
+    assert.equal(chat.length + brokerWrites.length, 0)
+    await startVoice()
+    await finishVoice(source)
+    assert.equal((await submitFinal()).status, 'success')
+    assert.equal(discoveryLog.commands.at(-1).verbatim, true)
+    assert.equal(discoveryLog.navigations.at(-1).target, 'library')
+    assert.equal(await js(main, 'location.hash'), '#library')
+    assert.ok(await count(main, '[data-testid=library-page] .lib-layout'))
+    pass('AC-04 edited or restored text has no ASR correction. A fresh unedited final reaches the library')
   }
 }
 
@@ -904,6 +1015,7 @@ async function run() {
   if (sdkChecks) {
     main = new BrowserWindow({ show: false, webPreferences: {
       sandbox: true, contextIsolation: true, nodeIntegration: false, backgroundThrottling: false,
+      ...(background ? { offscreen: true } : {}),
     } })
     await main.loadFile(path.join(renderer, 'sdk.html'))
     const report = await js(main, 'window.runOmniSdkChecks()')
@@ -912,6 +1024,12 @@ async function run() {
     assert.deepEqual(failures, [])
     assert.equal(passed.length, 11)
     return
+  }
+  const discoverySource = path.join(root, 'electron/omni-discovery.mjs')
+  if (fs.existsSync(discoverySource)) {
+    const { createOmniDiscovery } = await import(pathToFileURL(discoverySource).href)
+    discovery = createOmniDiscovery(renderer)
+    if (discoveryChecks) discoveryLog.preflight = await discovery.verify()
   }
   handlers()
   main = createWindow('main')
@@ -959,6 +1077,28 @@ async function run() {
   await capture(voice, '00-ready')
   console.log('Ready:', (await body(main)).slice(0, 165))
 
+  if (conditional) {
+    await require('./omni/verify-conditional.cjs').verify(conditional, {
+      main, voice, js, click, body, count, value, setValue, until, wait, capture, pass, out,
+      getWorkspace: () => workspace, getRefreshCount: () => countRefresh, getStatusCount: () => statusReads,
+      chat, operations, agentSettings, urls, applications, setup: sent, confirm, cancel, respond,
+      commands, results, prompts, replies, gate, skills, settings, startVoice, finishVoice, submitFinal,
+      log: discoveryLog, resolveWith: value => { resolveFixture = value }, injected, dev,
+      getSettingsCount: () => settingsReads,
+    })
+    assert.deepEqual(failures, [])
+    return
+  }
+  if (discoveryChecks) {
+    await require('./verify-omni-discovery.cjs').verify({
+      main, voice, js, count, value, setValue, click, until, wait, capture, pass, out,
+      commands, results, chat, prompts, replies, operations, urls, applications, lookups, brokerWrites,
+      settings, agentSettings, startVoice, finishVoice, submitFinal, respond, cancel, input,
+      getWorkspace: () => workspace, log: discoveryLog, failures,
+    })
+    assert.deepEqual(failures, [])
+    return
+  }
   if (paletteChecks) {
     await require('./verify-command-palette.cjs').verify({
       main, voice, js, count, value, setValue, click, until, wait, capture, pass, commands, results, chat, prompts, replies, skills,
@@ -1215,7 +1355,7 @@ async function run() {
   ]) {
     const requests = prompts.length
     resolveFixture = proposal
-    assert.equal((await sent('试试处理一下那一条记录', 'command')).status, 'unsupported')
+    assert.equal((await sent('试试处理一下日报那一条记录', 'command')).status, 'unsupported')
     assert.equal(prompts.length, requests + 1)
   }
   assert.equal(workspace.threads.filter((t) => t.pinnedAt).length, 1)
@@ -1278,8 +1418,16 @@ async function run() {
   assert.equal((await sent('置顶不存在的对话', 'command')).status, 'unsupported')
   assert.equal(prompts.length, beforeMissing)
   assert.deepEqual(pinned(), originalPins)
+  resolveFixture = (context) => {
+    // The named target is the sole thread in the reduced context. A model
+    // returning a different thread label must not pin it or the current row.
+    assert.deepEqual(context.targets.filter(item => item.actions.includes('thread.pin')).map(item => item.label), ['周报'])
+    return { action: 'thread.pin', target: '早会', params: { pinned: true }, confidence: 0.98 }
+  }
   const mismatched = await sent('请把周报那条放到最前面', 'command')
-  assert.notEqual(mismatched.status, 'success')
+  assert.equal(prompts.length, beforeMissing + 1)
+  assert.equal(mismatched.status, 'unsupported')
+  assert.doesNotMatch(mismatched.message, /无法解析|配置模型/)
   assert.deepEqual(pinned(), originalPins)
   resolveFixture = (context) => {
     const focus = context.focus.semanticTargetId ?? context.focus.inputTargetId
@@ -1287,7 +1435,19 @@ async function run() {
     return { action: 'thread.pin', target: focus, params: { pinned: true }, confidence: 0.96 }
   }
   await selectThread('日报', 'thread-a')
-  const point = await sent('把这个放到最前面', 'command')
+  // Hold the proposal across a real clock tick in the running conversation.
+  // The preceding scenario still requires a changed thread to reject it.
+  const pinResponse = resolveFixture
+  const sameTarget = await startDeferred('把这个放到最前面')
+  const elapsed = () => js(main, 'document.querySelector("[data-testid=chat-live-duration]")?.textContent')
+  const initialDuration = await elapsed()
+  assert.ok(initialDuration)
+  await until(async () => {
+    const next = await elapsed()
+    return next && next !== initialDuration
+  }, 'running duration changes while the same thread stays selected')
+  sameTarget.release(pinResponse)
+  const point = await sameTarget.pending
   assert.equal(point.status, 'success')
   await until(() => pinned().includes('thread-a'), 'clicked thread was pinned')
   assert.deepEqual(pinned().sort(), [...originalPins, 'thread-a'].sort())
@@ -1430,7 +1590,9 @@ async function run() {
   gate.decisionMs = 10000
   gate.executionMs = 650
   resolveFixture = 'deferred'
-  const timedOut = await sent('草莓信号稍后解读', 'command')
+  // Name the target so the limited per-turn context can genuinely offer it.
+  // The deferred proposal must still have a valid, visible target after expiry.
+  const timedOut = await sent('早会的草莓信号稍后解读', 'command')
   assert.equal(timedOut.status, 'failed')
   assert.match(timedOut.message, /结果未知/)
   assert.equal(typeof releaseIntent, 'function')
@@ -1477,7 +1639,7 @@ app.whenReady().then(run).then(() => finish(0)).catch(async (error) => {
 function finish(exitCode) {
   clearTimeout(watchdog)
   fs.writeFileSync(path.join(out, 'results.json'), JSON.stringify({
-    exitCode, passed, failures, brokerWrites, commands: commands.map(({ utterance, mode }) => ({ utterance, mode })),
+    exitCode, background, passed, failures, brokerWrites, commands: commands.map(({ utterance, mode }) => ({ utterance, mode })),
     results: results.map(({ status, message, candidates, step }) => ({ status, message, candidates, step })),
     decisions: replies.map(({ action }) => action), urls, applications,
     chat: chat.map(({ threadId, text, modelPick, attachments }) => ({ threadId, text, modelPick, attachmentCount: attachments?.length })),

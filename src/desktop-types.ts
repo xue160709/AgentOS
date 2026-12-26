@@ -122,6 +122,10 @@ export type SpeechRecognitionEvent =
       generation?: number
     }
 
+// A string is an exact catalog ID. Null refuses dispatch, undefined lets
+// independent legacy rules try. Descriptions are inert local answers only.
+export type OmniDirectoryResult = string | { purpose: string } | null | undefined
+
 export type OmniIntentResolveResult =
   | {
       ok: true
@@ -156,6 +160,8 @@ export type VoiceWindowContext = {
 export type VoiceCommandSubmitRequest = {
   contextToken?: string
   captureId?: string
+  /** 编辑只能撤销本次录音的导航纠错资格。 */
+  transcriptEdited?: true
   id?: string
   utterance: string
   mode?: VoiceCommandMode

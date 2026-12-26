@@ -145,6 +145,7 @@ import { liveHandlers } from './live/ipc'
 import { LiveController } from './live/controller'
 import { LiveKeyStore } from './live/key-store'
 import { VoiceCommandGate } from './voice-command-gate'
+import { createOmniDiscovery } from './omni-discovery.mjs'
 import { bindSpeechOwner, hideSpeechWindow } from './speech-window'
 import { MacSpeechRecognitionService } from './speech-recognition'
 import { formatProjectPathError, resolveProjectPath, validateProjectPaths } from './project-path'
@@ -3653,6 +3654,18 @@ if (gotSingleInstanceLock) {
       if (typeof rawUrl !== 'string' || !isExternalHttpUrl(rawUrl)) return
       await shell.openExternal(rawUrl)
     })
+    const omniDiscovery = createOmniDiscovery(VITE_DEV_SERVER_URL
+      ? path.join(process.env.APP_ROOT!, '.omni.local')
+      : RENDERER_DIST)
+    ipcMain.handle(DESKTOP_INVOKE_CHANNELS.resolveOmniNavigation, async (event, requestId: unknown) => {
+      if (typeof requestId !== 'string' || !win || win.isDestroyed() ||
+          event.sender !== win.webContents || event.senderFrame !== win.webContents.mainFrame ||
+          event.sender.getURL().split(/[?#]/)[0] !== voiceWindowHost.mainUrl ||
+          !voiceCommandWindow?.isVisible()) return null
+      const target = await voiceGate.resolveNavigation(requestId, omniDiscovery.resolve)
+      return win && !win.isDestroyed() && event.sender === win.webContents &&
+        event.senderFrame === win.webContents.mainFrame && voiceCommandWindow?.isVisible() ? target : null
+    })
     ipcMain.handle(DESKTOP_INVOKE_CHANNELS.resolveOmniIntent, async (event, rawPayload: unknown) => {
       if (event.sender !== win?.webContents) return { ok: false, code: 'intent_failed', message: '命令来源不可用。' }
       const utterance = isRecord(rawPayload) && typeof rawPayload.utterance === 'string' ? rawPayload.utterance : ''
@@ -3836,6 +3849,10 @@ function submitVoiceCommand(request: VoiceCommandSubmitRequest | null) {
   const utterance = request?.utterance.trim() ?? ''
   if (!utterance) return { ok: false as const, message: '语音文本为空。' }
   if (!win || win.isDestroyed()) return { ok: false as const, message: '主窗口不可用。' }
+  const verbatim = !!voiceCommandWindow && !!request?.captureId &&
+    speechRecognitionService?.isOriginalVoiceFinal(
+      voiceCommandWindow.id, request.captureId, request.utterance, request.transcriptEdited,
+    ) === true
   if (request?.captureId !== undefined &&
       (!voiceCommandWindow || !speechRecognitionService?.consumeVoiceCapture(voiceCommandWindow.id, request.captureId))) {
     return { ok: false as const, message: '这段录音已失效，请重新录音或输入命令。' }
@@ -3848,7 +3865,9 @@ function submitVoiceCommand(request: VoiceCommandSubmitRequest | null) {
     mode: request?.mode ?? 'auto',
     source: 'voice-window',
   }
-  if (!voiceGate.begin(event.id)) return { ok: false as const, message: '上一条命令仍在处理或已经提交，请先核对结果。' }
+  if (!voiceGate.begin(event.id, event.mode === 'chat' ? undefined : { utterance, verbatim })) {
+    return { ok: false as const, message: '上一条命令仍在处理或已经提交，请先核对结果。' }
+  }
   win.webContents.send(DESKTOP_EVENT_CHANNELS.onVoiceCommandRequest, event)
   return { ok: true as const, id: event.id }
 }
@@ -3858,10 +3877,12 @@ function normalizeVoiceCommandSubmitRequest(value: unknown): VoiceCommandSubmitR
   if (!isRecord(value)) return null
   const utterance = typeof value.utterance === 'string' ? value.utterance : ''
   if (value.captureId !== undefined && (typeof value.captureId !== 'string' || !value.captureId)) return null
+  if (value.transcriptEdited !== undefined && value.transcriptEdited !== true) return null
   if (value.contextToken !== undefined && (typeof value.contextToken !== 'string' || !value.contextToken || value.contextToken.length > 100)) return null
   return {
     contextToken: value.contextToken,
     captureId: value.captureId,
+    transcriptEdited: value.transcriptEdited,
     utterance,
     id: typeof value.id === 'string' && /^[a-f0-9-]{36}$/i.test(value.id) ? value.id : undefined,
     mode: normalizeVoiceCommandMode(value.mode),

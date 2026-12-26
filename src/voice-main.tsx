@@ -39,6 +39,7 @@ function VoiceCommandWindow() {
   const locked = Boolean(state.submittingId) || awaitingDecision
   const activeRequest = useRef<{ id: string; step: number } | null>(null)
   const micBusy = useRef<symbol | null>(null)
+  const editedCapture = useRef<string | undefined>(undefined)
   const [modeOpen, setModeOpen] = useState(false)
   const [draftToken, setDraftToken] = useState<string>()
   const context = useVoiceContext()
@@ -52,12 +53,14 @@ function VoiceCommandWindow() {
   function edit(finalText: string) {
     quick.reset()
     setModeOpen(false)
+    // 撤销编辑、删空后重打都属于手工输入，仍须核对录音时的上下文。
+    if (state.captureId && !state.transcriptSubmitted) editedCapture.current = state.captureId
     // Continuing to type after a background switch is not consent to retarget.
     const original = state.finalText.trim() && !state.captureId ? draftToken : undefined
     setDraftToken(finalText.trim() ? original ?? context?.token ?? '' : undefined)
     setState(current => ({
       ...current, finalText, error: '', permissionHint: '', result: null, transcriptSubmitted: false,
-      captureId: current.transcriptSubmitted || !finalText.trim() ? undefined : current.captureId,
+      captureId: current.transcriptSubmitted ? undefined : current.captureId,
     }))
   }
 
@@ -207,7 +210,11 @@ function VoiceCommandWindow() {
   const submitCommand = async () => {
     if (!canSubmit || micBusy.current || !context) return
     const id = crypto.randomUUID()
-    await send(id, 0, () => window.desktop?.submitVoiceCommand?.({ id, utterance: commandText, mode, captureId: state.captureId, contextToken: context.token }))
+    await send(id, 0, () => window.desktop?.submitVoiceCommand?.({
+      id, utterance: state.captureId ? state.finalText : commandText, mode,
+      captureId: state.captureId, contextToken: context.token,
+      transcriptEdited: state.captureId && editedCapture.current === state.captureId ? true : undefined,
+    }))
   }
 
   const respondToCommand = async (action: VoiceCommandResponseAction, candidateId?: string) => {
@@ -300,7 +307,7 @@ function VoiceCommandWindow() {
                   }}>
                   {label(mode)}<IconInline name="chevron" />
                 </button>}
-                {(recording || state.finalText) && !locked && <button type="button" className="voice-clear"
+                {(recording || state.finalText || state.captureId) && !locked && <button type="button" className="voice-clear"
                   title={label(recording ? 'cancelMic' : 'clear')} aria-label={label(recording ? 'cancelMic' : 'clear')}
                   data-testid="voice-clear" data-mm-label={label('clear')} data-mm-aliases="取消语音输入|清除命令"
                   onClick={() => void cancelRecording()}>{label(recording ? 'cancel' : 'clearShort')}</button>}

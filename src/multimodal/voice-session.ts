@@ -1,6 +1,7 @@
-import { isNegativeOrQuestion } from '@xue160709/omni-ui-core/advanced'
+import { hasSetReference, isNegativeOrQuestion, splitReorderDestination } from '@xue160709/omni-ui-core/advanced'
 import type { AiBridgeApi, AiBridgeProposal, AiBridgeTurn } from '@xue160709/omni-ui-react/ai-bridge'
 import { createAssistantRequest } from './ai-bridge'
+import { isManualDestination } from './catalog-routes.mjs'
 import { flushSync } from 'react-dom'
 import type {
   CommandEnvelope, InteractionApi, InteractionSnapshot, ResolvedInteraction,
@@ -8,8 +9,8 @@ import type {
 import type { VoiceCommandExecutionResult, VoiceCommandRequestEvent, VoiceCommandResponseRequest } from '../desktop-types'
 import type { WorkspaceProject, ThreadMetadata } from '../components/types'
 import { agentOsMultimodalConfig } from './config'
-import { explicitVoiceSelection, namedThreadCommand } from './voice-selection'
-import { classifyVoiceAutoRoute, isComposerQuestion, normalizeVoiceCommand, voiceSafetyBlock } from './voice-routing'
+import { explicitVoiceSelection, namedThreadCommand, type NavigationMatch } from './voice-selection'
+import { classifyVoiceAutoRoute, isComposerQuestion, normalizeVoiceCommand, parseVoiceSearch, voiceSafetyBlock } from './voice-routing'
 import { mapBridgeReceipt, mapConfirmation, mapSubmitResult, type TranslateFn } from './voice-result'
 
 type Result = Omit<VoiceCommandExecutionResult, 'id'>
@@ -17,6 +18,9 @@ export type CommandPreview = { message: string; key: string } | { error: string 
 export type VoiceContext = {
   contextToken?: string
   liveBackend?: () => string
+  resolveNavigation?: (text: string, input: {
+    requestId: string; utterance: string; recorded: boolean; live: boolean
+  }) => Promise<NavigationMatch | { purpose: string } | 'blocked' | undefined>
   api: InteractionApi
   bridge: AiBridgeApi
   afterResolution: (resolution: ResolvedInteraction) => Promise<boolean>
@@ -35,8 +39,14 @@ type Pending = {
   expires: number
 } & (
   | { kind: 'choose'; choices: Choice[] }
-  | { kind: 'confirm'; command: CommandEnvelope; key: string }
+  | { kind: 'confirm'; command: CommandEnvelope; key: string; binding: string }
 )
+
+function confirmationBinding(command?: CommandEnvelope) {
+  if (command?.kind !== 'domain') return
+  return JSON.stringify([command.turnId, command.commandId, command.actionId, command.targetId,
+    command.createdAt, command.decisionBinding?.fingerprint, command.params])
+}
 
 function targetLabel(ctx: VoiceContext, snapshot: InteractionSnapshot, resolution: ResolvedInteraction) {
   const target = snapshot.visibleObjects.find((item) => item.id === resolution.targetId)
@@ -59,10 +69,11 @@ function scopeOf(snapshot: InteractionSnapshot, targets: (string | undefined)[] 
   const state = snapshot.page?.state
   return JSON.stringify([
     snapshot.page?.id, snapshot.contextEpoch, snapshot.focusRevision, state?.activeViewId, state?.settingsCategory, state?.activeProjectId, state?.activeThreadId, state?.activeTabId,
+    snapshot.unifiedFocus?.selectedObjectIds, snapshot.unifiedFocus?.semanticFocus?.objectId, snapshot.unifiedFocus?.inputFocus?.objectId,
     targets.map((id) => {
       const target = snapshot.visibleObjects.find((item) => item.id === id)
       return target && [id, target.label, target.entity?.type, target.entity?.id, target.state?.projectId,
-        target.state?.archived, target.state?.disabled, target.state?.sensitive, target.state?.running, target.state?.index]
+        target.state?.archived, target.state?.disabled, target.state?.enabled, target.state?.sensitive, target.state?.running, target.state?.index]
     }),
   ])
 }
@@ -72,7 +83,8 @@ function allowed(resolution: ResolvedInteraction, snapshot: InteractionSnapshot)
   if (!actionId || !targetId || primitiveAction || resolution.provenance?.source.modelGenerated) return false
   const spec = snapshot.actionSpecs[actionId]
   const target = snapshot.visibleObjects.find((item) => item.id === targetId)
-  if (!spec?.voiceCallable || !target?.actions?.includes(actionId)) return false
+  if (!spec?.voiceCallable || !target?.actions?.includes(actionId) || target.state?.sensitive ||
+    target.state?.disabled || target.state?.enabled === false) return false
   const type = spec.attachTo?.entityType
   if (!type) return target.id === snapshot.page?.id
   const key = type === 'thread' ? 'threadId' : type === 'project' ? 'projectId' : 'taskCardId'
@@ -94,15 +106,42 @@ function localFocus() {
   return token
 }
 
-type VoiceOrigin = { id: string; revision: number; scope: string; focus?: object }
+type VoiceOrigin = { id: string; revision: number; scope: string; focus?: object; contextToken?: string; backend?: string }
+
+function navigationSubject(text: string) {
+  return /^(?:(?:请你?|帮我|我想要?|麻烦你?)[，,\s]*)*(?:打开|切换[到至]?|切到|前往|转到|去|来到|进入|回到|返回|带我去|带我到|跳转[到至]|跳到|查看|展开|收起|隐藏|关闭|显示|调出来?|唤起|看看|看一下|看下|(?:open|go to|take me to|switch to|navigate to|show|view|expand|collapse|close|hide|back to|go home)\b)\s*(.*)$/i.exec(text)?.[1]
+}
+
+function isNavigationPhrase(text: string) {
+  if (navigationSubject(text) === undefined) return false
+  return !isNegativeOrQuestion(text) && !parseVoiceSearch(text) &&
+    !/[「」『』“”"'‘’/\\:：?？]/u.test(text) && !/\b[\w-]+\.[a-z]{2,}\b/i.test(text)
+}
+
+function isUnclearNavigation(text: string) {
+  const fragment = navigationSubject(text)
+  if (!fragment) return false
+  const target = fragment.replace(/\s*(?:的|这个|那个)?(?:页面|窗口|界面|页|面板|page|window|screen)$/iu, '')
+  return /^[「『“"'‘].+[」』”"'’]$/u.test(target) || /^([\p{L}\p{N}]{2,32})[\s，,、。]*\1$/iu.test(target)
+}
+
+function asksForPurpose(utterance: string, text: string) {
+  const suffix = /(?:有什么用|是做什么的|有什么功能|支持哪些范围)[?？。]?$/u
+  if (!suffix.test(utterance.trim()) || /[「」『』“”"'‘’：:]/u.test(text)) return false
+  const subject = utterance.trim().replace(suffix, '').trim()
+  // A scoped lookup is a user query. A question about global search is not.
+  if (subject === '全局搜索' || subject === '发送消息') return true
+  return !/^(?:输入|发送|提交|在.+(?:里|中)(?:搜|找|查找))/.test(text) && !parseVoiceSearch(text)
+}
 
 // The main process serializes voice requests. Keep the chosen turn, its command
 // and its anchor together; lastResolution can already belong to another input.
 export class VoiceCommandSession {
   private active?: string
+  private contextToken?: string
   private step = 0
   private recording?: VoiceOrigin
-  private liveRecording?: VoiceOrigin & { backend?: string }
+  private liveRecording?: VoiceOrigin
   private origin?: VoiceOrigin
   private pending?: Pending
   private resolvingTurn?: string
@@ -112,9 +151,15 @@ export class VoiceCommandSession {
 
   // 录音按钮在另一个窗口。只在本 Provider 内记录和比较版本，不传递界面快照。
   private captureOrigin(id: string): VoiceOrigin | undefined {
-    const snapshot = this.context().api.getSnapshot()
-    if (this.active || !snapshot.page || snapshot.voiceRevision === undefined) return
-    return { id, revision: snapshot.voiceRevision, scope: scopeOf(snapshot), focus: localFocus() }
+    if (this.active) return
+    const { api } = this.context()
+    // Focusing a card can expose controls via CSS with no DOM mutation.
+    // Refresh before anchoring both recording sources. A later change must
+    // still invalidate the original snapshot, even if the user navigates back.
+    api.recordEvent({ modality: 'voice', type: 'voice.intent.hypothesized', timestamp: Date.now() })
+    const snapshot = api.getSnapshot()
+    if (!snapshot.page || snapshot.voiceRevision === undefined) return
+    return { id, revision: snapshot.voiceRevision, scope: scopeOf(snapshot), focus: localFocus(), contextToken: this.context().contextToken }
   }
 
   capture(id: string) {
@@ -123,10 +168,6 @@ export class VoiceCommandSession {
   }
 
   captureLive(id: string) {
-    // Hover can reveal controls without a DOM mutation. Record the proposal
-    // before taking its snapshot so the preview uses the current visible set.
-    // Approval must still match that exact snapshot, even after a later hover.
-    if (!this.active) this.context().api.recordEvent({ modality: 'voice', type: 'voice.intent.hypothesized', timestamp: Date.now() })
     const origin = this.captureOrigin(id)
     this.liveRecording = origin && { ...origin, backend: this.context().liveBackend?.() }
     return !!origin
@@ -134,7 +175,10 @@ export class VoiceCommandSession {
 
   private matchesOrigin(snapshot: InteractionSnapshot) {
     const origin = this.origin
-    return !origin || (origin.revision === snapshot.voiceRevision && origin.focus === localFocus() && origin.scope === scopeOf(snapshot))
+    return this.contextToken === this.context().contextToken &&
+      (!origin || (origin.contextToken === this.contextToken && (!('backend' in origin) || origin.backend === this.context().liveBackend?.()) &&
+        origin.revision === snapshot.voiceRevision &&
+        origin.focus === localFocus() && origin.scope === scopeOf(snapshot)))
   }
 
   dispose() {
@@ -177,15 +221,19 @@ export class VoiceCommandSession {
     if (this.active) return
     this.active = id
     this.step = 0
-    const { api, t, submitChat } = this.context()
+    const { api, t, submitChat, resolveNavigation } = this.context()
+    this.contextToken = this.context().contextToken
     if (live) {
       const captured = this.liveRecording
-      this.liveRecording = undefined
-      this.origin = captured
-      if (!captureId || !captured || captured.backend !== this.context().liveBackend?.()) {
+      if (!captureId || captured?.id !== captureId) {
         return this.fail(id, t('multimodal.voiceOriginExpired'))
       }
+      this.liveRecording = undefined
+      this.origin = captured
     } else {
+      if (captureId !== undefined && this.recording?.id !== captureId) {
+        return this.fail(id, t('multimodal.voiceOriginExpired'))
+      }
       this.origin = captureId === undefined ? undefined : this.recording
       this.recording = undefined
     }
@@ -198,11 +246,38 @@ export class VoiceCommandSession {
         return this.fail(id, t('multimodal.voiceOriginExpired'))
       }
       const text = normalizeVoiceCommand(utterance)
-      if ((mode === 'command' && isComposerQuestion(text)) || (mode !== 'chat' && !text)) return this.fail(id, t('multimodal.unrecognized'), 'unsupported')
+      const purposeQuestion = !live && asksForPurpose(utterance, text)
+      if ((mode === 'command' && !purposeQuestion && isComposerQuestion(text)) || (mode !== 'chat' && !text)) return this.fail(id, t('multimodal.unrecognized'), 'unsupported')
       const block = mode !== 'chat' && voiceSafetyBlock(text)
       if (block) return this.fail(id, t(`multimodal.${block}`), 'unsupported')
-      const route = mode === 'auto' ? classifyVoiceAutoRoute(utterance) : mode
+      // The main process sees the original transcript. A polite suffix,
+      // inversion, or punctuation can disappear when auto routing normalizes it.
+      // A manual entry must never become a task through that fallback.
+      if (mode !== 'chat' && !purposeQuestion && isManualDestination(navigationSubject(text) ?? text)) {
+        return this.fail(id, t('multimodal.manualNavigation'), 'unsupported')
+      }
+      let navigation: NavigationMatch | undefined
+      if (mode !== 'chat' && resolveNavigation && (purposeQuestion || isNavigationPhrase(text))) {
+        const snapshot = api.getSnapshot()
+        const before = scopeOf(snapshot)
+        const match = await resolveNavigation(text, { requestId: id, utterance, recorded: !!captureId && !live, live: !!live })
+        if (id !== this.active) return
+        const current = api.getSnapshot()
+        if (!this.matchesOrigin(current) || snapshot.voiceRevision !== current.voiceRevision || before !== scopeOf(current)) {
+          return this.fail(id, t('multimodal.candidateExpired'))
+        }
+        if (match === 'blocked') return this.fail(id, t('multimodal.unrecognized'), 'unsupported')
+        if (purposeQuestion && match !== undefined) {
+          if (match && 'purpose' in match && match.purpose) return this.reply(id, { status: 'success', message: match.purpose })
+          return this.fail(id, t('multimodal.unrecognized'), 'unsupported')
+        }
+        if (match && 'purpose' in match) return this.fail(id, t('multimodal.unrecognized'), 'unsupported')
+        navigation = match
+      }
+      if (purposeQuestion && mode === 'command') return this.fail(id, t('multimodal.unrecognized'), 'unsupported')
+      const route = navigation ? 'command' : mode === 'auto' ? (purposeQuestion ? 'answer' : classifyVoiceAutoRoute(utterance)) : mode
       if (route !== 'command') {
+        if (mode === 'auto' && isUnclearNavigation(text)) return this.fail(id, t('multimodal.unrecognized'), 'unsupported')
         const ok = await submitChat(utterance.trim())
         return this.reply(id, {
           status: ok ? 'success' : 'failed',
@@ -217,10 +292,24 @@ export class VoiceCommandSession {
       if (!this.matchesOrigin(snapshot)) return this.fail(id, t('multimodal.voiceOriginExpired'))
       const { rules } = agentOsMultimodalConfig
       const ruleList = Array.isArray(rules) ? rules : rules?.rules ?? []
-      const selection = explicitVoiceSelection(text, snapshot, ruleList, id)
+      const selection = explicitVoiceSelection(text, snapshot, ruleList, id, navigation, this.context())
       if (selection?.kind === 'blocked') return this.fail(id, t(`multimodal.${selection.reason}`, { url: '' }), 'unsupported')
       if (selection?.kind === 'choose') return this.ask(id, snapshot, selection.options)
       if (selection?.kind === 'resolved') return await this.dispatch(id, selection.resolution, snapshot)
+
+      // A named project/thread or a literal search already had its chance above.
+      // Never ask a model to reinterpret a quoted fragment or an ASR repetition
+      // as a different page when the local resolver did not find a target.
+      if (isUnclearNavigation(text)) {
+        return this.fail(id, t('multimodal.unrecognized'), 'unsupported')
+      }
+
+      // Pinning is our only ordering operation. Higher ranks, malformed
+      // positions and questions cannot be translated into a pin by a model.
+      const move = splitReorderDestination(text)
+      if ((move && move.position !== 1) || isNegativeOrQuestion(text) || hasSetReference(text)) {
+        return this.fail(id, t('multimodal.unrecognized'), 'unsupported')
+      }
 
       const resolving = api.resolveText(text)
       this.resolvingTurn = api.getActiveTurn()?.id
@@ -239,7 +328,7 @@ export class VoiceCommandSession {
         if (choices.length) return this.ask(id, original, choices, turnId)
       }
       if (resolution.status !== 'resolved' || !allowed(resolution, original)) {
-        if (resolution.status === 'unsupported' || isNegativeOrQuestion(text) || !window.desktop?.resolveOmniIntent) {
+        if (resolution.status === 'unsupported' || !window.desktop?.resolveOmniIntent) {
           return this.fail(id, t('multimodal.unrecognized'), 'unsupported')
         }
         // The provider publishes the local resolution before React commits it.
@@ -252,7 +341,7 @@ export class VoiceCommandSession {
           api.cancelTurn(turnId, 'No voice-callable local candidate.')
         }
         this.resolvingTurn = undefined
-        const named = namedThreadCommand(text, original)
+        const named = namedThreadCommand(text, original, this.context())
         if (named?.kind === 'ambiguous') return this.fail(id, t('multimodal.ambiguousTarget'), 'unsupported')
         return await this.askAssistant(id, named?.text ?? text, original, named?.id)
       }
@@ -264,8 +353,15 @@ export class VoiceCommandSession {
 
   private async askAssistant(id: string, text: string, snapshot: InteractionSnapshot, namedTarget?: string) {
     const { api, bridge, t } = this.context()
-    const turn = this.assistant = bridge.begin({ text })
-    const request = createAssistantRequest(turn.context)
+    let turn: AiBridgeTurn
+    let request: ReturnType<typeof createAssistantRequest>
+    try {
+      turn = this.assistant = bridge.begin({ text })
+      request = createAssistantRequest(turn.context)
+    } catch (error) {
+      if (error instanceof RangeError) return this.fail(id, t('multimodal.unrecognized'), 'unsupported')
+      throw error
+    }
     const response = await window.desktop?.resolveOmniIntent?.({ requestId: id, utterance: request.utterance, prompt: request.prompt })
       .catch(() => undefined)
     if (this.active !== id || this.assistant !== turn) return
@@ -353,19 +449,21 @@ export class VoiceCommandSession {
     const { api, t } = this.context()
     const targets = [command.targetId]
     const expires = Math.min(command.createdAt + 30_000, deadline ?? Infinity)
+    const binding = confirmationBinding(command)
+    if (!binding || !Number.isFinite(expires) || Date.now() >= expires) return this.fail(id, t('multimodal.candidateExpired'))
     const preview = await this.context().preview(command)
     if (id !== this.active) return
     if ('error' in preview) return this.fail(id, preview.error)
     if (Date.now() >= expires || !this.matchesOrigin(api.getSnapshot()) || scopeOf(snapshot, targets) !== scopeOf(api.getSnapshot(), targets)) return this.fail(id, t('multimodal.candidateExpired'))
     this.pending = {
-      kind: 'confirm', requestId: id, turnId: command.turnId, command, key: preview.key,
+      kind: 'confirm', requestId: id, turnId: command.turnId, command, key: preview.key, binding,
       scope: scopeOf(snapshot, targets), expires,
     }
     this.reply(id, { status: 'needs_confirmation', message: preview.message })
   }
 
   async respond({ id, action, candidateId, step }: VoiceCommandResponseRequest) {
-    if (id !== this.active || (step !== undefined && step !== this.step)) return
+    if (id !== this.active || (step ?? (action === 'cancel' ? this.step : 0)) !== this.step) return
     const { api, t } = this.context()
     const pending = this.pending
     if (!pending && action !== 'cancel') return
@@ -379,17 +477,24 @@ export class VoiceCommandSession {
     try {
       if (!valid()) return this.fail(id, t('multimodal.candidateExpired'))
       if (pending.kind === 'confirm' && action === 'confirm') {
-        const { command } = pending
+        const current = () => api.getTurn(pending.command.turnId)?.pendingCommand
+        const command = current()
+        if (!command || confirmationBinding(command) !== pending.binding) return this.fail(id, t('multimodal.candidateExpired'))
         const preview = await this.context().preview(command)
-        if (!valid() || api.getTurn(command.turnId)?.pendingCommand?.commandId !== command.commandId || 'error' in preview || preview.key !== pending.key) {
+        if (!valid() || confirmationBinding(current()) !== pending.binding || 'error' in preview || preview.key !== pending.key) {
           return this.fail(id, t('multimodal.candidateExpired'))
         }
         if (this.assistant) {
           if (this.assistant.turnId !== command.turnId) return this.fail(id, t('multimodal.candidateExpired'))
           const receipt = await this.context().bridge.confirm(command.turnId)
+          if (receipt.turnId !== command.turnId) return this.fail(id, t('multimodal.candidateExpired'))
           return this.reply(id, mapBridgeReceipt(receipt, t))
         }
-        return this.reply(id, mapConfirmation(await api.confirmTurn(command.turnId), t))
+        const result = await api.confirmTurn(command.turnId, { confirmedBy: 'gui', expiresAt: pending.expires })
+        if (result.turnId !== command.turnId || result.commandId !== command.commandId) {
+          return this.fail(id, t('multimodal.checkOutcome'))
+        }
+        return this.reply(id, mapConfirmation(result, t))
       }
       if (pending.kind !== 'choose' || action !== 'choose') return this.fail(id, t('multimodal.noCandidate'))
       const choice = pending.choices.find((item) => item.id === candidateId)

@@ -1,0 +1,6 @@
+[
+  { "from": "模形设置", "to": "模型设置", "target": "settings.general", "reviewed": true },
+  { "from": "资料裤", "to": "资料库", "target": "library", "reviewed": true },
+  { "from": "智能题设置", "to": "智能体设置", "target": "settings.agent", "reviewed": true },
+  { "from": "网站连结", "to": "网站连接", "target": "settings.website-bindings", "reviewed": true }
+]

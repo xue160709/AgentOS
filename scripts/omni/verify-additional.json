@@ -1,0 +1,20 @@
+[
+  ["H01","unseen2","劳驾，帮我前往模型与工具","settings.general"],
+  ["H02","unseen2","我想切换到联网搜索设置","settings.search"],
+  ["H03","unseen2","麻烦你带我到网站绑定设置吧","settings.website-bindings"],
+  ["H04","unseen2","请帮我进入常规设置","settings.skills"],
+  ["H05","unseen2","帮我看看软件更新吧","settings.updates"],
+  ["H06","unseen2","请你调出全局搜索窗口","search.all"],
+  ["H07","unseen2","请打开一下本地资料库","library"],
+  ["H08","unseen2","可以带我去记忆中心吗","memory"],
+  ["H09","unseen2","麻烦你查看一下智能体状态","agent-status"],
+  ["H10","unseen2","请帮我显示项目文件树","side-panel.files"],
+  ["H11","unseen2","在记忆里搜索「第2页  / A+B」","query.memory","第2页  / A+B"],
+  ["H12","unseen2","能不能帮我归档这个对话","confirm.archive"],
+  ["H13","unseen2-negative","暂时请别打开全局搜索窗口","reject"],
+  ["H14","unseen2-negative","请不要帮我进入网站绑定设置","reject"],
+  ["H15","unseen2-negative","打开资料库，然后再打开记忆中心","reject"],
+  ["H16","unseen2-negative","先别给我收起侧栏","reject"],
+  ["H17","unseen2-negative","我想知道怎么才能打开模型与工具？","question"],
+  ["H18","unseen2-negative","打开项目文件树并归档当前对话","reject"]
+]

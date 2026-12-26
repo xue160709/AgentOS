@@ -48,6 +48,7 @@ type AppSearchModalProps = {
   projectSkills: AgentContextSlashItem[]
   threadRunStates: Record<string, ThreadRunState>
   initialScope: AppSearchScope
+  scopeRevision?: number
   initialQuery?: string
   onClose: () => void
   onOpenFile: (item: ProjectFileSearchItem, projectId?: string, findQuery?: string) => void
@@ -117,6 +118,7 @@ export function AppSearchModal({
   projectSkills,
   threadRunStates,
   initialScope,
+  scopeRevision,
   initialQuery = '',
   onClose,
   onOpenFile,
@@ -187,10 +189,12 @@ export function AppSearchModal({
   const lookup = useMemoryLookup(memorySource, targetProjects,
     scope === 'memory' || scope === 'all' ? trimmedQuery : '', includeArchived, recentDays)
 
+  // An explicit request can repeat the original scope after a manual tab switch.
+  // Keep any typed query when the new request only names a scope.
   useEffect(() => {
     setScope(initialScope)
     setFindRequest(undefined)
-  }, [initialScope])
+  }, [initialScope, scopeRevision])
 
   useEffect(() => {
     requestAnimationFrame(() => {
@@ -608,7 +612,7 @@ export function AppSearchModal({
 
   return (
     <div className="app-search-overlay" onMouseDown={(event) => event.currentTarget === event.target && onClose()}>
-      <section className="app-search-panel" role="dialog" aria-modal="true" aria-labelledby="app-search-title" onMouseDown={(event) => event.stopPropagation()}>
+      <section className="app-search-panel" role="dialog" aria-modal="true" aria-labelledby="app-search-title" data-search-scope={scope} onMouseDown={(event) => event.stopPropagation()}>
         <h2 className="sr-only" id="app-search-title">
           {placeholder}
         </h2>

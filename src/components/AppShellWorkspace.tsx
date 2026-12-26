@@ -276,7 +276,9 @@ export function AppShellWorkspace({
   useEffect(() => {
     if (activeViewId !== 'memory') setMemoryRequest(undefined)
   }, [activeViewId])
-  const [searchRequest, setSearchRequest] = useState<{ scope: AppSearchScope; query?: string; id: number }>({ scope: 'all', id: 0 })
+  const [searchRequest, setSearchRequest] = useState<{ scope: AppSearchScope; query?: string; id: number; revision: number }>({
+    scope: 'all', id: 0, revision: 0,
+  })
   const [agentSettingsOpen, setAgentSettingsOpen] = useState(false)
   const [agentSettingsPanel, setAgentSettingsPanel] = useState<AgentSettingsPanelId>('project')
   const [agentStatusOpen, setAgentStatusOpen] = useState(false)
@@ -288,6 +290,7 @@ export function AppShellWorkspace({
   const filePaneRef = useRef<AppFileTreePaneHandle>(null)
   const filePreviewRequestRef = useRef(0)
   const agentStatusRequestSeqRef = useRef(0)
+  const statusReceipt = useRef<{ snapshot: ClaudeAgentStatusSnapshot; onRead: () => void } | undefined>(undefined)
   const autoContextRefreshKeysRef = useRef<Set<string>>(new Set())
   const agentMode = useWorkspaceAgentMode(activeProject)
   const activeThreadRunning = Boolean(activeThread && threadRunStates[activeThread.id])
@@ -297,6 +300,12 @@ export function AppShellWorkspace({
   const activeThreadCwd = useThreadChatSelector(activeThread?.id, (chatState) => chatState.cwd)
   const agentStatusCwd = projectAgentContextRoot(activeProject, activeThread ? activeThreadCwd : undefined)
   const agentStatusSnapshot = selectedAgentStatus(agentStatusReply, agentStatusCwd, activeThread?.id)
+  useLayoutEffect(() => {
+    const receipt = statusReceipt.current
+    if (!receipt || agentStatusLoading) return
+    statusReceipt.current = undefined
+    if (agentStatusOpen && agentStatusSnapshot === receipt.snapshot) receipt.onRead()
+  }, [agentStatusOpen, agentStatusLoading, agentStatusSnapshot])
   const legacyClaude = useThreadChatSelector(activeThread?.id, isLegacyClaudeThread)
   // Only subscribe while the popover is open. The selector caches by thread snapshot.
   const lastSharedContext = useThreadChatSelector(agentStatusOpen ? activeThread?.id : undefined,
@@ -384,7 +393,9 @@ export function AppShellWorkspace({
   const openSearch = useCallback((scope: AppSearchScope, query?: string) => {
     // A new spoken query replaces an open search. Switching tabs manually
     // keeps the text that is already in the search box.
-    setSearchRequest((previous) => ({ scope, query, id: previous.id + (query ? 1 : 0) }))
+    setSearchRequest(previous => ({
+      scope, query, id: previous.id + (query ? 1 : 0), revision: previous.revision + 1,
+    }))
     setSearchOpen(true)
   }, [])
 
@@ -404,9 +415,10 @@ export function AppShellWorkspace({
     setAgentSettingsOpen(true)
   }, [activeViewId])
 
-  const refreshAgentStatus = useCallback(async (refresh = false) => {
+  const refreshAgentStatus = useCallback(async (refresh = false, onRead?: () => void) => {
     const getStatus = window.claudeChat?.getStatus
     const requestSeq = ++agentStatusRequestSeqRef.current
+    statusReceipt.current = undefined
     if (!getStatus || agentStatusRequest.cwd === undefined) {
       setAgentStatusSnapshot(null)
       setAgentStatusLoading(false)
@@ -419,7 +431,9 @@ export function AppShellWorkspace({
         window.desktop?.getAgentModeSettings?.(agentStatusRequest.cwd).catch(() => undefined),
       ])
       if (agentStatusRequestSeqRef.current === requestSeq) {
-        setAgentStatusSnapshot(withProjectMcpProbeStatus(snapshot, agentModeResult))
+        const received = withProjectMcpProbeStatus(snapshot, agentModeResult)
+        if (onRead) statusReceipt.current = { snapshot: received, onRead }
+        setAgentStatusSnapshot(received)
       }
     } catch {
       if (agentStatusRequestSeqRef.current === requestSeq) setAgentStatusSnapshot(null)
@@ -481,8 +495,9 @@ export function AppShellWorkspace({
   useEffect(() => {
     const openStatus = (event: Event) => {
       setAgentStatusOpen(true)
-      if ((event as CustomEvent<{ refresh?: boolean }>).detail?.refresh) {
-        void refreshAgentStatus(true)
+      const detail = (event as CustomEvent<{ refresh?: boolean; onRead?: () => void }>).detail
+      if (detail?.refresh) {
+        void refreshAgentStatus(true, typeof detail.onRead === 'function' ? detail.onRead : undefined)
       }
     }
     window.addEventListener(OPEN_AGENT_STATUS_EVENT, openStatus)
@@ -789,7 +804,7 @@ export function AppShellWorkspace({
         event.stopPropagation()
         mediaRef.current(media)
       }}>
-        <main className="app-main" role="main">
+        <main className="app-main" role="main" data-project-subpage={pageTarget || navigationId ? 'true' : undefined}>
           {/* 三视图互斥：`hidden` 保留挂载以维持 Chat 内存态 / Mutually exclusive routes; `hidden` keeps Chat mounted */}
           {isRuntimeActive && activeWorkspaceTab && activeRuntimeDefinition ? <RuntimeWorkspace key={activeWorkspaceTab.id}
             tab={activeWorkspaceTab}
@@ -973,6 +988,7 @@ export function AppShellWorkspace({
           threadRunStates={threadRunStates}
           key={searchRequest.id}
           initialScope={searchRequest.scope}
+          scopeRevision={searchRequest.revision}
           initialQuery={searchRequest.query}
           onClose={() => setSearchOpen(false)}
           onOpenFile={openSearchFileResult}

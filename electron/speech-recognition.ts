@@ -77,6 +77,7 @@ export class MacSpeechRecognitionService {
     generation: number
     ready?: (accepted: boolean) => void
     finalized: boolean
+    finalText?: string
   }
 
   constructor(private readonly notifyMain?: (captureId: string) => boolean) {}
@@ -116,6 +117,15 @@ export class MacSpeechRecognitionService {
   private invalidateVoiceCapture() {
     this.commandCapture?.ready?.(false)
     this.commandCapture = undefined
+  }
+
+  // 只有原始听写可用导航纠错。编辑后的命令继续按用户提交的字面值处理。
+  isOriginalVoiceFinal(owner: number, id: string | undefined, text: string, transcriptEdited?: true) {
+    const capture = this.commandCapture
+    if (!capture?.finalized || capture.owner !== owner || capture.id !== id) return false
+    // 只撤销原文资格，保留 capture 的归属校验和单次消费。
+    if (transcriptEdited) capture.finalText = undefined
+    return capture.finalText !== undefined && capture.finalText === text
   }
 
   // 终稿可以编辑，归属只消费一次。即使录音已回到 idle，关窗仍会吊销它。
@@ -380,7 +390,10 @@ export class MacSpeechRecognitionService {
       this.finalReceived = true
       const capture = this.activeConsumer === 'voice-command' ? this.commandCapture : undefined
       if (this.activeConsumer === 'voice-command' && (!capture || capture.generation !== generation)) return
-      if (capture) capture.finalized = true
+      if (capture) {
+        capture.finalized = true
+        capture.finalText = payload.text
+      }
       this.emit({ type: 'final', text: payload.text, generation, captureId: capture?.id })
       return
     }

@@ -1,4 +1,4 @@
-import type { VoiceCommandExecutionResult, VoiceCommandResponseRequest } from '../src/desktop-types'
+import type { OmniDirectoryResult, VoiceCommandExecutionResult, VoiceCommandResponseRequest } from '../src/desktop-types'
 
 // 命令窗一次只能等待一个操作。先登记再转发，避免同步回执、快捷键和窗口重开造成重复投递。
 export class VoiceCommandGate {
@@ -9,6 +9,8 @@ export class VoiceCommandGate {
     withdrawn?: boolean
     intentStarted?: boolean
     intent?: AbortController
+    navigation?: { utterance: string; verbatim: boolean }
+    navigationPending?: boolean
   }
   private timeout?: ReturnType<typeof setTimeout>
   private readonly seen = new Set<string>()
@@ -19,18 +21,36 @@ export class VoiceCommandGate {
     private readonly decisionMs = 30_000,
   ) {}
 
-  begin(id: string) {
+  begin(id: string, navigation?: { utterance: string; verbatim: boolean }) {
     if (this.active || this.seen.has(id)) return false
     this.seen.add(id)
     if (this.seen.size > 256) this.seen.delete(this.seen.values().next().value!)
-    this.active = { id, step: 0 }
+    this.active = { id, step: 0, navigation }
     this.arm()
     return true
   }
 
+  // Resolve once against the original panel request. A renderer cannot provide
+  // a replacement transcript, file name or permission to apply corrections.
+  async resolveNavigation(id: string, resolve: (utterance: string, verbatim: boolean) => Promise<OmniDirectoryResult>) {
+    const active = this.active
+    if (!active || active.id !== id || active.step || active.decision || active.intentStarted ||
+        active.withdrawn || !active.navigation) return null
+    const { utterance, verbatim } = active.navigation
+    active.navigation = undefined
+    active.navigationPending = true
+    try {
+      const target = await resolve(utterance, verbatim)
+      if (active !== this.active || active.withdrawn || active.step || active.decision || active.intentStarted) return null
+      return target
+    } finally {
+      active.navigationPending = false
+    }
+  }
+
   async resolveIntent<T>(id: string, query: (abort: AbortController) => Promise<T>): Promise<T | undefined> {
     const active = this.active
-    if (!active || active.id !== id || active.decision || active.intentStarted || active.withdrawn) return
+    if (!active || active.id !== id || active.decision || active.intentStarted || active.withdrawn || active.navigationPending) return
     active.intentStarted = true
     const controller = active.intent = new AbortController()
     try {
@@ -77,7 +97,7 @@ export class VoiceCommandGate {
     }
     // A pending query has not dispatched an action. Never claim an in-flight
     // business operation was cancelled just because the window was hidden.
-    if (this.active?.decision || this.active?.intent) this.expireCurrent(true)
+    if (this.active?.decision || this.active?.intent || this.active?.navigationPending) this.expireCurrent(true)
   }
 
   private arm() {

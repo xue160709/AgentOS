@@ -3,9 +3,11 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { build } from 'esbuild'
+import { prepareCatalog } from './omni/prepare.mjs'
 
 const dir = 'test-results/voice-reliability/dev'
 fs.mkdirSync(dir, { recursive: true })
+await prepareCatalog(dir)
 // Keep the bridge in sync with the renderer without rebuilding or replacing a running app.
 await build({
   entryPoints: ['electron/preload.ts'], bundle: true, platform: 'node', format: 'cjs',

@@ -1,4 +1,4 @@
 interface:
   display_name: "OmniUI Skill"
-  short_description: "接入或升级 React 项目的 OmniUI，验证语音、确认与回执"
-  default_prompt: "使用 $omniui 核对已安装版本和现有业务动作，按要求完成接入或升级并验证关键交互。"
+  short_description: "生成跨页界面目录，优化上下文，接入 React SDK 并验证语音直达"
+  default_prompt: "使用 $omniui 核对现有界面、跨页能力、已安装版本和业务动作，按要求完成接入或升级并验证关键交互。"

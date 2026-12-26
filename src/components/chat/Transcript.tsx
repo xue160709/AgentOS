@@ -397,7 +397,9 @@ function handleTranscriptLayoutToggle(
  */
 const LiveProcessDuration = memo(function LiveProcessDuration({ startedAt }: { startedAt: number }) {
   const now = useLiveNow(true)
-  return <span>{formatDuration(Math.max(1, now - startedAt))}</span>
+  // A ticking duration cannot identify a target. Keep its parent status and
+  // controls observable so a real change still invalidates pending commands.
+  return <span data-testid="chat-live-duration" data-mm-ignore="true">{formatDuration(Math.max(1, now - startedAt))}</span>
 })
 
 function responseLabelKey(status: ChatMessageItem['status']) {

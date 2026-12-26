@@ -56,22 +56,71 @@ const ANSWER_PATTERNS = [
 const composerPrefix = /^(?:发送(?:消息)?|提交消息|输入|在输入框输入|把输入框设为|send(?: message)?\b|submit message\b|type\b|write\b|set composer to\b)/i
 const urlPrefix = /^(?:打开|访问|进入|open |visit |go to )\s*(?:[a-z][\w+.-]*:|\/\/|[\w.-]+\.[a-z]{2,}(?:[/:?#]|$))/i
 
-// Require an explicit scope and a delimiter, or “在…里搜…”. A bare
-// “搜索设置” still opens preferences rather than searching for the word 设置.
+// Only the host determines where the scope ends and the literal query starts.
+// A malformed payload must not fall back to a query-free navigation rule.
 const searchScopes: Record<string, string> = {
   全局: 'all', 当前项目: 'all', 项目文件: 'files', 文件: 'files', 对话: 'chats', 聊天: 'chats', 会话: 'chats',
   消息: 'messages', 聊天记录: 'messages', 项目记忆: 'memory', 记忆: 'memory', 知识: 'memory',
   任务: 'tasks', 技能: 'skills', files: 'files', chats: 'chats', messages: 'messages', tasks: 'tasks',
-  skills: 'skills', memory: 'memory',
+  skills: 'skills', memory: 'memory', threads: 'chats', knowledge: 'memory', 'chat history': 'messages', 'current project': 'all',
+}
+const scopePrefix = new RegExp('^(' + Object.keys(searchScopes).sort((a, b) => b.length - a.length).join('|') + ')', 'iu')
+const searchQuotes: Record<string, string> = { '「': '」', '『': '』', '“': '”', '‘': '’', '"': '"', "'": "'" }
+const ambiguousSearch = { error: 'ambiguousSearch' } as const
+const emptySearch = { error: 'emptySearch' } as const
+
+function searchPayload(name: string, raw: string):
+  | { scope: string; query: string }
+  | { error: 'ambiguousSearch' | 'emptySearch' | 'invalidSearchLength' } {
+  const key = name.toLowerCase()
+  if (!Object.hasOwn(searchScopes, key)) return ambiguousSearch
+  const value = raw.trim().replace(/^[:：]\s*/, '').replace(/([」』”’"'])\s*[。！？.!?]$/u, '$1')
+  const end = searchQuotes[value[0]]
+  let query = value
+  if (end) {
+    // A closing quote followed by more text is not a single literal.
+    if (value.length < 2 || value.indexOf(end, 1) !== value.length - 1) return ambiguousSearch
+    query = value.slice(1, -1)
+  } else if (/[「」『』“”‘’"']/u.test(value)) {
+    return ambiguousSearch
+  }
+  if (!query.trim()) return emptySearch
+  if (/[\r\n]/u.test(query) || query.length > 512) return { error: 'invalidSearchLength' } as const
+  return { scope: searchScopes[key], query }
 }
 
-export function parseVoiceSearch(text: string) {
-  const parts = text.match(/^在\s*(\S{2,4}?)(?:里|中)(?:搜索|搜|查找|找)(?:一下)?\s*(.+)$/u)
-    ?? text.match(/^(?:搜索|搜|查找|找)(?:一下)?\s*(\S{2,4}?)(?:\s+|\s*[:：]\s*|(?=[「『“"']))(.+)$/u)
-    ?? text.match(/^(全局)搜索\s*[:：]?\s*(.+)$/u)
-    ?? text.match(/^(?:search|find)\s+(files|chats|messages|tasks|skills|memory)\s+(?:for\s+)?(.+)$/i)
-  if (!parts || !Object.prototype.hasOwnProperty.call(searchScopes, parts[1].toLowerCase())) return
-  return { scope: searchScopes[parts[1].toLowerCase()], query: parts[2].trim() }
+export function parseVoiceSearch(utterance: string) {
+  const text = stripRequestWords(utterance)
+  const located = /^在\s*(\S+?)\s*(?:里|中)(?:面)?\s*(?:帮我|请你?|给我|替我|麻烦你?)?\s*(?:搜索|搜|查找|找)(?:一下)?([\s\S]*)$/u.exec(text)
+  if (located) return searchPayload(located[1], located[2])
+
+  const command = /^(全局搜索|搜索|搜|查找|找|search\b|find\b)(?:一下)?([\s\S]*)$/iu.exec(text)
+  if (!command) return
+  const [, verb, raw] = command
+  const tail = raw.trim()
+  // Retain the existing page rules for 搜索文件, search settings, etc.
+  if (!tail || /^(?:设置|settings)\s*[。！？.!?]?$/iu.test(tail)) return
+  if (/^[:：「『“‘"']/u.test(tail)) return searchPayload('全局', tail)
+  const english = /^(?:search|find)$/i.test(verb)
+  if (english && /^for(?:\s+|$)/i.test(tail)) return searchPayload('全局', tail.slice(3))
+  const about = /^(?:有关|关于|包含)\s*([「『“‘"'][\s\S]*?)\s*的\s*(\S+?)[。！？.!?]?$/u.exec(tail)
+  if (about) return searchPayload(about[2], about[1])
+  const area = scopePrefix.exec(tail)?.[1]
+  if (area && verb !== '全局搜索') {
+    const rest = tail.slice(area.length)
+    if (!rest || /^[。！？.!?，,]+$/u.test(rest)) return
+    const within = /^(?:里|中)(?:面)?(?:的|(?=[\s:：「『“‘"']|$))([\s\S]*)$/u.exec(rest)
+    if (within) return searchPayload(area, within[1])
+    if (/^[\s:：「『“‘"']/u.test(rest)) {
+      const term = english ? rest.trimStart().replace(/^for(?:\s+|$)/i, '') : rest
+      return searchPayload(area, term)
+    }
+  }
+  if (/[「」『』“”‘’"']/u.test(tail)) return ambiguousSearch
+  // Questions and bare scope names are not requests for a literal query.
+  if (/(?:有什么用|是做什么的|有什么功能|支持哪些范围)[?？。]?$/u.test(tail) ||
+      ANSWER_PATTERNS.some(pattern => pattern.test(tail)) || AGENT_TASK_PATTERNS.some(pattern => pattern.test(text))) return
+  if (verb === '全局搜索' || (!area && /^\s/u.test(raw))) return searchPayload('全局', tail)
 }
 
 export function isComposerQuestion(text: string) {
@@ -97,6 +146,10 @@ export function voiceSafetyBlock(text: string): 'negative' | 'multiple' | 'exter
   // A fully quoted payload is literal. A trailing correction after its closing
   // quote still takes priority over the request to send.
   if (composerPrefix.test(text) && /^\s*[:：]?\s*(?:「[^」]*」|『[^』]*』|“[^”]*”|"[^"]*"|'[^']*')$/u.test(text.replace(composerPrefix, ''))) return
+  if (/[「『“‘"']/u.test(text)) {
+    const search = parseVoiceSearch(text)
+    if (search && 'query' in search) return
+  }
   if (urlPrefix.test(text) && !/[，；。](?:然后|接着|再|别|不要|算了|打开)/.test(text) && !/\s/.test(text.replace(/^(?:打开|访问|进入|open |visit |go to )\s*/i, ''))) return
   const negative = /^(?:(?:先|暂时|千万|请|你|我|还是|现在|能不能|麻烦|就|都|再|可|帮我|算了)[，,\s]*)*(?:别|不发|不要|不用|不许|取消发送|禁止|停止执行|取消操作|取消刚才|算了|不想|不需要|没让|不是让|不是要|无需|不准|不用了)|^(?:do not|don['’]t|never|cancel|stop)\b/i
   const correction = /(?:(?:这条|这一句|这个|这段话)别|先别|算了|不要|别再|别把|不用|不想|不必|别去|勿|[，,。；;]\s*(?:不[，,]\s*)?别)(?:帮我)?(?:打开|发|归档|关|置顶|切换|运行|执行|修改|删除|启用|禁用|开)|[，,。；;]\s*(?:算了|取消|等等|停下|先不要|不对|算了算了)(?:[，,。；;]|别|不|$)/u
@@ -109,7 +162,7 @@ export function voiceSafetyBlock(text: string): 'negative' | 'multiple' | 'exter
 
 function stripRequestWords(value: string) {
   return value.trim()
-    .replace(/^(?:(?:嗯|呃|那个|麻烦(?:你)?|劳驾|请(?:你)?|能不能|可以|能否|能(?=帮我)|帮我|替我|给我|我想要?|我需要|我要)[，,\s]*)+(?=打开|看|查|配置|搜|显示|隐藏|收|展开|关|刷新|更新|检查|切|换|回|返|进|新|建|创|开|再|设置|把|将|置顶|取消|归档|输入|在输入框|发|运行|执行|用|启|禁|访问|截|调|解释|总结|帮我|来|去|找|跳|到|让我|不要|别|先|跑|带我|另起|另开|改用|在.+(?:里|中)(?:搜|查找|找))/u, '')
+    .replace(/^(?:(?:嗯|呃|那个|麻烦(?:你)?|劳驾|请(?:你)?|能不能|可以|能否|能(?=帮我)|帮我|替我|给我|我想要?|我需要|我要)[，,\s]*)+(?=打开|看|查|配置|搜|显示|隐藏|收|展开|关|刷新|更新|检查|切|换|回|返|进|新|建|创|开|再|设置|把|将|置顶|取消|归档|输入|在输入框|发|运行|执行|用|启|禁|访问|截|调|解释|总结|帮我|来|去|找|跳|到|让我|不要|别|先|跑|带我|另起|另开|改用|在.+(?:里|中)(?:面)?\s*(?:帮我|请你?|给我|替我|麻烦你?)?\s*(?:搜|查找|找))/u, '')
     .replace(/^(?:please\s+|(?:could|can|would) you (?:please )?)/i, '')
     .trim()
 }
@@ -124,7 +177,7 @@ export function normalizeVoiceCommand(value: string): string {
     return text.replace(/([」』”])\s*[。！？]$/, '$1').replace(/^(发送(?:消息)?|提交消息|send(?: message)?)[。！!]$/i, '$1')
   }
   if (urlPrefix.test(text)) return text.replace(/[。！]$/, '')
-  if (parseVoiceSearch(text)) return text.replace(/([」』”])\s*[。！？]$/, '$1')
+  if (parseVoiceSearch(text)) return text
   const simple = text.replace(/\s+/g, ' ').replace(/[。！!，,？?.]+$/u, '')
     .replace(/(?:[，, ]*(?:一下(?:子)?|一下下|好吗|好不好|行吗|可以吗|谢谢你?|啊|吧|呗|呀|嘛|啦|吗))+$|(?<=项目|对话|会话)去$/u, '').trim()
     .replace(/^(打开|查看|搜|搜索|收起|刷新|更新|显示|隐藏|关掉|关闭|运行|执行|切换|切到|展开|新建|创建|进入|检查|找|跑)一下/, '$1')
@@ -188,8 +241,12 @@ function normalizeObjects(text: string) {
     .replace(/^(关掉|关闭|禁用|启用|打开)(?:这个|当前|本)?项目(?:的|里的?|中的?)\s*(.+?)\s*(?:MCP(?:\s*服务)?|服务)$/i, '$1这个项目的$2')
     .replace(/^(关掉|关闭|禁用|启用|打开)(?:当前|本)项目(?:的|里的?|中的?)\s*(.+)$/i, '$1这个项目的$2')
     .replace(/^(打开|关闭|归档|切换到|置顶|取消置顶)(.+)(?:会话|聊天)$/, '$1$2对话')
-    .replace(/^(打开|关闭|归档|切换到|置顶|取消置顶)(?:名)?叫(?:做)?(.+)的(对话|项目)$/, '$1$2$3')
-    .replace(/^(置顶|取消置顶|归档|关闭)(?:本|此|这条|这个|这一个)(对话|项目)$/, '$1当前$2')
+    // A title introduced by “名叫” is literal even when the title is “这个”.
+    .replace(/^(打开|关闭|归档|切换到|置顶|取消置顶)(?:名)?叫(?:做)?(.+)的(对话|项目)$/, (_, verb: string, name: string, noun: string) =>
+      verb + (noun === '对话' ? '「' + name + '」' : name) + noun)
+    // Keep a thread pointer distinct from an explicit request for the active chat.
+    .replace(/^(置顶|取消置顶|归档|关闭)(本|此|这(?:一)?[条个])(对话|项目)$/, (_, verb: string, ref: string, noun: string) =>
+      verb + (noun === '对话' && ref.startsWith('这') ? '这个' : '当前') + noun)
     .replace(/^(?:打个|截个|截张|截一下)(?:屏|图)$/, '截屏')
     .replace(/^(?:帮忙)?(?:截个图|截屏|截图)(?:并|然后)?(?:拷贝|复制)(?:到)?剪贴板$/, '截图并复制到剪贴板')
     .replace(/^(?:打开)?(?:第)?(上一个|下一个)(?:的)?(?:对话|会话|聊天)$/, '打开$1对话')

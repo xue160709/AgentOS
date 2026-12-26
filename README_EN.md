@@ -181,7 +181,7 @@ npm run dev
 
 ### Requirements
 
-- Node.js 18+
+- Node.js 22+ for the build and OmniUI directory checks
 - npm
 
 ### Commands
@@ -193,6 +193,9 @@ npm run dev
 | `npm run test:electron` | Run Electron tests |
 | `npm run test:home-plugin` | Validate Home Plugin structure |
 | `npm run build:local` | Build local installers without publishing |
+| `npm run test:omni` | Check voice commands, confirmations, interface discovery and ASAR loading |
+| `npm run verify:omni-discovery` | Replay simulated transcripts in isolated background windows after a build |
+| `npm run verify:omni-coverage` | After building both fixtures, [verify navigation, selection, confirmation and business effects](scripts/omni/README.md) offscreen |
 | `npm run build` | Build and package with electron-builder |
 | `npm run release` | Build and publish to GitHub Releases |
 

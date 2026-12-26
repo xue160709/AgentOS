@@ -121,6 +121,7 @@ export const DESKTOP_INVOKE_CHANNELS = {
   showItemInFolder: 'desktop:show-item-in-folder',
   openPath: 'desktop:open-path',
   openExternal: 'desktop:open-external',
+  resolveOmniNavigation: 'desktop:omni-navigation:resolve',
   resolveOmniIntent: 'desktop:omni-intent:resolve',
   openApp: 'desktop:system:open-app',
   copyPngToClipboard: 'desktop:copy-png-to-clipboard',

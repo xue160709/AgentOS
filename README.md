@@ -195,7 +195,7 @@ npm run dev
 
 ### 环境要求
 
-- Node.js 18+
+- Node.js 22+（含 OmniUI 界面目录生成与校验）
 - npm
 
 ### 常用命令
@@ -207,6 +207,9 @@ npm run dev
 | `npm run test:electron` | 运行 Electron 相关测试 |
 | `npm run test:home-plugin` | 校验 Home Plugin 结构 |
 | `npm run build:local` | 本地打包，不发布到 GitHub |
+| `npm run test:omni` | 在隔离数据上验证语音命令、确认、界面目录与 ASAR 读取 |
+| `npm run verify:omni-discovery` | 构建后在后台回放模拟语音终稿，读回实际页面。[使用与验证](scripts/omni/README.md) |
+| `npm run verify:omni-coverage` | 生产与开发夹具构建后，离屏验证导航、选区、确认与业务结果，生成私有覆盖报告 |
 | `npm run build` | 构建并通过 electron-builder 打包 |
 | `npm run release` | 构建并发布到 GitHub Releases |
 

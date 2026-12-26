@@ -268,6 +268,7 @@ function ProjectSurface({ project, navigationId, publishMenu, locale, resume, in
 function BoundHome(props: Props & { locale: AppLocale }) {
   const { project, locale } = props
   const strings = copy[locale]
+  const updateLabel = locale === 'en' ? 'Update page' : '更新页面'
   const [warning, setWarning] = useState('')
   const [edited, setEdited] = useState(false)
   async function update() {
@@ -299,8 +300,9 @@ function BoundHome(props: Props & { locale: AppLocale }) {
   return <section className="project-app-home" aria-label={project.name}>
     {edited && <div className="project-app-home__notice" role="status">
       <span>{locale==='en'?'Page source changed. Save your work before updating.':'页面源码有变化，请先保存编辑。'}</span>
-      <button type="button" className="btn btn-ghost btn-compact" onClick={()=>void update()}>
-        {locale==='en'?'Update page':'更新页面'}
+      <button type="button" className="btn btn-ghost btn-compact" data-mm-label={updateLabel}
+        data-mm-ignore="true" data-mm-sensitive="true" onClick={() => void update()}>
+        {updateLabel}
       </button>
     </div>}
     {warning && <div className="project-app-home__notice"  role="alert">

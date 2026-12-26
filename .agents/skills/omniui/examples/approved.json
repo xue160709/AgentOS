@@ -1,0 +1,7 @@
+{
+  "sources":["index.html"],
+  "public":[
+    {"kind":"Capability","id":"orders","page":"/orders","label":"历史订单","search":"product","returns":"product,eligible","proof":{"reviewed":true}},
+    {"kind":"Control","id":"query","page":"/orders","component":"OrderSearch","role":"button","effect":"按商品名过滤当前账户的订单","proof":{"reviewed":true,"sourceId":"query"}}
+  ]
+}

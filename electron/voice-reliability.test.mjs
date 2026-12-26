@@ -342,9 +342,77 @@ test('AC-OMNI3-002/004: capture waits for the main provider, consumes only one f
   inject({ type: 'partial', text: '迟到的中间稿', generation })
   inject({ type: 'status', status: 'idle', generation })
   assert.deepEqual(voice.events.filter(e => e.text).map(e => [e.text, e.captureId]), [['需要编辑', request]])
+  assert.equal(service.isOriginalVoiceFinal(main.id, request, '需要编辑'), false)
+  assert.equal(service.isOriginalVoiceFinal(voice.id, 'another', '需要编辑'), false)
+  assert.equal(service.isOriginalVoiceFinal(voice.id, request, '编辑过的终稿'), false)
+  assert.equal(service.isOriginalVoiceFinal(voice.id, request, '重复终稿'), false)
+  assert.equal(service.isOriginalVoiceFinal(voice.id, request, '需要编辑'), true)
   assert.equal(service.consumeVoiceCapture(main.id, request), false)
   assert.equal(service.consumeVoiceCapture(voice.id, request), true)
+  assert.equal(service.isOriginalVoiceFinal(voice.id, request, '需要编辑'), false)
   assert.equal(service.consumeVoiceCapture(voice.id, request), false)
+})
+
+test('AC-04: editing a transcript revokes correction even after undo, without releasing the capture', { skip: process.platform !== 'darwin' }, async () => {
+  const { service, main, voice, inject } = speechFixture()
+  const original = '  打开资料裤 '
+  const dictate = async () => {
+    const { generation, ok } = await service.start(voice, { consumer: 'voice-command' })
+    assert.ok(ok)
+    inject({ type: 'status', status: 'listening', generation })
+    inject({ type: 'final', text: original, generation })
+    inject({ type: 'status', status: 'idle', generation })
+    return voice.events.findLast(event => event.type === 'final').captureId
+  }
+  const first = await dictate()
+  assert.equal(service.isOriginalVoiceFinal(main.id, first, original, true), false)
+  assert.equal(service.isOriginalVoiceFinal(voice.id, 'other', original, true), false)
+  assert.equal(service.isOriginalVoiceFinal(voice.id, first, original), true)
+  assert.equal(service.isOriginalVoiceFinal(voice.id, first, original.trim()), false)
+  assert.equal(service.isOriginalVoiceFinal(voice.id, first, original + ' '), false)
+  assert.equal(service.isOriginalVoiceFinal(voice.id, first, original, true), false)
+  assert.equal(service.isOriginalVoiceFinal(voice.id, first, original), false)
+  assert.equal(service.consumeVoiceCapture(main.id, first), false)
+  assert.equal(service.consumeVoiceCapture(voice.id, first), true)
+  assert.equal(service.consumeVoiceCapture(voice.id, first), false)
+  const next = await dictate()
+  assert.notEqual(next, first)
+  assert.equal(service.isOriginalVoiceFinal(voice.id, next, original), true)
+  assert.equal(service.consumeVoiceCapture(voice.id, next), true)
+  service.dispose()
+})
+
+test('AC-04: a navigation lookup consumes its own transcript once and rejects a late result', async () => {
+  const { VoiceCommandGate } = load('./voice-command-gate.ts')
+  const gate = new VoiceCommandGate(() => {})
+  const calls = []
+  let release
+  const resolve = (...args) => {
+    calls.push(args)
+    return new Promise(done => { release = done })
+  }
+  assert.ok(gate.begin('old', { utterance: '打开资料裤', verbatim: true }))
+  assert.equal(await gate.resolveNavigation('other', resolve), null)
+  const pending = gate.resolveNavigation('old', resolve)
+  assert.equal(await gate.resolveNavigation('old', resolve), null)
+  assert.deepEqual(calls, [['打开资料裤', true]])
+  assert.ok(gate.receive({ id: 'old', status: 'failed' }))
+  assert.ok(gate.begin('next', { utterance: '打开资料库', verbatim: false }))
+  release('library')
+  assert.equal(await pending, null)
+  assert.equal(await gate.resolveNavigation('next', async (text, original) => {
+    assert.equal(text, '打开资料库')
+    assert.equal(original, false)
+    return 'library'
+  }), 'library')
+  assert.ok(gate.receive({ id: 'next', status: 'success' }))
+  assert.ok(gate.begin('hidden', { utterance: '打开设置', verbatim: false }))
+  const hidden = gate.resolveNavigation('hidden', resolve)
+  assert.equal(await gate.resolveIntent('hidden', () => assert.fail('racing intent')), undefined)
+  gate.abandonDecision()
+  release('settings.general')
+  assert.equal(await hidden, null)
+  assert.equal(gate.receive({ id: 'hidden', status: 'success' }), false)
 })
 
 test('AC-OMNI3-004: cancelling the provider handshake or hiding a completed transcript revokes its source', { skip: process.platform !== 'darwin' }, async () => {

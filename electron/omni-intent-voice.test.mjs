@@ -145,28 +145,23 @@ test('AgentOS consumes one published OmniUI SDK and only its public Bridge entry
   assert.equal(typeof useAiBridge, 'function')
   const manifest = JSON.parse(read('package.json'))
   const { packages } = JSON.parse(read('package-lock.json'))
-  for (const name of ['core', 'react', 'shadcn']) {
+  const retired = '@xue160709/omni-ui-shadcn'
+  assert.equal(manifest.dependencies[retired], undefined)
+  assert.equal(packages[''].dependencies[retired], undefined)
+  assert.ok(!Object.keys(packages).some(key => key.endsWith('node_modules/' + retired)))
+  for (const name of ['core', 'react']) {
     const id = '@xue160709/omni-ui-' + name
-    assert.equal(manifest.dependencies[id], '0.3.0')
-    assert.equal(packages[''].dependencies[id], '0.3.0')
+    assert.equal(manifest.dependencies[id], '0.4.0')
+    assert.equal(packages[''].dependencies[id], '0.4.0')
     const builds = Object.entries(packages).filter(([key]) => key.endsWith('node_modules/' + id))
     assert.equal(builds.length, 1)
     const pkg = builds[0][1]
-    assert.equal(pkg.version, '0.3.0')
-    assert.equal(pkg.resolved, 'https://registry.npmjs.org/' + id + '/-/omni-ui-' + name + '-0.3.0.tgz')
+    assert.equal(pkg.version, '0.4.0')
+    assert.equal(pkg.resolved, 'https://registry.npmjs.org/' + id + '/-/omni-ui-' + name + '-0.4.0.tgz')
     assert.match(pkg.integrity, /^sha512-/)
     const installed = JSON.parse(read('node_modules/' + id + '/package.json'))
     assert.equal(installed.version, pkg.version)
-    if (name === 'react') assert.equal(installed.dependencies['@xue160709/omni-ui-core'], '0.3.0')
-    if (name === 'shadcn') {
-      assert.equal(installed.peerDependencies['@xue160709/omni-ui-react'], '^0.3.0')
-      // shadcn 发布的是 registry 源文件，不提供 JS 根入口。
-      const registry = JSON.parse(read('node_modules/' + id + '/registry/registry.json'))
-      assert.ok(registry.items.some((item) => item.name === 'multimodal-provider'))
-      for (const item of registry.items) {
-        for (const file of item.files) assert.ok(read('node_modules/' + id + '/' + file.path).trim())
-      }
-    }
+    if (name === 'react') assert.equal(installed.dependencies['@xue160709/omni-ui-core'], '0.4.0')
   }
 })
 
@@ -669,7 +664,10 @@ test('Voice command window has isolated route, shortcut, and request/result IPC'
   assert.match(voiceRenderer, /mode:\s*'auto'/)
   assert.match(voiceRenderer, /mode:\s*'command'/)
   assert.match(voiceRenderer, /mode:\s*'chat'/)
-  assert.match(voiceRenderer, /submitVoiceCommand\?\.\(\{\s*id,\s*utterance: commandText,\s*mode,\s*captureId: state\.captureId,\s*contextToken: context\.token\s*\}\)/)
+  const submission = voiceRenderer.match(/submitVoiceCommand\?\.\(\{([^}]+)\}\)/)?.[1] ?? ''
+  assert.match(submission, /id,\s*utterance: state\.captureId \? state\.finalText : commandText,\s*mode,/)
+  assert.match(submission, /captureId: state\.captureId,\s*contextToken: context\.token,/)
+  assert.match(submission, /transcriptEdited: state\.captureId && editedCapture\.current === state\.captureId \? true : undefined/)
   assert.match(voiceRenderer, /data-testid="voice-window-confirm-card"/)
   assert.match(voiceRenderer, /data-testid="voice-window-clarify-list"/)
   assert.match(voiceRenderer, /selectVoiceCommandText\(state\)/)

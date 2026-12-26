@@ -1,5 +1,7 @@
 # AgentOS 全量验收清单
 
+- [x] 2026-12-27 [OmniUI 0.4 与跨页导航](changes/active/chg-20261227-omni-discovery/verification.md) · 修订 1，AC-01 至 AC-08 全部通过。验证快照 `92a3f01c0ecd9fa0ec423771a4585266d0fbd14f`。模拟终稿 100/100，原窗口 76/76，未签名包内 20/20。另有全仓原有的两项前台结果大小断言失败，已在基线复现。
+
 - [x] 2026-12-27 [项目页面插件](changes/archive/2026/chg-20261227-page-plugins/TODO.md) · AC-01 至 AC-06 全部通过。独立快照 `0f2b7ab73e8c934c43fbbacbf8432eaf37a08d16`。
 
 - [x] 2026-12-26 自定义应用与 Agent SDK，修订 1。独立正式验收 `c65fcf146010511bd70513a95b485b898c8eb4b3`，AC-APP-001 至 034 全部通过，DI-01 至 08 已映射。主回归 1,302/1,302，29 个桌面流程、160 组布局。真实调用限 Codex 和合成资料。签名与安装未测，额外工程模板检查有 5 项原有差异，补充阅读检查 4 项依赖私人资料而跳过。[逐项验收](changes/archive/2026/chg-20261226-project-app-sdk/verification.md) · [证据](changes/archive/2026/chg-20261226-project-app-sdk/evidence.md)

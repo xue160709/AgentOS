@@ -9,6 +9,8 @@
 
 - [x] [项目页面插件](changes/archive/2026/chg-20261227-page-plugins/TODO.md) · 情报中心与写作已外置，独立验收 6/6。
 
+- [x] [OmniUI 0.4 与跨页导航](changes/active/chg-20261227-omni-discovery/TODO.md) · [增量验收 8/8](changes/active/chg-20261227-omni-discovery/verification.md)。100 条模拟终稿回放通过，20 项直达、19 项有条件、4 项需确认、8 项仅说明。未测真实麦克风和在线模型。
+
 - [~] [网页归入项目](prd/local-app-runtime/project-pages.md) · 独立入口和设置已移除。已有网页迁入项目，保留原目录、修改会话与草稿。开发自检通过，未做独立正式验收。
 
 - [x] [CLI 共用 Git](changes/active/chg-20261226-shared-git/TODO.md) · 自动检测与一键安装，开发自检通过。

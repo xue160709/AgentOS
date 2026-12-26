@@ -5,6 +5,7 @@
 
 import { defineConfig } from 'vite'
 import path from 'node:path'
+import { prepareCatalog } from './scripts/omni/prepare.mjs'
 import { buildProjectAppRuntime } from './scripts/project-app/build.mjs'
 import react from '@vitejs/plugin-react'
 import electron from 'vite-plugin-electron/simple'
@@ -20,6 +21,15 @@ export default defineConfig({
     },
   },
   plugins: [
+    {
+      name: 'agentos-omni-directory',
+      async configureServer(server) {
+        await prepareCatalog(path.join(server.config.root, '.omni.local'))
+      },
+      async writeBundle(options) {
+        await prepareCatalog(options.dir ?? path.join(__dirname, 'dist'))
+      },
+    },
     react(),
     electron({
       main: {

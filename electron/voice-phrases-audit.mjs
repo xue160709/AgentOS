@@ -37,8 +37,8 @@ async function fixture(root) {
   const { buildAgentMcpApprovalVersions, normalizeAgentMcpServers } = await importTranspiledTsProject(root, 'electron/agent-mode-settings-store.ts', ['src/reasoning-effort.ts', 'src/mcp-connections.ts', 'electron/mcp-secrets.ts'])
   const settings = { mcpServers: normalizeAgentMcpServers(mcpServers), mcpServerOverrides: {}, mcpToolPolicies: {} }
   const load = (entry, deps = []) => importTranspiledTsProject(root, 'src/multimodal/' + entry + '.ts',
-    deps.map((dep) => 'src/multimodal/' + dep + '.ts'))
-  const { VoiceCommandSession } = await load('voice-session', ['config', 'ai-bridge', 'voice-selection',
+    deps.map((dep) => 'src/multimodal/' + dep + (dep.endsWith('.mjs') ? '' : '.ts')))
+  const { VoiceCommandSession } = await load('voice-session', ['config', 'ai-bridge', 'catalog-routes.mjs', 'voice-selection',
     'voice-routing', 'voice-targets', 'actions', 'voice-result', '../model-pick', '../reasoning-effort', '../shared-models', '../claude-chat-types'])
   const { previewCommand } = await load('voice-preview', ['actions', 'voice-targets', '../model-pick', '../reasoning-effort', '../shared-models', '../claude-chat-types'])
   const { agentOsMultimodalConfig: config } = await load('config', ['actions'])
@@ -128,6 +128,7 @@ async function fixture(root) {
       actual = describeCommand(command, snapshot)
     } else {
       const key = ['negative', 'multiple', 'externalRecipient', 'invalidUrl', 'emptyText', 'ambiguousTarget', 'targetMissing',
+        'manualNavigation', 'emptySearch', 'ambiguousSearch', 'invalidSearchLength',
         'unrecognized', 'intentUnavailable'].find((name) => message === t('multimodal.' + name, { url: '' }))
       if (key) actual = '! ' + key
       if (preview?.error && /未找到/.test(message)) actual = '! targetMissing'

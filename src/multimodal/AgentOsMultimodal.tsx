@@ -9,6 +9,7 @@ import {
 import { useEffect, useLayoutEffect, useMemo, useRef, type RefObject } from 'react'
 
 import { OPEN_AGENT_STATUS_EVENT } from '../app-events'
+import { getSettingsSidebarNav, settingsWorkspaceTitleKey } from '../components/app-shell-constants'
 import type { AppSearchScope, AppViewId, ProjectSkillRunRequest, SettingsCategoryId, WorkspaceProject, ThreadMetadata } from '../components/types'
 import type { ChatPageHandle } from '../components/chat/ChatPage'
 import { threadChatStore } from '../components/chat/thread-chat-state-store'
@@ -45,7 +46,6 @@ import {
   threadNewAction,
   threadPinAction,
   threadSwitchAction,
-  type AppNavigateParams,
   type ProjectPinParams,
   type ThreadPinParams,
   type ThreadArchiveParams,
@@ -56,6 +56,8 @@ import { bridgeOptions } from './ai-bridge'
 import { VoiceCommandSession, type VoiceContext } from './voice-session'
 import { previewCommand, type BoundTarget } from './voice-preview'
 import { requestTaskCard } from './task-card-bridge'
+import { resolveDiscoveredNavigation } from './discovery'
+import { navigateAndVerify, type NavigationDestination } from './navigation-readback'
 
 type AgentOsMultimodalRuntimeProps = {
   liveRuns: Record<string, { status: ThreadRunStatus }>
@@ -131,13 +133,22 @@ export function AgentOsMultimodalRuntime({
   const projectIds = useMemo(() => new Set(projects.map((project) => project.id)), [projects])
   const threadIds = useMemo(() => new Set(threads.filter((thread) => !thread.archivedAt).map((thread) => thread.id)), [threads])
 
-  useActionExecutor(appNavigateAction, ({ view }) => {
-    const nextView = normalizeAppView(view)
-    const message = t('multimodal.openedView', { view: appViewLabel(t, nextView) })
-    const leaveThread = nextView === 'home' && Boolean(activeThread)
-    if (leaveThread) onSelectProject(activeProject.id)
-    onNavigateView(nextView)
-    return { status: activeViewId === nextView && !leaveThread ? 'unchanged' : 'changed', reason: message, message }
+  const navigate = (
+    context: ActionContext, destination: NavigationDestination, message: string, execute: (onRead: () => void) => void,
+  ) => navigateAndVerify({ destination, readPage: () => api.getSnapshot().page, execute, t, message, signal: context.signal })
+  const unavailable = (): ActionExecutionResult => ({
+    status: 'rejected', code: 'navigation_unavailable', reason: t('multimodal.navigationUnavailable'),
+  })
+
+  useActionExecutor(appNavigateAction, ({ view }, context) => {
+    if (view !== 'docs' && view !== 'library' && view !== 'memory' && view !== 'home') return unavailable()
+    const message = t('multimodal.openedView', { view: appViewLabel(t, view) })
+    if (view !== 'home') return navigate(context, { kind: 'view', view }, message, () => onNavigateView(view))
+    return navigate(context, { kind: 'home', projectId: activeProject.id }, message, () => {
+      if (activeThread || api.getSnapshot().page?.state?.activeTabId || document.querySelector('.app-main[data-project-subpage]')) {
+        onSelectProject(activeProject.id)
+      } else onNavigateView('home')
+    })
   })
 
   useActionExecutor(projectSwitchAction, ({ projectId }, context) => {
@@ -145,9 +156,9 @@ export function AgentOsMultimodalRuntime({
     if (!targetProjectId || !projectIds.has(targetProjectId)) {
       return { status: 'rejected', reason: t('multimodal.projectNotFound'), code: 'project_not_found' }
     }
-    onSelectProject(targetProjectId)
     const project = projects.find((item) => item.id === targetProjectId)
-    return { status: 'changed', message: t('multimodal.projectOpened', { name: project?.name ?? t('multimodal.targetProject') }) }
+    const message = t('multimodal.projectOpened', { name: project?.name ?? t('multimodal.targetProject') })
+    return navigate(context, { kind: 'home', projectId: targetProjectId }, message, () => onSelectProject(targetProjectId))
   })
 
   const pinProject = async (params: ProjectPinParams): Promise<ActionExecutionResult> => {
@@ -167,10 +178,11 @@ export function AgentOsMultimodalRuntime({
     if (!targetThreadId || !threadIds.has(targetThreadId)) {
       return { status: 'rejected', reason: t('multimodal.threadNotFound'), code: 'thread_not_found' }
     }
-    onSelectThread(targetThreadId)
     const thread = threads.find((item) => item.id === targetThreadId)
+    if (!thread) return stale()
     const message = t('multimodal.threadOpened', { title: thread?.title ?? t('multimodal.targetThread') })
-    return { status: activeThread?.id === targetThreadId ? 'unchanged' : 'changed', reason: message, message }
+    return navigate(context, { kind: 'home', projectId: thread.projectId, threadId: targetThreadId }, message,
+      () => onSelectThread(targetThreadId))
   })
 
   const pinThread = async (params: ThreadPinParams): Promise<ActionExecutionResult> => {
@@ -192,10 +204,12 @@ export function AgentOsMultimodalRuntime({
       : { status: 'failed', reason: t('multimodal.threadCreateFailed'), error: new Error('thread.new failed') }
   })
 
-  useActionExecutor(settingsOpenAction, ({ category }) => {
-    const nextCategory = normalizeSettingsCategory(category)
-    onOpenSettingsCategory(nextCategory)
-    return { status: 'changed', message: t('multimodal.settingsOpened', { category: settingsCategoryLabel(t, nextCategory) }) }
+  useActionExecutor(settingsOpenAction, ({ category }, context) => {
+    // Developer settings are runtime-gated. Opening Weixin would start login.
+    const nextCategory = getSettingsSidebarNav().find(item => item.id === (category ?? 'general') && !item.disabled)?.id
+    if (!nextCategory || nextCategory === 'weixin') return unavailable()
+    const message = t('multimodal.settingsOpened', { category: t(settingsWorkspaceTitleKey(nextCategory)) })
+    return navigate(context, { kind: 'settings', category: nextCategory }, message, () => onOpenSettingsCategory(nextCategory))
   })
 
   useActionExecutor(settingsDescribeAction, async (params) => {
@@ -224,29 +238,35 @@ export function AgentOsMultimodalRuntime({
     return describeSettingsSnapshot({ ...snapshot, visibleObjects: [summary, ...snapshot.visibleObjects] }, activeViewId, settingsCategory, params, t)
   })
 
-  useActionExecutor(searchOpenAction, ({ scope, query }) => {
+  useActionExecutor(searchOpenAction, ({ scope, query }, context) => {
     const nextScope = normalizeSearchScope(scope)
-    window.dispatchEvent(new CustomEvent('agentos:open-search', { detail: { scope: nextScope, query } }))
-    return { status: 'changed', message: t('multimodal.searchOpened', { scope: searchScopeLabel(t, nextScope) }) }
+    if (scope !== undefined && scope !== nextScope) return unavailable()
+    const message = t('multimodal.searchOpened', { scope: searchScopeLabel(t, nextScope) })
+    return navigate(context, { kind: 'search', scope: nextScope, query }, message, () => {
+      window.dispatchEvent(new CustomEvent('agentos:open-search', { detail: { scope: nextScope, query } }))
+    })
   })
 
-  useActionExecutor(sidebarSetAction, ({ collapsed }) => {
-    if (sidebarCollapsed !== collapsed) onSetSidebarCollapsed(collapsed)
+  useActionExecutor(sidebarSetAction, ({ collapsed }, context) => {
     const message = t(collapsed ? 'multimodal.sidebarCollapsed' : 'multimodal.sidebarExpanded')
-    return sidebarCollapsed === collapsed
-      ? { status: 'unchanged', reason: message }
-      : { status: 'changed', message }
+    return navigate(context, { kind: 'sidebar', collapsed }, message, () => {
+      if (sidebarCollapsed !== collapsed) onSetSidebarCollapsed(collapsed)
+    })
   })
 
-  useActionExecutor(sidePanelOpenAction, ({ panel, open }) => {
-    const nextPanel = panel === 'files' ? 'files' : 'files'
-    window.dispatchEvent(new CustomEvent('agentos:open-side-panel', { detail: { panel: nextPanel, open: open !== false } }))
-    return { status: 'changed', message: t(open === false ? 'multimodal.filePanelClosed' : 'multimodal.filePanelOpened') }
+  useActionExecutor(sidePanelOpenAction, ({ panel, open }, context) => {
+    if (panel !== undefined && panel !== 'files') return unavailable()
+    const message = t(open === false ? 'multimodal.filePanelClosed' : 'multimodal.filePanelOpened')
+    return navigate(context, { kind: 'files', open: open !== false }, message, () => {
+      window.dispatchEvent(new CustomEvent('agentos:open-side-panel', { detail: { panel: 'files', open: open !== false } }))
+    })
   })
 
-  useActionExecutor(agentStatusOpenAction, ({ refresh }) => {
-    window.dispatchEvent(new CustomEvent(OPEN_AGENT_STATUS_EVENT, { detail: { refresh: refresh === true } }))
-    return { status: 'changed', message: t(refresh ? 'multimodal.agentStatusRefreshed' : 'multimodal.agentStatusOpened') }
+  useActionExecutor(agentStatusOpenAction, ({ refresh }, context) => {
+    const message = t(refresh ? 'multimodal.agentStatusRefreshed' : 'multimodal.agentStatusOpened')
+    return navigate(context, { kind: 'status', refresh: refresh === true }, message, onRead => {
+      window.dispatchEvent(new CustomEvent(OPEN_AGENT_STATUS_EVENT, { detail: { refresh: refresh === true, onRead } }))
+    })
   })
 
   useActionExecutor(composerSetTextAction, ({ text }) => {
@@ -372,6 +392,7 @@ export function AgentOsMultimodalRuntime({
   const contextRef = useRef<VoiceContext | null>(null)
   contextRef.current = {
     api, bridge, t, projects, threads, submitChat, liveBackend, contextToken,
+    resolveNavigation: resolveDiscoveredNavigation,
     afterResolution: (resolution) => api.lastResolution === resolution
       ? Promise.resolve(true)
       : new Promise((resolve) => { onResolved.current = (last) => resolve(last === resolution) }),
@@ -404,26 +425,6 @@ export function AgentOsMultimodalRuntime({
   return null
 }
 
-function normalizeSettingsCategory(value: string | undefined): SettingsCategoryId {
-  if (
-    value === 'general' ||
-    value === 'search' ||
-    value === 'weixin' ||
-    value === 'mcp' ||
-    value === 'skills' ||
-    value === 'updates' ||
-    value === 'agent' ||
-    value === 'developer'
-  ) {
-    return value
-  }
-  return 'general'
-}
-
-function normalizeAppView(value: AppNavigateParams['view'] | undefined): Exclude<AppViewId, 'settings'> {
-  return value === 'docs' ? 'docs' : 'home'
-}
-
 function normalizeSearchScope(value: string | undefined): AppSearchScope {
   if (
     value === 'chats' ||
@@ -439,13 +440,10 @@ function normalizeSearchScope(value: string | undefined): AppSearchScope {
 }
 
 function appViewLabel(t: TranslateFn, view: Exclude<AppViewId, 'settings'>): string {
+  if (view === 'library') return t('shell.viewLibrary')
+  if (view === 'memory') return t('shell.viewMemory')
   if (view === 'weixin') return t('wx.title')
   return t(view === 'docs' ? 'multimodal.view.docs' : 'multimodal.view.home')
-}
-
-function settingsCategoryLabel(t: TranslateFn, category: SettingsCategoryId): string {
-  if (category === 'weixin') return t('wx.title')
-  return t(`multimodal.settingsCategory.${category}`)
 }
 
 function searchScopeLabel(t: TranslateFn, scope: AppSearchScope): string {

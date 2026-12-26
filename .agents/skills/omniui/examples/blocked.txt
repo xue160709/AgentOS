@@ -1,0 +1,2 @@
+<Interface version="1" revision="example" />
+<Action id="send" ref="missing" effect={execute()} confirm="none" />

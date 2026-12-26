@@ -49,6 +49,16 @@ export type AutoSaveController<T> = {
 const DEFAULT_DEBOUNCE_MS = 600
 const DEFAULT_SAVED_RESET_MS = 2000
 
+// A voice navigation can blur inputs and flush an entire page before React
+// commits the next status indicator. Only track opaque, window-local markers.
+const unsettled = new Map<symbol, AutoSaveStatus>()
+export function hasUnsettledAutoSave(includeErrors = true): boolean {
+  for (const status of unsettled.values()) {
+    if (includeErrors || status === 'pending' || status === 'saving') return true
+  }
+  return false
+}
+
 function normalizeErrorText(error: unknown): string {
   if (error instanceof Error && error.message.trim()) return error.message.trim()
   if (typeof error === 'string' && error.trim()) return error.trim()
@@ -76,6 +86,7 @@ export function createAutoSaveController<T>(
   let lastFailedEntry: QueueEntry<T> | null = null
   let inFlightPromise: Promise<void> | null = null
   let disposed = false
+  const marker = Symbol()
   let baseline: { value: T } | null = null
 
   const clearDebounceTimer = () => {
@@ -102,6 +113,11 @@ export function createAutoSaveController<T>(
     }
     state = next
     if (!disposed) {
+      if (next.status === 'pending' || next.status === 'saving' || next.status === 'invalid' || next.canRetry) {
+        unsettled.set(marker, next.status)
+      } else {
+        unsettled.delete(marker)
+      }
       options.onStateChange?.(next)
     }
   }
@@ -268,6 +284,7 @@ export function createAutoSaveController<T>(
   }
 
   const dispose = (disposeOptions?: { flushOnDispose?: boolean }) => {
+    unsettled.delete(marker)
     const shouldFlush = disposeOptions?.flushOnDispose !== false
     clearSavedResetTimer()
     if (shouldFlush && (debouncedEntry || queuedEntry)) {

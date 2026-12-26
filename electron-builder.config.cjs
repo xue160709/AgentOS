@@ -76,6 +76,10 @@ base.afterPack = ({ appOutDir, electronPlatformName, packager }) => {
   const resources = electronPlatformName === 'darwin'
     ? path.join(appOutDir, packager.appInfo.productFilename + '.app', 'Contents', 'Resources')
     : path.join(appOutDir, 'resources')
+  const catalog = require('node:child_process').spawnSync(process.execPath,
+    [path.join(__dirname, 'scripts/omni/package.mjs'), resources],
+    { stdio: 'inherit', timeout: 120000 })
+  if (catalog.error || catalog.status !== 0) throw catalog.error ?? Error('Packaged OmniUI directory check failed')
   const run = require('node:child_process').spawnSync(process.execPath,
     [path.join(__dirname,'scripts/verify-memory-package.mjs'), resources],
     { stdio:'inherit', timeout:120000, env:{ ...process.env, AGENTOS_MEMORY_PRE_SIGN:'1' } })

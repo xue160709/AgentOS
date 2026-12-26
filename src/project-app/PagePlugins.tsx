@@ -50,12 +50,17 @@ export function PageRow({
   const [expanded, toggle] = useState(false)
   const selected = active?.page.key === page.key
   const children = page.navigation?.length
+  // The registry key is scoped to the project and page. The tooltip includes a private path.
+  const controlId = 'agentos.pagePlugin.' + page.key
   return (
     <div>
       <button
         type="button"
         className="sidebar-collection-toggle"
         data-testid={'page-plugin-' + page.id}
+        data-mm-dom-id={controlId}
+        data-mm-label={page.name}
+        disabled={page.disabled}
         title={title}
         aria-expanded={children ? expanded : undefined}
         data-active={selected}
@@ -74,6 +79,9 @@ export function PageRow({
               className="app-project-select"
               aria-current={selected && active?.item === item.id ? 'page' : undefined}
               data-testid={'page-item-' + item.id}
+              data-mm-dom-id={controlId + '.item.' + item.id}
+              data-mm-label={page.name + ' · ' + item.label}
+              disabled={page.disabled}
               onClick={() => open({ page, item: item.id })}
             >
               {item.label}
@@ -111,17 +119,24 @@ export function PageManager({ owner, en, home }: { owner: string; en: boolean; h
       lock(false)
     }
   }
+  const labels = en
+    ? { add: 'Add existing page', enable: 'Enable', disable: 'Disable', update: 'Update', rollback: 'Roll back', revoke: 'Revoke access', unlink: 'Unlink' }
+    : { add: '添加已有页面', enable: '启用', disable: '停用', update: '从源码更新', rollback: '恢复上一版', revoke: '撤销授权', unlink: '解除绑定' }
+  // Sensitive alone still permits a primitive DOM press. These writes are click-only.
   return (
-    <div className="project-pages-settings">
+    <div className="project-pages-settings" data-mm-ignore="true" data-mm-sensitive="true">
       <div className="project-options-heading">
         <strong>{en ? 'Project pages' : '项目页面'}</strong>
         <button
           type="button"
           className="btn btn-ghost btn-compact"
           disabled={busy}
+          data-mm-dom-id="agentos.pageManager.add"
+          data-mm-label={labels.add}
+          data-mm-sensitive="true"
           onClick={() => void run({ op: 'pages.add', owner })}
         >
-          {en ? 'Add existing page' : '添加已有页面'}
+          {labels.add}
         </button>
       </div>
       {pages
@@ -136,20 +151,26 @@ export function PageManager({ owner, en, home }: { owner: string; en: boolean; h
               type="button"
               className="btn btn-ghost btn-compact"
               disabled={busy}
+              data-mm-dom-id={'agentos.pageManager.' + p.key + '.toggle'}
+              data-mm-label={p.disabled ? labels.enable : labels.disable}
+              data-mm-sensitive="true"
               onClick={() => void run({ op: p.disabled ? 'pages.enable' : 'pages.disable', key: p.key })}
             >
-              {p.disabled ? (en ? 'Enable' : '启用') : en ? 'Disable' : '停用'}
+              {p.disabled ? labels.enable : labels.disable}
             </button>
             {!p.disabled &&
-              (['update', 'rollback', 'revoke'] as const).map((op, i) => (
+              (['update', 'rollback', 'revoke'] as const).map((op) => (
                 <button
                   type="button"
                   key={op}
                   className="btn btn-ghost btn-compact"
                   disabled={busy}
+                  data-mm-dom-id={'agentos.pageManager.' + p.key + '.' + op}
+                  data-mm-label={labels[op]}
+                  data-mm-sensitive="true"
                   onClick={() => void run({ op, projectId: p.key })}
                 >
-                  {(en ? ['Update', 'Roll back', 'Revoke access'] : ['从源码更新', '恢复上一版', '撤销授权'])[i]}
+                  {labels[op]}
                 </button>
               ))}
             {p.external && (
@@ -157,9 +178,12 @@ export function PageManager({ owner, en, home }: { owner: string; en: boolean; h
                 type="button"
                 className="btn btn-ghost btn-compact"
                 disabled={busy}
+                data-mm-dom-id={'agentos.pageManager.' + p.key + '.unlink'}
+                data-mm-label={labels.unlink}
+                data-mm-sensitive="true"
                 onClick={() => void run({ op: 'pages.remove', key: p.key })}
               >
-                {en ? 'Unlink' : '解除绑定'}
+                {labels.unlink}
               </button>
             )}
           </div>

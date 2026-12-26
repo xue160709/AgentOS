@@ -1,11 +1,12 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { resolve } from 'node:path'
+import { measureContext } from '@xue160709/omni-ui-core'
 import { importTranspiledTsProject } from './omni-audit-utils.mjs'
 
 const root = resolve(import.meta.dirname, '..')
 const { createAssistantRequest, bridgeOptions } = await importTranspiledTsProject(
-  root, 'src/multimodal/ai-bridge.ts', ['src/multimodal/actions.ts'],
+  root, 'src/multimodal/ai-bridge.ts', ['src/multimodal/actions.ts', 'src/multimodal/config.ts', 'src/multimodal/voice-routing.ts'],
 )
 const { mapBridgeReceipt, mapSubmitResult } = await importTranspiledTsProject(root, 'src/multimodal/voice-result.ts')
 const t = (key) => key
@@ -34,12 +35,43 @@ function fixture() {
 
 test('AC-OMNI-003: only the allowed view of the current bridge turn leaves the renderer', () => {
   const { request, shown, b } = fixture()
+  assert.equal(measureContext(shown).fits, true)
+  assert.ok(Buffer.byteLength(JSON.stringify(shown)) <= 1200)
   assert.doesNotMatch(request.prompt, /private-|aliases|attachments|snapshot|primitive\.press|thread\.pin\.current/)
   assert.equal(shown.focus.semanticTargetId, b)
   assert.equal(shown.focus.inputTargetId, undefined)
   assert.equal(shown.targets[2].label, '周报')
   assert.ok(bridgeOptions.allowedActionIds.includes('thread.pin'))
   assert.ok(!bridgeOptions.allowedActionIds.includes('thread.pin.current'))
+})
+
+test('AC-08: bounded context removes private targets and reports incomplete selections without leaking partial IDs', () => {
+  const context = {
+    utterance: '把所选对话置顶',
+    focus: { selectedTargetIds: ['A', 'B'], semanticTargetId: 'B' },
+    selectedCount: 2, omittedTargetCount: 5, omittedActionCount: 4,
+    targets: [
+      { id: 'A', role: 'list_item', label: '日报', actions: ['thread.pin', 'thread.archive'] },
+      { id: 'B', role: 'list_item', label: '/Users/fixture/hidden', actions: ['thread.pin'] },
+      { id: 'C', role: 'list_item', label: '私密标题'.repeat(35), actions: ['thread.pin'] },
+    ],
+    actions: [{ id: 'thread.pin', title: '置顶对话', risk: 'low', requiresConfirmation: false }],
+  }
+  const request = createAssistantRequest(context)
+  const shown = JSON.parse(request.prompt).context
+  assert.equal(shown.selectedCount, 2)
+  assert.deepEqual(shown.focus.selectedTargetIds, [])
+  assert.equal(shown.focus.semanticTargetId, undefined)
+  assert.equal(shown.omittedTargetCount, 7)
+  assert.equal(shown.omittedActionCount, 4)
+  assert.equal(shown.targets.length, 1)
+  assert.doesNotMatch(request.prompt, /Users|hidden|私密标题|archive/)
+  for (const [target, action] of [['t2', 'thread.pin'], ['t1', 'thread.archive']]) {
+    assert.deepEqual(request.parse(JSON.stringify({ target, action, params: { pinned: true }, confidence: 1 })), [])
+  }
+  for (const utterance of ['打开 /Volumes/fixture/doc', '设置令牌：synthetic', '正文'.repeat(250) + '不要执行']) {
+    assert.throws(() => createAssistantRequest({ ...context, utterance }), RangeError)
+  }
 })
 
 test('AC-OMNI-004: only exposed pairs and typed user parameters are accepted', () => {
@@ -55,6 +87,7 @@ test('AC-OMNI-004: only exposed pairs and typed user parameters are accepted', (
     { action: 'settings.open', target: page, params: {} },
     { action: 'composer.send', target: page, params: {} },
     { action: 'composer.send', target: page, params: { text: '周报' } },
+    { action: 'composer.setText', target: page, params: { text: '周报' } },
     { action: 'composer.setText', target: page, params: { text: 'assistant generated' } },
   ]) assert.deepEqual(read({ ...good, ...invalid }), [], JSON.stringify(invalid))
   for (const raw of ['not json', 'null', '[]', '{}', '{"__proto__":{}}', ' '.repeat(20000) + JSON.stringify(good)]) {
@@ -66,11 +99,89 @@ test('AC-OMNI-004: only exposed pairs and typed user parameters are accepted', (
   }
 })
 
+function proposals(utterance, action, params) {
+  const ids = ['composer.send', 'composer.setText', 'search.open']
+  const request = createAssistantRequest({
+    utterance, page: { id: 'page' }, focus: { selectedTargetIds: [] }, selectedCount: 0,
+    targets: [{ id: 'page', role: 'page', actions: ids }],
+    actions: ids.map(id => ({ id, risk: 'low', requiresConfirmation: false })), omittedTargetCount: 0,
+  })
+  return request.parse(JSON.stringify({ action, params, target: 't1', confidence: 1 }))
+}
+
+test('AC-08: an assistant cannot shorten a quoted message or invent a search query', () => {
+  const message = '请发送日报，不要转发。'
+  const utterance = '发送「' + message + '」'
+  assert.equal(proposals(utterance, 'composer.send', { text: message }).length, 1)
+  assert.equal(proposals(utterance, 'composer.send', { text: '请发送日报' }).length, 0)
+  assert.equal(proposals(utterance, 'composer.setText', { text: message }).length, 0)
+  assert.equal(proposals('搜索周报', 'search.open', { query: '日报' }).length, 0)
+})
+
+const { explicitVoiceSelection, namedThreadCommand } = await importTranspiledTsProject(root, 'src/multimodal/voice-selection.ts', [
+  'src/multimodal/voice-routing.ts', 'src/multimodal/voice-targets.ts', 'src/model-pick.ts', 'src/reasoning-effort.ts', 'src/shared-models.ts', 'src/claude-chat-types.ts',
+])
+const { normalizeVoiceCommand, voiceSafetyBlock, parseVoiceSearch, classifyVoiceAutoRoute } =
+  await importTranspiledTsProject(root, 'src/multimodal/voice-routing.ts')
+const searchSelection = utterance => explicitVoiceSelection(normalizeVoiceCommand(utterance), {
+  page: { id: 'page' }, visibleObjects: [], contextHash: 'fixture', unifiedFocus: { selectedObjectIds: [] },
+}, [], 'search')
+
+test('AC-04: local extraction, action schema and model proposals agree on the entire query and scope', async () => {
+  const { searchOpenAction } = await importTranspiledTsProject(root, 'src/multimodal/actions.ts')
+  for (const [utterance, scope, query] of [
+    ['搜索「周报预算」', 'all', '周报预算'],
+    ['在消息里帮我搜索‘周报预算’', 'messages', '周报预算'],
+    ['搜索文件中的‘周报预算’', 'files', '周报预算'],
+    ['查找有关‘周报预算’的文件', 'files', '周报预算'],
+    ['请在消息里帮我搜索“周报「预算」  Q4?”。', 'messages', '周报「预算」  Q4?'],
+    ['请在记忆里搜索「  A/B  C++  」', 'memory', '  A/B  C++  '],
+    ['搜索：周报  预算', 'all', '周报  预算'],
+    ['搜索文件 中国  预算', 'files', '中国  预算'],
+    ['搜索 for tomorrow', 'all', 'for tomorrow'],
+    ['搜聊天记录『发送报告，然后打开设置』', 'messages', '发送报告，然后打开设置'],
+    ['search files for "Budget  v2"', 'files', 'Budget  v2'],
+    ['find skills for report', 'skills', 'report'],
+    ['搜索任务 发版', 'tasks', '发版'],
+  ]) {
+    const expected = { scope, query }
+    assert.equal(voiceSafetyBlock(normalizeVoiceCommand(utterance)), undefined, utterance)
+    const local = searchSelection(utterance)
+    assert.equal(local?.resolution.actionId, 'search.open', utterance)
+    assert.deepEqual(local.resolution.params, expected, utterance)
+    assert.deepEqual(searchOpenAction.paramsSchema.safeParse(expected), { success: true, data: expected })
+    assert.deepEqual(proposals(utterance, 'search.open', expected), [{ action: 'search.open', target: 'page', params: expected }])
+    for (const params of [{}, { scope }, { scope, query: query.slice(1) }, { scope, query: '预算' },
+      { scope: 'tasks', query: '预算' }, { scope: scope === 'tasks' ? 'files' : 'tasks', query },
+      { scope, query: query.replace(/\s+/g, ' ').trim() }, { scope, query: query.toLowerCase() }]) {
+      if (params.scope !== scope || params.query !== query) assert.deepEqual(proposals(utterance, 'search.open', params), [], utterance)
+    }
+    if (scope !== 'all') assert.deepEqual(proposals(utterance, 'search.open', { query }), [])
+  }
+})
+
+test('AC-04: empty, broken or ambiguous searches never become a different search or a navigation', () => {
+  for (const text of ['搜索「」', '搜索文件“  ”', '在消息里搜索', '搜索文件：', 'search for', '搜索「预算”', '搜索“预算”与“周报”',
+    '搜记忆「预算」的消息', '在文件和消息里搜‘预算’', '查找有关‘预算’的邮件', '搜索「前\n后」']) {
+    assert.equal(searchSelection(text)?.kind, 'blocked', text)
+    for (const params of [{}, { scope: 'files' }, { scope: 'tasks', query: '预算' }]) {
+      assert.deepEqual(proposals(text, 'search.open', params), [], text)
+    }
+  }
+  assert.deepEqual(searchSelection('搜索「」'), { kind: 'blocked', reason: 'emptySearch' })
+  assert.deepEqual(searchSelection('搜索「预算”'), { kind: 'blocked', reason: 'ambiguousSearch' })
+  assert.deepEqual(searchSelection('搜索「' + '字'.repeat(513) + '」'), { kind: 'blocked', reason: 'invalidSearchLength' })
+  for (const text of ['打开全局搜索', '搜索文件', '搜索设置', 'search files', '全局搜索支持哪些范围', '搜索有什么用', '先别搜索“预算”']) {
+    assert.equal(parseVoiceSearch(text), undefined, text)
+  }
+  assert.equal(voiceSafetyBlock('先别搜索“预算”'), 'negative')
+  assert.equal(classifyVoiceAutoRoute('怎么在记忆里搜索“预算”？'), 'answer')
+  assert.equal(proposals('打开文件搜索', 'search.open', { scope: 'files' }).length, 1)
+  assert.equal(proposals('打开文件搜索', 'search.open', { scope: 'tasks' }).length, 0)
+  assert.equal(proposals('搜索支持哪些范围', 'search.open', {}).length, 0)
+})
+
 test('AC-OMNI-005: a named pointer must be unambiguous after spoken-word normalization', async () => {
-  const { namedThreadCommand } = await importTranspiledTsProject(root, 'src/multimodal/voice-selection.ts', [
-    'src/multimodal/voice-routing.ts', 'src/multimodal/voice-targets.ts', 'src/model-pick.ts', 'src/reasoning-effort.ts', 'src/shared-models.ts', 'src/claude-chat-types.ts',
-  ])
-  const { normalizeVoiceCommand } = await importTranspiledTsProject(root, 'src/multimodal/voice-routing.ts')
   const named = (text, titles = ['周报', '早会']) => namedThreadCommand(normalizeVoiceCommand(text), {
     visibleObjects: titles.map((label, i) => ({ id: 'row' + i, label, entity: { type: 'thread' } })),
   })

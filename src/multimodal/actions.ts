@@ -13,7 +13,7 @@ export const confirmationKeys = {
 type EmptyParams = Record<string, never>
 
 export type AppNavigateParams = {
-  view: 'home' | 'docs'
+  view: 'home' | 'docs' | 'library' | 'memory'
 }
 
 export type ProjectSwitchParams = {
@@ -106,9 +106,9 @@ export const emptyParamsSchema: RuntimeSchema<EmptyParams> = {
 const appNavigateParamsSchema: RuntimeSchema<AppNavigateParams> = {
   safeParse(input) {
     if (!isRecord(input)) return { success: false, error: 'params must be an object' }
-    return input.view === 'home' || input.view === 'docs'
+    return input.view === 'home' || input.view === 'docs' || input.view === 'library' || input.view === 'memory'
       ? { success: true, data: { view: input.view } }
-      : { success: false, error: 'view must be home or docs' }
+      : { success: false, error: 'unknown navigation view' }
   },
 }
 
@@ -133,7 +133,7 @@ const settingsOpenParamsSchema: RuntimeSchema<SettingsOpenParams> = {
   safeParse(input) {
     if (!isRecord(input)) return { success: false, error: 'params must be an object' }
     const category = readString(input.category)
-    if (input.category !== undefined && !['general', 'search', 'mcp', 'skills', 'updates', 'agent', 'developer'].includes(category)) {
+    if (input.category !== undefined && !['general', 'search', 'mcp', 'skills', 'updates', 'agent', 'website-bindings', 'developer'].includes(category)) {
       return { success: false, error: 'unknown settings category' }
     }
     return { success: true, data: category ? { category } : {} }
@@ -159,8 +159,8 @@ const searchOpenParamsSchema: RuntimeSchema<SearchOpenParams> = {
     if (input.scope !== undefined && !['all', 'chats', 'files', 'memory', 'messages', 'skills', 'tasks'].includes(scope)) {
       return { success: false, error: 'unknown search scope' }
     }
-    const query = readString(input.query)
-    if (input.query !== undefined && (!query || query.length > 512)) return { success: false, error: 'invalid search query' }
+    const query = typeof input.query === 'string' ? input.query : ''
+    if (input.query !== undefined && (!query.trim() || query.length > 512)) return { success: false, error: 'invalid search query' }
     return { success: true, data: { ...(scope ? { scope } : {}), ...(query ? { query } : {}) } }
   },
 }
@@ -297,7 +297,7 @@ const taskCardRefreshParamsSchema: RuntimeSchema<TaskCardRefreshParams> = {
 export const appNavigateAction = defineAction<AppNavigateParams>({
   id: 'app.navigate',
   title: '打开页面',
-  description: '切换到 AgentOS 的主页面或文档页。',
+  description: '切换到首页、文档、资料库或记忆。',
   attachTo: { role: 'page' },
   executeScope: 'page',
   risk: 'low',
