@@ -101,7 +101,7 @@ export function ShelfContents({ shelf, pins, result }: { shelf: Shelf; pins: Pin
     <div className="lk">
       {!writingAvailable && <small>{sharedDesk ? '素材与关联在已关联的项目中可见。' : '素材和关联仅保存在本项目。'}点击“送到写作”并确认摘录，才能在写作项目中引用。</small>}
       {!pins.length ? (
-        <p>打开日报，点击“加入写作素材”，或在“查找关联”里连接两条资料。</p>
+        <p><a data-mm-label="浏览日报素材" href="/library/report">打开日报</a>，点「{sharedDesk ? '存到已关联书桌' : '存到本项目素材'}」，也可以在「查找关联」里连接两条资料。</p>
       ) : (
         <input
           type="search"

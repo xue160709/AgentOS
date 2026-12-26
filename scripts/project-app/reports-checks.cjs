@@ -64,7 +64,7 @@ module.exports = async function checkReports({mm,tap,see,shown,inPage,fill,expec
   await tap(mm('查看原情报'))
   await tap(mm('回到日报原文'))
   await see(mm('核对本期交付'))
-  await tap(mm('加入写作素材'))
+  await tap(mm('存到本项目素材'))
   await see(mm('已加入本项目素材'))
   await tap(mm('关联与使用记录'))
   await tap(mm('手动关联研究或资料'))

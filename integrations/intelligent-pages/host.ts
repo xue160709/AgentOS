@@ -1,4 +1,4 @@
-import { peerLink } from './peer-link'
+import { peerLink, sourceDesk } from './peer-link'
 import { readingCollection } from './collection'
 import type { AppData } from '../../electron/project-app/data'
 import type { BrowserWindow } from 'electron'
@@ -50,7 +50,7 @@ export function createPageServices(options:PageOptions) {
     },
     async call(request:string, args:unknown[]) {
       check()
-      if (['reading.cite','writing.citations','writing.removeCitation'].includes(request)) return transfer(request,args)
+      if (request === 'writing.citations' || request === 'writing.removeCitation') return transfer(request,args)
       if (request==='reading.exportCsv' || request==='reading.exportMarkdown' || request==='reading.copy' || request==='reading.openExternal' || request==='writing.copy' ||
         request==='writing.openExternal' || request==='writing.pdf') return outputs.call(request.slice(request.indexOf('.')+1),args)
       if (request.startsWith('reading.')) {
@@ -73,7 +73,18 @@ export function createPageServices(options:PageOptions) {
         }
         const scope = await current?.session()
         check()
+        if (request === 'reading.cite') {
+          // 关联来源可能在确认窗口打开期间被撤销。写入时仍核对发起这次摘录的范围。
+          const cite = createCitations(options.citations, {
+            confirm: options.confirm,
+            check: () => { check(); if (scope?.linked) scope.check() },
+          })
+          return cite(request, args)
+        }
+        if (request === 'reading.deskScope' && !args.length) return scope?.linked ? 'shared' : 'local'
         if (request === 'reading.peerTarget' && args.length === 1) {
+          const origin = sourceDesk(args[0])
+          if (origin) return current?.deskTarget(origin) ?? null
           const target = peerLink(args[0])
           if (!target) throw Error('无法打开此项目链接。')
           const id = target.slug === 'writing' ? scope?.writingId : scope?.followersId
@@ -83,9 +94,12 @@ export function createPageServices(options:PageOptions) {
         }
         reader ??= createReaderService({ ...options, ...scope })
         const result = await reader.call(request.slice(8),args)
-        if (scope && ['reading.readerFolders','reading.readerSelectFolder'].includes(request)) {
-          const { linked, count, writingId, followersId, pending, previousGroup } = scope
-          return { ...result as object, collection: { linked, count, pending, previousGroup, writing: Boolean(writingId), followers: Boolean(followersId && followersId !== options.projectId) } }
+        if (['reading.readerFolders','reading.readerSelectFolder'].includes(request)) {
+          const projectName = options.collection?.projects().find(p => p.id === options.projectId)?.name
+          if (!scope) return { ...result as object, projectName }
+          const { linked, count, writingId, followersId, previousGroup } = scope
+          const origins = linked ? [] : current?.deskSources()
+          return { ...result as object, projectName, collection: { linked, count, origins, previousGroup, writing: Boolean(writingId), followers: Boolean(followersId && followersId !== options.projectId) } }
         }
         return result
       }

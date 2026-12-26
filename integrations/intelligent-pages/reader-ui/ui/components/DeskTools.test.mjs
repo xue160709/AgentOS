@@ -208,7 +208,8 @@ const renderer = Renderer({
   supportsMutation:true, isPrimaryRenderer:false, supportsPersistence:false, supportsHydration:false,
   getRootHostContext:()=>hostContext, getChildHostContext:p=>p, getPublicInstance:n=>n,
   prepareForCommit:noop, resetAfterCommit:noop, preparePortalMount:noop,
-  createInstance:(type,props)=>({type,props,children:[],isConnected:true,closest:()=>null}),
+  createInstance:(type,props)=>({type,props,children:[],isConnected:true,closest:()=>null,
+    getRootNode:()=>({}),ownerDocument:{getSelection:()=>null}}),
   createTextInstance:text=>({text,children:[]}), shouldSetTextContent:never,
   appendInitialChild:append, finalizeInitialChildren:never,
   appendChild:append, appendChildToContainer:append, insertBefore:insert, insertInContainerBefore:insert,
@@ -224,19 +225,21 @@ const renderer = Renderer({
   detachDeletedInstance:noop, resetFormInstance:noop, NotPendingTransition:null,HostTransitionContext:React.createContext(null),
 })
 
-function noteEditor(t, page) {
+function noteEditor(t, page, extra = {}) {
   const { Bookmarks, ReaderTools, ReaderHost, defaults, ReaderQueries, ReaderQueryContext, ReaderNavigationContext } = mod.exports
   const root = {children:[]}
   const fail = e => { throw e }
   const tree = renderer.createContainer(root,1,null,false,null,'',fail,fail,fail,noop)
-  const call = createPageSession(async method => {
+  const citations = []
+  const call = createPageSession(async (method, payload) => {
+    if (method === 'cite') { citations.push(payload); return true }
     assert.equal(method,'get')
     return null
   })
   const cache = new ReaderQueries(call)
   cache.set('columnDesk.summary[]',{status:'resolved',value:{actionCount:0,agenda:0,receiptCount:0,pending:0}})
   const nav = {selection:new Map(),hash:'',pathname:'/desk',search:''}
-  const item = {id:'story-1',kind:'story',title:'复查资料',day:'2026-12-24',url:'/today?day=2026-12-24&story=story-1'}
+  const item = {id:'story-1',kind:'story',title:'复查资料',day:'2026-12-24',url:'/today?day=2026-12-24&story=story-1',...extra}
   const saved = {...bookmark(item),note:'已保存的笔记',angle:{name:'第一种',plan:'采访'}}
   const writes = [], notices = []
   let settings = {...defaults,saved:[saved]}
@@ -296,10 +299,26 @@ function noteEditor(t, page) {
     else globalThis.IS_REACT_ACT_ENVIRONMENT = prior
     call.dispose()
   })
-  return {writes,notices,get,find,field,open,click,type,submit,change,
+  return {writes,notices,citations,get,find,field,open,click,type,submit,change,
     saved:() => settings.saved, legacy:() => {legacy = true},
     switchSource:() => change(() => {sourceId = 'library-b'; renderPage()})}
 }
+
+test('未选中读书笔记正文时仅摘录书中原文，不带个人想法或书桌笔记', async t => {
+  const ui = noteEditor(t,'article',{kind:'note',url:'/read/story-1',
+    blocks:[{title:'我的想法',body:'不在引用中'},{quote:'保留的书中原文'}]})
+  await ui.click('加入待引用')
+  assert.equal(ui.citations.length,1)
+  assert.equal(ui.citations[0].text,'保留的书中原文')
+  assert.doesNotMatch(JSON.stringify(ui.citations),/不在引用中|已保存的笔记/)
+})
+
+test('读书笔记没有可摘录原文时不自动传出评论', async t => {
+  const ui = noteEditor(t,'article',{kind:'note',url:'/read/story-1',blocks:[{title:'我的想法',body:'不传出'}]})
+  await ui.click('加入待引用')
+  assert.equal(ui.citations.length,0)
+  assert.match(ui.notices.at(-1),/选中需要引用的正文/)
+})
 
 for (const page of ['article','desk']) {
   test(page + ' 笔记保存失败保留原文和编辑框，拒绝重复提交并允许重试',async t => {

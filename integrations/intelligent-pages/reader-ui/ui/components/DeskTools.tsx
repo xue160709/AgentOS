@@ -2,7 +2,7 @@ import { LocalForm } from '../../../writing-ui/writing/ui/Controls'
 import { ArrowUpRight, Bookmark, Check, Copy, Download, Plus, Quote, NotebookPen, X } from 'lucide-react'
 import { useContext, useRef, useState, type ReactNode } from 'react'
 import type { Attributes } from '../client/types'
-import { checkedCall, message, useReaderHost, type HostCall } from '../../host'
+import { checkedCall, deskName, message, useReaderHost, type HostCall } from '../../host'
 import { labels, route } from '../../shared/catalog.js'
 import { useShelf } from '../../../writing-ui/agentos/ui/links/store'
 import { readTarget, type Resolution } from '../../../writing-ui/agentos/ui/links/types'
@@ -25,7 +25,8 @@ function Remove({ mark, full, removeLabel, mutation }: {
 }) {
   const { write, saving, writing } = mutation
   const [ask, setAsk] = useState(false)
-  const label = removeLabel ? '移除' : '已在书桌'
+  const host = useReaderHost()
+  const label = removeLabel ? '移除' : '已在' + deskName(host)
   const remove = async () => {
     if (await write(mark, null)) setAsk(false)
   }
@@ -48,10 +49,11 @@ function Remove({ mark, full, removeLabel, mutation }: {
 }
 
 export function Save({ item, full = false, removeLabel = false }: { item: Attributes; full?: boolean; removeLabel?: boolean }) {
+  const host = useReaderHost()
   const mutation = useBookmark(item)
   const { mark, put, failed, retry, checking } = mutation
   if (mark) return <Remove key={markKey(mark)} mark={mark} full={full} removeLabel={removeLabel} mutation={mutation} />
-  const label = failed ? '重新核对收藏' : checking ? '核对收藏中' : '加入书桌'
+  const label = failed ? '重新核对收藏' : checking ? '核对收藏中' : '加入' + deskName(host)
   return <button type="button" className={full ? 'save full' : 'save'} disabled={checking}
     data-mm-label={label} title={label} aria-label={label} aria-pressed={false}
     onClick={() => failed ? retry() : void put()}>
@@ -99,11 +101,16 @@ function ArticleTools({ item, source, children }: ReaderToolsProps) {
         const selection = root?.getSelection?.() ?? content.current?.ownerDocument.getSelection()
         const excerpt = selection && content.current?.contains(selection.anchorNode)
           && content.current?.contains(selection.focusNode) ? selection.toString().trim() : ''
-        const text = excerpt || source.trim().slice(0, 2000)
+        // 读书笔记的正文还可能包含个人想法，未选段时只提取书中原文。
+        const fallback = item.kind === 'note'
+          ? item.blocks?.find((block: Attributes) => typeof block?.quote === 'string' && block.quote.trim())?.quote || ''
+          : source
+        const text = excerpt || fallback.trim().slice(0, 2000)
         if (!text) throw Error('请先选中需要引用的正文。')
         await checkedCall(call, 'cite', {
           id: item.id, title: item.title, text, url: itemURL(item),
           source: item.filename || [item.grp, item.day].filter(Boolean).join(' · '),
+          ...(item.linkHash ? { sourceHash: item.linkHash } : {}),
         })
         notify(excerpt ? '选段已加入写作待引用' : '开头摘录已加入写作待引用')
       }
@@ -117,7 +124,7 @@ function ArticleTools({ item, source, children }: ReaderToolsProps) {
         aria-pressed={settings.raw === !!index} onClick={() => patch({ raw: !!index })}>{label}</button>)}
       <button type="button" data-mm-label="复制全文" disabled={!source || busy} onClick={() => void send(true)}><Copy size={14}/>复制全文</button>
       <button type="button" data-mm-label="加入待引用" disabled={busy || !source}
-        title="选择段落再点击。未选中时摘录前 2000 字。" onMouseDown={event => event.preventDefault()}
+        title={item.kind === 'note' ? '选中段落后点击，未选中时仅摘录书中原文。' : '选择段落再点击。未选中时摘录前 2000 字。'} onMouseDown={event => event.preventDefault()}
         onClick={() => void send(false)}><Quote size={14}/>加入待引用</button>
       <button type="button" data-mm-label="笔记" aria-expanded={editing} disabled={checking}
         onClick={() => { if (!writing()) { setNote(mark?.note || ''); setEditing(!editing) } }}><NotebookPen size={14}/>{mark?.note ? '查看笔记' : '笔记'}</button>
@@ -126,7 +133,7 @@ function ArticleTools({ item, source, children }: ReaderToolsProps) {
       event.preventDefault()
       void put({ note: note.trim() }).then(ok => { if (ok) setEditing(false) })
     }}>
-      <textarea data-mm-label="阅读笔记" aria-label="阅读笔记" placeholder={host.sharedDesk ? '笔记保存到同一资料库的共享书桌' : '笔记保存在本项目的书桌中'} rows={4} maxLength={8000}
+      <textarea data-mm-label="阅读笔记" aria-label="阅读笔记" placeholder={'笔记保存到' + deskName(host)} rows={4} maxLength={8000}
         value={note} disabled={checking} onChange={event => { if (!writing()) setNote(event.currentTarget.value) }} />
       <button data-mm-label="保存笔记" type="submit" disabled={checking || !!failed}>{saving ? '正在保存…' : checking ? '核对收藏中…' : '保存笔记'}</button>
       {failed && <Retry retry={retry} />}
@@ -204,7 +211,8 @@ export async function exportSaved(call: HostCall, saved: DeskMark[]) {
 }
 
 function SavedNotes() {
-  const { settings: { saved }, call, notify, sourceId } = useReaderHost()
+  const host = useReaderHost()
+  const { settings: { saved }, call, notify, sourceId } = host
   const rows: DeskMark[] = saved
   const [query, setQuery] = useDeskFilter('saved:query')
   const [busy, wait] = useState(false)
@@ -225,7 +233,8 @@ function SavedNotes() {
     finally { wait(false) }
   }
   if (!rows.length) return <div className="desk-invite">
-    <h2>还没有收藏</h2>
+    <h2>{deskName(host)}还没有收藏</h2>
+    {!host.sharedDesk && <p>其他项目的收藏仍在各自的书桌里。打开来源项目即可找回。</p>}
     <p>在选题或资料旁点书签，就能在这里记笔记。收藏不会改变选题状态。</p>
     <a data-mm-label="查看推荐选题" href="/pitches">查看推荐选题 →</a>
     <a data-mm-label="去选题库看看" href="/library/topic">浏览选题库 →</a>
@@ -248,6 +257,35 @@ function SavedNotes() {
     {footer(Math.ceil(visible.length / 24))}
     {!visible.length && <p>没有匹配的收藏。</p>}
   </>
+}
+
+function DeskActions() {
+  const { call, notify, sharedDesk, deskOrigins = [], toggleCollection, collectionBusy } = useReaderHost()
+  const [origin, select] = useState('')
+  const [opening, setOpening] = useState(false)
+  const chosen = deskOrigins.length === 1 ? deskOrigins[0] : deskOrigins.find(row => row.slug === origin)
+  async function openOrigin() {
+    if (!chosen || opening || collectionBusy) return
+    setOpening(true)
+    try { await checkedCall(call, 'openSourceDesk', chosen.slug) }
+    catch (error) { notify(message(error)) }
+    finally { setOpening(false) }
+  }
+  if (!toggleCollection && !deskOrigins.length) return null
+  return <div className="reference-tools desk-actions">
+    {!sharedDesk && deskOrigins.length > 0 && <>
+      {deskOrigins.length > 1 && <select className="reader-source" aria-label="来源项目" data-mm-label="来源项目"
+        value={chosen?.slug || ''} disabled={opening || collectionBusy} onChange={event => select(event.target.value)}>
+        <option value="" disabled>选择来源项目</option>
+        {deskOrigins.map(row => <option key={row.slug} value={row.slug}>{row.name}</option>)}
+      </select>}
+      <button type="button" data-mm-label="返回来源项目" disabled={!chosen || opening || collectionBusy} onClick={() => void openOrigin()}>
+        {opening ? '正在返回…' : '返回来源项目'}{deskOrigins.length === 1 && ' · ' + chosen?.name}
+      </button>
+    </>}
+    {toggleCollection && <button type="button" disabled={opening || collectionBusy} onClick={() => void toggleCollection()}
+      data-mm-label={sharedDesk ? '解除合集关联' : '关联资料与书桌'}>{sharedDesk ? '解除合集关联' : '关联资料与书桌'}</button>}
+  </div>
 }
 
 export function Bookmarks({ view, localParticipation }: { view?: string; localParticipation?: ReactNode }) {
@@ -278,11 +316,12 @@ export function Bookmarks({ view, localParticipation }: { view?: string; localPa
         <button type="button" data-reader-back data-mm-label={nav.returnLabel || '返回日报'} onClick={() => nav.goBack()}>← {nav.returnLabel || '返回日报'}</button>
       </div>}
       <div className="split">
-        <h1>我的书桌</h1>{sourceSelector}
-        <small>{'sharedDesk' in host && host.sharedDesk ? '收藏与笔记在同一资料库的阅读项目间共享' : '收藏与笔记仅本项目可见'}
+        <h1>{deskName(host)}</h1>{sourceSelector}
+        <small>{host.sharedDesk ? '收藏与笔记在同一资料库的阅读项目间共享，仅限已关联项目' : '收藏、笔记和素材仅本项目可见'}
           {local?.asOf && ' · 个人记录更新于 ' + localDay(local.asOf) + ' ' + time(local.asOf)}
         </small>
       </div>
+      <DeskActions />
       <nav className="desk-tabs" aria-label="书桌内容">
         {tabs.map(([key, text, count]) => <a key={key} data-mm-label={text} href={'/desk?view=' + key}
           aria-current={key === active ? 'page' : undefined}>{text}{count != null && <span title={key === 'participation' ? '来源中待处理的记录数' : undefined}>{count}</span>}</a>)}

@@ -46,6 +46,7 @@ const original = make(source, '试写稿',sample)
 const first = original.article.id
 let holdDraft: ((id: string, draft: Draft | null) => Promise<void>) | undefined
 let fail = false
+let deskScope = 'local'
 let pin = [{id:'unique-excerpt-hash',recordId:'news-1', title:'引用材料',url:'/read/news-1?view=original#section', text:'一则待引用的内容',source:'示例'}]
 const paper = {
   doi: '10.1234/ab.cd', en: 'HCI Test', authors: ['A. Author'], venue: 'CHI', year: 2026,
@@ -77,6 +78,7 @@ async function call(method:string,...args:any[]) {
     case 'citations': return wrap(pin)
     case 'removeCitation': pin = pin.filter(row=>row.id!==a); return
     case 'readerStatus': return {ok:true,libraryRevision:'A'}
+    case 'deskScope': return deskScope
     case 'navigate': return
     case 'readerQuery': if (a.method === 'data.detail')
       return {ok:true,wire:{id:'news-1',title:'引用材料',md:'# 引用材料\n\n一则待引用的内容',linkHash:'one'}}
@@ -259,9 +261,26 @@ async function check() {
   await wait(()=>q('.wr-name-label')?.textContent==='继续写.md' && !drafts.has(first), 'save copy')
   expect(sources.get(first)!.text===sample && !count('save') && !latest('saveCopy')![0].directory,'original changed')
   progress('copy')
+  const queued = pin
+  pin = []
+  const beforeReading = body().textContent
   await click('写作素材与引用')
+  await wait(()=>q('.wr-dialog')?.textContent?.includes('送到写作'), 'explain local-only materials')
+  expect(!button('查看已关联书桌'), 'unlinked desk appeared shared')
+  await click('浏览阅读资料')
+  await wait(()=>latest('navigate')?.[0] === '/library/report', 'browse approved sources')
+  deskScope = 'shared'
+  await click('写作素材与引用')
+  await click('查看已关联书桌')
+  await wait(()=>latest('navigate')?.[0] === '/desk?view=links', 'open shared materials')
+  deskScope = 'local'
+  pin = queued
+  await click('写作素材与引用')
+  await wait(()=>q('.wr-dialog')?.textContent?.includes('已确认的摘录'), 'confirmed excerpt visible')
+  expect(!q('.wr-dialog')?.textContent?.includes('去书桌'), 'empty guide must not replace pending excerpts')
   await click('查看原文 引用材料')
-  expect(latest('navigate')?.[0] === '/read/news-1?view=original#section', 'citation destination')
+  await wait(()=>latest('navigate')?.[0] === '/read/news-1?view=original#section', 'citation destination')
+  expect(body().textContent === beforeReading, 'viewing changed the draft before explicit insertion')
   await click('写作素材与引用')
   await click('在文末插入 引用材料')
   await wait(()=>body()?.textContent?.includes('待引用'), 'citation')
@@ -281,6 +300,10 @@ async function check() {
   pin = [{ ...pin[0], id:'different-quote', text:'当前资料库里没有这句话', url:'/read/news-1?view=other' }]
   await click('写作素材与引用')
   await wait(()=>q('.wr-dialog')?.textContent?.includes('当前资料库里没有这句话'), 'different excerpt')
+  const visits = count('navigate')
+  await click('查看原文 引用材料')
+  await wait(()=>q('.wr-dialog [role=alert]')?.textContent?.includes('未找到匹配'), 'stale excerpt verification')
+  expect(count('navigate') === visits, 'stale reference opened the wrong source')
   await click('在文末插入 引用材料')
   await wait(()=>button('以待核对摘录插入 引用材料'), 'unmatched source warning')
   expect(!body().textContent?.includes('当前资料库里没有这句话'), 'unmatched quote inserted without consent')
@@ -304,7 +327,7 @@ async function check() {
     text: 'A. Author · HCI Test · CHI 2026', title: paper.en }]
   await click('写作素材与引用')
   await click('查看原文 HCI Test')
-  expect(latest('navigate')?.[0] === paperLink, 'HCI source lookup')
+  await wait(()=>latest('navigate')?.[0] === paperLink, 'HCI source lookup')
   await click('写作素材与引用')
   paperCount = 2
   await click('在文末插入 HCI Test')

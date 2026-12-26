@@ -5,7 +5,7 @@ import { citationText, citationUrl } from '../../hci/citations'
 import { internalRoute } from '../routes'
 import { openMarkdown } from './blocks/markdown'
 
-export type QueuedCitation = { id: string; recordId?: string; title: string; text: string; url: string; source?: string }
+export type QueuedCitation = { id: string; recordId?: string; title: string; text: string; url: string; source?: string; sourceHash?: string }
 type Detail = {
   id: string; title: string; lead?: string; md?: string; linkHash?: string
   blocks?: { title?: string; body?: string; quote?: string }[]
@@ -97,7 +97,10 @@ export async function verifyCitation(item: QueuedCitation, session: HostCall): P
   if (!detail || detail.id !== articleId || (articleId === id && plain(detail.title) !== plain(item.title))) throw mismatch()
   const source = detail.md || [detail.title, detail.lead, ...(detail.blocks || []).map(block =>
     [block.title, block.body, block.quote].filter(Boolean).join('\n'))].filter(Boolean).join('\n\n')
-  if (!containsExcerpt(source, item.text)) throw mismatch()
+  if (item.sourceHash && item.sourceHash !== detail.linkHash) throw mismatch()
+  // “送到写作”核对本版索引摘要，正文选段仍须在原文中逐字核对。
+  const matchesBody = containsExcerpt(source, item.text)
+  if (!matchesBody && !item.sourceHash) throw mismatch()
   if (/^record-\d+$/.test(articleId) && !detail.linkHash) return undefined
   if (!detail.linkHash) throw mismatch()
   const [result] = await read<Resolution[]>(session, 'links.resolve', [
@@ -106,5 +109,6 @@ export async function verifyCitation(item: QueuedCitation, session: HostCall): P
   const pin = result?.pin
   if (result?.status !== 'ok' || !pin || pin.space !== 'read' || pin.id !== articleId ||
       plain(pin.title) !== plain(detail.title) || pin.hash !== detail.linkHash) throw mismatch()
+  if (!matchesBody && (!pin.excerpt || plain(pin.excerpt) !== plain(item.text))) throw mismatch()
   return { ...pin, url: item.url }
 }

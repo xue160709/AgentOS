@@ -1,5 +1,6 @@
 // Development self-check after the production build, no installed profile:
 // node scripts/verify-project-app-linked.cjs [path-to-built-checkout]
+// Set LINKED_PROJECT_SCREENS=1 to retain only UI captures outside the throwaway profile.
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const { join, resolve, basename, dirname } = require('node:path')
@@ -14,6 +15,10 @@ if (!process.versions.electron) {
   const base = fs.realpathSync.native(fs.mkdtempSync(join(tmpdir(), 'linked-projects-')))
   const env = { PATH: process.env.PATH, HOME: base, USERPROFILE: base, TMPDIR: base, TEMP: base, TMP: base,
     LANG: 'zh_CN.UTF-8', XDG_CONFIG_HOME: base, XDG_CACHE_HOME: base, XDG_DATA_HOME: base }
+  if (process.env.LINKED_PROJECT_SCREENS === '1') {
+    env.PROJECT_APP_EVIDENCE = fs.mkdtempSync(join(tmpdir(), 'linked-ui-'))
+    console.log('UI captures', env.PROJECT_APP_EVIDENCE)
+  }
   try {
     for (const file of ['dist-electron/main.js','dist-electron/preload.mjs','dist/index.html','dist-electron/project-app/worker.js']) {
       assert.ok(fs.existsSync(join(root, file)), 'Missing production build: ' + file)
@@ -215,4 +220,9 @@ run(async ({ profile, write, home }) => {
   assert.equal(fs.readFileSync(file, 'utf8'), original)
   assert.deepEqual(unexpected, [])
   step('Third member required a new confirmation; prior publications were preserved')
+  main.setContentSize(1100, 720)
+  await require('./project-app/desk-checks.cjs')({
+    ...env, add, active, tap, input, check, contains, article, file, doc, marker,
+  })
+  assert.deepEqual(unexpected, [])
 })

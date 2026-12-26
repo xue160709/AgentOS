@@ -7,3 +7,8 @@ export function peerLink(url: unknown) {
   const followers = /^\/followers(?:\?post=([A-Za-z0-9_-]{1,128}))?$/.exec(url)
   if (followers) return { slug:'followers', url, post:followers[1] } as const
 }
+
+// 仅由宿主的“返回来源项目”控件调用。栏目名不是项目 ID，切换前主进程还会复核实际授权。
+export function sourceDesk(url: unknown) {
+  return typeof url === 'string' ? /^\/desk\?view=saved&source=([a-z]{1,24})$/.exec(url)?.[1] : undefined
+}

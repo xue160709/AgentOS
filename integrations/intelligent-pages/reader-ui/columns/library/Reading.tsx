@@ -4,6 +4,7 @@ import type { Atlas } from './models'
 import { ArrowUpRight, NotebookPen, BookOpen } from 'lucide-react'
 import { detail } from '../../ui/client/data'
 import { Choose } from '../../ui/components/DeskTools'
+import { deskName, useReaderHost } from '../../host'
 import { Body, Passage, Prose } from '../../ui/components/Article'
 import { Source, LocalLink } from '../../ui/components/ListParts'
 import { href, route, shortItem } from '../../shared/catalog.js'
@@ -19,6 +20,7 @@ import './editorial.css'
 const directionLabel = (g:Attributes) => g?.archive?.merge_into ? '已合并' :
   (({candidate:'候选',revised:'已修订',selected:'已选定',under_test:'验证中',realized:'已实现',abandoned:'已归档'} as Record<string,string>)[g.status] || '方向草案')
 export function Angles({ x }: { x: Article }) {
+  const host = useReaderHost()
   return (
     <>
       {x.angles?.length > 0 && (
@@ -26,7 +28,7 @@ export function Angles({ x }: { x: Article }) {
           <div className="sectionHead">
             <h2>{x.angles.length === 3 ? '三种写法' : '采写角度'}</h2>
             <a data-mm-label="我的书桌" href="/desk">
-              我的书桌 →
+              {deskName(host)} →
             </a>
           </div>
           {x.angles.map((a, i) => (

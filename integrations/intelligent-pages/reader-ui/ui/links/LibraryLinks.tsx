@@ -111,7 +111,11 @@ function AddMaterial({ target, local }: { target: Target; local: ReturnType<type
   const [error, warn] = useState('')
   const { found, pending, failed, retry } = local
   const { writingAvailable, call, sharedDesk } = useReaderHost()
-  const action = found ? (writingAvailable ? '已加到写作' : sharedDesk ? '已加入共享书桌' : '已加入本项目素材') : '加入写作素材'
+  const action = sharedDesk
+    ? found ? '已存入共享书桌' : '存到已关联书桌'
+    : found ? '已加入本项目素材' : '存到本项目素材'
+  const hint = sharedDesk ? '素材在已关联的项目中可见' : writingAvailable ? '保存后可回到原稿核对'
+    : target.space === 'read' ? '跨项目引用请在保存后点「送到写作」' : '素材仅保存在本项目'
   const { check } = useContext(Edition)
   async function toggle() {
     wait(true)
@@ -141,16 +145,16 @@ function AddMaterial({ target, local }: { target: Target; local: ReturnType<type
         disabled={busy || pending || failed}
         aria-pressed={!!found}
         data-mm-label={action}
-        title={found ? '从素材中移除' : writingAvailable ? '加入写作素材，在编辑器中核对后使用' : sharedDesk ? '保存到已关联的书桌。' : '保存到本项目。跨项目引用请用“加入待引用”。'}
+        title={found ? '从素材中移除' : hint}
         onClick={() => void toggle()}
       >
         {found ? <Check size={14} /> : <BookMarked size={14} />} {busy || pending ? '核对中…' : action}
       </button>
       {failed && <Retry retry={retry} />}
-      {!writingAvailable && (found ? <>
-        <a data-mm-label={sharedDesk ? '查看共享素材' : '查看本项目素材'} href="/desk?view=links">{sharedDesk ? '查看共享素材' : '查看项目素材'}</a>
+      {found ? <>
+        <a data-mm-label={sharedDesk ? '查看共享素材' : '查看本项目素材'} href="/desk?view=links">{sharedDesk ? '查看共享素材' : '查看本项目素材'}</a>
         <SendToWriting pin={found} />
-      </> : <small>{sharedDesk ? '素材在已关联的项目中可见' : '素材仅保存在本项目'}</small>)}
+      </> : <small>{hint}</small>}
       {found && writingAvailable && (
         <a data-mm-label="去写作" href={WRITING_PATH}>
           去写作 →

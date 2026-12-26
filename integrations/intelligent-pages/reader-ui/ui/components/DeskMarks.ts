@@ -3,7 +3,7 @@ import { useLayoutEffect, useRef, useState } from 'react'
 import type { Attributes } from '../client/types'
 import { href, route, shortItem } from '../../shared/catalog.js'
 import { internalRoute } from '../../../writing-ui/writing/routes'
-import { message, useReaderHost, type Mark } from '../../host'
+import { deskName, message, useReaderHost, type Mark } from '../../host'
 import { resolvePins, useResolved } from '../../../writing-ui/agentos/ui/links/client'
 import { readTarget, samePin, type Pin, type Resolution } from '../../../writing-ui/agentos/ui/links/types'
 
@@ -79,7 +79,8 @@ export function updateMarks(saved: DeskMark[], previous: DeskMark | undefined, n
 // 一次操作覆盖原件核对和宿主落盘。同步锁挡住同一轮事件中的二次提交或取消，
 // 身份变更和卸载后不再用旧回执收起当前编辑器。跨组件的写入互斥由宿主处理。
 export function useDeskWrite(identity: string) {
-  const { settings: { saved }, call, sourceId, patch, notify } = useReaderHost()
+  const host = useReaderHost()
+  const { settings: { saved }, call, sourceId, patch, notify } = host
   const latest = useRef(saved)
   const request = useRef<symbol | null>(null)
   const [saving, setSaving] = useState(false)
@@ -120,7 +121,12 @@ export function useDeskWrite(identity: string) {
       }
       // 同步旧宿主返回 void。只有明确拒绝或抛错才按保存失败处理。
       const accepted = await patch({ saved: updateMarks(latest.current, previous, next) })
-      return accepted !== false && current()
+      if (accepted === false || !current()) return false
+      const scope = deskName(host)
+      if (!next) notify('已从' + scope + '移除')
+      else if (next.note !== previous?.note) notify('笔记已保存到' + scope)
+      else notify('已保存到' + scope)
+      return true
     } catch (error) {
       if (current()) notify('更改未保存，请重试。' + message(error))
       return false

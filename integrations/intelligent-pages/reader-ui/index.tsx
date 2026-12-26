@@ -1,11 +1,11 @@
-import { peerLink } from '../peer-link'
+import { peerLink, sourceDesk } from '../peer-link'
 import { ReaderMenu, type GroupInfo } from './ReaderMenu'
 import { updateShelf } from '../writing-ui/agentos/ui/links/store'
 import SourceView from './ui/views/SourceView'
 import StatusView from './ui/views/StatusView'
 import { LocalParticipationHistory } from './columns/research/participation'
 import { columnRoute } from './columns'
-import { isColumnHome } from './column-names'
+import { columnName, isColumnHome } from './column-names'
 import {
   Component, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useTransition,
   type MouseEvent, type ReactNode,
@@ -35,7 +35,7 @@ import './integration.css'
 
 type Props = { page: 'calendar' | 'reports'; call: HostCall; initialUrl?: string; entryUrl?: string; writingAvailable?: boolean }
 type Source = { id: string; name: string; available: boolean; primary: boolean; reports: boolean; reader: boolean; calendar: boolean }
-type Sources = { selectedId: string; folders: Source[]; collection?: GroupInfo }
+type Sources = { selectedId: string; folders: Source[]; collection?: GroupInfo; projectName?: string }
 const base = 'https://reader.invalid'
 const normalize = (source: string) => {
   if (source.length > 4096 || /[\\\x00-\x1f]/.test(source) || source.startsWith('//')) throw Error('本地页面地址无效')
@@ -116,6 +116,7 @@ function Reader({ page, call, initialUrl, entryUrl, writingAvailable = false, so
   const dedicated = page === 'reports' && !writingAvailable && initialUrl && isColumnHome(initialUrl)
   const home = page === 'calendar' ? '/runs' : dedicated ? initialUrl : '/library/report'
   const sharedDesk = !!sources.collection?.linked
+  const projectName = sources.projectName || (writingAvailable ? '写作' : page === 'calendar' ? '运行日历' : columnName(home) || '日报')
   const canWrite = writingAvailable || !!sources.collection?.writing
   const privateSaved = useRef<Preferences['saved']>([])
   const [preferenceError, setPreferenceError] = useState('')
@@ -187,7 +188,10 @@ function Reader({ page, call, initialUrl, entryUrl, writingAvailable = false, so
       const previous = last.status === 'fulfilled' && typeof last.value === 'string' ? last.value : ''
       if (last.status === 'rejected' && !initialUrl) notify('未能读取上次阅读位置。')
       let next = home
-      try { next = normalize(entryUrl || (dedicated ? previous || home : initialUrl || previous || home)) } catch { notify('无法恢复上次阅读位置。') }
+      try {
+        const entry = sourceDesk(entryUrl) ? '/desk?view=saved' : entryUrl
+        next = normalize(entry || (dedicated ? previous || home : initialUrl || previous || home))
+      } catch { notify('无法恢复上次阅读位置。') }
       // A temporary read failure must never write the fallback over the saved location.
       position.current = next
       const entries: Entry[] = []
@@ -293,7 +297,12 @@ function Reader({ page, call, initialUrl, entryUrl, writingAvailable = false, so
       {f.name}{f.available ? '' : '（无可用资料）'}
     </option>)}
   </select>
-  return <ReaderHost.Provider value={{ sourceId: sources.selectedId, settings, call, patch, notify, writingAvailable: canWrite, sharedDesk, sourceSelector }}>
+  return <ReaderHost.Provider value={{
+    sourceId: sources.selectedId, settings, call, patch, notify, writingAvailable: canWrite, sharedDesk, sourceSelector, projectName,
+    deskOrigins: !writingAvailable && !sharedDesk ? sources.collection?.origins : undefined,
+    toggleCollection: !writingAvailable && sources.collection ? toggleCollection : undefined,
+    collectionBusy: busy || linking || refreshing,
+  }}>
     <ReaderQueryContext.Provider value={cache}><ReaderNavigationContext.Provider value={nav}><Edition.Provider value={edition}>
       <div className="reader-application" onClick={handleLink} onAuxClick={handleLink}>
         {!writingAvailable && !loading && <ReaderMenu collection={sources.collection} home={home}

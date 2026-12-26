@@ -153,6 +153,9 @@
 .wr-dialog {
   width: min(472px, calc(100vw - 40px));
   max-height: min(84vh, 720px);
+  /* Toolbar buttons stay on one line, but their modal content must wrap. */
+  white-space: normal;
+  overflow-wrap: anywhere;
   padding: 0;
   background: var(--color-token-dropdown-background);
   box-shadow: var(--shadow-lg);

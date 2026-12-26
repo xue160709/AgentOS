@@ -18,7 +18,7 @@ import {
 } from 'lucide-react'
 import { readQuery } from '../../ui/runtime/client-query'
 import { useReaderNavigation } from '../../ui/runtime/client-router'
-import { useReaderHost } from '../../host'
+import { deskName, useReaderHost } from '../../host'
 import { Section } from '../../ui/components/Section'
 import { Save } from '../../ui/components/DeskTools'
 import { labels, href, route, shortItem } from '../../shared/catalog.js'
@@ -758,7 +758,8 @@ function PaginationBar({
 export default function LibraryColumn({ url }: { url: URL }) {
   const kind = resolveKind(url)
   const nav = useReaderNavigation()
-  const { sourceSelector } = useReaderHost()
+  const host = useReaderHost()
+  const { sourceSelector } = host
 
   if (!kind) {
     return (
@@ -778,7 +779,7 @@ export default function LibraryColumn({ url }: { url: URL }) {
             <span className="library-nav-spacer" />
             <a href="/desk?view=saved" data-mm-label="我的书桌">
               <Bookmark size={14} aria-hidden="true" />
-              书桌
+              {deskName(host)}
             </a>
             {sourceSelector}
           </nav>
@@ -803,7 +804,8 @@ export default function LibraryColumn({ url }: { url: URL }) {
 
 function LibraryContent({ kind, url }: { kind: string; url: URL }) {
   const nav = useReaderNavigation()
-  const { sourceSelector } = useReaderHost()
+  const host = useReaderHost()
+  const { sourceSelector } = host
   const params = useMemo(() => extractParams(url), [url])
   const data = readQuery<BrowseResponse>('columnLibrary.browse', [kind, params])
   const filters = Object.fromEntries(url.searchParams)
@@ -1015,7 +1017,7 @@ function LibraryContent({ kind, url }: { kind: string; url: URL }) {
           {!['all','archive'].includes(kind) && <a href="/library/all" data-mm-label="全站搜索">全站搜索</a>}
           <a href="/desk?view=saved" data-mm-label="我的书桌" className="library-desk-link">
             <Bookmark size={14} aria-hidden="true" />
-            书桌
+            {deskName(host)}
           </a>
           {sourceSelector}
         </nav>

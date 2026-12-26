@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto'
 import { AppData } from '../../electron/project-app/data'
 import type { PageHostContext } from '../../electron/project-app/engine'
 
-type Citation = {id:string;recordId?:string;title:string;text:string;url:string;source:string}
+type Citation = {id:string;recordId?:string;title:string;text:string;url:string;source:string;sourceHash?:string}
 const read = (input: unknown, max: number, required = true) => {
   if (input == null && !required) return ''
   if (typeof input !== 'string' || input.length > max || /[\0\u202a-\u202e\u2066-\u2069]/.test(input) ||
@@ -16,11 +16,13 @@ function citation(value:unknown):Citation {
   const title = read(item?.title, 350)
   const text = read(item?.text, 8192)
   const source = read(item?.source,600,false)
+  const sourceHash = read(item?.sourceHash,64,false)
+  if (sourceHash && !/^[a-f0-9]{64}$/.test(sourceHash)) throw new Error('请重新核对摘录来源')
   const url = read(item?.url,2048)
   if (!/^\/(?!\/)[^\r\n\\]+$/.test(url)) throw new Error('待引用只能指向阅读器内的资料')
   // Multiple excerpts from the same issue must not replace each other.
   const id = createHash('sha256').update(JSON.stringify([sourceId,url,text])).digest('hex')
-  return {id,recordId:sourceId,title,text,url,source}
+  return {id,recordId:sourceId,title,text,url,source,...(sourceHash ? {sourceHash} : {})}
 }
 
 let queue = Promise.resolve()
@@ -46,7 +48,10 @@ export function createCitations(directory:string, ctx:Pick<PageHostContext,'conf
     if (method === 'reading.cite' && args.length === 1) {
       const entry = citation(args[0])
       if (!await ctx.confirm('把这段资料加入写作待引用？',
-        '本机已授权的写作页面可见。原始文件不会修改。\n\n'+[entry.title,entry.source,entry.url,entry.text].filter(Boolean).join('\n\n'))) {
+        ['目标 · 写作待引用（本机已授权的写作页面可见）',
+          '只传递标题、摘录和来源定位。书桌笔记不会随附，原文和稿件保持不变。',
+          '标题 · ' + entry.title, '来源 · ' + [entry.source,entry.url].filter(Boolean).join(' · '),
+          '摘录\n' + entry.text].join('\n\n'))) {
         throw new Error('已取消加入待引用')
       }
       await update(rows=>{

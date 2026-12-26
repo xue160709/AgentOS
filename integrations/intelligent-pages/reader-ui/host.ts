@@ -6,9 +6,20 @@ export type Mark = { id: string; title: string; url: string; group: string; date
 export type Preferences = { metric: string; raw: boolean; saved: Mark[] }
 export const defaults: Preferences = { metric: 'state', raw: false, saved: [] }
 
+export type DeskOrigin = { slug: string; name: string }
+export function deskName({ projectName, sharedDesk }: { projectName?: string; sharedDesk?: boolean }) {
+  if (sharedDesk) return '已关联书桌'
+  if (projectName === '书桌') return '书桌项目'
+  return projectName ? projectName + '的书桌' : '书桌'
+}
+
 export const ReaderHost = createContext<{
   sourceId?: string
   sharedDesk?: boolean
+  projectName?: string
+  deskOrigins?: DeskOrigin[]
+  toggleCollection?: () => Promise<void>
+  collectionBusy?: boolean
   settings: Preferences
   writingAvailable?: boolean
   sourceSelector?: ReactNode

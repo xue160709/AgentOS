@@ -17,8 +17,10 @@ const bundle = buildSync({ stdin: { contents: `
   export * from './electron/project-app/data'
   export * from './integrations/intelligent-pages/collection'
   export * from './integrations/intelligent-pages/peer-link'
-`, resolveDir: root }, platform: 'node', bundle: true, write: false, format: 'cjs' })
-Function('module', 'require', bundle.outputFiles[0].text)(mod, createRequire(import.meta.url))
+  export { createPageServices } from './integrations/intelligent-pages/host'
+`, resolveDir: root }, platform: 'node', bundle: true, write: false, format: 'cjs', external:['electron'] })
+const require = createRequire(import.meta.url)
+Function('module', 'require', bundle.outputFiles[0].text)(mod, name => name === 'electron' ? {} : require(name))
 const { AppData, AppReleases, appBinding, snapshotApp, digest, prepareProjectSpace, readingCollection,
   COLLECTION_ITEMS, collectionLibraries, bundledColumn } = mod.exports
 
@@ -112,6 +114,57 @@ test('association is optional, copies original marks and shelf once, and retains
   assert.deepEqual((await report.data.call('preferences.get',['reader.reports.' + report.sourceId + '.settings'])).saved,[old])
   await group.toggle(true)
   assert.deepEqual(await group.preference('get',['reader.saved.v1'],report.data),[])
+})
+
+test('未关联书桌只提供已授权来源的导航，确认后共享，解除后恢复原笔记', async t => {
+  const { members, requests } = setup(t, ['today', 'desk', 'reports', 'writing'])
+  const today = members.get('today'), desk = members.get('desk'), reports = members.get('reports')
+  const key = 'reader.reports.' + today.sourceId + '.settings'
+  const mark = { id:'A', title:'合成报告', url:'/read/A', note:'留在今天的笔记' }
+  await today.data.call('preferences.set', [key, { saved:[mark] }])
+  const state = reports.store.read()
+  reports.store.write({...state, grants:[]})
+  const current = desk.start()
+  const sources = current.deskSources()
+  assert.deepEqual(sources,[{slug:'today', name:'今天'}])
+  assert.equal(current.deskTarget('today'), today.project.id)
+  for (const target of ['reports','writing','desk','../reports',today.project.id]) assert.equal(current.deskTarget(target),undefined)
+  assert.equal(await current.preference('get',['reader.saved.v1'],desk.data), null)
+  assert.equal(await current.toggle(true), true)
+  assert.match(requests.at(-1).detail, /复制.*收藏.*笔记.*素材/)
+  assert.match(requests.at(-1).detail, /解除关联.*保留.*不会写回/)
+  assert.doesNotMatch(requests.at(-1).detail, /日报|留在今天的笔记/)
+  assert.deepEqual(await current.preference('get',['reader.saved.v1'],desk.data), [mark])
+  assert.equal(await current.toggle(true),false)
+  assert.equal(await current.toggle(false),true)
+  assert.equal(await current.preference('get',['reader.saved.v1'],desk.data), null)
+  assert.deepEqual((await today.data.call('preferences.get',[key])).saved,[mark])
+  assert.equal(await current.toggle(true),true)
+  assert.deepEqual(await current.preference('get',['reader.saved.v1'],desk.data), [mark])
+  await current.toggle(false)
+  today.store.write({...today.store.read(),grants:[]})
+  assert.throws(() => current.deskTarget('today'),/授权/)
+})
+
+test('摘录确认窗口打开后关联成员撤权，不再写入待引用清单', async t => {
+  const { members } = setup(t,['desk','today','writing'])
+  const desk = members.get('desk'), today = members.get('today'), writer = members.get('writing')
+  await desk.start().toggle(true)
+  const service = (member,confirm) => mod.exports.createPageServices({
+    ...member.opts, collection: member.opts, directory:member.store.data, confirm,
+    citations:join(member.opts.base,'shared-references'),
+  })
+  const reading = service(desk, async () => {
+    today.store.write({...today.store.read(),grants:[]})
+    return true
+  })
+  const writing = service(writer, async () => false)
+  t.after(() => { reading.dispose(); writing.dispose() })
+  assert.equal(await reading.call('reading.deskScope',[]),'shared')
+  await assert.rejects(reading.call('reading.cite',[{
+    id:'A', title:'临时资料', text:'这段应留在原项目', url:'/read/A',
+  }]), /授权/)
+  assert.deepEqual(await writing.call('writing.citations',[]),[])
 })
 
 test('staged, ungranted, changed and replaced project members invalidate access and must be rechecked', async t => {
@@ -261,6 +314,11 @@ test('only the intended in-app destination and one opaque document and publicati
   assert.equal(peerLink('/writing?file='+id).documentId,id)
   assert.equal(peerLink('/writing?file='+id+'&post=pub-42').post,'pub-42')
   assert.equal(peerLink('/followers?post=pub-42').post,'pub-42')
+  assert.equal(mod.exports.sourceDesk('/desk?view=saved&source=today'), 'today')
+  for (const input of ['/desk?view=saved&source=../../project','/desk?view=links&source=today',
+    '/desk?view=saved&source=today&other=1', '/desk?view=saved&source=untrusted-id', '/writing', null]) {
+    assert.equal(mod.exports.sourceDesk(input),undefined)
+  }
   for (const value of ['/writing?file='+id+'&post=X&post=Y', '/writing?file='+id+'&path=/tmp',
     '/followers?post=../x', '//followers?post=x', '/writing?file=bad','https://other.example/','/writing?project=other']) {
     assert.equal(peerLink(value),undefined,value)

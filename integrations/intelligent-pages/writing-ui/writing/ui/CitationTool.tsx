@@ -34,6 +34,8 @@ export function CitationTool({
   const [unverified, markUnverified] = useState<{ id: string; end: boolean }>()
   const [copied, setCopied] = useState<string>()
   const [queued, setQueued] = useState<QueuedCitation[]>([])
+  const [queueState, setQueueState] = useState<'loading' | 'ready' | 'failed'>('loading')
+  const [reload, retry] = useState(0)
   const count = shelf.materials.length + items.length + queued.length
   const label = '写作素材与引用'
   const [open, setOpen] = useState(false)
@@ -47,8 +49,15 @@ export function CitationTool({
       if (!isPageCurrent(session)) return
       const revision = ++queueRevision.current
       void session('citations').then(list => {
-        if (live && revision === queueRevision.current && isPageCurrent(session)) setQueued(Array.isArray(list) ? list : [])
-      }, error => { if (live && revision === queueRevision.current && reportError && isPageCurrent(session)) setError(message(error)) })
+        if (!live || revision !== queueRevision.current || !isPageCurrent(session)) return
+        if (!Array.isArray(list)) throw Error('待引用清单无法读取。')
+        setQueued(list)
+        setQueueState('ready')
+      }).catch(error => {
+        if (!live || revision !== queueRevision.current || !isPageCurrent(session)) return
+        setQueueState('failed')
+        if (reportError) setError(message(error))
+      })
     }
     load(open)
     const refresh = () => {
@@ -61,7 +70,7 @@ export function CitationTool({
       window.removeEventListener('focus', refresh)
       document.removeEventListener('visibilitychange', refresh)
     }
-  }, [open, doc.id, session, generation])
+  }, [open, doc.id, session, generation, reload])
   useEffect(() => {
     if (!copied) return
     const timer = window.setTimeout(() => setCopied(undefined), 2000)
@@ -80,7 +89,7 @@ export function CitationTool({
     } catch (error) { if (isPageCurrent(session)) setError(message(error)) }
   }
   const excerpt = (item: QueuedCitation) => item.text.trim().replace(/\s+/g, ' ') + '（' + item.title + '）'
-  async function insertQueued(item: QueuedCitation, end: boolean) {
+  async function handleExcerpt(item: QueuedCitation, action: 'view' | 'end' | 'cursor') {
     const token = ++request.current
     wait(true)
     setError('')
@@ -89,12 +98,15 @@ export function CitationTool({
       if (!internalRoute(item.url)) throw Error('资料链接无效，请回到阅读页重新选择。')
       const verified = await verifyCitation(item, session)
       if (request.current !== token || !isPageCurrent(session)) return
-      if (verified?.space === 'paper') insertText(verified, item.text, citationUrl(verified.id), end)
-      else insertText(verified, excerpt(item), item.url, end)
+      if (action === 'view') {
+        setOpen(false)
+        navigate(item.url)
+      } else if (verified?.space === 'paper') insertText(verified, item.text, citationUrl(verified.id), action === 'end')
+      else insertText(verified, excerpt(item), item.url, action === 'end')
     } catch (error) {
       if (request.current === token && isPageCurrent(session)) {
         setError(message(error))
-        if (internalRoute(item.url) && !item.recordId?.startsWith('paper:')) markUnverified({ id: item.id, end })
+        if (action !== 'view' && internalRoute(item.url) && !item.recordId?.startsWith('paper:')) markUnverified({ id: item.id, end: action === 'end' })
       }
     } finally {
       if (request.current === token) wait(false)
@@ -177,6 +189,7 @@ export function CitationTool({
         onMouseDown={(e) => e.preventDefault()}
         onClick={() => {
           wait(false)
+          setQueueState('loading')
           setOpen(true)
           markUnverified(undefined)
           setError('')
@@ -189,7 +202,14 @@ export function CitationTool({
           )}
           {error && <p role="alert">{error}</p>}
 
-          {!!queued.length && <p>待引用内容保存在本机。移除待引用条目不会更改正文。</p>}
+          {queueState === 'loading' && <p role="status">正在读取待引用清单…</p>}
+          {queueState === 'failed' && <p role="alert">暂时无法更新待引用清单。
+            <Button label="重新读取待引用" onClick={() => {
+              setError('')
+              setQueueState('loading')
+              retry(n => n + 1)
+            }}>重新读取</Button></p>}
+          {!!queued.length && <p>待引用 · {queued.length} 份已确认的摘录保存在本机。查看原文及移除摘录均不会更改正文。</p>}
           {queued.some(item => item.recordId?.startsWith('paper:')) &&
             <p>插入论文前会核对 DOI 和题录。正文保留 DOI 链接，来源记录可回到论文页。</p>}
           {queued.map(item => (
@@ -206,11 +226,8 @@ export function CitationTool({
                   }} />
               </div>}
               <footer>
-                <Button label={'查看原文 ' + item.title} onClick={() => {
-                  if (!internalRoute(item.url)) return setError('资料链接不可用，请回到阅读页重新选择。')
-                  setOpen(false)
-                  navigate(item.url)
-                }}>查看原文</Button>
+                <Button label={'查看原文 ' + item.title} disabled={checking}
+                  onClick={() => void handleExcerpt(item, 'view')}>查看原文</Button>
                 <Button label={'移除 ' + item.title} disabled={checking} onClick={() => void remove(item)}>移除</Button>
                 <Button label={'复制待引用文字 ' + item.title} onClick={() => {
                   void copyText(item.text).then(
@@ -219,9 +236,9 @@ export function CitationTool({
                   )
                 }}>{copied === item.id ? '已复制' : '复制文字'}</Button>
                 <Button label={'在文末插入 ' + item.title} disabled={disabled || checking}
-                  onClick={() => void insertQueued(item, true)}>在文末插入</Button>
+                  onClick={() => void handleExcerpt(item, 'end')}>在文末插入</Button>
                 <Button label={'插入引用 ' + item.title} disabled={disabled || checking}
-                  className="wr-primary" onClick={() => void insertQueued(item, false)}>在光标处插入</Button>
+                  className="wr-primary" onClick={() => void handleExcerpt(item, 'cursor')}>在光标处插入</Button>
               </footer>
             </section>
           ))}
@@ -246,6 +263,7 @@ export function CitationTool({
           ))}
           <MaterialList
             doc={doc}
+            showGuide={queueState === 'ready' && !queued.length && !items.length}
             insert={insertText}
             disabled={disabled || checking}
             navigate={(path) => {

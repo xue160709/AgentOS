@@ -1,4 +1,5 @@
-import { useLayoutEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { pageSession } from '../../bridge'
 import { useResolved, verifyPin } from '../../agentos/ui/links/client'
 import {
   bindDocument,
@@ -46,16 +47,48 @@ function options(pin: Pin, passages?: Passage[]) {
   ]
 }
 
+function MaterialGuide({ navigate }: { navigate: (path: string) => void }) {
+  const [scope, setScope] = useState<'local' | 'shared' | 'loading' | 'error'>('loading')
+  useEffect(() => {
+    if (scope !== 'loading') return
+    let live = true
+    void pageSession()('deskScope').then(value => {
+      if (live) setScope(value === 'local' || value === 'shared' ? value : 'error')
+    }, () => { if (live) setScope('error') })
+    return () => { live = false }
+  }, [scope])
+  if (scope === 'loading') return <p role="status">正在核对书桌范围…</p>
+  if (scope === 'error') return <p role="alert">
+    暂时无法读取书桌范围，请检查写作项目的阅读授权。
+    <Button label="重新核对书桌" onClick={() => setScope('loading')}>重试</Button>
+  </p>
+  return <section className="wr-citation">
+    {scope === 'shared' ? <>
+      <strong>已关联书桌暂无素材</strong>
+      <p>已关联项目保存的素材会出现在这里。也可以在阅读页选中一段原文，点「加入待引用」。</p>
+    </> : <>
+      <strong>写作尚未关联其他项目的书桌</strong>
+      <p>存到本项目的素材只在来源项目可见。回到该项目，点素材旁的「送到写作」并确认摘录，或直接从这里选读原文。</p>
+    </>}
+    <footer>
+      {scope === 'shared' && <Button label="查看已关联书桌" onClick={() => navigate('/desk?view=links')}>查看已关联书桌</Button>}
+      <Button label="浏览阅读资料" onClick={() => navigate('/library/report')}>浏览阅读资料</Button>
+    </footer>
+  </section>
+}
+
 export function MaterialList({
   doc,
   insert,
   navigate,
   disabled,
+  showGuide,
 }: {
   doc: DocumentInfo
   insert: (pin: Pin, text: string, href?: string, end?: boolean) => void
   navigate: (path: string) => void
   disabled: boolean
+  showGuide: boolean
 }) {
   const shelf = useShelf()
   const warning = useShelfWarning()
@@ -102,14 +135,7 @@ export function MaterialList({
           </Button>
         </p>
       )}
-      {!pins.length && (
-        <p>
-          在选题、阅读或研究详情中点「加入写作素材」。
-          <Button label="去书桌" onClick={() => navigate('/desk?view=saved')}>
-            去书桌 →
-          </Button>
-        </p>
-      )}
+      {!pins.length && !warning && showGuide && <MaterialGuide navigate={navigate} />}
       {!!pins.length && (
         <p>参考只在本机记录。插入会把下方文字写入正文，导出或发布前请核对原文、归属和私人内容。</p>
       )}

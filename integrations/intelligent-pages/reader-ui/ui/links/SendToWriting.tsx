@@ -19,7 +19,7 @@ export async function sendMaterial(call: HostCall, saved: Pin) {
   const text = (pin.kind === 'note' ? quote?.text : pin.excerpt)?.trim()
   if (!text) throw Error('该条目没有可用摘录，请打开原文选中段落再加入待引用。')
   const source = [pin.group, pin.day, pin.kind === 'note' ? '书中原文' : '资料摘要'].filter(Boolean).join(' · ')
-  const accepted = await checkedCall(call, 'cite', { id: pin.id, title: pin.title, url: route(pin.id), text, source })
+  const accepted = await checkedCall(call, 'cite', { id: pin.id, title: pin.title, url: route(pin.id), text, source, sourceHash: pin.hash })
   if (accepted === false) throw Error('已取消加入待引用')
 }
 
@@ -32,7 +32,7 @@ export function SendToWriting({ pin }: { pin: Pin }) {
     setBusy(true)
     try {
       await sendMaterial(call, pin)
-      notify('这段摘录已加入写作待引用')
+      notify('已加入写作待引用。打开稿件的「写作素材与引用」即可查看。')
     } catch (error) {
       notify(message(error))
     } finally {

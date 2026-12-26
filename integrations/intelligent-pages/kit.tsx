@@ -1,11 +1,11 @@
-import { peerLink } from './peer-link'
+import { peerLink, sourceDesk } from './peer-link'
 import { lazy, Suspense, useCallback, useLayoutEffect, useState } from 'react'
 import { createPageSession, type HostCall } from './writing-ui/bridge'
 import ReaderPage from './reader-ui'
 import './kit.css'
 
 const Writer = lazy(() => import('./writing-ui'))
-const reading = new Set(['readerQuery', 'readerStatus', 'readerFolders', 'readerSelectFolder', 'syncDailyReports', 'cite', 'exportMarkdown', 'exportCsv', 'linkCollection'])
+const reading = new Set(['readerQuery', 'readerStatus', 'readerFolders', 'readerSelectFolder', 'syncDailyReports', 'cite', 'exportMarkdown', 'exportCsv', 'linkCollection', 'deskScope'])
 const shared = new Set(['openExternal', 'copy'])
 type Props = {
   page: 'calendar' | 'reports' | 'writing'
@@ -23,6 +23,13 @@ export default function IntelligentPage({ page, initialUrl, entryUrl, request, o
   const [call, setCall] = useState<HostCall>()
   const writing = page === 'writing'
   const dispatch = useCallback<HostCall>(async (method, ...args) => {
+    if (method === 'openSourceDesk') {
+      const url = '/desk?view=saved&source=' + String(args[0] ?? '')
+      if (writing || !sourceDesk(url) || !openPeer || !await openPeer(url)) {
+        throw Error('暂时无法返回，请从侧栏打开来源项目并核对授权。')
+      }
+      return
+    }
     if (method === 'navigate') {
       const url = String(args[0] ?? '')
       const target = peerLink(url)
@@ -30,7 +37,7 @@ export default function IntelligentPage({ page, initialUrl, entryUrl, request, o
       if (!writing && target) throw Error('请先打开目标项目并关联阅读资料。')
       if (!writing || !/^\/(?!\/)[^\0\\\r\n]{0,4096}$/.test(url)) throw new Error('不支持此资料链接')
       if (/^\/writing(?:[?#]|$)/.test(url)) {
-        setDocumentUrl(url)
+        if (url !== '/writing') setDocumentUrl(url)
         open(undefined)
       } else open(url)
       return
@@ -56,7 +63,7 @@ export default function IntelligentPage({ page, initialUrl, entryUrl, request, o
       </Suspense>
     </div>
     {reference && <div className="ip-attachment">
-      <div><button type="button" className="btn btn-toolbar" data-mm-label="回到写作" onClick={() => open(undefined)}>← 回到写作</button></div>
+      <div><button type="button" className="btn btn-toolbar" data-mm-label="回到写作" onClick={() => open(undefined)}>← 回到写作原稿</button></div>
       <div><ReaderPage key={reference} page="reports" initialUrl={reference} call={call} writingAvailable /></div>
     </div>}
   </div>

@@ -22,6 +22,8 @@ function loadView() {
         import { renderToReadableStream } from 'react-dom/server'
         import { ShelfContents, shelfPins } from './ui/links/ShelfView'
         export { sendMaterial } from './ui/links/SendToWriting'
+        export { createCitations } from '../citations'
+        export { verifyCitation } from '../writing-ui/writing/ui/verifyCitation'
         export { exportSaved } from './ui/components/DeskTools'
         export { setMaterial, linkPair, bindDocument } from '../writing-ui/agentos/ui/links/store'
         export { connectMaterials } from './ui/links/LibraryLinks'
@@ -36,7 +38,9 @@ function loadView() {
         export { updateShelf } from '../writing-ui/agentos/ui/links/store'
         export async function render(call, page, raw = false, options = {}) {
           const url = new URL(page, 'https://reader.invalid')
-          const value = { call, writingAvailable: options.writingAvailable, settings: { ...defaults, raw, saved: options.saved || [] }, notify() {}, patch() {} }
+          const value = { call, writingAvailable: options.writingAvailable, sharedDesk: options.sharedDesk,
+            projectName: options.projectName, deskOrigins: options.deskOrigins, toggleCollection: options.toggle,
+            settings: { ...defaults, raw, saved: options.saved || [] }, notify() {}, patch() {} }
           const nav = { selection: new Map(), search: url.search, url: page, pathname: url.pathname, hash: url.hash }
           const cache = new ReaderQueries(call)
           const stream = await renderToReadableStream(
@@ -66,7 +70,7 @@ function loadView() {
 
 const {
   render, createPageSession, updateShelf, openEntry, returnLabel, resolvePins, queryLinks, AppData, connectMaterials,
-  sendMaterial, exportSaved, setMaterial, linkPair, bindDocument,
+  sendMaterial, exportSaved, setMaterial, linkPair, bindDocument, createCitations, verifyCitation,
 } = loadView()
 function readerCall(root) {
   const service = createReader(root)
@@ -224,6 +228,54 @@ test('source, selection and report links return to their parent without trapping
   const origin = openEntry(progress, '/research/B-2026-12-24-1', 0)
   assert.equal(origin.length, selected.length)
   assert.equal(origin.at(-1).url, selected.at(-1).url)
+})
+
+test('本地保存、取消与确认摘录各自生效，重复转送只留下同一条可回查摘录', async t => {
+  const root = mkdtempSync(join(here, '.ui-test-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const { last, ids } = seedReader(root)
+  const query = readerCall(root)
+  let approve = false
+  const prompts = []
+  const transfer = createCitations(join(root,'queue'), { check() {}, async confirm(title, detail) {
+    prompts.push({title,detail})
+    return approve
+  } })
+  const list = () => transfer('writing.citations',[])
+  let shelf = null
+  const call = createPageSession(async (method,...args) => {
+    if (method === 'get') return shelf
+    if (method === 'set') { shelf = args[1]; return }
+    if (method === 'cite') return transfer('reading.cite', args)
+    return query(method, args[0])
+  })
+  t.after(() => call.dispose())
+  const [row] = await resolvePins([{ space:'read', id:ids[last].brief }])
+  const pin = row.pin
+  const article = await render(call, '/read/' + pin.id, false, { projectName:'今天' })
+  assert.match(article, /存到本项目素材/)
+  assert.match(article, /加入今天的书桌/)
+  const desk = await render(call, '/desk?view=saved', false, {
+    projectName:'书桌', deskOrigins:[{slug:'today',name:'今天'}], toggle() {},
+  })
+  for (const name of ['书桌项目','返回来源项目','今天','关联资料与书桌']) assert.ok(desk.includes(name),name)
+  const shared = await render(call, '/desk?view=saved', false, { projectName:'今天',sharedDesk:true })
+  assert.match(shared, /已关联书桌/)
+  assert.doesNotMatch(shared, /返回来源项目/)
+  assert.ok(await updateShelf(setMaterial(pin,true),call))
+  assert.deepEqual(await list(),[])
+  const cached = { ...pin, note:'私人笔记不得进入摘录', excerpt:'缓存预览不得使用' }
+  await assert.rejects(sendMaterial(call,cached),/已取消/)
+  assert.deepEqual(await list(),[])
+  approve = true
+  await Promise.all([sendMaterial(call,cached),sendMaterial(call,cached)])
+  const entries = await list()
+  assert.equal(entries.length,1)
+  assert.doesNotMatch(JSON.stringify([entries,prompts]), /私人笔记不得进入摘录|缓存预览不得使用/)
+  assert.ok(prompts.every(({detail}) => ['目标','写作待引用','标题','来源','摘录',pin.title,pin.excerpt].every(label => detail.includes(label))))
+  assert.equal(entries[0].sourceHash,pin.hash)
+  assert.equal((await verifyCitation(entries[0],call)).id,pin.id)
+  await assert.rejects(verifyCitation({...entries[0], sourceHash:'a'.repeat(64)},call), /未找到匹配/)
 })
 
 test('both desk routes keep notes and links local. Only an explicit, verified excerpt reaches citation confirmation', async t => {

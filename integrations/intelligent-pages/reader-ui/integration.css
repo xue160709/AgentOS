@@ -23,6 +23,11 @@
   background: var(--color-token-list-active-selection-background); color: var(--color-token-text-primary);
 }
 .reader-application .reference-tools { margin: var(--space-3) 0; }
+.reader-application .agentos-reader .save.full,
+.reader-application .agentos-reader .localNav a[data-mm-label="我的书桌"],
+.reader-application .reader-actions button {
+  max-width: 100%; overflow-wrap: anywhere; white-space: normal;
+}
 .reader-application .reference-tools button:nth-child(3) { margin-left: auto; }
 .reader-application .library-tools > input, .reader-application .reader-notes textarea {
   border: 1px solid var(--color-token-border-heavy); border-radius: var(--radius-md); padding: 6px 10px;

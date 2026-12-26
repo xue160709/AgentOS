@@ -60,7 +60,7 @@ function candidate(base: string, project: WorkspaceProject) {
       return { role, path: folder.path, id: folder.id, identity: identity(folder.path) }
     })
     if (sources.some(s => !s.identity)) return
-    return { id: project.id, signature, item, sources, release, revision }
+    return { id: project.id, name: project.name || item.name, signature, item, sources, release, revision }
   } catch { return }
 }
 type Member = NonNullable<ReturnType<typeof candidate>>
@@ -141,7 +141,18 @@ export function readingCollection(options: Options) {
   const followers = group.members.find(m => m.item.slug === 'followers')
   const extra: Folder[] = Array.from(group.roots.values()).filter(s => !options.folders.some(f => f.path === s.path))
     .map(s => ({ id: 'linked-' + s.role, path: s.path, name: basename(s.path), primary: false }))
+  // 只提供原生阅读项目的导航。不查询其他项目的收藏、笔记或命中数。
+  const origins = group.members.filter(member => member.id !== options.projectId && member.item.slug !== 'writing')
   return {
+    deskSources() {
+      check()
+      return origins.map(member => ({ slug: member.item.slug, name: member.name }))
+    },
+    deskTarget(slug: string) {
+      check()
+      if (active || group.self.item.slug === 'writing') return
+      return origins.find(member => member.item.slug === slug)?.id
+    },
     async session() {
       await initialize()
       if (active) check()
@@ -162,11 +173,14 @@ export function readingCollection(options: Options) {
       check()
       if (enable === active) return false
       const details = [
-        '参与项目（' + group.members.length + '）' + group.members.map(m => m.item.name).join('、'),
-        ...(group.pending.length ? ['未加入（未启用、尚未授权或资料不可用）' + group.pending.join('、')] : []),
+        '参与项目（' + group.members.length + '）' + group.members.map(m => m.name).join('、'),
+        '未授权、未启用或资料不可用的项目不会参与。',
         ...Array.from(group.roots.values(), s => s.path),
-        enable ? '这些原生页面可只读联查以上资料，共用这份资料已有的书桌。新加入的项目会复制收藏、笔记、素材、判断、已提交的提问与质疑、备料、抽查和发布记录。重复备料与抽查取最近保存的一份，原记录仍保留。草稿与原始粉丝数据留在各项目内。不增加聊天或写作的文件权限，不写入资料库。'
-          : '停用跨项目联读，恢复各项目自己的记录。共享记录将保留在本机。',
+        ...(enable ? [
+          '以上项目可只读联查资料，共用本机书桌。首次加入会复制收藏、笔记、素材、手动关联、引用与发布记录、判断、已提交的提问与质疑、备料和抽查。重复备料与抽查取最近保存的一份。',
+          '未提交的草稿、阅读位置和原始粉丝数据仍留在各项目内。不增加聊天或写作的文件权限，不写入资料库。',
+        ] : []),
+        '解除关联后，各项目恢复原有记录。共享副本保留在本机，共享期间的修改不会写回原项目。',
       ]
       if (!await options.confirm(enable ? '关联这些项目的阅读资料与书桌？' : '解除本组合集的关联？', details.join('\n\n'))) return false
       check()
