@@ -160,6 +160,8 @@ async function check() {
     knowledge: '/Users/example/HCI知识库',
     hci: '/Users/example/new-hci',
   }
+  const offline = new Set()
+  window.desktop.validateProjectPaths = async paths => Object.fromEntries(paths.map(path => [path, !offline.has(path)]))
   const existingProjects = [
     { id: 'ex-name', name: '今天', path: '/Users/example/OtherToday' },
     {
@@ -223,11 +225,16 @@ async function check() {
   expect(!scopeOf('hci').includes('本体') && scopeOf('hci').includes('1'), 'hci scope must not include 本体')
   expect(getCollection('item-ontology').textContent.includes('HCI知识库 + newAgentOS'),
     'ontology item must display dual library labels in order')
-  expect(getCollection('submit').disabled, 'submit must stay disabled before all 4 folders are picked')
+  expect(getCollection('submit').disabled, 'no collection root selected')
   picks.push(collectionRoot, libraryRoots.agent, libraryRoots.knowledge, libraryRoots.hci)
   await clickCollection('pick-root')
+  expect(getCollection('submit').disabled, 'no source folders selected')
   await clickCollection('pick-agent')
+  expect(!getCollection('submit').disabled && getCollection('item-ontology').dataset.status === 'missing',
+    'agent-only projects must be available without the knowledge folder')
   await clickCollection('pick-knowledge')
+  expect(!getCollection('submit').disabled && getCollection('item-hci').dataset.status === 'skipped',
+    'missing new-hci must not obscure the existing HCI project')
   await clickCollection('pick-hci')
   expect(!getCollection('submit').disabled, 'submit should enable after all 4 folders are picked')
   for (const slug of skippedSlugs) {
@@ -329,6 +336,94 @@ async function check() {
   await clickCollection('done')
   expect(closed, 'done button must close dialog')
 
+  // UX-16. Re-enter with the actual workspace command results, including duplicate checks.
+  let partialState = emptyWs
+  const partialCalls = []
+  const importAvailable = async command => {
+    const slug = command.source.split('/').pop()
+    const applied = applyWorkspaceCommand(partialState, command, {
+      now: 1, createProjectId: () => 'partial-' + slug,
+      preparedSpace: makeSpace(command.paths, 'intelligent.' + slug),
+    })
+    expect(applied.ok, 'invalid partial import: ' + slug)
+    partialCalls.push(slug)
+    partialState = applied.state
+  }
+  const enterPartial = async () => {
+    render({ projects: partialState.projects, onImportItem: importAvailable }, true)
+    await click('collection-open')
+  }
+  const chooseFolders = async (...keys) => {
+    for (const key of keys) {
+      picks.push(key === 'root' ? collectionRoot : libraryRoots[key])
+      await clickCollection('pick-' + key)
+    }
+  }
+  await enterPartial()
+  await clickCollection('clear')
+  await chooseFolders('root', 'agent', 'knowledge')
+  expect(getCollection('submit').textContent.includes(narrow ? 'Import 19' : '先导入 19 项'), 'partial import action')
+  expect(getCollection('summary').textContent.includes('HCI') && getCollection('summary').textContent.includes('new-hci'),
+    'HCI gap must be visible before submitting')
+  expect(getCollection('item-hci').dataset.status === 'missing', 'HCI incorrectly available')
+  const summaryRect = getCollection('summary').getBoundingClientRect()
+  const submitRect = getCollection('submit').getBoundingClientRect()
+  expect(summaryRect.top >= 0 && summaryRect.bottom < submitRect.top && submitRect.bottom <= innerHeight &&
+    submitRect.right <= innerWidth, 'partial summary or submit button is obscured')
+  expect(getCollection('item-hci').closest('details').open &&
+    getCollection('item-hci').closest('details') !== getCollection('item-ontology').closest('details'),
+    'missing projects should be listed separately from available projects')
+  await clickCollection('submit')
+  await waitDone()
+  expect(partialCalls.length === 19 && !partialCalls.includes('hci'), 'must add all except HCI')
+  expect(getCollection('submit').disabled && !getCollection('done'), 'do not present a partial result as complete')
+  await clickCollection('close')
+  await enterPartial()
+  expect(getCollection('pick-root').closest('li').textContent.includes(collectionRoot) &&
+    getCollection('pick-agent').closest('li').textContent.includes(libraryRoots.agent) &&
+    getCollection('pick-knowledge').closest('li').textContent.includes(libraryRoots.knowledge),
+    're-opening must keep selected folders')
+  expect(getCollection('item-ontology').dataset.status === 'skipped', 'must skip existing ontology')
+  await clickCollection('pick-knowledge')
+  expect(getCollection('pick-knowledge').closest('li').textContent.includes(libraryRoots.knowledge),
+    'canceling a picker lost the previous selection')
+  await chooseFolders('hci')
+  expect(getCollection('submit').textContent.includes('1'), 'expected one fill-in item')
+  await clickCollection('submit')
+  await waitDone()
+  expect(partialCalls.length === 20 && partialCalls.at(-1) === 'hci', 'only HCI should be added on re-entry')
+  await enterPartial()
+  expect(getCollection('done') && !getCollection('submit') && partialCalls.length === 20,
+    'all projects present: no third submission')
+  expect(getCollection('summary').textContent.includes(narrow ? '20 existing' : '已存在 20 项'),
+    'no-op still needs the correct summary')
+
+  // An offline folder affects only its dependents. Retry failures and new items together once.
+  partialState = emptyWs
+  partialCalls.length = 0
+  let failQuote = true
+  render({ projects: [], onImportItem: async command => {
+    if (failQuote && command.name === '金句') { failQuote = false; throw Error('simulated failure') }
+    await importAvailable(command)
+  } }, true)
+  await click('collection-open')
+  await clickCollection('clear')
+  await chooseFolders('root', 'agent', 'hci')
+  expect(getCollection('item-ontology').dataset.status === 'missing' &&
+    getCollection('item-worldstate').dataset.status === 'missing', 'knowledge required for both projects')
+  offline.add(libraryRoots.hci)
+  await clickCollection('submit')
+  await waitDone()
+  expect(partialCalls.length === 16 && getCollection('item-hci').dataset.status === 'missing' &&
+    getCollection('item-quote').dataset.status === 'failed', 'partial failure and offline directory must be distinct')
+  offline.clear()
+  await chooseFolders('hci', 'knowledge')
+  await clickCollection('submit')
+  await waitDone()
+  expect(partialCalls.length === 20 && new Set(partialCalls).size === 20 &&
+    partialCalls.slice(-4).join() === 'quote,worldstate,ontology,hci', 'wrong recovery queue')
+  expect(calls.length === 4, 'collection import must never request an app grant or read data')
+
   // Verify an already-submitted queue still completes serially if the first import unmounts the dialog (e.g. 0 -> 1 project switch).
   const unmountCalls = []
   let unmountInFlight = 0
@@ -401,7 +496,7 @@ for (const [mode, size] of [['narrow','390,600'], ['wide','920,760']]) {
     '<iframe width="' + width + '" height="' + height + '" src="dialog.html#' + mode + '"></iframe>')
   const file = join(dir, mode + '.png')
   const output = execFileSync(chrome, [
-    '--headless', '--disable-gpu', '--no-first-run', '--disable-background-networking', '--virtual-time-budget=3000',
+    '--headless', '--disable-gpu', '--no-first-run', '--disable-background-networking', '--virtual-time-budget=5000',
     '--user-data-dir=' + join(dir, mode), '--window-size=' + size, '--screenshot=' + file, '--dump-dom',
     pathToFileURL(join(dir, 'index.html')).href + '#' + mode,
   ], { timeout: 30000, encoding: 'utf8', stdio: ['ignore','pipe','pipe'] })

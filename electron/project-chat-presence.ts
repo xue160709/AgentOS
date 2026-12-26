@@ -16,6 +16,11 @@ export class ProjectChatPresenceRegistry {
   private epoch = 0
 
   register(capability: RendererCapability | RuntimeDevelopmentCapability): void {
+    const previous = this.entries.get(capability.webContentsId)
+    // 同一窗口加载后会再次登记权限。不要丢掉加载期间已经上报的对话选择。
+    if (previous?.kind === 'runtime-development' && capability.kind === previous.kind &&
+        previous.runtimeScopeId === capability.runtimeScopeId && previous.routeGeneration === capability.routeGeneration &&
+        previous.developmentGeneration === capability.developmentGeneration) return
     this.entries.set(capability.webContentsId, { ...capability, visible: false, focused: false, focusEpoch: 0 })
   }
 
@@ -54,6 +59,11 @@ export class ProjectChatPresenceRegistry {
     if (!entry || entry.kind !== 'runtime-development') return fail()
     entry.selectedThreadId = input.selectedThreadId
     return { ok: true, value: undefined }
+  }
+
+  runtimeSelection(webContentsId: number): string | undefined {
+    const entry = this.entries.get(webContentsId)
+    return entry?.kind === 'runtime-development' ? entry.selectedThreadId : undefined
   }
 
   runtimeOwnerCandidates(input: { runtimeScopeId: RuntimeScopeId; threadId: string; routeGeneration: number; developmentGeneration: number }): number[] {

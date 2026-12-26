@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { useLabels } from './labels'
+import { sideChatAliases } from '../sidebar-navigation'
 
 export function SelectionActions({ open }: { open: (tab: 'btw' | 'team', text: string) => void }) {
   const [selection, set] = useState<{ text: string; left: number; top: number }>()
@@ -48,6 +49,8 @@ export function SelectionActions({ open }: { open: (tab: 'btw' | 'team', text: s
       {(['btw', 'team'] as const).map((tab) => (
         <button
           data-mm-label={label(tab === 'btw' ? 'btw' : 'teamTab')}
+          data-mm-aliases={tab === 'btw' ? sideChatAliases : undefined}
+          title={tab === 'btw' ? label('btwHint') : undefined}
           key={tab}
           type="button"
           data-testid={'selection-' + tab}

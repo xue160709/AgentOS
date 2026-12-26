@@ -87,6 +87,7 @@ import {
 import { RUNTIME_CHAT_INVOKE_CHANNELS } from './runtime-chat-ipc'
 
 const CLAUDE_CHAT_EVENT_CHANNEL = 'claude-chat:event'
+let settingsReturnToken: string | undefined
 
 // --- Desktop bridge / 桌面通用 API ---
 
@@ -174,14 +175,11 @@ const desktopAdapter = {
   stopTaskHomePlugin(rootPath: string, slug: string, expectedThreadId?: string) {
     return ipcRenderer.invoke(DESKTOP_INVOKE_CHANNELS.stopTaskHomePlugin, rootPath, slug, expectedThreadId) as Promise<HomePluginTaskStopResult>
   },
-  getAgentModeStatus(rootPath: string, locale?: 'zh' | 'en') {
-    return ipcRenderer.invoke(DESKTOP_INVOKE_CHANNELS.getAgentModeStatus, rootPath, locale)
+  getAgentModeStatus(projectId: string, locale?: 'zh' | 'en') {
+    return ipcRenderer.invoke(DESKTOP_INVOKE_CHANNELS.getAgentModeStatus, projectId, locale)
   },
-  ensureAgentModeFiles(rootPath: string, locale?: 'zh' | 'en') {
-    return ipcRenderer.invoke(DESKTOP_INVOKE_CHANNELS.ensureAgentModeFiles, rootPath, locale)
-  },
-  setAgentModeState(rootPath: string, partial: unknown, locale?: 'zh' | 'en') {
-    return ipcRenderer.invoke(DESKTOP_INVOKE_CHANNELS.setAgentModeState, rootPath, partial, locale)
+  agentModeFiles(projectId: string, command: unknown, locale?: 'zh' | 'en') {
+    return ipcRenderer.invoke(DESKTOP_INVOKE_CHANNELS.agentModeFiles, projectId, command, locale)
   },
   getAgentModeSettings(rootPath: string) {
     return ipcRenderer.invoke(DESKTOP_INVOKE_CHANNELS.getAgentModeSettings, rootPath)
@@ -383,6 +381,14 @@ const desktopAdapter = {
   },
   openRuntimeDevelopment(target, repair) {
     return ipcRenderer.invoke(DESKTOP_INVOKE_CHANNELS.openRuntimeDevelopment, target, repair)
+  },
+  async returnToEditor(target) {
+    // 只有从独立窗口打开的设置才有一次性返回凭证。普通设置返回完全留在主窗口。
+    if (target !== undefined) return ipcRenderer.invoke(DESKTOP_INVOKE_CHANNELS.returnToEditor, target)
+    const token = settingsReturnToken
+    settingsReturnToken = undefined
+    if (!token) return { status: 'none' as const }
+    return ipcRenderer.invoke(DESKTOP_INVOKE_CHANNELS.returnToEditor, undefined, token)
   },
   focusRuntimeDevelopmentConflict(conflictToken: string) {
     return ipcRenderer.invoke(DESKTOP_INVOKE_CHANNELS.focusRuntimeDevelopmentConflict, conflictToken)
@@ -714,6 +720,7 @@ const projectChatAdapter: ProjectChatAPI = {
   },
   openProjectPreview(projectId: string) { return ipcRenderer.invoke(PROJECT_CHAT_INVOKE_CHANNELS.openProjectPreview, projectId) },
   openProjectPathRecovery(projectId: string) { return ipcRenderer.invoke(PROJECT_CHAT_INVOKE_CHANNELS.openProjectPathRecovery, projectId) },
+  composerDraft: input => ipcRenderer.invoke(PROJECT_CHAT_INVOKE_CHANNELS.composerDraft, input),
   getWindowViewState(projectId: string) {
     return ipcRenderer.invoke(PROJECT_CHAT_INVOKE_CHANNELS.getWindowViewState, projectId)
   },
@@ -781,6 +788,7 @@ const runtimeChatAdapter: RuntimeChatAPI = {
   readAttachments: (input) => ipcRenderer.invoke(RUNTIME_CHAT_INVOKE_CHANNELS.readAttachments, input),
   getThreadStatus: (input) => ipcRenderer.invoke(RUNTIME_CHAT_INVOKE_CHANNELS.getThreadStatus, input),
   getWindowContext: () => ipcRenderer.invoke(RUNTIME_CHAT_INVOKE_CHANNELS.getWindowContext),
+  composerDraft: input => ipcRenderer.invoke(RUNTIME_CHAT_INVOKE_CHANNELS.composerDraft, input),
   getWindowViewState: () => ipcRenderer.invoke(RUNTIME_CHAT_INVOKE_CHANNELS.getWindowViewState),
   saveWindowViewState: (input) => ipcRenderer.invoke(RUNTIME_CHAT_INVOKE_CHANNELS.saveWindowViewState, input),
   reportPresenceSelection: (input) => ipcRenderer.invoke(RUNTIME_CHAT_INVOKE_CHANNELS.reportPresenceSelection, input),
@@ -812,8 +820,12 @@ if (isRuntimeDevelopmentWindowProfile() || isProjectChatWindowProfile()) {
     if (typeof id === 'string') ipcRenderer.send('agentos:open-backend-settings', id)
   })
 } else {
-  ipcRenderer.on('agentos:open-backend-settings', (_event, id: string) => {
+  ipcRenderer.on('agentos:open-backend-settings', (_event, id: string, token: string) => {
+    settingsReturnToken = token
     window.location.hash = 'settings/general/' + encodeURIComponent(id)
+  })
+  globalThis.window?.addEventListener('hashchange', () => {
+    if (!/^#\/?settings(?:\/|$)/.test(window.location.hash)) settingsReturnToken = undefined
   })
 }
 

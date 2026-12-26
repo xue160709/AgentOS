@@ -33,6 +33,30 @@ function loadTsModule(modulePath, cache = new Map()) {
 
 function loadIpc() { return loadTsModule(resolve(testDir, './project-chat-ipc.ts')) }
 
+test('legacy and broker file search share project lookup, partial results and a path-free response', async () => {
+  const { runProjectFileSearch } = loadIpc()
+  const { createScopedProjectFileSearch } = loadTsModule(resolve(testDir, './project-chat-runtime-services.ts'))
+  const calls = []
+  const project = { id: 'allowed', name: 'Project', path: '/workspace/allowed' }
+  const search = createScopedProjectFileSearch({
+    workspace: { read: () => ({ projects: [project], threads: [] }) },
+    searchProjectFiles: async (root, query) => {
+      calls.push({ root, query })
+      return { ok: true, partial: true, items: [{ label: 'brief.md', type: 'file', relativePath: 'brief.md', rootPath: root }] }
+    },
+    realpath: async path => path,
+  })
+  const request = { projectId: project.id, query: 'brief', rootPath: '/unbound' }
+  const response = await runProjectFileSearch(request, search)
+  assert.deepEqual(response, { ok: true, partial: true, value: [{ label: 'brief.md', type: 'file', relativePath: 'brief.md' }] })
+  for (const projectId of ['unknown', 'bot-home:private', '']) {
+    const result = await runProjectFileSearch({ ...request, projectId }, search)
+    assert.equal(result.ok, false)
+    assert.doesNotMatch(JSON.stringify(result), /workspace|unbound|brief\.md/)
+  }
+  assert.deepEqual(calls, [{ root: project.path, query: 'brief' }])
+})
+
 function loadPreloadProfile(argv) {
   const exposed = []
   const adapters = {}
@@ -454,7 +478,7 @@ test('Website Binding management is available only to the registered main window
 test('Project Chat channels and preload adapter remain exhaustive and centralized', () => {
   const { PROJECT_CHAT_EVENT_CHANNELS, PROJECT_CHAT_INVOKE_CHANNELS } = loadTsModule(resolve(testDir, '../src/project-chat-ipc-seam.ts'))
   assert.deepEqual(Object.keys(PROJECT_CHAT_INVOKE_CHANNELS), [
-    'getSnapshot', 'createThread', 'submitRun', 'forkThread', 'editAndSubmitRun', 'archiveThread', 'setThreadPinned', 'setThreadModel', 'markFileDiffReviewed', 'rewindFileDiff', 'cancelRun', 'answerPrompt', 'reportPresenceSelection', 'openProjectWindow', 'startProjectRuntimeChat', 'openWorkspaceTabProjectChat', 'openProjectPreview', 'openProjectPathRecovery', 'getWindowViewState', 'saveWindowViewState', 'markExternalTasksSeen', 'listWebsiteBindings', 'revokeWebsiteBinding', 'respondToWebsitePairing', 'initializePermissionMode', 'setPermissionMode', 'getModelCatalog', 'getAgentContext', 'searchProjectFiles', 'pickAttachments', 'readProjectAttachments', 'getThreadStatus',
+    'getSnapshot', 'createThread', 'submitRun', 'forkThread', 'editAndSubmitRun', 'archiveThread', 'setThreadPinned', 'setThreadModel', 'markFileDiffReviewed', 'rewindFileDiff', 'cancelRun', 'answerPrompt', 'reportPresenceSelection', 'openProjectWindow', 'startProjectRuntimeChat', 'openWorkspaceTabProjectChat', 'openProjectPreview', 'openProjectPathRecovery', 'composerDraft', 'getWindowViewState', 'saveWindowViewState', 'markExternalTasksSeen', 'listWebsiteBindings', 'revokeWebsiteBinding', 'respondToWebsitePairing', 'initializePermissionMode', 'setPermissionMode', 'getModelCatalog', 'getAgentContext', 'searchProjectFiles', 'pickAttachments', 'readProjectAttachments', 'getThreadStatus',
   ])
   assert.deepEqual(Object.keys(PROJECT_CHAT_EVENT_CHANNELS), ['onEvent'])
   const preload = readFileSync(resolve(testDir, './preload.ts'), 'utf8')
@@ -709,6 +733,27 @@ test('folder-qualified mentions expose only a label and id, and forward only a v
   assert.equal(JSON.stringify(bad).includes('/secret'), false)
 })
 
+test('UX-11: file search reports incomplete folder coverage without paths or cross-project access', async () => {
+  const { createProjectChatScopedReadCollaborator } = loadTsModule(resolve(testDir, './project-chat-runtime-services.ts'))
+  const folders = ['readable', 'offline'].map(id => ({ id, name: id, path: '/private/' + id }))
+  const project = { id: 'project-1', path: folders[0].path, space: { folders } }
+  const service = createProjectChatScopedReadCollaborator({
+    workspace: { read: () => ({ projects: [project] }) },
+    realpath: async path => path,
+    searchProjectFiles: async root => root === folders[0].path
+      ? { ok: true, items: [{ label: 'public.md', relativePath: 'public.md', type: 'file' }] }
+      : { ok: false, message: '/private/restricted-name.md' },
+  })
+  const harness = makeHarness({ scopedRead: service })
+  harness.capabilities.registerProjectWindow(7, project.id, 3)
+  const run = projectId => harness.router.searchProjectFiles(event(7), { projectId, query: 'md' })
+  const result = await run(project.id)
+  assert.equal(result.partial, true)
+  assert.deepEqual(result.value.map(file => file.label), ['public.md'])
+  assert.equal(JSON.stringify(result).includes('/private'), false)
+  assert.equal((await run('project-2')).ok, false)
+})
+
 test('real scoped runtime services remain router-projected and map service failures to redacted errors', async () => {
   const { createProjectChatScopedReadCollaborator } = loadTsModule(resolve(testDir, './project-chat-runtime-services.ts'))
   const state = { projects: [{ id: 'project-1', name: 'P', path: '/project', createdAt: 1, updatedAt: 1 }], threads: [] }
@@ -828,4 +873,25 @@ test('AC-BOT-007 项目副窗口收不到 Bot 审批原文，普通审批保持�
     assert.equal((await h.router.answerPrompt(event(id), { ...base, promptId: 'role', response: { permissionRequestId: 'role', behavior: 'allow' } })).ok, true)
   }
   assert.deepEqual(contexts.map(ctx => ctx.mainWindow), [true, true, false, false])
+})
+
+test('UX-02 draft access is scoped to the host frame and project capability, independent of the web page', async () => {
+  const calls = []
+  const { router, capabilities } = makeHarness({ collaborator: {
+    composerDraft: async (...args) => { calls.push(args); return ok(null) },
+  } })
+  capabilities.registerMainWindow(1)
+  capabilities.registerProjectWindow(7, 'project-1', 3)
+  capabilities.registerRuntimeDevelopmentWindow(9, 'workspace:one', 3, 4)
+  const payload = { projectId: 'project-1', request: { op:'read', threadId:'t1' } }
+  for (const sender of [event(99), event(9), event(7, undefined, true), event(1, 'https://preview.test/index.html')]) {
+    assert.equal((await router.composerDraft(sender, payload)).error.code, 'sender-not-authorized')
+  }
+  assert.equal((await router.composerDraft(event(7), {...payload, projectId:'other'})).error.code, 'sender-not-authorized')
+  assert.equal((await router.composerDraft(event(7), {...payload, kind:'main-window'})).error.code, 'invalid-argument')
+  assert.equal((await router.composerDraft(event(7), {...payload, request:{ op:'read', path:'/raw' }})).error.code, 'invalid-argument')
+  assert.equal(calls.length, 0)
+  assert.deepEqual(await router.composerDraft(event(7), payload), ok(null))
+  assert.deepEqual(await router.composerDraft(event(1), payload), ok(null))
+  assert.deepEqual(calls, [['project-chat-window','project-1',payload.request], ['main-window','project-1',payload.request]])
 })

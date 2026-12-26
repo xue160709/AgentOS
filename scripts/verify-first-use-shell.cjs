@@ -1,0 +1,395 @@
+// Run after Vite and the debug memory binaries have been built. Tests the
+// production renderer/preload/main together, with
+// temporary projects and an empty CLI path. No installed tools or real profile.
+// Only the recovery phase supplies controlled replies to the runtime open IPC.
+const assert = require('node:assert/strict')
+const fs = require('node:fs')
+const os = require('node:os')
+const path = require('node:path')
+const { spawnSync } = require('node:child_process')
+const { pathToFileURL } = require('node:url')
+const { setTimeout: wait } = require('node:timers/promises')
+const { randomUUID } = require('node:crypto')
+const { join } = path
+const json = JSON.stringify
+
+async function run() {
+  const root = path.resolve(__dirname, '..')
+  const build = path.resolve(process.env.FIRST_USE_BUILD || root)
+  const dir = fs.mkdtempSync(join(fs.realpathSync(os.tmpdir()), 'first-use-shell-'))
+  const home = join(dir, 'home')
+  const profile = join(dir, 'profile')
+  const token = randomUUID()
+  console.log('Isolated evidence:', dir)
+  for (const folder of ['home', 'profile', 'tmp', 'bin', 'shots']) fs.mkdirSync(join(dir, folder))
+  for (const name of ['dist', 'dist-electron']) fs.cpSync(join(build, name), join(dir, name), { recursive: true })
+  const memoryBin = join('native', 'memory', 'target', 'debug')
+  fs.mkdirSync(join(dir, memoryBin), { recursive: true })
+  const memoryCli = require('../native/memory/userbank.lock.json').version === '0.5.0' ? 'userbank-memory' : 'agentos-memory'
+  for (const name of ['agentos-memory-desktop', memoryCli]) {
+    const file = name + (process.platform === 'win32' ? '.exe' : '')
+    fs.copyFileSync(join(build, memoryBin, file), join(dir, memoryBin, file))
+  }
+  fs.symlinkSync(join(root, 'node_modules'), join(dir, 'node_modules'), 'dir')
+  fs.symlinkSync(process.execPath, join(dir, 'bin', 'node'))
+  fs.writeFileSync(join(dir, 'package.json'), json({ type: 'module' }))
+  fs.writeFileSync(join(dir, '.run'), token, { mode: 0o600 })
+  const now = Date.now()
+  const projects = ['周末茶歇', '小店海报'].map((name, i) => {
+    const folder = join(home, name)
+    fs.mkdirSync(folder)
+    fs.writeFileSync(join(folder, '活动安排.md'), '投影线 ' + name)
+    return { id: 'p' + i, path: folder, name, createdAt: now, updatedAt: now }
+  })
+  fs.writeFileSync(join(projects[1].path, '文案.md'), '试喝通知')
+  const { pages } = await import('../src/project-app/collection-entries.mjs')
+  const collection = pages.map(({ slug, name }) => {
+    const folder = join(home, '合集', slug)
+    fs.mkdirSync(folder, { recursive: true })
+    return { id: slug, name, path: folder, createdAt: now, updatedAt: now,
+      space: { folders: [{ id: slug, name, path: folder }], home: { enabled: false, root: join(folder, '.agentos'), appId: 'intelligent.' + slug } } }
+  })
+  const phases = process.argv.includes('--navigation') ? ['navigation']
+    : process.argv.includes('--recovery') ? ['recovery']
+    : process.argv.includes('--legacy-files') ? ['legacy', 'restore'] : ['initial', 'project', 'navigation', 'recovery', 'legacy', 'restore']
+  for (const phase of phases) {
+    if (phase !== 'initial' && phase !== 'restore') {
+      const rows = phase === 'navigation' ? [...projects, ...collection] : projects
+      if (phase === 'legacy') for (const project of projects) {
+        fs.mkdirSync(join(project.path, '资料'))
+        fs.writeFileSync(join(project.path, '资料', '提醒.txt'), project.name + ' 带上投影线')
+      }
+      const threads = !['navigation', 'recovery'].includes(phase) ? [] : [{
+        id: 'plan', projectId: 'p0', title: '准备投影线', createdAt: now, updatedAt: now,
+        chatState: { model: 'sonnet', items: [{ id: 'plan-1', type: 'message', role: 'user', status: 'done', content: '记下会议要求' }] },
+      }]
+      fs.writeFileSync(join(profile, 'chat-workspace.json'), json({
+        activeProjectId: 'p0', projects: rows, threads,
+        sidebarPrefs: { collapsed: false, collapsedProjectIds: [], projectOrderIds: rows.map(p => p.id) },
+      }))
+    }
+    const child = spawnSync(require('electron'), [__filename, phase], {
+      cwd: dir, timeout: 80000, stdio: 'inherit',
+      env: {
+        HOME: home, USERPROFILE: home, TMPDIR: join(dir, 'tmp'), PATH: [join(dir, 'bin'), '/bin', '/usr/bin'].join(path.delimiter),
+        FIRST_USE_TOKEN: token, LANG: 'zh_CN.UTF-8', npm_config_offline: 'true',
+        ...(['legacy','restore'].includes(phase) && { AGENTOS_PROJECT_CHAT_BROKER_V2: '0' }),
+        ...(process.env.DISPLAY && { DISPLAY: process.env.DISPLAY }),
+      },
+    })
+    if (child.error) throw child.error
+    assert.equal(child.status, 0, phase + ' exited abnormally ' + (child.signal || ''))
+    assert.equal(fs.readFileSync(join(dir, phase + '.pass'), 'utf8'), token)
+    if (phase === 'navigation') {
+      const state = JSON.parse(fs.readFileSync(join(dir, 'workers.json'), 'utf8'))
+      assert.ok(state.started > 0, 'recent activity was loaded')
+      assert.equal(state.active, 0, 'no live index worker when Electron tears down its Node environment')
+    }
+  }
+}
+
+async function desktop() {
+  const { app, BrowserWindow, globalShortcut, nativeTheme, protocol, session, dialog, ipcMain } = require('electron')
+  const phase = process.argv[2]
+  const dir = process.cwd()
+  const home = join(dir, 'home')
+  const profile = join(dir, 'profile')
+  const folder = join(home, '周末茶歇')
+  const token = process.env.FIRST_USE_TOKEN
+  assert.ok(token && token === fs.readFileSync(join(dir, '.run'), 'utf8') && ['initial', 'project', 'navigation', 'recovery', 'legacy', 'restore'].includes(phase))
+  assert.equal(os.homedir(), home)
+  app.setPath('userData', profile)
+  app.setPath('sessionData', profile)
+  app.setPath('home', home)
+  app.setPath('appData', home)
+  app.getAppPath = () => dir
+  app.setActivationPolicy?.('prohibited')
+  app.dock?.hide()
+  app.commandLine.appendSwitch('disable-background-networking')
+  app.commandLine.appendSwitch('lang', 'zh-CN')
+  app.setAsDefaultProtocolClient = () => false
+  app.setLoginItemSettings = () => {}
+  globalShortcut.register = () => false
+  dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [folder] })
+  const schemes = [
+    {scheme:'agentos-static', privileges:{standard:true,secure:true,supportFetchAPI:true,corsEnabled:false,stream:true}},
+    {scheme:'agentos', privileges:{standard:true,secure:true}},
+  ]
+  protocol.registerSchemesAsPrivileged(schemes)
+  protocol.registerSchemesAsPrivileged = value => assert.deepEqual(value, schemes)
+  app.whenReady().then(() => session.defaultSession.webRequest.onBeforeRequest(
+    { urls: ['https://*/*','http://*/*'] }, (_, cb) => cb({ cancel: true })))
+  globalThis.fetch = async () => { throw Error('Offline fixture') }
+  if (phase === 'navigation') {
+    const workers = new Set()
+    let started = 0
+    process.on('worker', worker => {
+      started++
+      workers.add(worker)
+      worker.once('exit', () => workers.delete(worker))
+    })
+    app.once('quit', () => {
+      fs.writeFileSync(join(dir, 'workers.json'), json({ started, active: workers.size }))
+    })
+  }
+  const errors = []
+  app.on('browser-window-created', (_event, window) => {
+    window.show = window.showInactive = () => {}
+    window.webContents.on('render-process-gone', (_, info) => errors.push(info.reason))
+    window.webContents.on('console-message', (_event, level, message) => {
+      if (level >= 3) errors.push(message.slice(0, 300))
+    })
+  })
+  fs.writeFileSync(join(profile,'cli-release-checks.json'),json(Object.fromEntries(
+    ['claude-code','codex','deepseek-harness','antigravity'].map(id => [id, {at:Date.now()}]))))
+  await import(pathToFileURL(join(dir,'dist-electron/main.js')).href)
+  let win
+  const evaluate = code => win.webContents.executeJavaScript(code, true)
+  const q = selector => 'document.querySelector(' + json(selector) + ')'
+  const id = name => '[data-testid="' + name + '"]'
+  const until = async (check, why) => {
+    const deadline = Date.now() + 12000
+    while (Date.now() < deadline) {
+      if (await (typeof check === 'function' ? check() : evaluate(check))) return
+      await wait(80)
+    }
+    throw Error('Timed out: ' + (why || check))
+  }
+  const present = selector => until(q(selector) + '?.getClientRects().length', selector)
+  const gone = selector => until('!' + q(selector) + '?.getClientRects().length', 'close ' + selector)
+  const click = async selector => {
+    await until(q(selector) + '?.getClientRects().length && !' + q(selector) + '.disabled', 'click ' + selector)
+    await evaluate(q(selector) + '.click()')
+    await wait(100)
+  }
+  const change = async (selector, value) => {
+    await present(selector)
+    await evaluate('(()=>{const el=' + q(selector) + ';Object.getOwnPropertyDescriptor(Object.getPrototypeOf(el),"value").set.call(el,' +
+      json(value) + '); el.dispatchEvent(new Event(el.tagName==="SELECT"?"change":"input",{bubbles:true}))})()')
+    await wait(160)
+  }
+  const shot = async name => {
+    await wait(200)
+    const image = await win.webContents.capturePage()
+    assert.ok(!image.isEmpty())
+    fs.writeFileSync(join(dir, 'shots', name + '.png'), image.resize({width: win.getContentSize()[0]}).toPNG())
+  }
+  const checkWidth = async selector => {
+    assert.equal(await evaluate('(()=>{const el=' + q(selector) + '; return el.scrollWidth<=el.clientWidth+2})()'),true,selector)
+  }
+  const rename = async name => {
+    await click('[data-project-id="p0"] ' + id('project-menu'))
+    await click(id('project-settings-open'))
+    await change(id('project-name'), name)
+    await click(id('project-save'))
+    await gone(id('project-settings'))
+    await until('document.querySelector(\'[data-project-id="p0"] .app-project-name\')?.innerText===' + json(name), 'renamed project')
+  }
+  try {
+    await until(() => (win = BrowserWindow.getAllWindows().find(w => /index\.html/.test(w.webContents.getURL()))), 'main window')
+    win.setContentSize(1100,720)
+    nativeTheme.themeSource = phase === 'initial' ? 'light' : 'dark'
+    // Hidden windows have no macOS vibrancy backdrop in capturePage.
+    win.setBackgroundColor(phase === 'initial' ? '#f8f8f8' : '#242424')
+    await until('document.readyState==="complete" && !!document.getElementById("app")?.children.length')
+    if (phase === 'initial') {
+      await present(id('initial-connect-tool'))
+      await click('.app-shell-empty__project-preview')
+      await until(q('.app-shell-empty__project-preview') + '.innerText.includes("周末茶歇")')
+      assert.equal(await evaluate(q('.app-shell-empty__project-preview strong') + '.innerText'), '周末茶歇')
+      await shot('01-initial')
+      await click(id('initial-connect-tool'))
+      await present(id('initial-tools-back'))
+      await present('[data-testid^="install-"]')
+      await until(`[...document.querySelectorAll('[data-testid^="install-"]')].some(el => {
+        const { top, bottom } = el.getBoundingClientRect()
+        return !el.disabled && top >= 0 && bottom <= innerHeight && el.contains(document.elementFromPoint(el.getBoundingClientRect().left + 5, top + 8))
+      })`, 'an install action is visible and clickable above the fold')
+      await shot('02-tools')
+      await click(id('initial-tools-back'))
+      await until(q('.app-shell-empty__project-preview strong') + '?.innerText==="周末茶歇"')
+      await click('.app-shell-empty__submit')
+      await present('#chat-input')
+      assert.equal(await evaluate(q('#btn-send') + '.disabled'),true)
+      assert.deepEqual(fs.readdirSync(folder), ['活动安排.md'])
+      console.log('PASS cold start, configuration round trip, browse with no model')
+    } else if (phase === 'recovery') {
+      const issue = id('project-runtime-creation-error')
+      const recover = id('project-runtime-recover')
+      const start = id('project-runtime-create')
+      const tool = '.composer-mode-button'
+      const replies = [
+        { ok:false, error:{ code:'runtime-creation-read-only', message:'', retryable:true } },
+        { ok:false, error:{ code:'runtime-creation-rejected', message:'', retryable:true } },
+        { ok:true, value:{ runtimeScopeId:'fixture-only', developmentGeneration:1 } },
+        { ok:false, error:{ code:'runtime-creation-project-busy', message:'', retryable:false, threadId:'plan' } },
+      ]
+      await click('[data-project-id="p0"] .app-project-select')
+      await click(id('project-home-view-tab-runtime'))
+      const channel = 'desktop:runtime-development:open'
+      ipcMain.removeHandler(channel)
+      ipcMain.handle(channel, (event, target) => {
+        assert.equal(event.sender, win.webContents)
+        assert.equal(target.kind, 'project-runtime')
+        assert.equal(target.projectId, 'p0')
+        assert.ok(replies.length, 'unexpected creation attempt')
+        return replies.shift()
+      })
+      const trigger = async (action, name) => {
+        await click(start)
+        await until(q(recover) + '?.innerText===' + json(action), action)
+        await checkWidth(issue)
+        assert.ok(await evaluate('(()=>{const r=' + q(issue) + '.getBoundingClientRect();return r.top>35 && r.bottom<=innerHeight})()'))
+        if (name) await shot(name)
+        await click(recover)
+        await gone(issue)
+      }
+      const previous = await evaluate(q(tool) + '.dataset.permission')
+      await trigger('查看权限')
+      await until(q(tool) + '.getAttribute("aria-expanded")==="true"', 'open permission chooser')
+      assert.equal(await evaluate(q(tool) + '.dataset.permission'), previous)
+      await click(tool)
+      await trigger('重试', '12-retry')
+      assert.equal(replies.length, 1, 'one retry, no duplicate attempt')
+      await trigger('查看任务', '13-existing-task')
+      await until('document.body.innerText.includes("记下会议要求")', 'existing task in the original project')
+      assert.equal(replies.length, 0)
+      assert.ok(!fs.existsSync(join(folder, '.agentos')))
+      console.log('PASS controlled runtime replies: permissions, one retry clears error, busy opens the matching task')
+    } else if (phase === 'navigation') {
+      const collection = id('sidebar-collection-toggle')
+      const target = '[data-project-id="writing"] .app-project-select'
+      await present(collection)
+      assert.equal(await evaluate(q(collection) + '.getAttribute("aria-expanded")'),'false')
+      assert.equal(await evaluate(q(collection) + '.querySelector("small").innerText'),'20')
+      await gone(target)
+      await click(collection)
+      await click(target)
+      await until(q(id('locate-current-project')) + '.innerText.includes("写作")', 'active project in collection')
+      await click(collection)
+      await gone(target)
+      await shot('08-collapsed')
+      await click(id('locate-current-project'))
+      await present(target)
+      await until(q(target) + '.getBoundingClientRect().top < innerHeight && ' +
+        q(target) + '.getBoundingClientRect().bottom > 0','located project scrolled into view')
+      await shot('09-locate')
+      await click(collection)
+      await gone(target)
+      await until(q('.app-thread-select') + '?.innerText.includes("准备投影线")', 'thread from ordinary project')
+      await click('.app-thread-select')
+      await until(q('#chat-transcript') + '?.innerText.includes("记下会议要求")', 'ordinary chat selected')
+      const windows = BrowserWindow.getAllWindows().map(w => w.id)
+      await click('.app-sidebar-search')
+      await change('#app-search-input', 'Runtime')
+      await until(q('.app-search-results') + '.innerText.includes("项目界面")', 'old Runtime command')
+      await change('#app-search-input', 'BTW')
+      await until(q('.app-search-results') + '.innerText.includes("顺便问问")', 'old BTW command')
+      assert.deepEqual(BrowserWindow.getAllWindows().map(w => w.id),windows)
+      assert.ok(!fs.existsSync(join(folder,'.agentos')))
+      await shot('10-btw-alias')
+      console.log('PASS 20 registered project entries, current project rediscovery, old aliases without execution')
+    } else if (phase === 'restore') {
+      await click('[data-project-id="p0"] .app-project-select')
+      await until(q('#chat-input') + '?.value==="旧模式的未发草稿" && !' + q('#chat-input') + '.readOnly', 'legacy draft survived restart')
+      assert.deepEqual(JSON.parse(fs.readFileSync(join(profile,'chat-workspace.json'),'utf8')).threads, [])
+      console.log('PASS legacy draft survives a cold start without a new message or conversation')
+    } else if (phase === 'legacy') {
+      await until(q('#chat-input') + ' && !' + q('#chat-input') + '.readOnly', 'editable legacy composer')
+      await change('#chat-input', '旧模式的未发草稿')
+      await click('.app-sidebar-search')
+      await click('.app-search-scopes button:nth-child(2)')
+      await change('.app-search-select select','all')
+      await change('#app-search-input', '活动安排.md')
+      await until('document.querySelectorAll(".app-search-result-title").length===2','legacy cross-project results')
+      await change('#app-search-input','投影线')
+      await click('.app-search-file-hint button')
+      await change('#app-search-input','资料')
+      const folders = '[...document.querySelectorAll(".app-search-results [data-directory]")]'
+      await until(folders + '.length===2', 'two folders sharing a name')
+      await evaluate(folders + '.find(row => row.innerText.includes("小店海报")).click()')
+      await until(q('.app-search-select select') + '.value==="directory"', 'folder bound to second project')
+      await change('#app-search-input','提醒')
+      await until('document.querySelectorAll(".app-search-result-title").length===1 && ' +
+        q('.app-search-result-title') + '.textContent.includes("提醒.txt")','file scoped to one project folder')
+      await click('.app-search-results [role="option"]')
+      await until(q('.project-file-preview-text mark') + '?.innerText==="投影线"','find original text inside file')
+      assert.ok(await evaluate(q('.project-file-preview-text') + '.innerText.includes("小店海报")'))
+      await shot('11-folder-and-text')
+      console.log('PASS legacy file lookup by project, duplicate directory names, local preview text find')
+    } else {
+      await present(id('project-home-view-tab-runtime'))
+      await rename('周末茶歇·会前')
+      await click(id('project-home-view-tab-runtime'))
+      await click(id('project-runtime-create'))
+      await present(id('project-runtime-creation-error'))
+      await present(id('project-runtime-recover'))
+      assert.equal(await evaluate(q(id('project-runtime-creation-error')) + '.getBoundingClientRect().top > 35'),true)
+      await checkWidth(id('project-runtime-creation-error'))
+      await shot('03-runtime-recovery')
+      await click(id('project-runtime-recover'))
+      await present('[data-testid^="install-"]')
+      await gone(id('project-runtime-creation-error'))
+      await click('#btn-settings-back-app')
+      await present('#chat-input')
+      await rename('周末茶歇·会后')
+      await click(id('memory-nav'))
+      await gone(id('project-runtime-creation-error'))
+      await click('[data-project-id="p0"] .app-project-select')
+      await present('#chat-input')
+      console.log('PASS project rename before/after creation failure, local error and page switch')
+      const toggle = '.agent-mode-toolbar-switch__input'
+      const modeConfirm = '.mode-files footer .btn-primary'
+      const initial = fs.readdirSync(folder)
+      await click(toggle)
+      await present('.mode-files')
+      await until(q('.mode-files') + '.innerText.includes("AGENTS.md")')
+      assert.deepEqual(fs.readdirSync(folder), initial)
+      await shot('04-file-preview')
+      await click('.mode-files footer button:first-child')
+      await gone('.mode-files')
+      assert.deepEqual(fs.readdirSync(folder), initial)
+      await click(toggle)
+      await click(modeConfirm)
+      await gone('.mode-files')
+      await until(() => fs.existsSync(join(folder, 'AGENTS.md')), 'files created')
+      await click('.agent-settings-nav__item[data-mm-label="常规"]')
+      await click('[data-mm-label="关闭 Agent 模式"]')
+      await click('.mode-files [data-mm-label="预览并撤销本次写入"]')
+      await until(q('.mode-files') + '.innerText.includes("AGENTS.md")')
+      await shot('05-file-undo')
+      await click(modeConfirm)
+      await gone('.mode-files')
+      assert.deepEqual(fs.readdirSync(folder), initial)
+      assert.equal(fs.readFileSync(join(folder,'活动安排.md'),'utf8'), '投影线 周末茶歇')
+      console.log('PASS file review, cancel, confirm, undo through production preload and main')
+      await click('.app-sidebar-search')
+      await click('.app-search-scopes button:nth-child(2)')
+      await change('.app-search-select select','all')
+      await change('#app-search-input', '活动安排.md')
+      await until('document.querySelectorAll(".app-search-result-title").length===2','two projects with the same file name')
+      await shot('06-all-projects')
+      await change('#app-search-input', '文案.md')
+      await until('document.querySelectorAll(".app-search-result-title").length===1 && ' +
+        q('.app-search-result-title') + '.textContent.includes("文案.md")','other project file')
+      await click('.app-search-results [role="option"]')
+      await gone('#app-search-input')
+      await until('document.body.innerText.includes("试喝通知")','other project file contents')
+      await shot('07-open-other-project')
+      console.log('PASS find and open files in their owning project')
+    }
+    assert.deepEqual(errors, [])
+    fs.writeFileSync(join(dir,phase+'.pass'),token)
+    app.quit()
+  } catch (err) {
+    console.error(err,errors)
+    if (win && !win.isDestroyed()) {
+      console.error((await evaluate('document.body.innerText')).slice(0,1000))
+      await shot('error-' + phase)
+    }
+    app.exit(1)
+  }
+}
+
+if (process.versions.electron) desktop().catch(err => { console.error(err); require('electron').app.exit(1) })
+else run().catch(err => { console.error(err); process.exitCode = 1 })

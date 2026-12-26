@@ -4,6 +4,7 @@ import type { ChatMessageItem, WorkspaceThread } from '../../src/components/type
 import {
   currentGuests,
   lastGroup,
+  latestGroup,
   type GroupStart,
   type GroupActivity,
   type GroupChange,
@@ -74,6 +75,11 @@ export class GroupRuntime {
     const { thread } = this.port.current(c.threadId)
     const duplicate = thread.chatState.items.find((i) => i.type === 'message' && i.group?.round === c.id)
     if (duplicate) return
+    // A stale review must not interrupt a newer discussion or grant access to its history.
+    if (c.reopenAfter) {
+      const prior = latestGroup(thread.chatState.items)
+      if (!prior?.closed || prior.round !== c.reopenAfter) throw new Error('changed')
+    }
     if (
       thread.bot?.active?.id !== c.host.bot?.id ||
       (thread.chatState.modelPick && !sameModelPick(thread.chatState.modelPick, c.host))
@@ -111,7 +117,8 @@ export class GroupRuntime {
       status: 'done',
       createdAt: now,
       completedAt: now,
-      group: { round: c.id, kind: 'request', host: c.host, members: c.members, through },
+      group: { round: c.id, kind: 'request', host: c.host, members: c.members, through,
+        ...(c.reopenAfter ? { reopenAfter: c.reopenAfter } : {}) },
     }
     await this.port.commit({
       op: 'append',

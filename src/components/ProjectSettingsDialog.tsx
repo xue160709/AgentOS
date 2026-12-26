@@ -1,4 +1,7 @@
-import { useLayoutEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import type { ChatModelPick } from '../claude-chat-types'
+import { backendDisplayName, isNativeRow, modelPickFromRow, modelRowForPick, projectModelDraft } from '../model-pick'
+import { useModelSettings } from './useModelSettings'
 import type { WorkspaceProject } from './types'
 import type { ConfigureProject } from '../project-app/contract'
 import { useI18n } from '../i18n/i18n'
@@ -19,7 +22,7 @@ export type ProjectSettingsDraft = {
 type Props = ProjectSettingsDraft & {
   projects?: readonly WorkspaceProject[]
   onClose: () => void
-  onSave: (command: ConfigureProject, develop: boolean) => Promise<void>
+  onSave: (command: ConfigureProject, develop: boolean, modelChange?: { pick?: ChatModelPick }) => Promise<void>
   onImportItem?: CollectionImportHandler
   canDevelop: boolean
 }
@@ -28,7 +31,8 @@ const basename = (path: string) => path.split(/[\\/]/).filter(Boolean).pop() || 
 
 /** Keep the entire draft local until Main has validated every folder and accepted the binding. */
 export function ProjectSettingsDialog({ project, develop, initialPath, projects, onClose, onSave, onImportItem, canDevelop }: Props) {
-  const en = useI18n().locale === 'en'
+  const { t, locale } = useI18n()
+  const en = locale === 'en'
   const binding = project?.space?.home
   const [folders, setFolders] = useState<DraftFolder[]>(() => {
     if (!project) return initialPath ? [{ path: initialPath }] : []
@@ -50,6 +54,26 @@ export function ProjectSettingsDialog({ project, develop, initialPath, projects,
   const [notice, setNotice] = useState('')
   const [busy, setBusy] = useState(false)
   const [collectionMode, setCollectionMode] = useState(false)
+  const catalog = useModelSettings(!collectionMode)
+  const [savedModel, setSavedModel] = useState<{ path: string; pick?: ChatModelPick; failed?: boolean }>()
+  const [modelChoice, setModelChoice] = useState<{ path?: string; pick?: ChatModelPick }>()
+  // 用户选中的新目录尚未获准读取。已有项目只读取原主目录的设置，改名不重写默认值。
+  useEffect(() => {
+    if (!project?.path) return
+    let current = true
+    const path = project.path
+    void window.desktop?.getAgentModeSettings?.(path).then(result => {
+      if (current) setSavedModel(result.ok ? { path, pick: result.settings.projectModelPick } : { path, failed: true })
+    }).catch(() => { if (current) setSavedModel({ path, failed: true }) })
+    return () => { current = false }
+  }, [project?.path])
+  const unchangedRoot = project?.path && project.path === paths[0]
+  const { known, current, change: modelChange } = projectModelDraft(paths[0], unchangedRoot ? savedModel : undefined, modelChoice)
+  const selectedPick = current?.pick
+  const selectedRow = modelRowForPick(catalog?.rows ?? [], selectedPick)
+  const loadingModel = catalog === undefined || catalog?.checking || (unchangedRoot && savedModel?.path !== project?.path)
+  const modelUnavailable = catalog === null || (unchangedRoot && savedModel?.failed)
+  const staleChoice = Boolean(modelChange?.pick && !selectedRow)
   const locked = useRef(false)
   const dialog = useRef<HTMLDialogElement>(null)
   const canImportCollection = !project && initialPath === undefined && Boolean(onImportItem)
@@ -69,7 +93,7 @@ export function ProjectSettingsDialog({ project, develop, initialPath, projects,
     ['stop', en ? 'Stop' : '停止运行'],
     ['revoke', en ? 'Revoke access' : '撤销授权'],
   ]
-  const canSave = paths.length > 0 && name.trim().length > 0 && (home !== 'import' || !!source) && (!openEditor || canDevelop)
+  const canSave = paths.length > 0 && name.trim().length > 0 && (home !== 'import' || !!source) && (!openEditor || canDevelop) && !staleChoice
   const resetsAccess = binding?.enabled && (home !== 'use' ||
     JSON.stringify(paths) !== JSON.stringify(project?.space?.folders.map(folder => folder.path)))
 
@@ -97,6 +121,7 @@ export function ProjectSettingsDialog({ project, develop, initialPath, projects,
     if (!path || (typeof target === 'number' && path === paths[target])) return
     if (target === 'source') { setSource(path); return }
     if (paths.includes(path)) throw new Error(en ? 'This folder is already listed.' : '这个文件夹已在列表中。')
+    if (!paths.length && modelChoice) setModelChoice({ ...modelChoice, path })
     setFolders(typeof target === 'number'
       ? folders.map((item, index) => index === target ? { ...item, path } : item)
       : [...folders, { path }])
@@ -133,7 +158,7 @@ export function ProjectSettingsDialog({ project, develop, initialPath, projects,
           type: 'project.configure', ...(project && { projectId: project.id }), name: name.trim(), paths, home,
           ...(reconnecting && { folderIds }),
           ...(home === 'import' && { source }),
-        }, openEditor))
+        }, openEditor, modelChange))
       }}>
         <h2 id="project-settings-title">{title}</h2>
         <div className="project-settings-scroll">
@@ -186,6 +211,32 @@ export function ProjectSettingsDialog({ project, develop, initialPath, projects,
               <input value={name} maxLength={120} required data-mm-label={nameLabel} data-testid="project-name"
                 onChange={event => setName(event.currentTarget.value)} placeholder={en ? 'Defaults to the folder name' : '默认使用文件夹名称'} />
             </label>
+            {typeof window !== 'undefined' && window.desktop?.saveAgentModeSettings && <label>
+              <strong>{t('workspace.agentSettingsProjectModel')}</strong>
+              <select data-testid="project-default-model" data-mm-label={t('workspace.agentSettingsProjectModel')}
+                value={!current ? 'keep' : selectedRow?.pickKey ?? (selectedPick ? 'unavailable' : '')}
+                disabled={Boolean(loadingModel || modelUnavailable || (known && !catalog?.rows.length && !selectedPick))}
+                onChange={event => {
+                  const value = event.currentTarget.value
+                  if (value === 'keep') { setModelChoice(undefined); return }
+                  const row = catalog?.rows.find(item => item.pickKey === value)
+                  if (value === '' || row) setModelChoice({ path: paths[0], pick: row ? modelPickFromRow(row) : undefined })
+                }}>
+                {!known && <option value="keep">
+                  {en ? 'Keep this folder’s setting (global default if unset)' : '保留该文件夹已有设置（未设置时使用全局默认模型）'}
+                </option>}
+                {selectedPick && !selectedRow && <option disabled value="unavailable">
+                  {[backendDisplayName(selectedPick.backendId), selectedPick.anthropicModel, t('chat.unavailablePick')].join(' · ')}
+                </option>}
+                <option value="">{t('workspace.agentSettingsProjectDefaultModel')}</option>
+                {catalog?.rows.map(row => <option key={row.pickKey} value={row.pickKey}>
+                  {[backendDisplayName(row.backendId), row.headline, !isNativeRow(row) && row.metaLine].filter(Boolean).join(' · ')}
+                </option>)}
+              </select>
+              <p role="status">{modelUnavailable ? t('chat.errorGeneric') : loadingModel ? t('chat.loadingModels')
+                : staleChoice ? t('chat.modelUnavailable') : !catalog?.rows.length ? t('chat.noBackendModels')
+                : t('workspace.agentSettingsProjectModelHint')}</p>
+            </label>}
             <label>
               <strong>{homeLabel}</strong>
               <select value={home} data-mm-label={homeLabel} data-testid="project-home"

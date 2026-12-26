@@ -102,3 +102,22 @@ test('AC-REC-6 Runtime catalog exposes the configured model efforts and accepts 
   assert.equal((await h.router.setThreadModel(event(7), {threadId:'t1',modelPick:pick})).ok, true)
   assert.equal((await h.router.setThreadModel(event(7), {threadId:'t1',modelPick:{...pick,reasoningEffort:'invalid'}})).ok, false)
 })
+
+test('UX-04 a draft uses only the registered runtime, never the document query, preview, or another app', async () => {
+  const h = makeHarness()
+  const router = h.createRuntimeChatIpcRouter({
+    broker: h.broker, capabilities: h.capabilities, rendererEntries: ['http://renderer.test/index.html'],
+    window: { composerDraft: async (...args) => { h.broker.calls.push(args); return ok(null) } },
+  })
+  const req = { op:'read',threadId:'t1' }
+  for (const sender of [event(99), event(8), event(1), event(7,undefined,true), event(7,'https://preview.test/index.html')]) {
+    assert.equal((await router.composerDraft(sender, req)).error.code, 'sender-not-authorized')
+  }
+  assert.equal((await router.composerDraft(event(7), {...req, runtimeScopeId:'workspace:other'})).error.code, 'invalid-argument')
+  assert.equal((await router.composerDraft(event(7), {...req, projectAppId:'other'})).error.code, 'invalid-argument')
+  assert.equal(h.broker.calls.length, 0)
+  assert.deepEqual(await router.composerDraft(event(7), req), ok(null))
+  assert.deepEqual(h.broker.calls, [['workspace:w1',req]])
+  h.broker.developmentGenerationOf = () => 6
+  assert.equal((await router.composerDraft(event(7), req)).error.code, 'sender-not-authorized')
+})

@@ -17,7 +17,7 @@ export function useCatalog(open: boolean) {
   const { t } = useI18n()
   const [catalog, set] = useState<Catalog>()
   useEffect(() => {
-    if (!open) return
+    if (!open) { set(undefined); return }
     let version = 0
     const load = async () => {
       const current = ++version

@@ -4,6 +4,7 @@ import assert from 'node:assert/strict'
 import {
   mkdirSync,
   mkdtempSync,
+  readFileSync,
   readdirSync,
   realpathSync,
   rmSync,
@@ -25,6 +26,7 @@ await build({
   stdin: {
     contents: [
       `export * from './src/project-app/collection.ts'`,
+      `export * from './src/project-app/collection-import.ts'`,
       `export * from './src/project-app/contract.ts'`,
       `export * from './src/workspace-commands.ts'`,
       `export * from './electron/project-app/source.ts'`,
@@ -42,6 +44,7 @@ const {
   collectionAppId,
   collectionLibraries,
   collectionPermissions,
+  planCollectionImport,
   normalizeProjectSpace,
   parseWorkspaceCommand,
   applyWorkspaceCommand,
@@ -220,6 +223,60 @@ test('imports all 20 collection projects cleanly without mutating any source dir
     assert.equal(project.space.folders.length, 2, `unexpected folder count for ${project.name}`)
   }
   assert.deepEqual(snapshotTree(root), beforeTree)
+})
+
+test('UX-16 imports 19, fills only HCI and then imports nothing, with all sources unchanged', () => {
+  const { root, collectionRoot, libraries } = createCollectionFixture()
+  for (const folder of Object.values(libraries)) writeFileSync(join(folder, 'private.txt'), 'fixture')
+  const snapshot = () => snapshotTree(root).map(entry => entry.startsWith('f:')
+    ? [entry, readFileSync(join(root, entry.slice(2)), 'utf8')] : entry)
+  const before = snapshot()
+  let state = createWorkspaceState()
+  const run = roots => {
+    const rows = planCollectionImport(roots, state.projects)
+    const imported = []
+    for (const { item, command } of rows) {
+      if (!command) continue
+      const parsed = parseWorkspaceCommand(command)
+      assert.ok(parsed.ok, item.slug)
+      const result = applyWorkspaceCommand(state, parsed.command, {
+        createProjectId: () => 'added-' + item.slug,
+        now: 1,
+        preparedSpace: prepareProjectSpace(parsed.command),
+      })
+      assert.ok(result.ok, item.slug)
+      state = result.state
+      imported.push(item.slug)
+    }
+    return imported
+  }
+  const all = { collection: collectionRoot, ...libraries }
+  assert.deepEqual(run({ ...all, hci: '' }), COLLECTION_ITEMS.map(item => item.slug).filter(slug => slug !== 'hci'))
+  assert.deepEqual(run(all), ['hci'])
+  assert.deepEqual(run(all), [])
+  assert.equal(state.projects.length, 20)
+  assert.deepEqual(snapshot(), before)
+})
+
+test('UX-16 checks each dependency, including both ontology folders, and skips duplicates first', () => {
+  const all = { collection: '/apps', agent: '/agent', knowledge: '/knowledge', hci: '/hci' }
+  for (const [missing, expected] of [
+    [['collection'], 0], [['knowledge'], 18], [['agent'], 2], [['agent', 'knowledge'], 1],
+    [['knowledge', 'hci'], 17], [['agent', 'hci'], 1], [['agent', 'knowledge', 'hci'], 0],
+  ]) {
+    const roots = { ...all }
+    for (const key of missing) roots[key] = ''
+    const plan = planCollectionImport(roots, [])
+    assert.equal(plan.filter(row => row.command).length, expected)
+    const ontology = plan.find(row => row.item.slug === 'ontology')
+    assert.equal(ontology.command, null)
+    assert.deepEqual(ontology.missing, ['collection', 'knowledge', 'agent'].filter(key => missing.includes(key)))
+  }
+  const projects = [{ name: '其他', path: '/other', space: { folders: [{ path: '/apps/ontology/' }] } }]
+  const row = planCollectionImport({ ...all, knowledge: '' }, projects).find(row => row.item.slug === 'ontology')
+  assert.equal(row.command, null)
+  assert.equal(row.skipReason, 'path')
+  assert.deepEqual(row.missing, [])
 })
 
 test('normalizes a symlinked collectionRoot parent while accepting reversed writing permissions', () => {

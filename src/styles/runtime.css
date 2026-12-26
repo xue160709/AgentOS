@@ -75,7 +75,7 @@
 .local-app-only-sidebar .app-sidebar-inner { padding: 50px 10px 12px; }
 .local-app-only-sidebar .runtime-tabs-list { min-height: 0; overflow-y: auto; }
 .local-app-only-sidebar .app-sidebar-inner > button:last-child { margin-top: auto; }
-.app-shell-empty__header .workbench-first-open { margin-top: 12px; gap: 6px; }
+.app-shell-empty__header .workbench-first-open { gap: 6px; }
 .workbench-tools > .btn { flex-shrink: 0; align-self: flex-start; margin: 10px 16px; }
 .workbench-tools .settings-page { min-height: 0; padding-top: 12px; }
 .local-app-only-main {
@@ -260,6 +260,26 @@
 .project-runtime-page__header .project-runtime-page__actions > span {
   min-width: 0;
   max-width: 100%;
+  overflow-wrap: anywhere;
+}
+.project-runtime-page__failure {
+  display: flex;
+  flex: 1 0 100%;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  box-sizing: border-box;
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  color: var(--color-token-danger-foreground);
+  background: var(--color-token-danger-background);
+  font-size: var(--text-sm);
+  -webkit-app-region: no-drag;
+}
+.project-runtime-page__failure > span {
+  flex: 1 1 180px;
+  min-width: 0;
   overflow-wrap: anywhere;
 }
 .project-runtime-page__secondary {

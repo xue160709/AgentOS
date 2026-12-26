@@ -36,23 +36,20 @@ const inactiveAgentMode: WorkspaceAgentModeState = {
   todoEnabled: false,
   loading: false,
   message: '',
-  enableAgentMode: async () => undefined,
-  updateAgentModeState: async () => false,
 }
 
 /** The window owns only view state; all Chat facts are broker snapshots. */
 export function ProjectChatWindowPage({ projectId }: { projectId: string }) {
   const { t, locale } = useI18n()
   const [state, setState] = useState<WindowPageState>({ kind: 'loading' })
-  const [viewState, setViewState] = useState<ProjectChatWindowViewState>({ ...EMPTY_VIEW_STATE, projectId })
   const [selectedThreadId, setSelectedThreadId] = useState<string | undefined>()
   const [creatingNewThread, setCreatingNewThread] = useState(false)
   const [newThreadModelPick, setNewThreadModelPick] = useState<ChatModelPick | undefined>()
   const [status, setStatus] = useState('')
   const controllerRef = useRef(new ProjectChatSnapshotController())
-  const viewStateRef = useRef(viewState)
+  const viewStateRef = useRef<ProjectChatWindowViewState>({ ...EMPTY_VIEW_STATE, projectId })
   const saveTimerRef = useRef<number | undefined>(undefined)
-  const pendingPatchRef = useRef<Partial<Pick<ProjectChatWindowViewState, 'selectedThreadId' | 'draft' | 'externalTaskSeenAt' | 'bounds'>>>({})
+  const pendingPatchRef = useRef<Partial<Pick<ProjectChatWindowViewState, 'selectedThreadId' | 'externalTaskSeenAt' | 'bounds'>>>({})
 
   const flushViewState = useCallback(() => {
     const patch = pendingPatchRef.current
@@ -64,15 +61,15 @@ export function ProjectChatWindowPage({ projectId }: { projectId: string }) {
     if (Object.keys(patch).length) void window.projectChat?.saveWindowViewState({ projectId, patch }).catch(() => undefined)
   }, [projectId])
 
-  const queueViewState = useCallback((patch: Partial<Pick<ProjectChatWindowViewState, 'selectedThreadId' | 'draft' | 'externalTaskSeenAt' | 'bounds'>>) => {
+  const queueViewState = useCallback((patch: Partial<Pick<ProjectChatWindowViewState, 'selectedThreadId' | 'externalTaskSeenAt' | 'bounds'>>) => {
     const current = viewStateRef.current
     const changed = Object.entries(patch).some(([key, value]) => current[key as keyof typeof patch] !== value)
     if (!changed) return
     viewStateRef.current = { ...current, ...patch }
     pendingPatchRef.current = { ...pendingPatchRef.current, ...patch }
-    setViewState(viewStateRef.current)
     if (saveTimerRef.current !== undefined) window.clearTimeout(saveTimerRef.current)
-    saveTimerRef.current = window.setTimeout(flushViewState, 300)
+    if ('selectedThreadId' in patch) flushViewState()
+    else saveTimerRef.current = window.setTimeout(flushViewState, 300)
   }, [flushViewState])
 
   const refreshSnapshot = useCallback(async () => {
@@ -107,7 +104,7 @@ export function ProjectChatWindowPage({ projectId }: { projectId: string }) {
         setCreatingNewThread(false)
         setNewThreadModelPick(undefined)
         setSelectedThreadId(event.threadId)
-        queueViewState({ selectedThreadId: event.threadId, draft: '' })
+        queueViewState({ selectedThreadId: event.threadId })
         recheckDirectories()
         return
       }
@@ -121,8 +118,9 @@ export function ProjectChatWindowPage({ projectId }: { projectId: string }) {
       if (!active) return
       if (saved.ok) {
         viewStateRef.current = saved.value
-        setViewState(saved.value)
         setSelectedThreadId(saved.value.selectedThreadId)
+        setCreatingNewThread(!!saved.value.newThreadSelected ||
+          (!saved.value.selectedThreadId && snapshot.ok && !snapshot.value.threads.some(row => !row.archivedAt)))
       }
       if (snapshot.ok) {
         controllerRef.current.adopt(snapshot.value)
@@ -181,14 +179,12 @@ export function ProjectChatWindowPage({ projectId }: { projectId: string }) {
     recheckDirectories()
   }, [queueViewState, recheckDirectories])
 
-  const onDraftChange = useCallback((draft: string) => queueViewState({ draft }), [queueViewState])
   const openUnreadExternal = useCallback(() => {
     const latest = snapshot?.latestUnreadExternalThreadId
     if (!latest) return
     const seenAt = Date.now(); selectThread(latest); queueViewState({ externalTaskSeenAt: seenAt })
     void window.projectChat?.markExternalTasksSeen(projectId, seenAt)
   }, [projectId, queueViewState, selectThread, snapshot])
-  const projectWindow = useMemo(() => ({ draft: viewState.draft, onDraftChange }), [onDraftChange, viewState.draft])
 
   if (state.kind === 'loading') return <main className="chat-window" aria-label={t('projectChatWindow.aria')}><p>{t('projectChatWindow.loading')}</p></main>
   if (state.kind === 'removed') return <main className="chat-window" aria-label={t('projectChatWindow.aria')}><p role="alert">{t('projectChatWindow.removed')}</p></main>
@@ -241,7 +237,7 @@ export function ProjectChatWindowPage({ projectId }: { projectId: string }) {
         onRefreshAgentStatus={() => undefined} agentMode={inactiveAgentMode} agentModeEnabled={false} todoEnabled={false} agentModeLoading={false}
         agentSettingsOpen={false} agentSettingsPanel="project" onOpenAgentSettings={() => undefined} onAgentSettingsPanelChange={() => undefined} onCloseAgentSettings={() => undefined}
         homeModeResetKey={0} hiddenSkillPaths={[]} onCreateHomePluginCardThread={() => undefined} onEditHomePluginCard={() => undefined} onOpenProjectFile={() => undefined}
-        onRunProjectSkill={() => undefined} onStopProjectSkillRun={() => undefined} projectWindow={projectWindow}
+        onRunProjectSkill={() => undefined} onStopProjectSkillRun={() => undefined} projectWindow
       />
     </main>
   )

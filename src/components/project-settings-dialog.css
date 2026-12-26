@@ -148,6 +148,17 @@ html[data-windows-titlebar-overlay='true'] .app-workspace:has(.project-app-home)
   overflow: visible;
   text-overflow: clip;
 }
+.project-folder-path details.project-collection-scope {
+  padding-top: var(--space-1);
+  border: 0;
+  color: var(--color-token-text-secondary);
+}
+.project-collection-groups {
+  display: grid;
+  gap: var(--space-3);
+  grid-template-columns: minmax(0, 1fr);
+}
+.project-collection-groups details[open] > summary { margin-bottom: var(--space-2); }
 .project-collection-notice {
   display: flex;
   flex-direction: column;
@@ -186,6 +197,10 @@ html[data-windows-titlebar-overlay='true'] .app-workspace:has(.project-app-home)
 }
 .project-collection-status.is-failed {
   color: var(--color-token-error-foreground);
+}
+.project-collection-status.is-missing {
+  color: var(--color-token-warning-foreground);
+  background: var(--color-token-warning-background);
 }
 .project-settings-dialog footer.project-collection-footer {
   justify-content: flex-end;

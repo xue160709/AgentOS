@@ -1,6 +1,6 @@
 import type { RuntimeEvent, RuntimeSnapshot, WorkspaceTab } from './types'
 import type { ProjectChatRuntimeEditSnapshot } from '../project-chat-contract'
-import type { RuntimeDevelopmentErrorCode, RuntimeDevelopmentSnapshot } from '../runtime-development-contract'
+import type { RuntimeCreationErrorCode, RuntimeDevelopmentErrorCode, RuntimeDevelopmentSnapshot } from '../runtime-development-contract'
 
 export const RUNTIME_EVENT_BATCH_WINDOW_MS = 75
 export const MAX_RUNTIME_LOG_LINES = 160
@@ -227,7 +227,8 @@ export function runtimeDevelopmentStatus(
     return { message: t('runtime.developmentIdle'), action: 'open', actionLabel: t('runtime.modifyWithAi'), actionDisabled: false }
   }
   const action = snapshot.canEnd ? 'end' : 'open'
-  const actionLabel = t(action === 'end' ? 'runtime.endModification' : 'runtime.modifyWithAi')
+  const actionLabel = t(action === 'end' ? 'runtime.endModification'
+    : snapshot.activeRunCount || snapshot.waitingPromptCount ? 'runtime.resumeModification' : 'runtime.modifyWithAi')
   const actionDisabled = action === 'end' ? !snapshot.canEnd : snapshot.phase === 'saving' && !snapshot.canReopen
   if (snapshot.errorCode) {
     return { message: t(runtimeDevelopmentErrorMessageKey(snapshot.errorCode)), alert: true, action, actionLabel, actionDisabled }
@@ -243,8 +244,13 @@ export function runtimeDevelopmentStatus(
   return { message: t('runtime.developmentEnded'), action, actionLabel, actionDisabled }
 }
 
-function runtimeDevelopmentErrorMessageKey(code: RuntimeDevelopmentErrorCode): string {
-  const keys: Record<RuntimeDevelopmentErrorCode, string> = {
+export function runtimeDevelopmentErrorMessageKey(code: RuntimeDevelopmentErrorCode | RuntimeCreationErrorCode): string {
+  const keys: Record<RuntimeDevelopmentErrorCode | RuntimeCreationErrorCode, string> = {
+    'runtime-creation-model-unavailable': 'runtime.creationModelUnavailable',
+    'runtime-creation-read-only': 'runtime.creationReadOnly',
+    'runtime-creation-project-busy': 'runtime.creationProjectBusy',
+    'runtime-creation-rejected': 'runtime.creationRejected',
+    'runtime-creation-cancelled': 'runtime.creationCancelled',
     'runtime-development-conflict': 'runtime.developmentConflict',
     'runtime-development-busy': 'runtime.developmentBusy',
     'runtime-scope-stale': 'runtime.developmentStale',

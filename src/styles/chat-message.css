@@ -44,6 +44,28 @@
   min-width: 0;
 }
 
+.chat-recovery {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: calc(var(--spacing) * 2);
+  margin-top: calc(var(--spacing) * -3);
+  color: var(--color-token-text-secondary);
+  font-size: var(--text-sm);
+  overflow-wrap: anywhere;
+}
+
+.chat-recovery > span {
+  flex-basis: 100%;
+}
+
+.chat-recovery .btn {
+  min-height: 30px;
+  height: auto;
+  white-space: normal;
+  font-size: var(--text-sm);
+}
+
 .chat-message.is-search-highlight,
 .tool-row.is-search-highlight,
 .thinking-row.is-search-highlight,

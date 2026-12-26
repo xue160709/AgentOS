@@ -50,6 +50,20 @@ export function toolReady(settings: CliAgentBackendSettings | undefined, id: Cli
   return config ? config.enabled && config.installed !== false : id === 'claude-code'
 }
 
+function nativeToolReady(settings: CliAgentBackendSettings | undefined, id: CliAgentBackendId) {
+  return toolReady(settings, id) && !settings?.backends?.[id]?.nativeIssue
+}
+
+/** 未选择工具时，先处理已经安装的登录或启用步骤。明确指定的工具始终定位到原行。 */
+export function toolSetupTarget(settings: CliAgentBackendSettings | undefined, preferred?: string): CliAgentBackendId {
+  if (preferred && isCliBackendId(preferred)) return preferred
+  const config = settings?.backends
+  return CLI_AGENT_BACKEND_IDS.find(id => config?.[id]?.installed && config[id].enabled && config[id].nativeIssue === 'login')
+    ?? CLI_AGENT_BACKEND_IDS.find(id => config?.[id]?.installed && !config[id].enabled)
+    ?? CLI_AGENT_BACKEND_IDS.find(id => config?.[id]?.installed)
+    ?? 'claude-code'
+}
+
 export function backendDisplayName(backendId?: AgentBackendId): string {
   const resolved = resolveBackendId(backendId)
   if (resolved === DEFAULT_AGENT_BACKEND_ID) return 'Claude Code'
@@ -111,7 +125,7 @@ export function buildCliBackendModelPickRows(
   const rows: ModelPickMenuRow[] = []
   for (const backendId of CLI_AGENT_BACKEND_IDS) {
     const config = cliSettings.backends[backendId]
-    if (backendId === 'claude-code' || !config || !toolReady(cliSettings, backendId)) continue
+    if (backendId === 'claude-code' || !config || !nativeToolReady(cliSettings, backendId)) continue
     const candidateModels = collectCliBackendModels(config.defaultModel, [...config.models,...(config.discoveredModels ?? [])])
     if (candidateModels.length === 0) continue
     const label = backendDisplayName(backendId)
@@ -150,7 +164,7 @@ export function buildAllModelPickRows(
     ...buildCliBackendModelPickRows(cliSettings, fallbackLabel, capabilitiesByBackend),
   ]
   // 自带模型使用本机 Claude 的登录。
-  for (const model of toolReady(cliSettings, 'claude-code') ? CLAUDE_ALIASES : []) {
+  for (const model of nativeToolReady(cliSettings, 'claude-code') ? CLAUDE_ALIASES : []) {
     rows.push({
       pickKey: modelPickKey({ providerId: CLAUDE_NATIVE, anthropicModel: model }),
       backendId: 'claude-code', backendLabel: 'Claude Code', providerId: CLAUDE_NATIVE,
@@ -209,6 +223,18 @@ export function sameModelPick(a: ChatModelPick | undefined, b: ChatModelPick | u
   return sameModelTarget(a,b) && a?.reasoningEffort === b?.reasoningEffort
 }
 
+/** 未知目录的默认值只能在授权后确认。没有选择表示保留，明确选全局则需要清除目录偏好。 */
+export function projectModelDraft(
+  primaryPath: string | undefined,
+  saved: { path: string; pick?: ChatModelPick; failed?: boolean } | undefined,
+  edit: { path?: string; pick?: ChatModelPick } | undefined,
+) {
+  const known = saved && !saved.failed && saved.path === primaryPath ? saved : undefined
+  const choice = edit?.path === primaryPath ? edit : undefined
+  const change = choice && (!known || !sameModelPick(choice.pick, known.pick)) ? { pick: choice.pick } : undefined
+  return { known, current: choice ?? known, change }
+}
+
 // 仅调整思考强度不切换账号、模型或原生会话。
 export function sameModelTarget(a: ChatModelPick | undefined, b: ChatModelPick | undefined): boolean {
   if (!a && !b) return true
@@ -257,7 +283,7 @@ export function validateModelPick(
       const provider = settings.providers.find(p => p.id === pick.providerId)
       const shared = provider?.sharedModels?.find(item => item.id === model)
       if (!provider || !providerHasCredential(provider) || !shared || !protocolForTool(shared, backendId)) return undefined
-    } else if (!model || !collectCliBackendModels(config.defaultModel, [...config.models,...(config.discoveredModels ?? [])]).includes(model)) return undefined
+    } else if (config.nativeIssue || !model || !collectCliBackendModels(config.defaultModel, [...config.models,...(config.discoveredModels ?? [])]).includes(model)) return undefined
     return {
       backendId,
       providerId: pick.providerId.trim() || backendId,
@@ -266,7 +292,7 @@ export function validateModelPick(
     }
   }
   if (!toolReady(cliSettings, 'claude-code')) return undefined
-  if (pick.providerId === CLAUDE_NATIVE) return CLAUDE_ALIASES.includes(pick.anthropicModel) ? pick : undefined
+  if (pick.providerId === CLAUDE_NATIVE) return nativeToolReady(cliSettings, 'claude-code') && CLAUDE_ALIASES.includes(pick.anthropicModel) ? pick : undefined
   const provider = settings.providers.find((item) => item.id === pick.providerId)
   if (!provider || !providerHasCredential(provider) || !providerAcceptsAnthropicId(provider, pick.anthropicModel)) {
     return undefined
@@ -302,7 +328,7 @@ export function defaultModelPickForSettings(
   if (cliSettings?.backends) {
     for (const backendId of CLI_AGENT_BACKEND_IDS) {
       const config = cliSettings.backends[backendId]
-      if (backendId === 'claude-code' || !config || !toolReady(cliSettings, backendId)) continue
+      if (backendId === 'claude-code' || !config || !nativeToolReady(cliSettings, backendId)) continue
       const models = collectCliBackendModels(config.defaultModel, [...config.models,...(config.discoveredModels ?? [])])
       if (models.length > 0) {
         return {
@@ -314,7 +340,7 @@ export function defaultModelPickForSettings(
     }
   }
 
-  return claudeReady ? {providerId: CLAUDE_NATIVE, anthropicModel: CLAUDE_ALIASES[0]} : undefined
+  return nativeToolReady(cliSettings, 'claude-code') ? {providerId: CLAUDE_NATIVE, anthropicModel: CLAUDE_ALIASES[0]} : undefined
 }
 
 /** 新增、删号或取消型号时只保留原先的明确选择，不能将另一把密钥设为默认。 */
@@ -329,9 +355,51 @@ export function retainAccountDefault(settings: ClaudeAgentSettings, providers: C
   return { activeProviderId: TOOL_DEFAULT, activeAnthropicModel: '' }
 }
 
-export function isNativeRow(row: ModelPickMenuRow) {
+export function isNativeRow(row: Pick<ModelPickMenuRow, 'backendId' | 'providerId'>) {
   const backend = resolveBackendId(row.backendId)
   return row.providerId === (backend === 'claude-code' ? CLAUDE_NATIVE : backend)
+}
+
+type ChatDefaults = {
+  activeProviderId: string
+  activeAnthropicModel: string
+  providers: { id: string; model: string }[]
+}
+
+// 新安装时的空账号只是占位项，不能把它当成用户明确绑定的 Claude 账号。
+function globalChatRow(rows: ModelPickMenuRow[], defaults?: ChatDefaults) {
+  if (!defaults) return undefined
+  const { activeProviderId: id, activeAnthropicModel: model } = defaults
+  const provider = defaults.providers.find(item => item.id === id)
+  if (!id || id === TOOL_DEFAULT || (id === 'default-provider' && !model && !provider?.model)) {
+    return rows.find(isNativeRow)
+  }
+  const target = model || provider?.model
+  return rows.find(row => resolveBackendId(row.backendId) === 'claude-code' && row.providerId === id &&
+    (!target || row.anthropicModelId === target))
+}
+
+/** 失效的明确选择不能被其他工具、同名模型或其他付费账号接管。 */
+export function chatModelSelection(
+  rows: ModelPickMenuRow[], defaults: ChatDefaults | undefined,
+  source: { thread?: ChatModelPick; draft?: ChatModelPick; project?: ChatModelPick; legacy?: boolean },
+): { pick?: ChatModelPick; row?: ModelPickMenuRow } {
+  if (source.legacy) return {}
+  const pick = source.thread ?? source.draft ?? source.project
+  if (pick) return { pick, row: modelRowForPick(rows, pick) }
+  const row = globalChatRow(rows, defaults)
+  return row ? { row, pick: modelPickFromRow(row) } : {}
+}
+
+/** 每个工具列一条可直接切换的候选。完整列表仍在模型菜单，个人账号必须显式选择。 */
+export function modelSwitchOptions(rows: ModelPickMenuRow[], defaults?: ChatDefaults): ModelPickMenuRow[] {
+  const preferred = globalChatRow(rows, defaults)
+  const options = new Map<string, ModelPickMenuRow>()
+  for (const row of [...(preferred ? [preferred] : []), ...rows.filter(isNativeRow), ...rows]) {
+    const backend = resolveBackendId(row.backendId)
+    if (!options.has(backend)) options.set(backend, row)
+  }
+  return [...options.values()]
 }
 
 export function matchingAccountRow(rows: ModelPickMenuRow[], current: ModelPickMenuRow | undefined, next: string) {

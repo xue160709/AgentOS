@@ -11,7 +11,7 @@ import {
 import type { CollaborationCommand } from '../../collaboration'
 import { isCompactCommand } from '../../chat-preflight'
 import { declinedInvitation, groupIntent, groupRecipients, redirectsDiscussion } from '../../group-intent'
-import { currentGuests, lastGroup, identity, speakerName, type GroupActivity } from '../../group-chat'
+import { currentGuests, latestGroup, previousGuests, identity, speakerName, type GroupActivity } from '../../group-chat'
 import { familyLink } from '../../thread-family'
 import { modelPickFromRow, modelRowForPick, normalizeModelPick, type ModelPickMenuRow } from '../../model-pick'
 import { agyVariant } from '../../reasoning-effort'
@@ -20,6 +20,7 @@ import { useThreadChatSelector } from '../chat/thread-chat-state-store'
 import { useLabels } from './labels'
 import { ModelSelect } from './models'
 import { GroupBotInvite } from './GroupBotInvite'
+import { GroupReview, ReinviteGroup } from './GroupReview'
 import './group.css'
 
 export type GroupHandle = {
@@ -94,8 +95,9 @@ export const GroupComposer = forwardRef<GroupHandle, Props>(function GroupCompos
   const history = useThreadChatSelector(
     id,
     (state) => {
-      const group = lastGroup(state.items)
+      const group = latestGroup(state.items)
       if (!group) return
+      if (group.closed) return { group, total: 0 }
       let total = 0
       for (let i = state.items.length - 1; i >= 0; i--) {
         const item = state.items[i]
@@ -108,7 +110,8 @@ export const GroupComposer = forwardRef<GroupHandle, Props>(function GroupCompos
     },
     (a, b) => a === b || JSON.stringify(a) === JSON.stringify(b),
   )
-  const last = history?.group
+  const ended = history?.group.closed ? history.group : undefined
+  const last = ended ? undefined : history?.group
   const host = groupHost(hostPick, thread?.bot?.active, bots)
   const botPicks = useMemo(() => groupBotPicks(bots, hostPick), [bots, hostPick])
   const currentPick = (p: Pick) => (p.bot ? (botPicks.find((q) => sameParticipant(p, q)) ?? p) : p)
@@ -136,10 +139,19 @@ export const GroupComposer = forwardRef<GroupHandle, Props>(function GroupCompos
   const alive = useRef(true)
   const busy = useRef(false)
   const [pending, setPending] = useState(false)
+  const [review, setReview] = useState<'leave' | 'reinvite'>()
+  const answerLeave = useRef<((value: boolean) => void) | undefined>(undefined)
+  const answer = (value: boolean) => {
+    setReview(undefined)
+    answerLeave.current?.(value)
+    answerLeave.current = undefined
+  }
   useEffect(() => {
     alive.current = true
     return () => {
       alive.current = false
+      answerLeave.current?.(false)
+      answerLeave.current = undefined
     }
   }, [])
   const link = familyLink(thread?.creationSource)
@@ -254,6 +266,7 @@ export const GroupComposer = forwardRef<GroupHandle, Props>(function GroupCompos
   }
   const exclude = async (p: Pick) => {
     if (!last || !id) return
+    if (roster.length === 1) { await leave(); return }
     const result = await run({ kind: 'excludeGuest', threadId: id, round: last.round, pick: p })
     if (result && alive.current) {
       const next = manual?.filter((q) => !sameParticipant(p, q))
@@ -263,11 +276,31 @@ export const GroupComposer = forwardRef<GroupHandle, Props>(function GroupCompos
   const stop = async () =>
     !id || !progress || !!(await run({ kind: 'stopGroup', threadId: id, round: progress.round }))
   const leave = async () => {
-    if (id && last && !(await run({ kind: 'leaveGroup', threadId: id, round: last.round }))) return false
+    if (id && last) {
+      if (answerLeave.current || busy.current) return false
+      const confirmed = await new Promise<boolean>(resolve => {
+        answerLeave.current = resolve
+        setReview('leave')
+      })
+      if (!confirmed || !alive.current || !(await run({ kind: 'leaveGroup', threadId: id, round: last.round }))) return false
+    }
     setManual(undefined)
     setMode(undefined)
     focus()
     return true
+  }
+  const reinvite = async (members: Pick[], topic: string) => {
+    if (!host || !id || !ended || !topic || !members.length || locked || busy.current) return
+    const result = await run({
+      kind: 'group', threadId: id, id: crypto.randomUUID(), reopenAfter: ended.round, text: topic,
+      host, members, targets: members, budget, revisions: rounds,
+    })
+    if (result && alive.current) {
+      setReview(undefined)
+      setManual(undefined)
+      setMode(undefined)
+      focus()
+    }
   }
   useImperativeHandle(ref, () => ({
     open,
@@ -336,6 +369,7 @@ export const GroupComposer = forwardRef<GroupHandle, Props>(function GroupCompos
         host,
         members,
         targets,
+        ...(ended ? { reopenAfter: ended.round } : {}),
         budget,
         revisions: rounds,
       })
@@ -350,7 +384,7 @@ export const GroupComposer = forwardRef<GroupHandle, Props>(function GroupCompos
     },
   }))
   if (privateChat) return null
-  if (!mode && !last && !progress && !problem && !intent && !manual && !link.parentThreadId && !parent) return null
+  if (!mode && !history && !progress && !problem && !intent && !manual && !link.parentThreadId && !parent) return null
   const blocked = locked || pending
   const message =
     last?.outcome && last.outcome !== 'done'
@@ -361,6 +395,34 @@ export const GroupComposer = forwardRef<GroupHandle, Props>(function GroupCompos
   const showGroup = !!(last || progress || intent || manual || mode === 'invite')
   return (
     <div className="group-composer" data-testid="group-composer">
+      {review === 'leave' && <GroupReview title={label('endQuestion')} cancel={() => answer(false)}>
+        <p>{label('endNotice')}</p>
+        <p>{label('recipient')} · {host?.bot?.name ?? label('ordinaryAssistant')}{host && ' · ' + host.anthropicModel}</p>
+        <footer>
+          <button type="button" className="btn btn-ghost" data-mm-label={label('cancel')}
+            data-testid="group-leave-cancel" onClick={() => answer(false)}>{label('cancel')}</button>
+          <button type="button" className="btn btn-primary" data-mm-label={label('endConfirm')}
+            data-mm-sensitive="true" data-testid="group-leave-confirm" onClick={() => answer(true)}>{label('endConfirm')}</button>
+        </footer>
+      </GroupReview>}
+      {ended && review === 'reinvite' && <ReinviteGroup key={ended.round} host={host}
+        guests={previousGuests(ended, host).map(currentPick)}
+        available={p => !!modelRowForPick(rows, p) && (!p.bot || botPicks.some(q => sameParticipant(p, q)))}
+        busy={pending} locked={locked || !modelRowForPick(rows, host)} error={problem}
+        cancel={() => { setReview(undefined); fail(''); focus() }}
+        submit={(members, topic) => void reinvite(members, topic)} />}
+      {ended && !showGroup && (
+        <div className="group-line group-ended">
+          <span role="status" data-testid="group-recipient" title={host && identity(host)}>
+            {label('recipient')} · <strong>{host?.bot?.name ?? label('ordinaryAssistant')}</strong>
+            {host && ' · ' + host.anthropicModel}
+          </span>
+          <button type="button" className="group-reinvite" data-mm-label={label('reinvite')}
+            data-testid="group-reinvite" disabled={blocked} onClick={() => { fail(''); setReview('reinvite') }}>
+            {label('reinvite')}
+          </button>
+        </div>
+      )}
       {(parent || link.parentThreadId) && (
         <div className="group-line group-parent">
           {parent ? (
@@ -678,7 +740,7 @@ export const GroupComposer = forwardRef<GroupHandle, Props>(function GroupCompos
                 <>
                   {intent?.branch ? label('branchReady') : label('addressed')}
                   {selected.length ? ' · ' + selected.map(speakerName).join(' / ') + ' · ' : ''}
-                  {label('share')}
+                  {label(ended ? 'reinviteScope' : 'share')}
                 </>
               ) : (
                 <>

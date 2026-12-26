@@ -18,6 +18,7 @@ type ChatThreadViewProps = {
   isRunning: boolean
   activeRunState?: ThreadRunState
   composer: ReactNode
+  recovery?: ReactNode
   scrollRegionRef: RefObject<HTMLDivElement | null>
   showScrollButton: boolean
   onScrollToBottom: (behavior: ScrollBehavior) => void
@@ -36,6 +37,7 @@ export function ChatThreadView({
   isRunning,
   activeRunState,
   composer,
+  recovery,
   scrollRegionRef,
   showScrollButton,
   onScrollToBottom,
@@ -66,6 +68,7 @@ export function ChatThreadView({
             onRewindFileChanges={onRewindFileChanges}
             rewindUsesBrokerLookup={rewindUsesBrokerLookup}
           />
+          {recovery}
         </div>
       </div>
       {/* 远离底部时的快捷回底（可见性由 `showScrollButton` 控制）/ Floating control when user scrolled up */}

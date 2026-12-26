@@ -1,4 +1,5 @@
 export const memoryOperations = [
+  'memory_search',
   'memory_snapshot',
   'memory_source',
   'memory_sources',
@@ -27,6 +28,14 @@ export type MemoryConnection = {
   repair?: boolean
 }
 export type MemoryRoot = { id: string; name: string; root: string; additional: string[] }
+export type MemoryTarget = { id: string; scopeId?: string; archived: boolean }
+export type MemoryMatch = MemoryTarget & {
+  title: string
+  kind: string
+  snippet: string
+  updatedAt: number
+}
+export type MemoryMatches = { items: MemoryMatch[]; partial: boolean; connected: boolean }
 export type MemoryContent = { title: string; kind: string; body: string; project: string }
 export type MemorySeed = Partial<MemoryContent> & { scopeId?: string; links?: string[] }
 export type MemoryUsage = { operation: string; client: string; at: number; current: boolean }

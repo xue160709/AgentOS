@@ -50,6 +50,7 @@ const command = z.union([
       text: text.refine((value) => !isCompactCommand(value)),
       members: picks,
       targets: picks,
+      reopenAfter: key.optional(),
       budget,
       revisions,
     })

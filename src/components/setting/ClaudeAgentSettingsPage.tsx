@@ -394,6 +394,10 @@ export function ClaudeAgentSettingsPage({cliSettings,children,onFindTool}: {
   useEffect(() => {
     if (saveDisabled) return
     const open = () => {
+      if (location.hash === '#settings/general/models') {
+        document.getElementById('settings-section-providers-heading')?.scrollIntoView({ block: 'start' })
+        return
+      }
       if (location.hash !== '#settings/general/add') return
       openAddProviderDialog()
       history.replaceState(null, '', '#settings/general')
@@ -639,7 +643,7 @@ export function ClaudeAgentSettingsPage({cliSettings,children,onFindTool}: {
         />
       </header>
 
-      <TokenUsageSection />
+      {children(providers.filter(visibleAccount),openAddProviderDialog)}
       <form
         className="settings-stack"
         id="claude-settings-form"
@@ -1136,7 +1140,7 @@ export function ClaudeAgentSettingsPage({cliSettings,children,onFindTool}: {
           </div>
         ) : null}
       </form>
-      {children(providers.filter(visibleAccount),openAddProviderDialog)}
+      <TokenUsageSection />
       {!saveDisabled && addProviderDialogOpen ? (
         <dialog
           ref={addProviderDialogRef}

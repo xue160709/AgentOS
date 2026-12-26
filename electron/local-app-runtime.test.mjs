@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { spawn, spawnSync } from 'node:child_process'
 import { EventEmitter } from 'node:events'
 import { once } from 'node:events'
-import { copyFileSync, existsSync, mkdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync, mkdtempSync } from 'node:fs'
+import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync, mkdtempSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { dirname, resolve } from 'node:path'
 import { tmpdir } from 'node:os'
@@ -204,6 +204,36 @@ test('Local App inspect validates package and lock/node_modules facts without ru
     assert.equal(result.nodeModulesPresent, true)
     return runtime.inspectLocalAppDirectory(resolve(root, 'missing'))
   }).then((missing) => assert.equal(missing.code, 'path-missing'))
+})
+
+test('UX-15 inspection distinguishes a standalone page without opening it or preparing dependencies', async t => {
+  const folder = mkdtempSync(`${tmpdir()}/workbench-inspection-`)
+  t.after(() => rmSync(folder, { recursive: true, force: true }))
+  assert.equal((await runtime.inspectLocalAppDirectory(folder)).code, 'package-json-missing')
+  assert.deepEqual(readdirSync(folder), [])
+  const page = '<!doctype html><input type="checkbox">'
+  const entry = resolve(folder, 'index.html')
+  writeFileSync(entry, page)
+  const single = await runtime.inspectLocalAppDirectory(folder)
+  assert.equal(single.ok, false)
+  assert.equal(single.code, 'standalone-html')
+  assert.deepEqual(readdirSync(folder), ['index.html'])
+  assert.equal(readFileSync(entry, 'utf8'), page)
+  const linked = resolve(folder, 'linked')
+  mkdirSync(linked)
+  symlinkSync(entry, resolve(linked, 'index.html'))
+  assert.equal((await runtime.inspectLocalAppDirectory(linked)).code, 'package-json-missing')
+  writeFileSync(resolve(folder, 'package.json'), 'invalid')
+  assert.equal((await runtime.inspectLocalAppDirectory(folder)).code, 'package-json-invalid')
+  writeFileSync(resolve(folder, 'package.json'), '{}')
+  assert.equal((await runtime.inspectLocalAppDirectory(folder)).code, 'dev-script-missing')
+  mkdirSync(resolve(folder, 'dist'))
+  writeFileSync(resolve(folder, 'dist/index.html'), page)
+  const supported = await runtime.inspectLocalAppDirectory(folder)
+  assert.equal(supported.ok, true)
+  assert.equal(supported.servePlan.kind, 'artifact')
+  assert.equal(supported.agentos.outputRoot, 'dist')
+  assert.equal(existsSync(resolve(folder, 'node_modules')), false)
 })
 
 test('Runtime supervisor starts with dynamic port, emits scoped events, and stops idempotently', async () => {

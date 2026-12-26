@@ -11,8 +11,10 @@ import type { AgentSettingsPanelId, FileTreeNode, ProjectSkillRunRequest, Thread
 import type { WorkspaceAgentModeState } from '../useWorkspaceAgentMode'
 import { ProjectHomeProjectSelector, ProjectHomeSurface } from './ProjectHomeSurface'
 import { ProjectHomeRuntimeView, type ProjectHomeRuntimeController } from './ProjectHomeRuntimeView'
+import { interfaceAliases, projectInterfaceTab } from '../sidebar-navigation'
 
 export type ProjectHomeRuntimeContext = ProjectHomeRuntimeController & {
+  hasExistingInterface?: boolean
   viewMode: 'overview' | 'runtime'
   onViewModeChange: (mode: 'overview' | 'runtime') => void
 }
@@ -79,8 +81,10 @@ export function ChatStartView({
   ...homeProps
 }: ChatStartViewProps) {
   const { t } = useI18n()
-  const runtimeContext = useProjectHomeRuntimeContext()
+  const context = useProjectHomeRuntimeContext()
+  const runtimeContext = context?.project.id === project.id ? context : null
   const projectHomeViewMode = runtimeContext?.viewMode ?? 'overview'
+  const interfaceLabel = t(projectInterfaceTab(runtimeContext))
 
   const showCards = !settingsOnly && agentModeEnabled && projectHomeViewMode === 'overview'
   const surface = (
@@ -113,9 +117,24 @@ export function ChatStartView({
       </div>
       {composer}
       <div className="chat-start-view__below-composer">
-        <div className="project-home-view-tabs" data-testid="project-home-view-tabs" role="tablist" aria-label={t('runtime.projectRuntime')}>
-          <button data-mm-label={t('runtime.overview')} type="button" role="tab" aria-selected={projectHomeViewMode === 'overview'} data-testid="project-home-view-tab-overview" onClick={() => runtimeContext?.onViewModeChange('overview')}>{t('runtime.overview')}</button>
-          <button data-mm-label={t('runtime.runtimeTab')} type="button" role="tab" aria-selected={projectHomeViewMode === 'runtime'} data-testid="project-home-view-tab-runtime" onClick={() => runtimeContext?.onViewModeChange('runtime')}>{t('runtime.runtimeTab')}</button>
+        <div className="project-home-view-tabs" data-testid="project-home-view-tabs" role="tablist" aria-label={t('runtime.projectRuntime')}
+          data-mm-label={t('runtime.projectRuntime')}
+          onKeyDown={event => {
+            if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return
+            event.preventDefault()
+            const overview = event.key === 'Home' || (event.key !== 'End' && projectHomeViewMode !== 'overview')
+            event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="tab"]')[overview ? 0 : 1]?.focus()
+            runtimeContext?.onViewModeChange(overview ? 'overview' : 'runtime')
+          }}>
+          <button data-mm-label={t('runtime.overview')} type="button" role="tab" aria-selected={projectHomeViewMode === 'overview'}
+            tabIndex={projectHomeViewMode === 'overview' ? 0 : -1} data-testid="project-home-view-tab-overview"
+            onClick={() => runtimeContext?.onViewModeChange('overview')}>{t('runtime.overview')}</button>
+          <button data-mm-label={interfaceLabel} data-mm-aliases={interfaceAliases}
+            type="button" role="tab" aria-selected={projectHomeViewMode === 'runtime'}
+            tabIndex={projectHomeViewMode === 'runtime' ? 0 : -1} data-testid="project-home-view-tab-runtime"
+            title={interfaceLabel + ' · ' + t('runtime.runtimeTab')} onClick={() => runtimeContext?.onViewModeChange('runtime')}>
+            {interfaceLabel}
+          </button>
         </div>
         {projectHomeViewMode === 'runtime' && runtimeContext ? (
           <div className="project-home-runtime-panel" data-testid="project-home-runtime-panel">

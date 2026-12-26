@@ -60,6 +60,8 @@ export type CliAgentBackendConfig = {
   enabled: boolean
   /** Only included in the settings IPC response. Never persisted or treated as a successful login. */
   installed?: boolean
+  /** 自带模型的本机检测状态。与个人账号分开，保存配置时丢弃。 */
+  nativeIssue?: 'checking' | 'login' | 'connection'
   /** 本机发现的公开型号，只读，不随编辑写回。 */
   discoveredModels?: string[]
   /** 本机工具公布的模型档位。仅随目录读取返回，不采信界面写入值。 */
@@ -301,6 +303,7 @@ export type ProjectFileSearchResult =
       ok: true
       rootPath: string
       items: ProjectFileSearchItem[]
+      partial?: true
     }
   | {
       ok: false

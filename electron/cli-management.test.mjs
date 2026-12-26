@@ -96,6 +96,7 @@ function fixture(t, data = home(t), runtime = {}) {
     },
     catalogChanged: () => state.catalog++,
     runtime: {
+      readAccount: async () => 'unknown',
       locate: (id, path) =>
         state.files[id] && (!path || state.files[id].path === path)
           ? { ...state.files[id] }
@@ -744,6 +745,28 @@ test('AC-AUTH-003 stale account result cannot overwrite a new executable', async
   await first
   assert.equal(f.row('codex').account, 'apiKey')
   assert.ok(!JSON.stringify(f.events).includes('secret-credential'))
+})
+
+test('UX-06 initial login inspection never starts a chat or exposes stale status across paths', async (t) => {
+  let account = 'signedOut'
+  let probes = 0
+  const f = fixture(t, home(t), {
+    readAccount: async () => account,
+    testCliBackendAvailability: async () => { probes++; return { handshake: 'passed' } },
+  })
+  f.config.backends.codex.enabled = true
+  f.manager.start()
+  await f.manager.settled()
+  assert.equal(probes, 0)
+  assert.equal(f.manager.nativeModelIssue('codex', '/fixture/codex'), 'login')
+  assert.equal(f.manager.nativeModelIssue('codex', '/replacement'), undefined)
+  const prior = f.catalog
+  account = 'chatgpt'
+  await f.run('account', 'codex')
+  assert.equal(f.manager.nativeModelIssue('codex', '/fixture/codex'), undefined)
+  assert.ok(f.catalog > prior)
+  assert.equal(probes, 1)
+  assert.equal(f.commits.length, 0)
 })
 
 test('AC-AUTH-005 visible cached and live Codex models reach the public menu without writing the catalogue', (t) => {

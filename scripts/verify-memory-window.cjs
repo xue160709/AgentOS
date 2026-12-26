@@ -37,8 +37,36 @@ async function verify({
   const file = path.join(renderer, 'index.html')
   const url = pathToFileURL(file).href
   const invoke = (e, op, input) => dispatchMemory(service, main, url, e, op, input)
-  ipcMain.handle('memory:action', invoke)
+  let delaySearch, releaseSearch
+  ipcMain.handle('memory:action', async (event, op, input) => {
+    const result = await invoke(event, op, input)
+    if (op === 'memory_search' && delaySearch && input.source === 'personal') {
+      await new Promise(resolve => { releaseSearch = resolve })
+    }
+    return result
+  })
   ipcMain.handle('weixin:action', () => ({ enabled: false }))
+  const { BOT_CHANNEL } = load('src/bot-profiles.ts')
+  const { BotProfileStore } = load('electron/bot-profile-store.ts')
+  const store = new BotProfileStore(home)
+  const bot = name => store.handle({ kind: 'save', draft: { name, role: '助手', instructions: '合成数据测试' } }, workspace).savedId
+  const owner = bot('阿禾')
+  const other = bot('小岚')
+  const original = workspace.threads.find(t => t.id === 'thread-b')
+  original.title = '投影准备会'
+  original.bot = { participants: [{ id: owner, name: '阿禾' }] }
+  store.handle({ kind: 'remember', id: owner, revision: 1, projectId: 'p1',
+    text: '每周五确认投影线', sourceThreadId: 'thread-b' }, workspace)
+  for (let revision = 1; revision <= 100; revision++) {
+    const projectId = revision <= 50 ? 'p1' : 'p2'
+    store.handle({ kind: 'remember', id: other, revision, projectId, view: 'project:' + projectId,
+      text: projectId + '-演示记忆-' + revision }, workspace)
+  }
+  const botReads = []
+  ipcMain.handle(BOT_CHANNEL, (_, input) => {
+    if (input.kind === 'memories') botReads.push(input.view)
+    return { ok: true, value: store.handle(input, workspace) }
+  })
   const act = (op, input = {}) => service.action(op, input)
   const item = (title, kind, body, extra = {}) =>
     act('memory_change', {
@@ -67,7 +95,7 @@ async function verify({
     await js(main, code + '.click()')
   }
   await act('memory_access', { id: 'p1', enabled: true })
-  for (let n = 0; n < 61; n++) await item('回归样例 ' + (n + 1), 'note', '保留独立的测试数据 ' + n)
+  for (let n = 0; n < 61; n++) await item(n === 0 ? '通知格式' : '回归样例 ' + (n + 1), 'note', '保留独立的测试数据 ' + n)
   await item('演示环境使用离线导出', 'decision', '现场网络不稳定，优先保证 CSV 可离线导出。', {
     project: true,
     shared: true,
@@ -112,6 +140,9 @@ async function verify({
     await tap('.mem-form button[type=submit]')
     await check('.mem-dialog', 0)
     await see('桌面新增')
+    await check('[data-testid=memory-saved] button')
+    await tap('[data-testid=memory-saved] button')
+    await check('.mem-index .mem-row[aria-pressed="true"]')
     assert.equal((await act('memory_snapshot')).cards.find((c) => c.title === '桌面新增').status, 'private')
     await clickLabel('.mem-reader .mem-actions button', '编辑')
     await fill('.mem-form textarea', '修改后的本机内容。')
@@ -233,6 +264,86 @@ async function verify({
     await check('[data-testid=memory-page]', 0)
     assert.equal(await service.isolated('thread-a'), false)
     pass('Memory: newly created isolated chat is marked before activation, other threads unchanged')
+    nativeTheme.themeSource = 'light'
+    main.setContentSize(1100, 720)
+    const search = query => js(main, 'window.dispatchEvent(new CustomEvent("agentos:open-search",{detail:{scope:"memory",query:' + JSON.stringify(query) + '}}))')
+    const source = '[data-testid=search-memory-source]'
+    await search('演示环境使用离线导出')
+    await check('.app-search-result')
+    assert.match(await js(main, 'document.querySelector(".app-search-result").innerText'), /项目甲/)
+    await tap('.app-search-result')
+    await until(() => js(main, 'document.querySelector(".mem-reader h2")?.innerText==="演示环境使用离线导出"'), 'original project entry')
+    await search('通知格式')
+    await check(source)
+    await fill('.app-search-select select[data-mm-label="项目"]', 'all')
+    await fill(source, 'personal')
+    await check('.app-search-result')
+    assert.match(await js(main, 'document.querySelector(".app-search-result").innerText'), /通知格式/)
+    await capture(main, 'search-personal')
+    await tap('.app-search-result')
+    await check('.app-search-panel', 0)
+    await until(() => js(main, 'document.querySelector(".mem-reader h2")?.innerText==="通知格式"'), 'original note beyond first 60')
+    await check('.mem-row[aria-pressed=true]')
+    await search('确认投影线')
+    await check(source)
+    await fill(source, 'personal')
+    await see('个人笔记中没有匹配结果')
+    delaySearch = true
+    await fill('#app-search-input', '通知格式')
+    await until(() => !!releaseSearch, 'held personal result')
+    await fill(source, 'bot')
+    delaySearch = false
+    releaseSearch()
+    await wait(160)
+    await check('.app-search-result', 0)
+    await fill('#app-search-input', '确认投影线')
+    await see('未搜索 Bot 私有记忆')
+    assert.deepEqual(botReads, [])
+    await tap('[data-testid=search-bot-memory]')
+    await check('[data-testid=bot-manager]')
+    assert.deepEqual(botReads, [])
+    await tap('[data-bot-id="' + owner + '"][data-testid=bot-entry]')
+    const row = '[data-testid=bot-memory-row]'
+    await check(row)
+    assert.match(await js(main, 'document.querySelector(".bot-memory-text").innerText'), /每周五确认投影线/)
+    await capture(main, 'search-bot')
+    await fill('[data-testid=bot-memory-filter]', 'project:p2')
+    await see('这位 Bot 在所选范围内没有匹配的记忆')
+    await check(row, 0)
+    await tap('[data-bot-id="' + other + '"][data-testid=bot-entry]')
+    assert.equal(await js(main, 'document.querySelector("[data-testid=bot-memory-filter]").value'), 'project:p2')
+    await see('这位 Bot 在所选范围内没有匹配的记忆')
+    assert.equal(await js(main, 'document.querySelector("[data-testid=bot-memory-add]").disabled'), true)
+    await see('这位 Bot 的记忆已满')
+    await fill('[data-testid=bot-memory-query]', '')
+    await check(row, 50)
+    assert.doesNotMatch(await js(main, 'document.querySelector(".bot-memories").innerText'), /p1-演示记忆/)
+    await capture(main, 'bot-memory-capacity')
+    await tap('[data-testid=bot-memory-edit]')
+    await fill('[data-testid=bot-memory-text]', '容量已满仍可编辑')
+    await tap('[data-testid=bot-memory-save]')
+    await see('容量已满仍可编辑')
+    await check('[data-testid=bot-memory-add]:disabled')
+    await tap('[data-testid=bot-memory-forget]')
+    await tap('[data-testid=bot-confirm]')
+    await check(row, 49)
+    await check('[data-testid=bot-memory-add]:enabled')
+    await fill('[data-testid=bot-memory-query]', '确认投影线')
+    pass('UX-13: full bot with 50 entries per project disables add, still edits and restores capacity after removal')
+    await fill('[data-testid=bot-memory-filter]', 'project:p1')
+    await see('这位 Bot 在所选范围内没有匹配的记忆')
+    await check(row, 0)
+    await tap('[data-bot-id="' + owner + '"][data-testid=bot-entry]')
+    await check(row)
+    await tap('[data-testid=bot-memory-edit]')
+    await tap('[data-testid=bot-memory-save]')
+    await tap('[data-testid=bot-memory-original]')
+    assert.equal(await js(main, 'document.activeElement.dataset.testid'), 'bot-memory-row')
+    await tap('[data-testid=bot-memory-source]')
+    await check('[data-testid=bot-manager]', 0)
+    await check('[data-testid=memory-page]', 0)
+    await until(() => js(main, 'document.querySelector(".app-thread-row.is-active .app-thread-title")?.textContent === "投影准备会"'), 'source conversation')
+    pass('UX-13: explicit personal lookup opens the original, bot notes stay in the scoped manager and return to the source')
     empty()
     await js(main, 'localStorage.setItem("CodeX-UI-Template-locale-v1","en")')
     await main.loadFile(file)

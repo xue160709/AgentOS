@@ -186,6 +186,7 @@ export type RuntimeChatSnapshot = {
 export type RuntimeChatInternalSnapshot = Omit<RuntimeChatSnapshot, 'pendingPrompts'> & { pendingPrompts: RuntimeChatOwnedPromptSnapshot[] }
 export type RuntimeChatInternalEvent = { type: 'snapshot'; runtimeScopeId: RuntimeScopeId; sequence: number; routeGeneration: number; developmentGeneration: number; runtimeThreadRevision: number; snapshot: RuntimeChatInternalSnapshot }
 export type RuntimeChatEvent =
+  | { type: 'select-thread'; runtimeScopeId: RuntimeScopeId; routeGeneration: number; developmentGeneration: number; threadId?: string }
   | { type: 'repair'; runtimeScopeId: RuntimeScopeId; routeGeneration: number; developmentGeneration: number; brief: import('./workbench-repair').RepairBrief }
   | (Omit<RuntimeChatInternalEvent, 'snapshot'> & { snapshot: RuntimeChatSnapshot })
   | { type: 'development'; runtimeScopeId: RuntimeScopeId; routeGeneration: number; developmentGeneration: number; snapshot: RuntimeDevelopmentSnapshot }
@@ -194,6 +195,7 @@ export type RuntimeDevelopmentWindowViewState = {
   schemaVersion: 1
   runtimeScopeId: RuntimeScopeId
   selectedThreadId?: string
+  newThreadSelected?: true
   draft: string
   bounds?: { x?: number; y?: number; width: number; height: number }
   updatedAt: number
@@ -249,6 +251,7 @@ export type RuntimeChatAPI = {
   readAttachments(input: ReadRuntimeChatAttachmentsInput): Promise<ProjectChatResult<ProjectChatAttachmentSelection>>
   getThreadStatus(input: RuntimeChatThreadInput): Promise<ProjectChatResult<ProjectChatThreadStatus>>
   getWindowContext(): Promise<ProjectChatResult<RuntimeDevelopmentWindowContext>>
+  composerDraft(input: import('./composer-draft').DraftRequest): Promise<import('./composer-draft').DraftResult>
   getWindowViewState(): Promise<ProjectChatResult<RuntimeDevelopmentWindowViewState>>
   saveWindowViewState(input: SaveRuntimeDevelopmentWindowViewStateInput): Promise<ProjectChatResult<RuntimeDevelopmentWindowViewState>>
   reportPresenceSelection(input: ReportRuntimeChatPresenceInput): Promise<ProjectChatResult<void>>
@@ -263,12 +266,21 @@ export type RuntimeDevelopmentResult<T> =
   | { ok: true; value: T }
   | { ok: false; error: { code: RuntimeDevelopmentErrorCode; message: string; retryable: boolean } }
 
+/** These failures belong to the initiating project page, not to an editor session. */
+export type RuntimeCreationErrorCode =
+  | 'runtime-creation-model-unavailable'
+  | 'runtime-creation-read-only'
+  | 'runtime-creation-project-busy'
+  | 'runtime-creation-rejected'
+  | 'runtime-creation-cancelled'
+
 export type OpenRuntimeDevelopmentResult =
   | { ok: true; value: { runtimeScopeId: RuntimeScopeId; developmentGeneration: number } }
   | {
       ok: false
       error:
         | { code: 'runtime-development-conflict'; message: string; retryable: false; conflictToken: string; conflictingRuntimeName: string; conflictingOwnerKind: RuntimeScopeKind }
+        | { code: RuntimeCreationErrorCode; message: string; retryable: boolean; threadId?: string }
         | { code: Exclude<RuntimeDevelopmentErrorCode, 'runtime-development-conflict'>; message: string; retryable: boolean }
     }
 

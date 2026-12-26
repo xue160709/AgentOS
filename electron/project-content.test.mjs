@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { existsSync, readFileSync } from 'node:fs'
-import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, mkdir, realpath, rm, writeFile } from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
@@ -14,6 +14,139 @@ const testDir = dirname(fileURLToPath(import.meta.url))
 function loadProjectContent() {
   return loadTsModule(resolve(testDir, '../src/project-content.ts'))
 }
+
+test('UX-11: scoped file search separates same paths, skips Bot homes and keeps available projects on failure', async () => {
+  const { searchFileProjects } = loadTsModule(resolve(testDir, '../src/components/app-file-search.ts'))
+  const { createProjectChatScopedReadCollaborator } = loadTsModule(resolve(testDir, './project-chat-runtime-services.ts'))
+  const { ProjectContent } = loadProjectContent()
+  const files = loadDesktopProjectContent()
+  await withTempProject(async base => {
+    const projects = ['A', 'B', 'denied', 'bot-home:private'].map(id => ({ id, name: id, path: join(base, id) }))
+    for (const project of projects.slice(0, 2)) {
+      await mkdir(join(project.path, '资料'), { recursive: true })
+      await writeFile(join(project.path, '资料/文案.md'), project.id + ' 投影线')
+    }
+    await writeFile(join(projects[1].path, '独有.md'), 'B')
+    const service = createProjectChatScopedReadCollaborator({
+      workspace: { read: () => ({ projects: projects.slice(0, 2) }) },
+      searchProjectFiles: files.searchProjectFiles,
+    })
+    const calls = []
+    const content = new ProjectContent({
+      getAdapter: () => ({ searchProjectFiles: () => assert.fail('no raw path fallback'), readProjectFile: files.readProjectFilePreview }),
+      getProjectChat: () => ({ searchProjectFiles: async input => {
+        calls.push(input.projectId)
+        return { ok: true, value: await service.searchProjectFiles(input) }
+      } }),
+    })
+    const run = (query, targets = projects) => searchFileProjects(targets, query, new AbortController().signal, content)
+    const both = await run('文案.md')
+    assert.deepEqual(calls, ['A', 'B', 'denied'])
+    assert.deepEqual(both.incomplete, ['denied'])
+    assert.deepEqual(both.items.map(hit => [hit.projectId, hit.file.relativePath]), [['A', '资料/文案.md'], ['B', '资料/文案.md']])
+    assert.equal(JSON.stringify(both).includes(base), false)
+    for (const hit of both.items) {
+      const owner = projects.find(project => project.id === hit.projectId)
+      assert.equal((await content.preview(owner.path, hit.file.path)).content, owner.id + ' 投影线')
+    }
+    assert.deepEqual((await run('独有.md')).items.map(hit => hit.projectId), ['B'])
+    assert.equal((await run('独有.md', projects.slice(0, 1))).items.length, 0)
+    assert.equal((await run('资料')).items.filter(hit => hit.file.type === 'file').length, 2)
+    assert.equal((await run('投影线')).items.length, 0)
+  })
+})
+
+test('UX-11/12: entering B’s directory pins its project, attached folder and exact subtree until cleared', async () => {
+  const { searchFileProjects, fileDirectoryScope } = loadTsModule(resolve(testDir, '../src/components/app-file-search.ts'))
+  const { createProjectChatScopedReadCollaborator } = loadTsModule(resolve(testDir, './project-chat-runtime-services.ts'))
+  const { ProjectContent } = loadProjectContent()
+  const files = loadDesktopProjectContent()
+  await withTempProject(async base => {
+    const root = await realpath(base)
+    const folders = ['b1', 'b2'].map(id => ({ id, name: 'src', path: join(root, id, 'src') }))
+    const projects = [{ id: 'A', name: 'A', path: join(root, 'A') },
+      { id: 'B', name: 'B', path: folders[0].path, space: { folders } }]
+    for (const owner of [projects[0], ...folders]) {
+      for (const path of ['资料', '资料备份', '其他/资料', '资料/下级']) {
+        await mkdir(join(owner.path, path), { recursive: true })
+        await writeFile(join(owner.path, path, '文案.md'), owner.id)
+      }
+    }
+    const reads = []
+    const service = createProjectChatScopedReadCollaborator({
+      workspace: { read: () => ({ projects }) }, realpath,
+      searchProjectFiles: (path, query) => { reads.push([path, query]); return files.searchProjectFiles(path, query) },
+    })
+    const content = new ProjectContent({
+      getAdapter: () => ({ searchProjectFiles: () => assert.fail('no raw path fallback') }),
+      getProjectChat: () => ({ searchProjectFiles: async input => ({ ok: true, value: await service.searchProjectFiles(input) }) }),
+    })
+    const run = (query, directory) => searchFileProjects(projects, query, new AbortController().signal, content, directory)
+    const initial = await run('资料')
+    const chosen = initial.items.find(hit => hit.projectId === 'B' && hit.file.folderId === 'b2' && hit.file.relativePath === '资料')
+    const directory = fileDirectoryScope(projects[1], chosen.file)
+    assert.equal(directory.label, 'B · src (2)/资料/')
+    reads.length = 0
+    const inside = await run('', directory)
+    assert.deepEqual(reads, [[folders[1].path, '资料/']])
+    assert.deepEqual(inside.items.map(hit => hit.file.relativePath).sort(), ['资料/下级', '资料/下级/文案.md', '资料/文案.md'])
+    assert.ok(inside.items.every(hit => hit.projectId === 'B' && hit.file.folderId === 'b2'))
+    const nested = fileDirectoryScope(projects[1], inside.items.find(hit => hit.file.type === 'directory').file)
+    assert.deepEqual((await run('文案', nested)).items.map(hit => hit.file.relativePath), ['资料/下级/文案.md'])
+    assert.deepEqual(await run('资料'), initial)
+    reads.length = 0
+    projects[1].space.folders = [folders[0]]
+    assert.deepEqual(await run('', directory), { items: [], incomplete: ['B'] })
+    assert.deepEqual(reads, [])
+  })
+})
+
+test('UX-11/12: a directory filters fuzzy siblings and inconsistent folder IDs even if search returns them', async () => {
+  const { searchFileProjects, fileDirectoryScope } = loadTsModule(resolve(testDir, '../src/components/app-file-search.ts'))
+  const project = { id: 'B', name: 'B', path: '/mock/B' }
+  const directory = fileDirectoryScope(project, { type: 'directory', relativePath: '资料' })
+  const files = ['资料/文案.md', '资料备份/文案.md', '归档/资料/文案.md', '资料'].map(relativePath => ({ relativePath }))
+  files.unshift({ relativePath: '资料/文案.md', folderId: 'other' })
+  const page = await searchFileProjects([project], '', new AbortController().signal, {
+    search: async () => ({ ok: true, items: files }),
+  }, directory)
+  assert.deepEqual(page.items.map(hit => hit.file), [{ relativePath: '资料/文案.md' }])
+})
+
+test('UX-11: abort discards late hits and stops scheduling projects, partial errors never include private text', async () => {
+  const { searchFileProjects } = loadTsModule(resolve(testDir, '../src/components/app-file-search.ts'))
+  const projects = Array.from({ length: 12 }, (_, i) => ({ id: 'p' + i, name: 'P' + i, path: '/tmp/p' + i }))
+  const controller = new AbortController()
+  const pending = []
+  const old = searchFileProjects(projects, 'old', controller.signal, {
+    search: () => new Promise(resolve => pending.push(resolve)),
+  })
+  controller.abort()
+  assert.ok(pending.length > 0 && pending.length <= 4)
+  const hit = { label: 'public.md', relativePath: 'public.md', path: 'public.md', type: 'file' }
+  pending.forEach(resolve => resolve({ ok: true, items: [hit] }))
+  assert.equal(await old, undefined)
+  const current = await searchFileProjects(projects.slice(0, 2), 'public', new AbortController().signal, {
+    search: async (_, __, id) => {
+      if (id === 'p1') throw new Error('/private/private-text.md')
+      return { ok: true, items: [hit], partial: true }
+    },
+  })
+  assert.deepEqual(current.incomplete, ['P0', 'P1'])
+  assert.deepEqual(current.items.map(hit => hit.projectId), ['p0'])
+  assert.equal(JSON.stringify(current).includes('private-text.md'), false)
+})
+
+test('UX-12: find in an open text preview is literal, case-insensitive and keeps source offsets', () => {
+  const { findPreviewMatch } = loadTsModule(resolve(testDir, '../src/components/preview-find.ts'))
+  const text = '# 投影线\n[a.b] İ [A.B] axb 投影线'
+  assert.deepEqual(findPreviewMatch(text, '投影线', 0), { total: 2, start: 2, end: 5 })
+  const match = findPreviewMatch(text, '[a.b]', 1)
+  assert.equal(match.total, 2)
+  assert.equal(text.slice(match.start, match.end), '[A.B]')
+  assert.equal(findPreviewMatch(text, 'missing', 0).total, 0)
+  assert.equal(findPreviewMatch(text, '', 0).total, 0)
+})
 
 function loadDesktopProjectContent(overrides = {}) {
   return loadTsModule(resolve(testDir, './project-content.ts'), new Map(), overrides)

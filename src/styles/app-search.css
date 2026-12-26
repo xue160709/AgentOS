@@ -113,6 +113,7 @@
 .app-search-select select {
   height: 28px;
   min-width: 92px;
+  max-width: min(212px, 60vw);
   border: 1px solid var(--color-token-border-light);
   border-radius: var(--radius-sm);
   color: var(--color-token-text-primary);
@@ -121,11 +122,42 @@
   font-size: var(--text-xs);
 }
 
+.app-search-file-hint {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: calc(var(--spacing) * 2);
+  color: var(--color-token-text-secondary);
+  font-size: var(--text-sm);
+  line-height: 1.4;
+}
+
+.app-search-file-hint > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.app-search-file-hint > button,
+.app-search-empty > button {
+  flex-shrink: 0;
+  min-height: 28px;
+  margin-inline-start: var(--spacing);
+  color: var(--color-token-info-foreground);
+  font-size: var(--text-sm);
+}
+
 .app-search-option input {
   width: 14px;
   height: 14px;
   margin: 0;
   accent-color: var(--color-token-button-background);
+}
+
+.app-search-memory-range {
+  color: var(--color-token-text-secondary);
+  font-size: var(--text-sm);
+  overflow-wrap: anywhere;
 }
 
 .app-search-scope {
@@ -285,6 +317,7 @@
 }
 
 .app-search-empty {
+  overflow-wrap: anywhere;
   padding: calc(var(--spacing) * 4) calc(var(--spacing) * 2);
   color: var(--color-token-text-secondary);
   font-size: var(--text-sm);

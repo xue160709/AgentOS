@@ -147,7 +147,7 @@
 /* 延用全局设置的面板宽度、边框和文字层级。 */
 .usage-section {
   width: 100%;
-  margin: 0 0 calc(var(--spacing) * 6.5);
+  margin: var(--space-6) 0 calc(var(--spacing) * 6.5);
   font-variant-numeric: tabular-nums;
   container-type: inline-size;
   --meter: var(--color-token-text-primary);

@@ -7,6 +7,8 @@ import { BotAvatar } from '../bots/BotRail'
 
 import { Fragment, memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { GroupSpeaker } from '../collaboration/GroupSpeaker'
+import { groupEndMarkers } from '../../group-chat'
+import { useLabels } from '../collaboration/labels'
 import { IconInline } from '../../icon-inline'
 import { useI18n } from '../../i18n/i18n'
 import type {
@@ -85,6 +87,14 @@ export const Transcript = memo(function Transcript({
   rewindUsesBrokerLookup?: boolean
 }) {
   const entries = useMemo(() => groupTranscriptForRendering(items, activeRunState), [items, activeRunState])
+  const ends = useMemo(() => groupEndMarkers(items), [items])
+  const label = useLabels()
+  const endNote = (id: string) => ends.has(id)
+    ? <div className="group-end-note" data-testid="group-end-note" role="separator"
+        aria-label={label('groupEnded')} data-mm-label={label('groupEnded')}>
+        {label('groupEnded')}
+      </div>
+    : null
   const [selection, select] = useState<AgentSelection>()
   const groups = useMemo(() => {
     const result = new Map<string, ChatSubagentItem[]>()
@@ -147,7 +157,9 @@ export const Transcript = memo(function Transcript({
           ? <div key={step.id} className="timeline-note recent-plain">{step.content}</div>
           : renderItem(step)} />}
       {entries.map((entry) => {
-        if (entry.kind === 'item') return renderItem(entry.item)
+        if (entry.kind === 'item') return ends.has(entry.item.id)
+          ? <Fragment key={entry.item.id}>{renderItem(entry.item)}{endNote(entry.item.id)}</Fragment>
+          : renderItem(entry.item)
         if (entry.kind === 'process-group') {
           return (
             <Fragment key={`assistant-turn-assistant-${entry.requestId}`}>
@@ -195,6 +207,7 @@ export const Transcript = memo(function Transcript({
               onEditUserMessage={onEditUserMessage}
               onUserMessageEditDismissed={onUserMessageEditDismissed}
             />}
+            {endNote(entry.message.id)}
           </Fragment>
         )
       })}

@@ -9,6 +9,7 @@
 
 import type { AgentContextCatalog, ChatModelPick, ClaudeAgentStatusSnapshot, ClaudePermissionMode, ClaudePermissionResponsePayload } from '../../claude-chat-types'
 import type { WorkspaceProject } from '../types'
+import type { DraftPort } from '../../composer-draft'
 import type {
   ProjectChatAgentContext,
   ProjectChatAttachment,
@@ -53,6 +54,7 @@ export type ChatBrokerSnapshot = {
 export type ChatBridge = {
   /** 仅用于诊断与文案；能力差异一律用方法是否存在表达，不用 kind 做分支。 */
   kind: 'project' | 'runtime'
+  bindDrafts?(): DraftPort | undefined
   createThread(input: { title: string }): BrokerCall<{ threadId: string }>
   submitRun(input: ThreadRef & { text: string; attachments?: ProjectChatAttachment[]; modelPick?: ChatModelPick; handoffContext?: string }): BrokerCall<{ requestId: string }>
   forkThread(input: ThreadRef & { messageId: string }): BrokerCall<{ threadId: string }>
@@ -116,9 +118,17 @@ export function requestComposerAgentContext(
   return () => { current = false }
 }
 
+// Pin the project at binding time so a late receipt cannot clear a different
+// project's draft. The main-window legacy profile also offers this storage.
+export function bindProjectDrafts(projectId: string): DraftPort | undefined {
+  const apply = window.projectChat?.composerDraft
+  return apply ? request => apply({ projectId, request }) : undefined
+}
+
 export function createProjectChatBridge(scope: ProjectChatBridgeScope): ChatBridge {
   return {
     kind: 'project',
+    bindDrafts: () => bindProjectDrafts(scope().projectId),
     createThread: async ({ title }) => window.projectChat?.createThread({ projectId: scope().projectId, title, source: 'user' }),
     submitRun: async (input) => window.projectChat?.submitRun({ projectId: scope().projectId, ...input }),
     forkThread: async (input) => window.projectChat?.forkThread({ ...scope(), ...input }),

@@ -150,6 +150,55 @@ test('controlled-creation abort and quit cleanup are idempotent, while an old au
   assert.equal(h.rootExecutionRegistry.getByRoot('/canonical/project/.agentos'), null)
 })
 
+async function reserveCreationRetry(resolveProspectiveRoot) {
+  const { RuntimeDevelopmentCoordinator } = load(resolve(testDir, 'runtime-development-coordinator.ts'))
+  const coordinator = new RuntimeDevelopmentCoordinator({ fingerprint: async () => 'entry' })
+  const h = harness({ definitionValue: null, resolveProspectiveRoot, projectAppOptions: { coordinator } })
+  const first = { runtimeScopeId: 'project:retry', routeGeneration: 2, developmentGeneration: 1 }
+  coordinator.open({ ...first, entryFingerprint: 'entry', saveCapability: 'unavailable' })
+  coordinator.ready(first)
+  assert.ok(coordinator.discardUnsubmittedCreation(first))
+  await h.bridge.acquireProspective(first)
+  return { ...h, coordinator, first }
+}
+
+test('UX-01 a missing root during window reentry releases the retry reservation and allows another attempt', async () => {
+  let missing = false
+  const h = await reserveCreationRetry(async () => {
+    if (missing) throw new Error('ENOENT')
+    return '/canonical/retry/.agentos'
+  })
+  const scope = h.first.runtimeScopeId
+  missing = true
+  await assert.rejects(h.bridge.reenter(scope), /ENOENT/)
+  // The window never activated, so the caller only knows the original generation.
+  await h.bridge.abort(h.first)
+  assert.equal(h.coordinator.hasActiveSession(scope), false)
+  assert.deepEqual(h.rootExecutionRegistry.leases(), [])
+  assert.equal(h.bridge.hasProspectiveLease(scope), false)
+  missing = false
+  await h.bridge.acquireProspective(h.coordinator.snapshot(scope))
+  const reopened = await h.bridge.reenter(scope)
+  assert.equal(reopened.canSubmit, true)
+  assert.equal(h.rootExecutionRegistry.leases().length, 1)
+})
+
+test('UX-01 a delayed root lookup failure cannot release a replacement reservation', async () => {
+  let rejectLookup
+  let lookups = 0
+  const h = await reserveCreationRetry(async () => {
+    if (++lookups === 2) return new Promise((_, reject) => { rejectLookup = reject })
+    return '/canonical/retry/.agentos'
+  })
+  const scope = h.first.runtimeScopeId
+  const pending = h.bridge.reenter(scope)
+  const replacement = await h.bridge.acquireProspective(h.coordinator.snapshot(scope))
+  rejectLookup(new Error('ENOENT'))
+  await assert.rejects(pending, /ENOENT/)
+  assert.ok(h.bridge.hasProspectiveLease(scope))
+  assert.deepEqual(h.rootExecutionRegistry.leases(), [replacement])
+})
+
 test('Workspace-first conflict rejects prospective Project open before coordinator/session or process work', async () => {
   const h = harness({ definitionValue: null, resolveProspectiveRoot: async () => '/canonical/shared/.agentos' })
   const workspace = await h.rootExecutionRegistry.acquire({ canonicalRoot: '/canonical/shared/.agentos', runtimeDefinitionId: 'workspace-runtime', runtimeScopeId: 'workspace:workspace-runtime', kind: 'development', generation: 1 })

@@ -33,7 +33,9 @@ const stopPrompt = '请稍等，我要调整范围'
 const nextModel = 'gpt-5.5'
 const markers = {instruction,secondInstruction,globalNote,localNote,suggestion,busyPrompt,stopPrompt}
 const caseLabel = 'Bot profiles · production Electron, isolated local CLI doubles (offline)'
-const phases = ['create','restore','group']
+// --first-use runs only the offline UX-07/08 journey with fresh settings.
+const firstUseOnly = process.argv.includes('--first-use') || process.argv[2] === 'first-use'
+const phases = firstUseOnly ? ['first-use'] : ['create','restore','group']
 
 // This runs in a temporary executable, never as a replacement for an installed CLI.
 // Only record known fixture markers, not prompts or credentials.
@@ -55,6 +57,8 @@ function fixtureCLI(markers) {
       first: text.includes(markers.instruction), second: text.includes(markers.secondInstruction),
       global: text.includes(markers.globalNote), local: text.includes(markers.localNote),
     }
+    if (text.includes('POST_GROUP_PRIVATE')) event.postGroupPrivate = true
+    if (text.includes('NEW_PUBLIC_TOPIC')) event.newTopic = true
     appendFileSync(join(__dirname,'calls.jsonl'), JSON.stringify(event) + '\n')
     if (moderator) return JSON.stringify({ criteria:'Review the proposal', tasks:['Check facts','Check risks'] })
     if (review) return JSON.stringify({action:'finish', summary:'Ready for review.', evidence:'Facts and risks checked.'})
@@ -103,6 +107,12 @@ function seed(dir) {
     fs.writeFileSync(executablePath,'#!/usr/bin/env node\n('+fixtureCLI.toString()+')('+json(markers)+')\n',{mode:0o700})
     backends[id]={enabled:true,models:id==='codex'?[model,nextModel]:[model],defaultModel:model,executablePath}
   }
+  if (firstUseOnly) {
+    for (const backend of Object.values(backends)) backend.enabled = false
+    for (const id of ['claude-code', 'deepseek-harness']) {
+      backends[id] = {enabled: false, executablePath:join(dir,'missing-' + id)}
+    }
+  }
   write(join(dir,'profile','agent-backend-settings.json'),{version:1,backends})
   const msg=(role,content)=>({type:'message',id:role,role,status:'done',content})
   const threads=[{
@@ -115,10 +125,10 @@ function seed(dir) {
     ...threads[0],id:'t1',projectId:'p1',title:otherConversation,
     chatState:{...threads[0].chatState,sessionId:'old-client',items:[msg('user','Client question'),msg('assistant','Client answer')]},
   })
-  // Give each ordinary project a usable explicit default. A valid home after
-  // archiving the last private chat should recover that same configuration.
+  // The first-use fixture also checks two accounts offering the same CLI model.
   write(join(dir,'profile','agent-mode-settings.json'),{
-    projects:Object.fromEntries(projects.map(p=>[p.path,{projectModelPick:threads[0].chatState.modelPick}])),
+    projects:Object.fromEntries(projects.map(p=>[p.path,{projectModelPick:firstUseOnly && p.id==='p2'
+      ? {...threads[0].chatState.modelPick,providerId:'retired-account'} : threads[0].chatState.modelPick}])),
   })
   write(join(dir,'profile','chat-workspace.json'),{
     activeProjectId:'p0',activeThreadId:'t0',projects,threads,
@@ -872,9 +882,19 @@ async function inElectron() {
     await prepare()
     await snap('new-group-dialog-zh')
     await press('bot-group-cancel')
-    await wait('!('+visible(dialog)+')','new group cancelled')
-    assert.deepEqual(await threadIds(),initial,'cancel must not leave a blank thread')
-    assert.equal(calls().length,before,'cancel must not launch any CLI')
+    await wait('!('+visible(dialog)+')','new group paused')
+    assert.deepEqual(await threadIds(),initial,'pause must not leave a blank thread')
+    assert.equal(calls().length,before,'pause must not launch any CLI')
+    await press('bot-create-group')
+    await ready(dialog)
+    assert.equal(await value(project),'p0')
+    assert.equal(await value(by('bot-group-text')),textToSend)
+    for (const id of [first,second]) await ready(by('bot-group-member-'+id)+'[aria-pressed=true]')
+    await press('bot-group-discard')
+    await press('bot-group-discard-confirm')
+    await wait('!('+visible(dialog)+')','new group explicitly discarded')
+    assert.deepEqual(await threadIds(),initial,'discard must not leave a blank thread')
+    assert.equal(calls().length,before,'discard must not launch any CLI')
     await prepare()
     assert.deepEqual(await threadIds(),initial,'only confirmation may create a thread')
     await press('bot-group-start')
@@ -892,9 +912,167 @@ async function inElectron() {
     pass('AC-BOT-008 · sidebar cancellation has no side effects, one new project discussion runs with a general host and two distinct same-model bots, no private memory')
   }
 
+  async function firstUseGroups(){
+    win.setContentSize(1100,720)
+    const createBot = async (name,instructions) => (await bridge({
+      kind:'save',draft:{ name, role:'独立审阅', instructions },
+    })).savedId
+    const first = await createBot(firstName, instruction)
+    const second = await createBot(secondName, secondInstruction)
+    const third = await createBot('暂用成员','仅用于核对成员失效。')
+    for (const id of [first,second]) {
+      await bridge({kind:'remember',id,revision:(await profileFor(id)).revision,text:globalNote})
+    }
+    const initial = (await workspace()).threads.length
+    const dialog = by('bot-group-dialog')
+    const topic = '读书会需要准备投影仪吗？\n请比较借用和购买。'
+    const pick = id => press('bot-group-member-'+id)
+    const tools = (codex, antigravity) => js('(async()=>{const c=await window.claudeChat.getBackendSettings();'+
+      'c.backends.codex.enabled='+json(codex)+';c.backends.antigravity.enabled='+json(antigravity)+';'+
+      'await window.claudeChat.saveBackendSettings(c,["codex","antigravity"])})()')
+    const expectDraft = async (ids, projectId = 'p1') => {
+      await ready(dialog)
+      assert.equal(await value(by('bot-group-text')),topic)
+      assert.equal(await value(by('bot-group-project')),projectId)
+      for (const id of ids) await ready(by('bot-group-member-'+id)+'[aria-pressed=true]')
+      assert.equal(calls().length,0)
+      assert.equal((await workspace()).threads.length,initial)
+    }
+    await press('bot-create-group')
+    await ready(by('bot-group-configure'))
+    await set('bot-group-project','p1')
+    await pick(first)
+    await pick(third)
+    await set('bot-group-text',topic)
+    await noOverflow(dialog)
+    assert.ok(await js(q(by('bot-group-start'))+'.disabled'))
+    await snap('missing-moderator')
+    await press('bot-group-configure')
+    await ready('#btn-settings-back-app')
+    assert.equal(await has(dialog),false)
+    await click('#btn-settings-back-app')
+    await expectDraft([first,third])
+    await press('bot-group-add')
+    await ready(by('bot-manager'))
+    await closeManager()
+    await expectDraft([first,third])
+    await press('bot-group-cancel')
+    await press('bot-create-group')
+    await expectDraft([first,third])
+    // An available alternative is not permission to change the moderator.
+    const agyModel = 'antigravity:antigravity:' + models.antigravity
+    const expectUnavailableHost = async (name, alternate, projectId = 'p1') => {
+      const picker = dialog+' '+by('side-model')
+      await wait(q(picker)+'?.querySelector(\'option[value="'+alternate+'"]\') && !'+q(picker)+'.disabled',
+        'available alternative '+alternate)
+      assert.equal(await js(q(by('bot-group-start'))+'.disabled'), true, 'must keep unavailable moderator '+name)
+      assert.equal(await value(picker),'', 'no automatic alternate account')
+      assert.ok((await text(dialog+' summary')).includes(name), 'chosen moderator remains visible')
+      await ready(by('bot-group-configure'))
+      await js(q(dialog+' form')+'.requestSubmit()')
+      await pause(180)
+      await expectDraft([first,third],projectId)
+    }
+    await press('bot-group-configure')
+    await ready('#btn-settings-back-app')
+    await tools(false,true)
+    await click('#btn-settings-back-app')
+    await expectUnavailableHost(models.codex,agyModel)
+    await snap('project-moderator-unavailable')
+    await set('side-model',agyModel)
+    await wait('!'+q(by('bot-group-start'))+'.disabled','manual moderator accepted')
+    await press('bot-group-cancel')
+    await tools(true,false)
+    await press('bot-create-group')
+    await expectUnavailableHost(models.antigravity,cliModel)
+    await snap('manual-moderator-unavailable')
+    await set('side-model',cliModel)
+    await wait('!'+q(by('bot-group-start'))+'.disabled','explicit replacement accepted')
+    await expectDraft([first,third])
+    await set('bot-group-project','p2')
+    await expectUnavailableHost(models.codex,cliModel,'p2')
+    await set('side-model',cliModel)
+    await wait('!'+q(by('bot-group-start'))+'.disabled','explicit replacement account accepted')
+    await expectDraft([first,third],'p2')
+    await set('bot-group-project','p1')
+    pass('UX-07 · disabled project and manual selections or a missing account block fallback, even to the same model')
+    await tools(false,false)
+    await press('bot-group-discard')
+    await press('bot-group-discard-confirm')
+    await press('bot-create-group')
+    await ready(dialog)
+    assert.equal(await value(by('bot-group-text')),'')
+    assert.equal(await has('.bot-group-member[aria-pressed=true]'),false)
+    await set('bot-group-project','p1')
+    await pick(first)
+    await pick(third)
+    await set('bot-group-text',topic)
+    await press('bot-group-configure')
+    await ready('#btn-settings-back-app')
+    await bridge({kind:'archive',id:third,revision:(await profileFor(third)).revision,archived:true})
+    // Simulate completing local tool setup via the production settings IPC.
+    await js('(async()=>{const c=await window.claudeChat.getBackendSettings();c.backends.codex.enabled=true;await window.claudeChat.saveBackendSettings(c,["codex"])})()')
+    await click('#btn-settings-back-app')
+    await expectDraft([first])
+    await wait('!'+q(by('bot-group-member-'+third)), 'archived guest removed')
+    await wait(q(dialog)+'.innerText.includes("补选")','replace unavailable guest')
+    assert.ok(await js(q(by('bot-group-start'))+'.disabled'))
+    await pick(second)
+    await wait('!'+q(by('bot-group-start'))+'.disabled','ready after returning from setup')
+    await expectDraft([first,second])
+    await snap('restored-draft')
+    await js('(()=>{const start='+q(by('bot-group-start'))+';start.click();start.click()})()')
+    await wait('!'+q(dialog),'single creation')
+    const added=(await workspace()).threads.filter(row=>!['t0','t1'].includes(row.id))
+    assert.equal(added.length,1)
+    const [created]=added
+    assert.equal(created.projectId,'p1')
+    await groupDone(created.id)
+    const group=await checkGroup(created.id,0,first,second)
+    assert.equal(group[0].content,topic)
+    pass('UX-07 · setup, cancel, add bot, pause, discard, missing guest and double submit')
+    await press('group-leave')
+    await press('group-leave-cancel')
+    await fill('#chat-input','@'+firstName+' 请补充')
+    await ready('.group-guest[data-addressed=true][data-bot-id="'+first+'"]')
+    await fill('#chat-input','')
+    await press('group-leave')
+    await snap('end-confirmation')
+    await press('group-leave-confirm')
+    await ready(by('group-end-note'))
+    await ready(by('group-recipient'))
+    await openProject(conversation)
+    await openProject(created.title)
+    await ready(by('group-end-note'))
+    assert.match(await text(by('group-recipient')), /普通助手/)
+    const plain = await turn('你们再聊聊，能不能先借？POST_GROUP_PRIVATE',created.id)
+    assert.equal(plain.kind,'chat')
+    assert.equal(plain.postGroupPrivate,true)
+    await fill('#chat-input','POST_GROUP_PRIVATE DRAFT')
+    await press('group-reinvite')
+    assert.equal(await value(by('group-reinvite-text')),'')
+    assert.equal(await js('document.querySelectorAll('+json(by('group-review-member')+':checked')+').length'),2)
+    await press('group-reinvite-cancel')
+    assert.equal(await value('#chat-input'),'POST_GROUP_PRIVATE DRAFT')
+    assert.equal(calls().length,5)
+    await press('group-reinvite')
+    await set('group-reinvite-text','NEW_PUBLIC_TOPIC 借用设备需要多久？')
+    await snap('review-new-topic')
+    await press('group-reinvite-start')
+    await groupDone(created.id,group.length)
+    const reinvited=calls().slice(5)
+    assert.deepEqual(reinvited.map(c=>c.kind),['plan','guest','guest','review'])
+    assert.ok(reinvited.every(c=>c.newTopic&&!c.postGroupPrivate&&!c.resumed&&!c.global&&!c.local))
+    assert.equal(await value('#chat-input'),'POST_GROUP_PRIVATE DRAFT')
+    await ready(by('group-end-note'))
+    await ready(by('group-manage'))
+    pass('UX-08 · cancellation, recipient after opening again, one assistant request and isolated reinvitation')
+  }
+
   try {
     await load()
-    if(phase==='create')await create()
+    if (phase==='first-use') await firstUseGroups()
+    else if(phase==='create')await create()
     else if(phase==='restore')await restore()
     else await sidebarGroup()
     assert.deepEqual(errors,[],'renderer errors')

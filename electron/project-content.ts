@@ -227,14 +227,26 @@ export async function searchProjectFiles(rootPath: string, query: string): Promi
     const canonicalRoot = await fs.realpath(resolvedRootPath)
     const items: ProjectFileSearchItem[] = []
     let entriesRead = 0
+    let partial = false
 
     const walk = async (directoryPath: string, relativeBase: string, depth: number): Promise<void> => {
-      if (depth > MAX_PROJECT_FILE_SEARCH_DEPTH || entriesRead >= MAX_PROJECT_FILE_SEARCH_ENTRIES) return
-      const entries = await safeReadDir(directoryPath)
+      if (depth > MAX_PROJECT_FILE_SEARCH_DEPTH || entriesRead >= MAX_PROJECT_FILE_SEARCH_ENTRIES) {
+        partial = true
+        return
+      }
+      // 根目录不可读时报告失败，子目录不可读时保留其他命中，不回传失败路径。
+      const entries = await fs.readdir(directoryPath, { withFileTypes: true }).catch(error => {
+        if (!depth) throw error
+        partial = true
+        return []
+      })
       entries.sort(compareProjectDirents)
 
       for (const entry of entries) {
-        if (entriesRead >= MAX_PROJECT_FILE_SEARCH_ENTRIES) break
+        if (entriesRead >= MAX_PROJECT_FILE_SEARCH_ENTRIES) {
+          partial = true
+          break
+        }
         if (shouldIgnoreProjectContentEntry(entry)) continue
         const entryPath = path.join(directoryPath, entry.name)
         const relativePath = normalizeRelativePath(path.join(relativeBase, entry.name))
@@ -271,6 +283,7 @@ export async function searchProjectFiles(rootPath: string, query: string): Promi
     return {
       ok: true,
       rootPath: resolvedRootPath,
+      ...(partial ? { partial: true } : {}),
       items: items
         .sort((a, b) => scoreFileSearchItem(b, normalizedQuery) - scoreFileSearchItem(a, normalizedQuery) || a.relativePath.localeCompare(b.relativePath))
         .slice(0, MAX_PROJECT_FILE_SEARCH_RESULTS),
@@ -599,14 +612,6 @@ function isProbablyTextBuffer(buffer: Buffer): boolean {
     if ((byte < 32 && !isAllowedControl) || byte === 127) suspiciousBytes += 1
   }
   return suspiciousBytes / buffer.length < 0.01
-}
-
-async function safeReadDir(directoryPath: string): Promise<import('node:fs').Dirent[]> {
-  try {
-    return await fs.readdir(directoryPath, { withFileTypes: true })
-  } catch {
-    return []
-  }
 }
 
 function shouldIgnoreProjectContentEntry(entry: import('node:fs').Dirent): boolean {

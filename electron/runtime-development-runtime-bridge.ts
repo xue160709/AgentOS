@@ -209,6 +209,10 @@ export class RuntimeDevelopmentRuntimeBridge {
       current.routeGeneration = snapshot.routeGeneration
       current.developmentGeneration = snapshot.developmentGeneration
       current.consumerId = developmentConsumerId(snapshot)
+      // 创建前已预占目录，但上一代已关闭，仍需重新建立可提交的会话。
+      if (snapshot.phase === 'closed') return this.open({
+        runtimeScopeId, routeGeneration: snapshot.routeGeneration, developmentGeneration: snapshot.developmentGeneration,
+      }, options)
       return snapshot
     }
     if (previous.runtimeDefinitionId) await this.options.manager.cancelBuild(previous.runtimeDefinitionId)
@@ -292,6 +296,9 @@ export class RuntimeDevelopmentRuntimeBridge {
   }
 
   async abort(authority: RuntimeDevelopmentAuthority): Promise<void> {
+    const consumer = this.developmentConsumers.get(authority.runtimeScopeId)
+    if (!consumer?.prospective || consumer.projectApp || consumer.routeGeneration !== authority.routeGeneration ||
+        consumer.developmentGeneration !== authority.developmentGeneration) return
     this.openOperations.delete(authority.runtimeScopeId)
     await this.releaseDevelopment(authority.runtimeScopeId, authority)
   }
@@ -318,7 +325,14 @@ export class RuntimeDevelopmentRuntimeBridge {
   }
 
   private async openProspective(authority: RuntimeDevelopmentAuthority, openOperation: symbol): Promise<RuntimeDevelopmentSnapshot | null> {
-    const lease = await this.acquireProspective(authority)
+    const { runtimeScopeId } = authority
+    const reservation = this.developmentConsumers.get(runtimeScopeId)
+    const lease = await this.acquireProspective(authority).catch(async error => {
+      // 重开已升代，窗口尚未收到新代号。目录复核失败时，只撤销本次仍持有的预占。
+      if (reservation && this.openOperations.get(runtimeScopeId) === openOperation &&
+          this.developmentConsumers.get(runtimeScopeId) === reservation) await this.abort(authority)
+      throw error
+    })
     if (!this.isOpenCurrent(authority, openOperation)) {
       await this.releaseDevelopment(authority.runtimeScopeId, authority)
       return null

@@ -52,6 +52,19 @@ test('presence ranks focused exact thread, current project windows, then main wi
   assert.deepEqual(presence.ownerCandidates({ projectId: 'p', threadId: 't', routeGeneration: 3 }), [8, 2])
 })
 
+test('UX-14 editor selection survives the same activation but never moves to a different window or generation', () => {
+  const presence = registry()
+  const original = runtime(12, 'workspace:a', 2, 5)
+  presence.register(original)
+  presence.reportRuntimeSelection(12, { selectedThreadId: 'alpha' })
+  presence.register(original)
+  presence.register(runtime(13, 'workspace:b', 2, 5))
+  assert.equal(presence.runtimeSelection(12), 'alpha')
+  assert.equal(presence.runtimeSelection(13), undefined)
+  presence.register(runtime(12, 'workspace:a', 2, 6))
+  assert.equal(presence.runtimeSelection(12), undefined)
+})
+
 test('Runtime prompt owner is only the visible exact scope and both-generation window', () => {
   const presence = registry(); presence.register(main(1)); presence.register(project(7, 'p', 3)); presence.register(runtime(20, 'workspace:r', 4, 8)); presence.register(runtime(21, 'workspace:r', 4, 7)); presence.register(runtime(22, 'workspace:other', 4, 8))
   assert.equal(presence.reportRuntimeSelection(1, { selectedThreadId: 't' }).error.code, 'sender-not-authorized')

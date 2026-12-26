@@ -322,6 +322,19 @@ export class RuntimeDevelopmentCoordinator implements RuntimeEditRunnerHook {
     return this.toSnapshot(session)
   }
 
+  /** 窗口关闭时任务仍在执行，恢复原会话即可。保留现有任务、等待确认与预览资源。 */
+  resumeActiveWindow(authority: RuntimeDevelopmentAuthority): RuntimeDevelopmentSnapshot | null {
+    const session = this.current(authority)
+    if (!session || this.quitting || (!session.activeRunIds.size && !session.waitingPromptIds.size)) return null
+    if (session.phase === 'live') return this.toSnapshot(session)
+    if (!session.exitRequested || (session.phase !== 'exit_requested' && session.phase !== 'needs_attention')) return null
+    this.invalidateOperation(session, false)
+    session.exitRequested = false
+    session.phase = 'live'
+    this.publish(session)
+    return this.toSnapshot(session)
+  }
+
   reenter(runtimeScopeId: RuntimeScopeId): RuntimeDevelopmentSnapshot | null {
     const session = this.sessions.get(runtimeScopeId)
     if (!session) return null
@@ -446,6 +459,20 @@ export class RuntimeDevelopmentCoordinator implements RuntimeEditRunnerHook {
   hasActiveSession(runtimeScopeId: RuntimeScopeId): boolean {
     const session = this.sessions.get(runtimeScopeId)
     return Boolean(session && session.phase !== 'closed')
+  }
+
+  /** 未受理的创建没有需要等候的文件变更。窗口退出可能已经启动探测，须一并作废。 */
+  discardUnsubmittedCreation(authority: RuntimeDevelopmentAuthority): boolean {
+    const session = this.current(authority)
+    if (!session || session.runtimeDefinitionId || session.saveCapability !== 'unavailable' ||
+        !session.runtimeScopeId.startsWith('project:') || session.phase === 'saving' ||
+        session.activeRunIds.size || session.activeAgentLeaseIds.size || session.waitingPromptIds.size ||
+        session.mutationCountByRun.size || session.failedMutationRunIds.size) return false
+    if (session.phase !== 'closed') {
+      this.invalidateOperation(session, false)
+      this.close(session, false)
+    }
+    return true
   }
 
   dispose(): void {

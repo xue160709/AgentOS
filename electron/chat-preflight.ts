@@ -3,7 +3,7 @@ import { attachmentIssue, isCompactCommand } from '../src/chat-preflight'
 import type { ChatModelPick, ClaudeAgentSettings, CliAgentBackendSettings } from '../src/claude-chat-types'
 import type { ProjectChatAttachment } from '../src/project-chat-contract'
 import { availableEfforts } from '../src/reasoning-effort'
-import { backendDisplayName, isCliBackendId, resolveBackendId, supportsImagesForPick, validateModelPick } from '../src/model-pick'
+import { backendDisplayName, isCliBackendId, isNativeRow, resolveBackendId, supportsImagesForPick, validateModelPick } from '../src/model-pick'
 import { resolveConfiguredCliBinary } from './agent-backends/cli-shared'
 
 type Selection = { modelPick?: ChatModelPick; text?: string; attachments?: ProjectChatAttachment[] }
@@ -16,6 +16,13 @@ export function validateChatSelection(input: Selection, settings: ClaudeAgentSet
   if (cliUsage.locked(id)) return backendDisplayName(id) + ' 正在安装或更新，请稍后重试。'
   if (isCliBackendId(id) && (!backends.backends[id]?.enabled || backends.backends[id].installed === false)) {
     return backendDisplayName(id) + ' 未安装或已停用，请在「模型与工具」中安装或启用，或改选其他工具。'
+  }
+  // 设置返回后仍须以主进程检测结果为准。独立的个人账号不会借用工具原生登录。
+  if (pick && isCliBackendId(id) && isNativeRow(pick)) {
+    const issue = backends.backends[id].nativeIssue
+    if (issue === 'checking') return backendDisplayName(id) + ' 正在检查登录状态，请稍后重试。'
+    if (issue === 'login') return '请在「模型与工具」中登录 ' + backendDisplayName(id) + '，或改选可用账号。'
+    if (issue === 'connection') return backendDisplayName(id) + ' 连接失败，请在「模型与工具」中重新检测。'
   }
   if (pick?.reasoningEffort !== undefined && !availableEfforts(pick,backends).includes(pick.reasoningEffort)) {
     return '当前模型不支持此思考强度，请切换到默认档或重新选择。'

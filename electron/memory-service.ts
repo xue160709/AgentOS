@@ -7,6 +7,7 @@ import {
   memoryOperations,
   type ClientName,
   type MemoryConnection,
+  type MemoryMatches,
   type MemoryRoot,
   type MemorySnapshot,
 } from '../src/memory-contract'
@@ -426,6 +427,22 @@ export class MemoryService {
     }
     const projects = this.projects()
     let input = raw
+    if (op === 'memory_search') {
+      // 只接受来源和项目 ID，目录由当前工作区重建。个人搜索必须显式选择，不从空项目列表回退。
+      const { source, query, projectIds, recentDays, includeArchived } = raw
+      if ((source !== 'personal' && source !== 'project') ||
+          typeof query !== 'string' || !query.trim() || query.length > 2048 ||
+          !Array.isArray(projectIds) || projectIds.some(id => typeof id !== 'string' || !id) ||
+          (source === 'personal' && projectIds.length) ||
+          (recentDays !== undefined && recentDays !== 7 && recentDays !== 30) ||
+          (includeArchived !== undefined && typeof includeArchived !== 'boolean')) throw Error('记忆搜索范围无效')
+      const selected = projects.filter(p => projectIds.includes(p.id))
+      if (source === 'project' && (!selected.length || !(await read(path.join(paths.bank, 'agentos.json'))))) {
+        return { items: [], partial: false, connected: false } satisfies MemoryMatches
+      }
+      input = { source, query: query.trim(), projects: selected, includeArchived: !!includeArchived,
+        since: recentDays ? Date.now() - recentDays * 86_400_000 : 0 }
+    }
     if (op === 'memory_access') {
       if (typeof raw.id !== 'string' || typeof raw.enabled !== 'boolean') throw Error('授权请求无效')
       const project = projects.find((item) => item.id === raw.id)

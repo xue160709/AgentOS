@@ -92,24 +92,7 @@ function TokenUsage() {
             </div>
           ) : null}
         </div>
-        <div className="usage-tools">
-          {CLI_AGENT_BACKEND_IDS.map((id) => {
-            const value = tools[id]?.total
-            const pct = total && value !== undefined ? (value * 100) / total : undefined
-            return (
-              <div key={id} data-testid={'token-' + id}>
-                <small>{backendDisplayName(id)}</small>
-                <span title={value === undefined ? t('activity.noCount') : undefined}>{formatTokens(value)}</span>
-                <div className="usage-share">
-                  <i>
-                    <b style={{ width: (pct ?? 0) + '%' }} />
-                  </i>
-                  {pct !== undefined && <small>{pct < 0.1 && pct > 0 ? '<0.1' : Number(pct.toFixed(1))}%</small>}
-                </div>
-              </div>
-            )
-          })}
-        </div>
+
         {!error && data?.loading && (
           <div className="usage-status" role="status">
             <small>{t(data.preview === 'previous' ? 'activity.updatingUsage' : 'activity.scanning')}</small>
@@ -125,7 +108,25 @@ function TokenUsage() {
         )}
         {data && (
           <details className="usage-detail">
-            <summary data-mm-label={t('activity.detail')}>{t('activity.detail')}</summary>
+            <summary data-mm-aliases="Token|Token 用量|Token usage" data-mm-label={t('activity.detail')}>{t('activity.detail')}</summary>
+            <div className="usage-tools">
+              {CLI_AGENT_BACKEND_IDS.map((id) => {
+                const value = tools[id]?.total
+                const pct = total && value !== undefined ? (value * 100) / total : undefined
+                return (
+                  <div key={id} data-testid={'token-' + id}>
+                    <small>{backendDisplayName(id)}</small>
+                    <span title={value === undefined ? t('activity.noCount') : undefined}>{formatTokens(value)}</span>
+                    <div className="usage-share">
+                      <i>
+                        <b style={{ width: (pct ?? 0) + '%' }} />
+                      </i>
+                      {pct !== undefined && <small>{pct < 0.1 && pct > 0 ? '<0.1' : Number(pct.toFixed(1))}%</small>}
+                    </div>
+                  </div>
+                )
+              })}
+            </div>
             <div className="usage-table">
               <table>
                 <thead>

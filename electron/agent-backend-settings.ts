@@ -106,12 +106,18 @@ function codexEfforts(config: CliAgentBackendConfig) {
 }
 
 /** 只查找现有文件，不启动工具或探测登录。持久化时 normalize 会去掉安装信息。 */
-export function withCliInstallationStatus(settings: CliAgentBackendSettings): CliAgentBackendSettings {
+export function withCliInstallationStatus(
+  settings: CliAgentBackendSettings,
+  tools?: Pick<import('./cli-tools/manager').CliToolManager, 'nativeModelIssue'>,
+): CliAgentBackendSettings {
   const result = cloneSettings(settings)
   for (const id of CLI_AGENT_BACKEND_IDS) {
     const config = result.backends[id]
     const resolved=resolveCliExecutablePath(CLI_BACKEND_BINARY_NAMES[id], config.executablePath)
     config.installed=resolved.found
+    delete config.nativeIssue
+    const issue = config.enabled && resolved.found && resolved.path && tools?.nativeModelIssue(id, resolved.path)
+    if (issue) config.nativeIssue = issue
     const live=discovered.get(id)
     if(resolved.found && live && live.path===resolved.path) config.discoveredModels=[...live.names]
     if (config.installed && id === 'codex') {

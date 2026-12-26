@@ -805,7 +805,7 @@
 .model-choice span { overflow-wrap:anywhere; }
 .model-choice small { display:block; }
 .model-choice input { margin:0; flex:none; }
-.model-tools { margin-top: 28px; }
+.model-tools { margin-bottom: var(--space-6); }
 
 .model-copy-list { display:grid; gap:10px; margin-block:12px 18px; font-size:var(--text-sm); }
 .model-copy-list label { display:flex; align-items:flex-start; gap:8px; cursor:pointer; }

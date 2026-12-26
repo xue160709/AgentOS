@@ -49,7 +49,7 @@ import { CHAT_WORKSPACE_CLEARED_EVENT, CLAUDE_AGENT_MODEL_CATALOG_CHANGED_EVENT,
 import { defaultThreadTitleSet, getInitialLocale, translate, useI18n } from '../i18n/i18n'
 import { IconInline } from '../icon-inline'
 import type { DesktopPreferences, HomePluginRunItem, HomePluginTaskEvent } from '../desktop-types'
-import type { RuntimeCreationResult, RuntimeInspectResult, WorkspaceTabResult, RuntimeRelocationResult } from '../desktop-api'
+import type { EditorReturnResult, RuntimeCreationResult, RuntimeInspectResult, WorkspaceTabResult, RuntimeRelocationResult } from '../desktop-api'
 import type { ChatModelPick, ClaudeAgentModelProvider, ClaudeAgentProviderAuthMode, ClaudeAgentSettingsSnapshot, ClaudePermissionMode } from '../claude-chat-types'
 import {
   LOCAL_PROVIDER_PRESET_CATALOG,
@@ -57,7 +57,8 @@ import {
   normalizePresetCatalog,
   type ProviderPreset,
 } from '../model-provider-presets'
-import { providerHasCredential, resolveEffectiveModelPick, sameModelPick } from '../model-pick'
+import { backendDisplayName, providerHasCredential, resolveEffectiveModelPick, sameModelPick, toolSetupTarget } from '../model-pick'
+import { useModelSettings } from './useModelSettings'
 import { agentCommandChannel, createProjectChatAgentCommandRuntime } from '../agent-command-channel'
 import type {
   AppViewId,
@@ -107,12 +108,11 @@ import { RuntimeOnboardingDialog } from './RuntimeOnboardingDialog'
 import { AgentOSPairingDialog } from './AgentOSPairingDialog'
 import { RuntimeWorkspace } from './RuntimeWorkspace'
 import { RuntimeDetailsDialog } from './RuntimeDetailsDialog'
-import { applyRuntimeDevelopmentSnapshot, applyRuntimeEvents, isStaleRuntimeSnapshot, runtimePreviewReady, RuntimeEventBatcher, nextWorkbenchNotices, workbenchOpenAction, type WorkbenchNotices } from './runtime-event-state'
+import { runtimeDevelopmentErrorMessageKey, applyRuntimeDevelopmentSnapshot, applyRuntimeEvents, isStaleRuntimeSnapshot, runtimeDevelopmentStatus, runtimePreviewReady, RuntimeEventBatcher, nextWorkbenchNotices, workbenchOpenAction, type WorkbenchNotices } from './runtime-event-state'
 import { projectContent } from '../project-content'
 import {
   projectRuntimeScopeId,
   workspaceRuntimeScopeId,
-  type RuntimeDevelopmentErrorCode,
   type RuntimeDevelopmentSnapshot,
   type RuntimeDevelopmentTarget,
   type RuntimeScopeKind,
@@ -226,21 +226,6 @@ function RuntimeDevelopmentConflictNotice({ conflict, onFocus }: { conflict: Run
     <span>{t('runtime.developmentConflict')} · {conflict.runtimeName} · {t(conflict.ownerKind === 'project' ? 'runtime.runtimeOwnerProject' : 'runtime.runtimeOwnerWorkspace')}</span>
     <button data-mm-label={t('runtime.switchToActiveRuntime')} type="button" data-testid="runtime-development-conflict-focus" onClick={onFocus}>{t('runtime.switchToActiveRuntime')}</button>
   </div>
-}
-
-function runtimeDevelopmentErrorCopy(t: (path: string) => string, code: RuntimeDevelopmentErrorCode): string {
-  const keys: Record<RuntimeDevelopmentErrorCode, string> = {
-    'runtime-development-conflict': 'runtime.developmentConflict',
-    'runtime-development-busy': 'runtime.developmentBusy',
-    'runtime-scope-stale': 'runtime.developmentStale',
-    'runtime-root-missing': 'runtime.developmentRootMissing',
-    'runtime-trust-required': 'runtime.developmentTrustRequired',
-    'runtime-live-preview-unavailable': 'runtime.developmentLiveUnavailable',
-    'runtime-save-unavailable': 'runtime.developmentSaveUnavailable',
-    'runtime-save-timeout': 'runtime.developmentSaveTimeout',
-    'runtime-build-failed': 'runtime.developmentPreviewFailed',
-  }
-  return t(keys[code])
 }
 
 function RuntimeOnlySidebar({
@@ -406,7 +391,7 @@ export function AppShell() {
     readStoredBoolean(SIDEBAR_PROJECT_SKILLS_STORAGE_KEY, true),
   )
   const [projectSkillStates, setProjectSkillStates] = useState<Record<string, ProjectSkillListState>>({})
-  const [projectDefault, setProjectDefault] = useState<{id:string; pick?: ChatModelPick}>()
+  const [projectDefault, setProjectDefault] = useState<{id: string; path: string; pick?: ChatModelPick; failed?: boolean}>()
   const defaultLoad = useRef(0)
   const [projectHomeDraftModelPicks, setProjectHomeDraftModelPicks] = useState<Record<string, ChatModelPick>>({})
   const [threadRunStates, setThreadRunStates] = useState<Record<string, ThreadRunState>>({})
@@ -514,6 +499,14 @@ export function AppShell() {
   }, [])
 
   const [editFailure, setEditFailure] = useState<{ message: string; retry?: () => void }>()
+  const [editorNotice, setEditorNotice] = useState<EditorReturnResult>()
+  const returnRequest = useRef(0)
+  const resumeEditor = useCallback(async (target?: RuntimeDevelopmentTarget) => {
+    const request = ++returnRequest.current
+    setEditorNotice(undefined)
+    const result = await window.desktop?.returnToEditor?.(target).catch(() => ({ status: 'unavailable' as const, name: '' }))
+    if (request === returnRequest.current && result && result.status !== 'none' && result.status !== 'focused') setEditorNotice(result)
+  }, [])
   const editRequests = useRef(new Set<string>())
   const runRuntimeDevelopmentAction = useCallback(async (
     target: RuntimeDevelopmentTarget,
@@ -521,6 +514,9 @@ export function AppShell() {
     repair?: import('../workbench-repair').RepairKind,
   ): Promise<void> => {
     if (!runtimeDevelopmentEnabled) return
+    if (!repair && snapshot && !snapshot.canEnd && (snapshot.activeRunCount || snapshot.waitingPromptCount)) {
+      return resumeEditor(target)
+    }
     const end = !repair && snapshot?.canEnd
     const key = JSON.stringify([target, end ? 'end' : repair ?? 'open'])
     if (editRequests.current.has(key)) return
@@ -542,20 +538,20 @@ export function AppShell() {
         const tab = chatWorkspaceRef.current?.workspaceTabs.find(item => item.id === target.workspaceTabId)
         if (tab) return reportWorkbenchFailure(tab.runtimeDefinitionId, '', result.error.code === 'runtime-root-missing' ? 'path-missing' : 'trust-required')
       }
-      fail(runtimeDevelopmentErrorCopy(t, result.error.code))
+      fail(t(runtimeDevelopmentErrorMessageKey(result.error.code)))
     } catch {
       fail(t('runtime.developmentLiveUnavailable'))
     } finally {
       editRequests.current.delete(key)
     }
-  }, [reportWorkbenchFailure, runtimeDevelopmentEnabled, t])
+  }, [reportWorkbenchFailure, resumeEditor, runtimeDevelopmentEnabled, t])
 
   const focusRuntimeDevelopmentConflict = useCallback(async () => {
     const conflict = runtimeDevelopmentConflict
     if (!conflict) return
     const result = await window.desktop?.focusRuntimeDevelopmentConflict?.(conflict.token).catch(() => undefined)
     setRuntimeDevelopmentConflict(null)
-    if (!result?.ok) setEditFailure({ message: result ? runtimeDevelopmentErrorCopy(t, result.error.code) : t('runtime.developmentStale') })
+    if (!result?.ok) setEditFailure({ message: result ? t(runtimeDevelopmentErrorMessageKey(result.error.code)) : t('runtime.developmentStale') })
   }, [runtimeDevelopmentConflict, t])
 
   // --- Main-owned workspace commands (`FIX-WS-01`) / 主进程权威工作区命令 ---
@@ -686,10 +682,14 @@ export function AppShell() {
     const rows = chatWorkspaceRef.current?.projects.filter(p => !isBotHome(p.id))
     return rows?.find(p => p.id === lastProjectId.current)?.id ?? rows?.[0]?.id
   }, [])
-  const projectDefaultModelPick = projectDefault?.id === activeProject?.id ? projectDefault?.pick : undefined
+  const loadedDefault = projectDefault?.id === activeProject?.id && projectDefault?.path === activeProject?.path ? projectDefault : undefined
+  const projectDefaultModelPick = loadedDefault?.pick
+  const projectDefaultStatus = !activeProject || isBotHome(activeProject.id) || !window.desktop?.getAgentModeSettings
+    ? undefined : !loadedDefault ? 'loading' : loadedDefault.failed ? 'error' : undefined
   const activeThread = activeWorkspace.thread
   const activeWorkspaceTab = activeWorkspace.workspaceTab
   const activeRuntimeDefinition = activeWorkspace.runtimeDefinition
+  useEffect(() => { ++returnRequest.current; setEditorNotice(undefined) }, [activeProject?.id, activeWorkspaceTab?.id])
   const visibleWorkbenchId = activeViewId === 'home' && !recent ? activeWorkspaceTab?.id : undefined
   useEffect(() => { setEditFailure(undefined) }, [visibleWorkbenchId, activeProject?.id])
   useEffect(() => {
@@ -1014,6 +1014,8 @@ export function AppShell() {
       definition: projectRuntimeState.definition,
       runtime: projectRuntimeState.runtime,
       status: projectRuntimeState.status,
+      // Overview skips runtime inspection. Use this project's existing registration for the tab label only.
+      hasExistingInterface: chatWorkspace?.runtimeDefinitions.some(def => def.owner.kind === 'project' && def.owner.projectId === activeProject.id),
       runtimeRoot: projectRuntimeState.runtimeRoot,
       misplacedRuntime: projectRuntimeState.misplacedRuntime,
       runtimeDevelopment: activeProjectRuntimeDevelopment,
@@ -1022,7 +1024,20 @@ export function AppShell() {
       viewMode: projectHomeViewMode,
       onViewModeChange: setProjectHomeViewMode,
       onStart: () => { void startProjectRuntime() },
-      onCreate: runtimeDevelopmentEnabled ? () => { void runRuntimeDevelopmentAction({ kind: 'project-runtime', projectId: activeProject.id, mountId: projectRuntimeState.mountId }) } : undefined,
+      // 创建错误只由当前项目页展示。离开后卸载本次操作，迟到的失败不会进入全局提示。
+      onCreate: runtimeDevelopmentEnabled && activeViewId === 'home' && !recent && !activeThread && !activeWorkspaceTab &&
+        projectRuntimeState.mountId === projectRuntimeMountId ? async () => {
+          const request = projectRuntimeRequestRef.current
+          try {
+            return await window.desktop?.openRuntimeDevelopment?.({ kind: 'project-runtime', projectId: activeProject.id, mountId: projectRuntimeState.mountId })
+          } finally {
+            if (request === projectRuntimeRequestRef.current) setProjectRuntimeRefreshNonce(value => value + 1)
+          }
+        } : undefined,
+      onViewTask: threadId => {
+        if (chatWorkspaceRef.current?.threads.some(thread => thread.projectId === activeProject.id && thread.id === threadId)) selectThread(threadId)
+        else void window.projectChat?.openProjectWindow(activeProject.id)
+      },
       onRefresh: () => {
         const reload = () => { if (projectRuntimePreviewId) void window.desktop?.reloadRuntimePreview?.(projectRuntimePreviewId) }
         const update = projectRuntimeState.definition ? window.desktop?.updateRuntime?.(projectRuntimeState.definition.id) : undefined
@@ -1075,7 +1090,7 @@ export function AppShell() {
           }
         : undefined,
     }
-  }, [activeProject, activeProjectRuntimeDevelopment, projectHomeViewMode, projectRuntimePreviewId, projectRuntimeState, runRuntimeDevelopmentAction, runtimeDevelopmentEnabled, setProjectHomeViewMode, startProjectRuntime])
+  }, [activeProject, activeProjectRuntimeDevelopment, chatWorkspace?.runtimeDefinitions, activeThread, activeViewId, activeWorkspaceTab, recent, projectHomeViewMode, projectRuntimeMountId, projectRuntimePreviewId, projectRuntimeState, runRuntimeDevelopmentAction, runtimeDevelopmentEnabled, setProjectHomeViewMode, startProjectRuntime])
 
   useEffect(() => {
     configureProjectHomeRuntime(projectRuntimeContext)
@@ -1147,10 +1162,15 @@ export function AppShell() {
     const request = ++defaultLoad.current
     if (!project || isBotHome(project.id)) {setProjectDefault(undefined); return}
     const result = await window.desktop?.getAgentModeSettings?.(project.path).catch(() => undefined)
-    if (request !== defaultLoad.current || !result?.ok) return
+    if (request !== defaultLoad.current) return
+    if (!result?.ok) {
+      setProjectDefault({ id: project.id, path: project.path, failed: true })
+      return
+    }
     // 目录变化不能抹掉已选账号。让输入框显示失效状态并等待显式改选。
     const pick = result.settings.projectModelPick
-    setProjectDefault(prev => prev?.id === project.id && sameModelPick(prev.pick,pick) ? prev : {id:project.id,pick})
+    setProjectDefault(prev => prev?.id === project.id && prev.path === project.path && !prev.failed && sameModelPick(prev.pick,pick)
+      ? prev : { id: project.id, path: project.path, pick })
   }, [activeProject])
 
   useEffect(() => {
@@ -1304,30 +1324,11 @@ export function AppShell() {
     [initialProviderPresets, t],
   )
 
+  const initialCatalog = useModelSettings(chatWorkspace?.projects.length === 0)
   useEffect(() => {
-    if (!chatWorkspace || chatWorkspace.projects.length > 0) return
-    if (!window.claudeChat) {
-      setInitialModelStatus(t('shell.initModelBridgeUnavailable'))
-      return
-    }
-
-    let cancelled = false
-    setInitialModelStatus(t('shell.initModelLoading'))
-    void window.claudeChat
-      .getSettings()
-      .then((snapshot) => {
-        if (cancelled) return
-        applyInitialModelSnapshot(snapshot)
-      })
-      .catch((error) => {
-        if (cancelled) return
-        setInitialModelStatus(error instanceof Error ? error.message : String(error))
-      })
-
-    return () => {
-      cancelled = true
-    }
-  }, [applyInitialModelSnapshot, chatWorkspace, t])
+    if (initialCatalog) applyInitialModelSnapshot(initialCatalog.snapshot)
+    else if (initialCatalog === null) setInitialModelStatus(t('shell.initModelBridgeUnavailable'))
+  }, [applyInitialModelSnapshot, initialCatalog, t])
 
   // --- Watch active project folder on disk (`pathMissing` badge in UI) / 监视当前项目目录是否存在（侧栏 pathMissing 标记）---
 
@@ -1509,6 +1510,12 @@ export function AppShell() {
     setRecent(undefined)
     window.location.hash = ''
   }, [])
+
+  const leaveSettings = useCallback(() => {
+    // 在 hash 变化前消费本次设置来源，避免下一次从主窗口进设置时误聚焦旧窗口。
+    void resumeEditor()
+    goHome()
+  }, [goHome, resumeEditor])
 
   const handleWorkspaceCleared = useCallback(() => {
     setRecent(undefined)
@@ -2075,14 +2082,10 @@ export function AppShell() {
     setRelocatingId(null)
     localAppEntryRef.current = event?.currentTarget ?? (document.activeElement instanceof HTMLElement ? document.activeElement : null)
     setLocalAppDialogError('')
-    // 没有历史工作台时，入口本身已经说明要选文件夹，无需再点一次相同的选项。
-    if (!chatWorkspaceRef.current?.runtimeDefinitions.some(item => item.owner.kind === 'workspace')) {
-      await inspectLocalApp()
-      return
-    }
+    // 首次添加也先展示支持的项目结构，确认选择后才打开系统文件夹选择器。
     await setActiveLocalAppPreviewVisible(false)
     setLocalAppChooserOpen(true)
-  }, [inspectLocalApp, setActiveLocalAppPreviewVisible])
+  }, [setActiveLocalAppPreviewVisible])
 
   const trustAndCreateLocalApp = useCallback(async (draft: Pick<RuntimeDefinition, 'rootPath' | 'name'>) => {
     await busyDialog(async () => {
@@ -2465,7 +2468,7 @@ export function AppShell() {
     }
   }, [applyInitialModelSnapshot, initialModelEnabled, initialModelForm, t])
 
-  const saveProjectSettings = useCallback(async (command: ConfigureProject, develop: boolean) => {
+  const saveProjectSettings = useCallback(async (command: ConfigureProject, develop: boolean, modelChange?: { pick?: ChatModelPick }) => {
     if (projectSettings?.initialPath !== undefined && !(await saveInitialModelSettings())) {
       throw new Error(t('shell.initModelBridgeUnavailable'))
     }
@@ -2475,6 +2478,22 @@ export function AppShell() {
       setWorkspaceSaveError(previous => previous === result.message ? '' : previous)
       throw new Error(result.message)
     }
+    if (modelChange) {
+      // 只向主进程确认过的主目录保存偏好，不触碰 Agent 开关或项目文档。
+      const savedProject = result.workspace.projects.find(item => item.id === (result.projectId ?? command.projectId))
+      const saved = savedProject && await window.desktop?.saveAgentModeSettings?.(savedProject.path, {
+        projectModelPick: modelChange.pick,
+      }).catch(() => undefined)
+      if (!savedProject || !saved?.ok || !sameModelPick(saved.settings.projectModelPick, modelChange.pick)) {
+        // 新项目已经创建。重试针对原项目，避免再次提交新建命令或开始开发。
+        if (savedProject) setProjectSettings({ project: savedProject, develop })
+        throw new Error(t('workspace.projectModelSaveFailed'))
+      }
+      setProjectHomeDraftModelPick(savedProject.id, undefined)
+      window.dispatchEvent(new CustomEvent('agentos:project-agent-settings-changed', {
+        detail: { projectPath: savedProject.path, projectModelPickChanged: true },
+      }))
+    }
     setProjectSettings(undefined)
     setSelectedProjectSkill(null)
     setHomeModeResetKey(value => value + 1)
@@ -2483,7 +2502,7 @@ export function AppShell() {
       if (develop) setPendingDeveloper(result.projectId)
       void refreshProjectChatSnapshot(result.projectId)
     }
-  }, [goHome, projectSettings, refreshProjectChatSnapshot, saveInitialModelSettings, t, workspaceCommandClient])
+  }, [goHome, projectSettings, refreshProjectChatSnapshot, saveInitialModelSettings, setProjectHomeDraftModelPick, t, workspaceCommandClient])
 
   const importCollectionProject = useCallback(async (
     command: ConfigureProject,
@@ -3074,6 +3093,16 @@ export function AppShell() {
   const pairingDialog = <AgentOSPairingDialog pairing={pendingPairing} projects={userProjects} />
   const initialProjectComplete = Boolean(initialProjectPath.trim())
   const initialSetupReady = initialProjectComplete && !initialModelBusy
+  const initialChecking = initialCatalog === undefined || initialCatalog?.checking
+  const initialNeedsTool = !initialChecking && !initialCatalog?.rows.length
+  const initialTarget = toolSetupTarget(initialCatalog?.cli)
+  const initialTool = initialCatalog?.cli.backends[initialTarget]
+  const initialNextStep = initialTool?.nativeIssue === 'login' ? t('chat.signInToChat', { tool: backendDisplayName(initialTarget) })
+    : initialTool?.nativeIssue === 'connection' ? t('chat.reconnectToChat', { tool: backendDisplayName(initialTarget) })
+    : initialTool?.installed && !initialTool.enabled ? t('settings.cli.enable', { name: backendDisplayName(initialTarget) })
+    : t('shell.initInstallTool')
+  const initialSubmitLabel = initialModelBusy ? t('shell.initModelSaving')
+    : initialNeedsTool && !initialModelEnabled ? t('shell.initBrowse') : t('shell.initSubmit')
   const initialProjectName = initialProjectPath ? pathBasename(initialProjectPath, t('shell.initProjectFolderTitle')) : ''
   const initialModelSummary = buildInitialModelSummary(initialModelForm)
   const initialProviderSelectValue = !initialModelEnabled
@@ -3133,6 +3162,17 @@ export function AppShell() {
     },
   ]
 
+  const returnedSession = editorNotice?.runtimeScopeId ? runtimeDevelopmentStates[editorNotice.runtimeScopeId] : undefined
+  const editorFeedback = editorNotice && activeViewId === 'home' && (!returnedSession || returnedSession.developmentGeneration === editorNotice.developmentGeneration) ? (
+    <div className="runtime-workbench-updating" data-testid="runtime-return-notice" role="status">
+      {editorNotice.name && `${editorNotice.name} · `}
+      {returnedSession && (editorNotice.status === 'finishing' || returnedSession.errorCode)
+        ? runtimeDevelopmentStatus(t, returnedSession).message
+        : t(editorNotice.status === 'ended' ? 'runtime.developmentEnded' : editorNotice.status === 'stale' ? 'runtime.developmentStale'
+          : editorNotice.status === 'finishing' ? 'runtime.developmentEnding' : 'runtime.developmentLiveUnavailable')}
+      <button type="button" className="btn btn-ghost" data-mm-label={t('runtime.done')} onClick={() => setEditorNotice(undefined)}>{t('runtime.done')}</button>
+    </div>
+  ) : null
   const runtimeFeedback = runtimeDevelopmentConflict
     ? <RuntimeDevelopmentConflictNotice conflict={runtimeDevelopmentConflict} onFocus={() => void focusRuntimeDevelopmentConflict()} />
     : editFailure ? <div className="workspace-save-error workbench-action-error" data-testid="workbench-action-error" role="alert">
@@ -3190,6 +3230,17 @@ export function AppShell() {
     </main></div>
   }
   const openingMcp = activeViewId === 'settings' && settingsCategory === 'mcp'
+  if (!activeProject && !activeWorkspaceTab && activeViewId === 'settings' && settingsCategory === 'general') {
+    return <div className="app-shell app-shell-empty is-shell-settings" id="app-shell">
+      <main className="app-shell-empty__panel no-drag workbench-tools">
+        <button type="button" className="btn btn-ghost" data-testid="initial-tools-back"
+          data-mm-label={t('sidebar.backToApp')} onClick={goHome}>{t('sidebar.backToApp')}</button>
+        <Suspense fallback={<p className="app-shell-empty__tools-loading" role="status">{t('chat.loadingModels')}</p>}>
+          <WorkbenchToolSettings />
+        </Suspense>
+      </main>
+    </div>
+  }
   if (chatWorkspace.projects.length === 0 && chatWorkspace.workspaceTabs.length === 0 && !openingMcp) {
     return (
       <div className="app-shell app-shell-empty" id="app-shell">
@@ -3200,11 +3251,13 @@ export function AppShell() {
             <span className="app-shell-empty__eyebrow">{t('shell.initEyebrow')}</span>
             <h1>{t('shell.emptyWorkspaceHeading')}</h1>
             <p>{t('shell.emptyWorkspaceBody')}</p>
-            <button type="button" data-mm-label={t('runtime.firstOpen')} data-testid="workbench-first-open"
-              className="btn btn-ghost workbench-first-open" disabled={localAppDialogBusy || initialModelBusy} onClick={openLocalAppEntry}>
-              <IconInline name="folder" />{t('runtime.firstOpen')}
-            </button>
-            <button type="button" className="btn btn-ghost" data-mm-label={t('shell.viewMemory')} onClick={() => navigateAppView('memory')}>{t('shell.viewMemory')}</button>
+            <div className="app-shell-empty__shortcuts">
+              <button type="button" data-mm-label={t('runtime.firstOpen')} data-testid="workbench-first-open"
+                className="btn btn-ghost workbench-first-open" disabled={localAppDialogBusy || initialModelBusy} onClick={openLocalAppEntry}>
+                <IconInline name="folder" />{t('runtime.firstOpen')}
+              </button>
+              <button type="button" className="btn btn-ghost" data-mm-label={t('shell.viewMemory')} onClick={() => navigateAppView('memory')}>{t('shell.viewMemory')}</button>
+            </div>
           </header>
 
           <div className="app-shell-empty__flow" aria-label={t('shell.initFlowAria')}>
@@ -3220,13 +3273,15 @@ export function AppShell() {
                 type="button"
                 className={`app-shell-empty__project-preview${initialProjectComplete ? ' is-selected' : ''}`}
                 data-mm-label={t('shell.initProjectFolderTitle')}
+                title={initialProjectPath || undefined}
+                aria-label={initialProjectName ? t('shell.initProjectFolderTitle') + ' · ' + initialProjectName : undefined}
                 data-mm-aliases={initialProjectName ? initialProjectPath : t('shell.initProjectFolderHint')}
                 onClick={() => void pickInitialProjectFolder()}
                 disabled={initialModelBusy}
               >
                 <IconInline name="folder" />
                 <div>
-                  <strong>{t('shell.initProjectFolderTitle')}</strong>
+                  <strong>{initialProjectName || t('shell.initProjectFolderTitle')}</strong>
                   <span>{initialProjectName ? initialProjectPath : t('shell.initProjectFolderHint')}</span>
                 </div>
               </button>
@@ -3242,11 +3297,17 @@ export function AppShell() {
                 <span className="app-shell-empty__step-index">2</span>
                 <div>
                   <h2 id="init-model-title">{t('shell.initModelTitle')}</h2>
-                  <p>{t('shell.initModelBody')}</p>
+                  <p role="status" data-testid="initial-model-count">
+                    {initialChecking ? t('chat.loadingModels') : initialCatalog
+                      ? t('shell.initModelCount', { count: initialCatalog.rows.length })
+                      : t('shell.initModelBridgeUnavailable')}
+                  </p>
+                  {initialNeedsTool && <p>{t('shell.initModelBody')} {initialNextStep}</p>}
                 </div>
               </div>
 
-              <div className="app-shell-empty__provider-select-block">
+              <details className="app-shell-empty__provider-select-block">
+                <summary data-mm-label={t('shell.initPersonalAccount')}>{t('shell.initPersonalAccount')}</summary>
                 <label htmlFor="init-provider-select" className="app-shell-empty__provider-select-label">
                   {t('settings.models.addProviderDialogTitle')}
                 </label>
@@ -3287,7 +3348,6 @@ export function AppShell() {
                   </span>
                 </div>
                 <p className="app-shell-empty__provider-select-meta">{initialProviderSelectMeta}</p>
-              </div>
 
               {initialModelEnabled ? (
                 <>
@@ -3436,16 +3496,21 @@ export function AppShell() {
                   </div>
                 </>
               ) : null}
+              </details>
             </section>
           </div>
 
           <footer className="app-shell-empty__footer">
             <p className="app-shell-empty__status" role="status">
-              {initialModelStatus || t('shell.initModelIdle')}
+              {initialModelStatus || t(initialChecking ? 'shell.initModelLoading' : 'shell.initModelIdle')}
             </p>
-            <button type="submit" className="btn btn-primary app-shell-empty__submit" disabled={!initialSetupReady} data-mm-label={initialModelBusy ? t('shell.initModelSaving') : t('shell.initSubmit')}>
+            {initialNeedsTool && <button type="button" data-testid="initial-connect-tool"
+              className="btn btn-primary" data-mm-label={t('chat.connectTool')} disabled={initialModelBusy}
+              onClick={() => { window.location.hash = 'settings/general/' + initialTarget }}>{t('chat.connectTool')}</button>}
+            <button type="submit" className={`btn ${initialNeedsTool ? 'btn-ghost' : 'btn-primary'} app-shell-empty__submit`}
+              disabled={!initialSetupReady} data-mm-label={initialSubmitLabel}>
               <IconInline name="check" />
-              <span>{initialModelBusy ? t('shell.initModelSaving') : t('shell.initSubmit')}</span>
+              <span>{initialSubmitLabel}</span>
             </button>
           </footer>
         </form>
@@ -3460,7 +3525,7 @@ export function AppShell() {
       return <div className="app-shell app-shell-empty is-shell-settings" id="app-shell">
         <main className="app-shell-empty__panel no-drag workbench-tools">
           <button type="button" className="btn btn-ghost" data-testid="workbench-tools-back"
-            data-mm-label={t('runtime.backToWorkbench')} onClick={goHome}>{t('runtime.backToWorkbench')}</button>
+            data-mm-label={t('runtime.backToWorkbench')} onClick={leaveSettings}>{t('runtime.backToWorkbench')}</button>
           <Suspense fallback={<p role="status">{t('runtime.connecting')}</p>}>
             <WorkbenchToolSettings />
           </Suspense>
@@ -3499,11 +3564,13 @@ export function AppShell() {
                 onBuild={() => buildLocalApp(activeRuntimeDefinition.id)}
                 onCancelBuild={() => cancelLocalAppBuild(activeRuntimeDefinition.id, runtimeStates[activeRuntimeDefinition.id]?.buildId)}
                 runtimeDevelopment={activeWorkspaceRuntimeDevelopment}
+                onResumeDevelopment={runtimeDevelopmentEnabled ? () => resumeEditor({ kind: 'workspace-runtime', workspaceTabId: activeWorkspaceTab.id }) : undefined}
                 onRepair={runtimeDevelopmentEnabled ? kind => runRuntimeDevelopmentAction({ kind: 'workspace-runtime', workspaceTabId: activeWorkspaceTab.id }, undefined, kind) : undefined}
                 onDevelopmentAction={runtimeDevelopmentEnabled ? () => void runRuntimeDevelopmentAction({ kind: 'workspace-runtime', workspaceTabId: activeWorkspaceTab.id }, activeWorkspaceRuntimeDevelopment) : undefined}
               />
             </main>
           </div>
+          {editorFeedback}
           {workbenchDialogs}
         </div>
       )
@@ -3578,7 +3645,7 @@ export function AppShell() {
         : '#home'
 
   return (
-    <BotWorkspace enabled={projectChatEnabled} workspace={chatWorkspace} chatRef={chatRef} intent={chatIntent}
+    <BotWorkspace enabled={projectChatEnabled} settingsOpen={activeViewId === 'settings'} workspace={chatWorkspace} chatRef={chatRef} intent={chatIntent}
       refresh={refreshProjectChatSnapshot} create={projectId => createBrokerThread(projectId, {activate:false})}
       onSelect={selectThread} isBusy={isThreadBusy}
       onLocation={({project}) => {
@@ -3665,6 +3732,7 @@ export function AppShell() {
             onViewWorkspaceRuntime={(tab) => setRuntimeDetailsTabId(tab.id)}
             onOpenSearch={() => window.dispatchEvent(new CustomEvent('agentos:open-search', { detail: { scope: 'all' } }))}
             onOpenSettingsCategory={openSettingsCategory}
+            onLeaveSettings={leaveSettings}
             onNewProjectChat={startProjectChat}
             onProjectSettings={project => setProjectSettings({ project })}
             onDevelopProjectApp={runtimeDevelopmentEnabled ? developProjectApp : undefined}
@@ -3688,6 +3756,10 @@ export function AppShell() {
             onSplitterPointerDown={handleSidebarPointerDown}
           />
           <AppShellWorkspace
+            onOpenMemory={() => {
+              void setActiveLocalAppPreviewVisible(false)
+              navigateAppView('memory')
+            }}
             recent={recent}
             onCloseRecent={() => setRecent(undefined)}
             workspaceTitle={recent ? recent.title || t('activity.untitled') : workspaceTitle}
@@ -3708,10 +3780,12 @@ export function AppShell() {
             onBuildRuntime={activeRuntimeDefinition ? () => buildLocalApp(activeRuntimeDefinition.id) : undefined}
             onCancelBuildRuntime={activeRuntimeDefinition ? () => cancelLocalAppBuild(activeRuntimeDefinition.id, runtimeStates[activeRuntimeDefinition.id]?.buildId) : undefined}
             runtimeDevelopment={activeWorkspaceRuntimeDevelopment}
+            onResumeDevelopment={activeWorkspaceTab && runtimeDevelopmentEnabled ? () => resumeEditor({ kind: 'workspace-runtime', workspaceTabId: activeWorkspaceTab.id }) : undefined}
             onRepairRuntime={activeWorkspaceTab && runtimeDevelopmentEnabled ? kind => runRuntimeDevelopmentAction({ kind: 'workspace-runtime', workspaceTabId: activeWorkspaceTab.id }, undefined, kind) : undefined}
             onRuntimeDevelopmentAction={activeWorkspaceTab ? (runtimeDevelopmentEnabled ? () => void runRuntimeDevelopmentAction({ kind: 'workspace-runtime', workspaceTabId: activeWorkspaceTab.id }, activeWorkspaceRuntimeDevelopment) : undefined) : undefined}
             onOpenRuntimeDevelopmentThread={runtimeDevelopmentEnabled ? (threadId) => { void window.desktop?.openRuntimeDevelopmentThread?.(threadId) } : undefined}
             projectDefaultModelPick={projectDefaultModelPick}
+            projectDefaultStatus={projectDefaultStatus}
             projectHomeModelPick={projectHomeModelPick}
             projectChatSnapshots={projectChatSnapshotStore}
             projectChatEnabled={projectChatEnabled}
@@ -3737,6 +3811,10 @@ export function AppShell() {
             onForkThread={forkThreadInProject}
             onCreateProject={createProject}
             onDevelopProjectApp={() => developProjectApp(activeProject)}
+            onOpenProjectInterface={isBotHome(activeProject.id) || activeProject.pathMissing ? undefined : () => {
+              if (!activeProject.space?.home?.enabled) applyProjectHomeViewMode(activeProject.id, 'runtime')
+              selectProject(activeProject.id)
+            }}
             onProjectSettings={() => setProjectSettings({ project: activeProject })}
             onSelectProject={selectProject}
             onSelectThread={selectThread}
@@ -3782,6 +3860,7 @@ export function AppShell() {
             onArchiveThread={archiveThread}
           />
         </div>
+        {editorFeedback}
       </div>
     </MultimodalPage>
     </BotWorkspace>

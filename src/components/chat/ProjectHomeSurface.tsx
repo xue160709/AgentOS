@@ -42,6 +42,7 @@ import {
 } from '../../model-pick'
 import { SaveStatusIndicator } from '../SaveStatusIndicator'
 import type { AgentSettingsPanelId, FileTreeNode, ProjectSkillRunRequest, ThreadMetadata, ThreadRunState, WorkspaceProject } from '../types'
+import { AgentModeDialog } from '../AgentModeDialog'
 import type { WorkspaceAgentModeState } from '../useWorkspaceAgentMode'
 import { sortProjectsForSidebar } from '../project-order'
 import { buildMcpPolicyDraft, type ManualMcpPolicyRow } from './mcp-policy-draft'
@@ -1411,6 +1412,7 @@ export function ProjectHomeSurface({
           documentsReady={documentsReady}
           projectSettingsStatus={documentNotice || projectSettingsStatus}
           projectSettingsSaveState={projectSettingsSaveState}
+          documentsBusy={['pending', 'saving', 'error', 'invalid'].includes(projectDocsAutoSave.status)}
           onRetryProjectSettings={() => {
             void projectModelAutoSave.retry()
             void projectDocsAutoSave.retry()
@@ -2450,6 +2452,7 @@ function AgentSettingsModal({
   documentsReady,
   projectSettingsStatus,
   projectSettingsSaveState,
+  documentsBusy,
   onRetryProjectSettings,
   onFlushProjectDocuments,
   projectContextEntries,
@@ -2511,6 +2514,7 @@ function AgentSettingsModal({
   projectDocumentDrafts: Record<AgentProjectDocumentName, string>
   projectSettingsStatus: string
   projectSettingsSaveState: AutoSaveState
+  documentsBusy: boolean
   onRetryProjectSettings: () => void
   onFlushProjectDocuments: () => void
   projectContextEntries: ProjectContextEntry[]
@@ -2560,32 +2564,15 @@ function AgentSettingsModal({
   onClose: () => void
 }) {
   const { t } = useI18n()
-  const [confirmDisableOpen, setConfirmDisableOpen] = useState(false)
-  const [status, setStatus] = useState('')
-
+  const [modeDialogOpen, setModeDialogOpen] = useState(false)
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape') return
-      if (confirmDisableOpen) {
-        setConfirmDisableOpen(false)
-        return
-      }
+      if (event.key !== 'Escape' || event.defaultPrevented || modeDialogOpen) return
       onClose()
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [confirmDisableOpen, onClose])
-
-  const disableAgentMode = async () => {
-    setStatus('')
-    const ok = await agent.updateAgentModeState({ enabled: false })
-    if (!ok) {
-      setStatus(t('workspace.agentModeFailed'))
-      return
-    }
-    setConfirmDisableOpen(false)
-    onClose()
-  }
+  }, [modeDialogOpen, onClose])
 
   const navItems: { id: AgentSettingsPanelId; label: string; icon: 'settings' | 'sort' | 'chip' | 'folder' | 'files' | 'server' }[] = [
     { id: 'project', label: t('workspace.agentSettingsProject'), icon: 'folder' },
@@ -2606,7 +2593,7 @@ function AgentSettingsModal({
         ? t('workspace.agentSettingsSkills')
         : activePanel === 'mcp'
           ? t('workspace.agentSettingsMcp')
-          : t('workspace.agentModeReady')
+          : t('workspace.agentSettingsGeneral')
 
   return (
     <div className="project-home-modal-backdrop" role="presentation" onMouseDown={onClose}>
@@ -2642,8 +2629,7 @@ function AgentSettingsModal({
             {activePanel === 'general' ? (
               <AgentSettingsGeneralPanel
                 agent={agent}
-                status={status}
-                onDisable={() => setConfirmDisableOpen(true)}
+                onToggle={() => setModeDialogOpen(true)}
               />
             ) : activePanel === 'project' ? (
               <ProjectSettingsPanel
@@ -2723,21 +2709,11 @@ function AgentSettingsModal({
             )}
           </div>
         </div>
-        {confirmDisableOpen ? (
-          <div className="agent-settings-confirm" role="presentation" onMouseDown={() => setConfirmDisableOpen(false)}>
-            <section className="agent-settings-confirm__panel" role="alertdialog" aria-modal="true" aria-labelledby="agent-disable-confirm-title" onMouseDown={(event) => event.stopPropagation()}>
-              <h3 id="agent-disable-confirm-title">{t('workspace.disableAgentModeConfirmTitle')}</h3>
-              <p>{t('workspace.disableAgentModeConfirmBody')}</p>
-              <div className="agent-settings-confirm__actions">
-                <button type="button" className="btn btn-ghost" disabled={agent.loading} data-mm-label={t('settings.agentMode.cancel')} onClick={() => setConfirmDisableOpen(false)}>
-                  {t('settings.agentMode.cancel')}
-                </button>
-                <button type="button" className="btn btn-primary" disabled={agent.loading} data-mm-label={t('workspace.disableAgentModeConfirmAction')} onClick={() => void disableAgentMode()}>
-                  {t('workspace.disableAgentModeConfirmAction')}
-                </button>
-              </div>
-            </section>
-          </div>
+        {modeDialogOpen && agent.project ? (
+          <AgentModeDialog agent={agent} project={agent.project} initial={agent.enabled ? 'disable' : 'enable'}
+            documentsBusy={documentsBusy}
+            onCancel={() => setModeDialogOpen(false)}
+            onComplete={() => { setModeDialogOpen(false); onClose() }} />
         ) : null}
       </div>
     </div>
@@ -2746,14 +2722,13 @@ function AgentSettingsModal({
 
 function AgentSettingsGeneralPanel({
   agent,
-  status,
-  onDisable,
+  onToggle,
 }: {
   agent: WorkspaceAgentModeState
-  status: string
-  onDisable: () => void
+  onToggle: () => void
 }) {
   const { t } = useI18n()
+  const action = t(agent.enabled ? 'workspace.disableAgentMode' : 'workspace.agentModeToggle')
 
   return (
     <section className="settings-stack agent-settings-panel" aria-labelledby="agent-settings-general-heading">
@@ -2761,26 +2736,23 @@ function AgentSettingsGeneralPanel({
         <h3 id="agent-settings-general-heading" className="settings-section-heading">
           {t('workspace.agentSettingsGeneral')}
         </h3>
-        <p className="settings-section-caption">{agent.message || t('workspace.agentModeReady')}</p>
+        <p className="settings-section-caption">{agent.loading ? t('workspace.modeFiles.loading') : agent.message}</p>
         <div className="settings-group">
           <div className="settings-field-row settings-field-row--action">
             <div className="settings-field-row__meta">
               <div className="settings-field-row__label">
                 <IconInline name="agent" />
-                {t('workspace.agentModeEnabledLabel')}
+                {t('workspace.agentModeTitle')}
               </div>
-              <p className="settings-field-row__hint">{t('workspace.disableAgentModeHint')}</p>
+              <p className="settings-field-row__hint">{t(agent.enabled ? 'workspace.disableAgentModeHint' : 'workspace.agentModeToggleDesc')}</p>
             </div>
             <div className="settings-field-row__controls">
-              <button type="button" className="agent-card-secondary-button" disabled={agent.loading} data-mm-label={t('workspace.disableAgentMode')} onClick={onDisable}>
-                {t('workspace.disableAgentMode')}
+              <button type="button" className="agent-card-secondary-button" disabled={agent.loading || !agent.project} data-mm-label={action} onClick={onToggle}>
+                {action}
               </button>
             </div>
           </div>
         </div>
-        <p className="settings-switch-status" role="status" aria-live="polite">
-          {status || agent.message}
-        </p>
       </section>
     </section>
   )

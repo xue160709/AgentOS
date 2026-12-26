@@ -2,7 +2,7 @@
  * Runtime 开发窗口：窗口外壳 + 与主窗口同一套 Chat。
  * Runtime development window: window chrome wrapped around the shared Chat surface.
  *
- * 页面只持有窗口本地视图状态（选中 Thread、草稿、窗口状态机）；对话事实全部来自 Main
+ * 页面只持有窗口本地视图状态（选中 Thread、窗口状态机），草稿由共享输入框按对话管理。对话事实全部来自 Main
  * broker 快照，消息渲染、Composer、权限弹窗一律复用 `ChatPage`，不再自绘一套。
  */
 
@@ -41,8 +41,6 @@ const inactiveAgentMode: WorkspaceAgentModeState = {
   todoEnabled: false,
   loading: false,
   message: '',
-  enableAgentMode: async () => undefined,
-  updateAgentModeState: async () => false,
 }
 
 /** Runtime window is view-only state plus the shared Main broker contract; it owns no durable transcript model. */
@@ -52,7 +50,6 @@ export function RuntimeDevelopmentWindowPage() {
   const [selectedThreadId, setSelectedThreadId] = useState<string | undefined>()
   const [creatingNewThread, setCreatingNewThread] = useState(false)
   const [newThreadModelPick, setNewThreadModelPick] = useState<ChatModelPick | undefined>()
-  const [draft, setDraft] = useState('')
   const [status, setStatus] = useState('')
   const chatRef = useRef<ChatPageHandle>(null)
   const [repair, setRepair] = useState<RepairBrief>()
@@ -61,26 +58,34 @@ export function RuntimeDevelopmentWindowPage() {
   const [repairError, setRepairError] = useState('')
   const repairFlight = useRef(false)
   const repairThread = useRef<{ id: string; threadId: string } | null>(null)
-  const saveTimer = useRef<number | undefined>(undefined)
   const stateRef = useRef<PageState>(state)
   const selectedThreadIdRef = useRef<string | undefined>(selectedThreadId)
-  const draftRef = useRef(draft)
   const readSequence = useRef(0)
   const lastRepairId = useRef<string | undefined>(undefined)
   const viewHydratedRef = useRef(false)
   stateRef.current = state
   selectedThreadIdRef.current = selectedThreadId
-  draftRef.current = draft
 
   const chatBridge = useMemo(() => createRuntimeChatBridge(), [])
 
-  const saveView = useCallback((patch: { selectedThreadId?: string; draft?: string }) => {
-    if (saveTimer.current !== undefined) window.clearTimeout(saveTimer.current)
-    saveTimer.current = window.setTimeout(() => {
-      saveTimer.current = undefined
-      void runtimeChatApi()?.saveWindowViewState({ patch }).catch(() => undefined)
-    }, 200)
-  }, [])
+  // 选择与草稿分别保存。每次切换立即入队，避免原生关窗跳过 beforeunload。
+  const saveView = useCallback((patch: { selectedThreadId?: string }) => {
+    void runtimeChatApi()?.saveWindowViewState({ patch }).then(result => {
+      if (!result.ok) setStatus(t('runtimeDevelopmentWindow.genericError'))
+    }).catch(() => setStatus(t('runtimeDevelopmentWindow.genericError')))
+  }, [t])
+  const selectThread = useCallback((threadId: string) => {
+    const next = threadId || undefined
+    setCreatingNewThread(!next)
+    setNewThreadModelPick(undefined)
+    selectedThreadIdRef.current = next
+    setSelectedThreadId(next)
+    saveView({ selectedThreadId: next })
+  }, [saveView])
+  const beginNewThread = useCallback(() => {
+    selectThread('')
+    chatRef.current?.focusComposer()
+  }, [selectThread])
 
   const refresh = useCallback(async () => {
     const request = ++readSequence.current
@@ -108,7 +113,8 @@ export function RuntimeDevelopmentWindowPage() {
     if (!viewHydratedRef.current) {
       viewHydratedRef.current = true
       setSelectedThreadId(viewResult.value.selectedThreadId)
-      setDraft(viewResult.value.draft)
+      setCreatingNewThread(!!viewResult.value.newThreadSelected ||
+        (!viewResult.value.selectedThreadId && !snapshot.threads.some(row => !row.archivedAt)))
     }
   }, [t])
 
@@ -145,18 +151,18 @@ export function RuntimeDevelopmentWindowPage() {
         return
       }
       if (event.routeGeneration !== current.context.development?.routeGeneration || event.developmentGeneration !== current.context.development?.developmentGeneration) return
+      if (event.type === 'select-thread') {
+        if (!event.threadId || current.snapshot.threads.some(row => !row.archivedAt && row.id === event.threadId)) {
+          selectThread(event.threadId ?? '')
+          chatRef.current?.focusComposer()
+        }
+        return
+      }
       setState(prev => prev.kind === 'ready' && event.sequence >= prev.snapshot.sequence ? { ...prev, snapshot: event.snapshot } : prev)
     })
     void refresh()
-    const flush = () => {
-      if (!viewHydratedRef.current) return
-      if (saveTimer.current !== undefined) window.clearTimeout(saveTimer.current)
-      saveTimer.current = undefined
-      void api.saveWindowViewState({ patch: { selectedThreadId: selectedThreadIdRef.current, draft: draftRef.current } }).catch(() => undefined)
-    }
-    window.addEventListener('beforeunload', flush)
-    return () => { active = false; readSequence.current++; unsubscribe(); window.removeEventListener('beforeunload', flush); flush() }
-  }, [refresh, t])
+    return () => { active = false; readSequence.current++; unsubscribe() }
+  }, [refresh, selectThread, t])
 
   const snapshot = state.kind === 'ready' ? state.snapshot : undefined
   const threads = useMemo(() => (snapshot ? runtimeChatThreads(snapshot) : []), [snapshot])
@@ -170,29 +176,9 @@ export function RuntimeDevelopmentWindowPage() {
     if (!snapshot || creatingNewThread || repairFlight.current) return
     const selected = liveThreads.some((thread) => thread.id === selectedThreadId)
     if (selected || liveThreads.length === 0) return
-    const next = liveThreads[0].id; setSelectedThreadId(next); saveView({ selectedThreadId: next, draft })
-  }, [creatingNewThread, draft, liveThreads, saveView, selectedThreadId, snapshot])
+    selectThread(liveThreads[0].id)
+  }, [creatingNewThread, liveThreads, selectThread, selectedThreadId, snapshot])
   useEffect(() => { if (snapshot) void runtimeChatApi()?.reportPresenceSelection({ selectedThreadId }).catch(() => undefined) }, [selectedThreadId, snapshot])
-
-  const onDraftChange = useCallback((next: string) => {
-    draftRef.current = next
-    setDraft(next)
-    saveView({ selectedThreadId: selectedThreadIdRef.current, draft: next })
-  }, [saveView])
-  const chatWindowDraft = useMemo(() => ({ draft, onDraftChange }), [draft, onDraftChange])
-  const selectThread = useCallback((threadId: string) => {
-    const next = threadId || undefined
-    setCreatingNewThread(false)
-    setNewThreadModelPick(undefined)
-    setSelectedThreadId(next)
-    saveView({ selectedThreadId: next, draft: draftRef.current })
-  }, [saveView])
-  const beginNewThread = useCallback(() => {
-    setCreatingNewThread(true)
-    setSelectedThreadId(undefined)
-    saveView({ selectedThreadId: undefined, draft: draftRef.current })
-    chatRef.current?.focusComposer()
-  }, [saveView])
 
   const development = state.kind === 'ready' ? state.context.development : undefined
   const scopeRemoved = state.kind === 'ready' ? !state.context.scopeAvailable || !state.snapshot.scopeAvailable : false
@@ -204,10 +190,8 @@ export function RuntimeDevelopmentWindowPage() {
   const finishEditing = async () => {
     if (ending || !development?.canEnd) return
     setEnding(true)
-    if (saveTimer.current !== undefined) window.clearTimeout(saveTimer.current)
-    saveTimer.current = undefined
     const saved = await runtimeChatApi()?.saveWindowViewState({
-      patch: { selectedThreadId: selectedThreadIdRef.current, draft: draftRef.current },
+      patch: { selectedThreadId: selectedThreadIdRef.current },
     }).catch(() => undefined)
     if (!saved?.ok) {
       setStatus(t('runtimeDevelopmentWindow.genericError'))
@@ -246,7 +230,6 @@ export function RuntimeDevelopmentWindowPage() {
       }
       const result = await chatBridge.submitRun({ threadId, modelPick, text: repairPrompt(repair, t) })
       if (!result?.ok) { setRepairError(t(result?.error.code === 'invalid-argument' ? 'runtime.repairModel' : 'runtime.repairFailed')); return }
-      chatRef.current?.preserveDraftForThread(threadId)
       selectThread(threadId)
       setRepair(current => current?.id === repair.id ? undefined : current)
     } catch {
@@ -316,7 +299,7 @@ export function RuntimeDevelopmentWindowPage() {
         onRefreshAgentStatus={() => undefined} agentMode={inactiveAgentMode} agentModeEnabled={false} todoEnabled={false} agentModeLoading={false}
         agentSettingsOpen={false} agentSettingsPanel="project" onOpenAgentSettings={() => undefined} onAgentSettingsPanelChange={() => undefined} onCloseAgentSettings={() => undefined}
         homeModeResetKey={0} hiddenSkillPaths={[]} onCreateHomePluginCardThread={() => undefined} onEditHomePluginCard={() => undefined} onOpenProjectFile={() => undefined}
-        onRunProjectSkill={() => undefined} onStopProjectSkillRun={() => undefined} projectWindow={chatWindowDraft}
+        onRunProjectSkill={() => undefined} onStopProjectSkillRun={() => undefined} projectWindow
       />
     </main>
   )

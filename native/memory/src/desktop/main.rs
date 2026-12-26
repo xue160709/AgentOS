@@ -2,6 +2,7 @@
 mod daily;
 mod imports;
 mod legacy;
+mod search;
 use imports::{feed, local_snapshot, read_source, reveal, Sources};
 use model::{Card, Change, Result};
 use serde_json::{json, Value};
@@ -228,6 +229,7 @@ fn request(v: Value) -> Result<Value> {
     };
     match action {
         "memory_access" => update_grant(&bank, input),
+        "memory_search" => search::lookup(&bank, &access, input),
         "memory_snapshot" => snapshot_all(&bank, &access, &home),
         "memory_feed" => Ok(json!(fingerprint(&bank, &access)?)),
         "memory_source" => Ok(json!(read_source(

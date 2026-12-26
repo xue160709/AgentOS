@@ -18,7 +18,7 @@ export type LocalAppInspectResult =
   | {
       ok: false
       rootPath: string
-      code: 'invalid-root' | 'path-missing' | 'package-json-missing' | 'package-json-invalid' | 'dev-script-missing'
+      code: 'invalid-root' | 'path-missing' | 'package-json-missing' | 'standalone-html' | 'package-json-invalid' | 'dev-script-missing'
       message: string
     }
 
@@ -205,15 +205,26 @@ export type VoiceCommandExecutionResult = {
   candidates?: Array<{ id: string; label: string }>
 }
 
-/** Agent Mode 文件写入状态 / Agent Mode scaffold file status */
-export type AgentModeFileStatus = 'created' | 'updated' | 'exists'
-
-/** Agent Mode 单次文件变更记录 / Single Agent Mode file change record */
+/** 预览只暴露生成的差异，原文件及撤回依据始终留在主进程。 */
 export type AgentModeFileChange = {
   relativePath: string
-  path: string
-  status: AgentModeFileStatus
+  directory: boolean
+  action: 'create' | 'append' | 'keep' | 'remove' | 'restore'
+  diff?: string
+  reason?: 'edited' | 'nonempty' | 'missing' | 'unsafe'
+  result?: 'done' | 'failed' | 'pending' | 'partial'
 }
+
+export type AgentModeFileCommand =
+  | { type: 'preview'; intent: 'enable' | 'undo' }
+  | { type: 'confirm' | 'cancel'; token: string }
+  | { type: 'disable' }
+
+export type AgentModeFilesResult =
+  | { ok: true; type: 'preview'; token: string; rootPath: string; files: AgentModeFileChange[]; pendingUndo: boolean }
+  | { ok: true; type: 'applied'; enabled: boolean; todoEnabled: boolean; files: AgentModeFileChange[] }
+  | { ok: true; type: 'canceled' }
+  | { ok: false; code: 'project' | 'stale' | 'unsafe' | 'read' | 'write' | 'settings'; files: AgentModeFileChange[]; path?: string; pendingUndo?: boolean }
 
 /** Agent Mode 项目级 MCP 连接传输类型 / Project-level MCP server transport type */
 export type AgentMcpServerTransport = 'stdio' | 'http' | 'sse'
@@ -493,21 +504,6 @@ export type ProjectContextAddResult =
       entries: ProjectContextEntry[]
       added: ProjectContextEntry[]
       skipped: ProjectContextSkippedEntry[]
-    }
-  | {
-      ok: false
-      rootPath: string
-      message: string
-    }
-
-/** Agent Mode 文件清单生成结果 / Agent Mode scaffold files generation result */
-export type AgentModeFilesResult =
-  | {
-      ok: true
-      rootPath: string
-      instructionFile: string
-      files: AgentModeFileChange[]
-      message: string
     }
   | {
       ok: false

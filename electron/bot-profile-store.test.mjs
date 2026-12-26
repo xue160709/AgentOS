@@ -104,6 +104,59 @@ test('AC-BOT-006: private, global and project memory are distinct, editable and 
   assert.equal(store.context(copy, alpha).memory, '')
 })
 
+test('UX-13: the chosen bot and project determine management results, including source links and write replies', t => {
+  const { command, id, projects: [a, b], workspace } = fixture(t)
+  const other = command({ kind: 'save', draft: { ...draft, name: '小岚' } }).savedId
+  workspace.threads.push({ id: 'source-a', projectId: a.id, bot: { participants: [{ id, name: draft.name }] } })
+  const secret = '每周五确认投影线'
+  const read = (view, bot = id) => command({ kind: 'memories', id: bot, view }).memories
+  command({ kind: 'remember', id, revision: 1, text: secret, projectId: a.id, sourceThreadId: 'source-a' })
+  const saved = command({ kind: 'remember', id, revision: 2, text: '仅通用', view: 'general' })
+  assert.deepEqual(saved.memories.map(x => x.text), ['仅通用'])
+  assert.deepEqual(read('general').map(x => x.text), ['仅通用'])
+  assert.deepEqual(read('project:alpha').map(x => [x.text, x.sourceThreadId]), [[secret, 'source-a']])
+  assert.deepEqual(read('project:beta'), [])
+  assert.deepEqual(read('project:alpha', other), [])
+  assert.deepEqual(read('paused'), [])
+  assert.throws(() => read('all'))
+  a.path = b.path
+  assert.deepEqual(read('project:alpha'), [])
+  assert.equal(read('paused')[0].scopeUnavailable, true)
+})
+
+test('UX-13: add capacity belongs to the bot and scoped views disclose only a boolean', t => {
+  const { command, id } = fixture(t)
+  const view = 'project:beta'
+  const add = revision => command({
+    kind: 'remember', id, view, revision,
+    projectId: revision <= 50 ? 'alpha' : 'beta',
+    text: (revision <= 50 ? 'alpha-private-content-' : 'beta-note-') + revision,
+  })
+  for (let revision = 1; revision < 100; revision++) add(revision)
+  const read = () => command({ kind: 'memories', id, view })
+  const available = read()
+  const last = add(100)
+  const full = read()
+  assert.equal(full.memories.length, 50)
+  assert.equal(full.canAddMemory, false)
+  assert.equal(available.canAddMemory, true)
+  assert.equal(last.canAddMemory, false)
+  assert.deepEqual(Object.keys(full).sort(), ['canAddMemory', 'memories', 'profiles'])
+  assert.equal(command({ kind: 'memories', id, view: 'general' }).canAddMemory, false)
+  assert.throws(() => add(101))
+  const memoryId = full.memories[0].id
+  const edited = command({ kind: 'remember', id, view, revision: 101, projectId: 'beta', memoryId, text: 'edited' })
+  assert.equal(edited.canAddMemory, false)
+  assert.equal(edited.memories[0].text, 'edited')
+  const removed = command({ kind: 'forget', id, view, revision: 102, memoryId })
+  assert.equal(removed.canAddMemory, true)
+  assert.equal(removed.memories.length, 49)
+  assert.equal(add(103).canAddMemory, false)
+  for (const result of [available, last, full, edited, removed]) {
+    assert.doesNotMatch(JSON.stringify(result), /alpha-private-content|alpha/)
+  }
+})
+
 test('AC-BOT-007: invalid files and symlinks fail closed; unrelated Bots remain accessible', t => {
   const { store, command, id, file, user } = fixture(t)
   const other = command({ kind: 'save', draft: { ...draft, name: 'other' } }).savedId

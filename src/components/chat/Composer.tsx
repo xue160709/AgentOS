@@ -41,6 +41,7 @@ type PopoverBox = {
 }
 
 type ComposerProps = {
+  draftNotice?: React.ReactNode
   groupControls?: React.ReactNode
   botControls?: React.ReactNode
   fixedBotModel?: boolean
@@ -56,13 +57,15 @@ type ComposerProps = {
   hint?: string
   searching: boolean
   showSettings: boolean
+  noTools: boolean
+  switchOptions: ChatModelMenuRow[]
+  permissionForRow: (row: ChatModelMenuRow) => string
+  backendOptionLabel: (id: string) => string
   showHandoff: boolean
   onBackendChange: (id?: string) => void
   submitting: boolean
   submitError?: string
   onReload?: () => void
-  onRestoreFailed?: () => void
-  retryWithAttachments?: boolean
   onConfigure: (target?: string) => void
   inputValue: string
   isRunning: boolean
@@ -125,9 +128,10 @@ type ComposerProps = {
 /** 主composer表单容器 / Primary composer form rendering portals */
 export function Composer({
   backend, switching, pickerLocked, permissionManaged, submitIssue, hint, searching, lookupPending, showSettings, showHandoff,
+  noTools, switchOptions, permissionForRow, backendOptionLabel,
   onBackendChange,
-  backendOptions, onConfigure, submitting, submitError, onReload, onRestoreFailed, retryWithAttachments,
-  botControls,fixedBotModel,groupControls,onInvite,onBranch,
+  backendOptions, onConfigure, submitting, submitError, onReload,
+  botControls,fixedBotModel,groupControls,onInvite,onBranch,draftNotice,
   inputValue,
   isRunning,
   disabled = false,
@@ -418,22 +422,28 @@ export function Composer({
               document.body,
             )
           : null}
-        {(submitIssue || submitError || hint || switching || showHandoff || onRestoreFailed) && (
+        {(submitIssue || submitError || hint || switching || showHandoff) && (
           <div className="composer-notices" role="status">
             {submitIssue && <span>{submitIssue}</span>}
             {hint && !submitIssue && <span>{hint}</span>}
             {switching && <button data-mm-label={t('chat.cancelBackend')} type="button" disabled={pickerLocked} onClick={() => onBackendChange()}>{t('chat.cancelBackend')}</button>}
             {submitError && !submitIssue && <span>{submitError}</span>}
-            {onRestoreFailed && (
-              <button data-mm-label={t(retryWithAttachments ? 'chat.restoreWithAttachments' : 'chat.restoreFailed')} type="button" className="composer-restore" onClick={onRestoreFailed}>
-                {t(retryWithAttachments ? 'chat.restoreWithAttachments' : 'chat.restoreFailed')}
-              </button>
-            )}
             {onReload && <button data-mm-label={t('chat.retryLoad')} type="button" onClick={onReload}>{t('chat.retryLoad')}</button>}
-            {showSettings && <button data-mm-label={t('chat.configureBackend')} type="button" onClick={()=>onConfigure()}>{t('chat.configureBackend')}</button>}
+            {switchOptions.map(row => {
+              const label = [t('chat.switchToTool', { tool: backendDisplayName(row.backendId) }),
+                !isNativeRow(row) && row.metaLine, row.headline, permissionForRow(row)].filter(Boolean).join(' · ')
+              return <button key={row.pickKey} type="button" className="composer-model-switch"
+                data-testid={'switch-model-' + row.backendId} data-mm-label={label}
+                disabled={pickerLocked || disabled || fixedBotModel} onClick={() => onPickChatMenuRow(row)}>{label}</button>
+            })}
+            {showSettings && <button data-mm-label={t(noTools ? 'chat.connectTool' : 'chat.configureBackend')}
+              data-mm-aliases={t('chat.configureBackend')} type="button" onClick={()=>onConfigure()}>
+              {t(noTools ? 'chat.connectTool' : 'chat.configureBackend')}
+            </button>}
             {showHandoff && <span>{t('chat.handoffNotice')}</span>}
           </div>
         )}
+        {draftNotice}
         <div className="composer-footer">
           <div className="composer-actions">
             <ComposerAddMenu onInvite={onInvite} onBranch={onBranch} disabled={isRunning || disabled || submitting}
@@ -459,7 +469,6 @@ export function Composer({
               >
                 <span className="composer-tool-label">{toolLabel}</span>
                 <span id="composer-model">{displayModelName}</span>
-                {effortLabel && <span className="composer-effort-label">{effortLabel}</span>}
                 <IconInline name="chevron" />
               </button>
               {modelPickerOpen && modelPopoverBox
@@ -485,7 +494,7 @@ export function Composer({
                             onChange={(event) => onBackendChange(event.currentTarget.value)}
             >
                             {backendOptions.map((id) => (
-                              <option key={id} value={id}>{backendDisplayName(id)}</option>
+                              <option key={id} value={id}>{backendOptionLabel(id)}</option>
                             ))}
                           </select>
                         </label>
@@ -507,7 +516,7 @@ export function Composer({
                           </select>
                         </label>}
                       </div>
-                      {!modelMenuRows.length && <div className="composer-model-empty">{t('chat.noBackendModels')}</div>}
+                      {!modelMenuRows.length && <div className="composer-model-empty">{t(noTools ? 'chat.noBackendModels' : 'chat.modelUnavailable')}</div>}
                       {[false, true].map(native => {
                         const options = modelMenuRows.filter(row => isNativeRow(row) === native)
                         if (!options.length) return null
@@ -543,7 +552,9 @@ export function Composer({
                                       </span>
                                     ) : null}
                                   </span>
-                                  {!native && <span className="composer-model-option__meta">{row.metaLine}</span>}
+                                  <span className="composer-model-option__meta">
+                                    {[permissionForRow(row), row.metaLine].filter(Boolean).join(' · ')}
+                                  </span>
                                 </button>
                               )
                             })}
@@ -694,6 +705,7 @@ export function Composer({
               onClick={onSendClick}
             >
               <IconInline name={isRunning ? 'stop' : 'send'} />
+              <span className="composer-send-label" aria-hidden="true">{t(isRunning ? 'chat.stop' : 'chat.send')}</span>
             </SemanticButton>
           </div>
         </div>

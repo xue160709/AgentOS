@@ -12,11 +12,18 @@ import {
 } from 'react'
 import type { AgentContextSlashItem, AgentKnowledgeSearchItem, ChatHistorySearchItem, ProjectFileSearchItem } from '../claude-chat-types'
 import { conversationSource } from './bots/navigation'
+import { useLabels } from './collaboration/labels'
+import { workspaceDestination } from './sidebar-navigation'
 import { isBotHome } from '../bot-profiles'
+import type { MemoryTarget } from '../memory-contract'
+import { useBots } from './bots/BotWorkspace'
+import { useCopy } from './memory/common'
+import { useMemoryLookup, type MemorySource } from './memory/useMemoryLookup'
 import { IconInline } from '../icon-inline'
 import { useI18n } from '../i18n/i18n'
-import { projectContent } from '../project-content'
+import { fileDirectoryScope, fileProjectKey, searchFileProjects, type FileDirectoryScope, type FileSearchPage, type ScopedFileItem } from './app-file-search'
 import { sourcePath } from '../project-folder-files'
+import { workspaceMedia } from '../workspace-media'
 import { threadChatStore } from './chat/thread-chat-state-store'
 import '../styles/app-search.css'
 import type {
@@ -43,16 +50,21 @@ type AppSearchModalProps = {
   initialScope: AppSearchScope
   initialQuery?: string
   onClose: () => void
-  onOpenFile: (item: ProjectFileSearchItem) => void
+  onOpenFile: (item: ProjectFileSearchItem, projectId?: string, findQuery?: string) => void
+  onOpenMemory: (target: MemoryTarget) => void
   onRunProjectSkill: (projectId: string, skill: ProjectSkillRunRequest) => void
   onAskKnowledge: (item: AgentKnowledgeSearchItem) => void
   onInsertKnowledgeContext: (item: AgentKnowledgeSearchItem) => void
   onSelectMessage: (threadId: string, itemId?: string) => void
   onSelectThread: (threadId: string) => void
   onOpenRuntimeDevelopmentThread?: (threadId: string) => void
+  onOpenProjectInterface?: () => void
+  onOpenSideChat?: () => void
 }
 
 type SearchHit =
+  | (AppSearchResult & { kind: 'memory'; note: MemoryTarget })
+  | (AppSearchResult & { kind: 'command'; destination: 'btw' | 'runtime' })
   | (AppSearchResult & {
       kind: 'directory' | 'file'
       file: ProjectFileSearchItem
@@ -83,7 +95,7 @@ type SearchHit =
     })
 
 type SearchSection = {
-  key: AppSearchResultKind | 'files-loading' | 'messages-loading'
+  key: AppSearchResultKind | 'files-loading' | 'messages-loading' | 'memory-status'
   title: string
   items: SearchHit[]
   state?: 'empty' | 'error' | 'loading'
@@ -108,23 +120,35 @@ export function AppSearchModal({
   initialQuery = '',
   onClose,
   onOpenFile,
+  onOpenMemory,
   onRunProjectSkill,
   onAskKnowledge,
   onInsertKnowledgeContext,
   onSelectMessage,
   onSelectThread,
   onOpenRuntimeDevelopmentThread,
+  onOpenProjectInterface,
+  onOpenSideChat,
 }: AppSearchModalProps) {
   const { locale, t } = useI18n()
+  const { tr, label } = useCopy()
+  const bots = useBots()
+  const [selectedSource, setSource] = useState<MemorySource>('project')
+  const actionLabel = useLabels()
   const [scope, setScope] = useState<AppSearchScope>(initialScope)
   const [query, setQuery] = useState(initialQuery)
-  const [fileItems, setFileItems] = useState<ProjectFileSearchItem[]>([])
-  const [fileLoading, setFileLoading] = useState(false)
-  const [fileError, setFileError] = useState('')
+  const [filePage, setFilePage] = useState<FileSearchPage & { key: string }>()
+  const [fileRetry, setFileRetry] = useState(0)
+  const [findRequest, setFindRequest] = useState<{
+    term: string
+    from: AppSearchScope
+    folders: Array<{ directory: FileDirectoryScope; previousQuery: string }>
+  }>()
   const [messageItems, setMessageItems] = useState<ChatHistorySearchItem[]>([])
   const [messageLoading, setMessageLoading] = useState(false)
   const [messageError, setMessageError] = useState('')
   const [knowledgeItems, setKnowledgeItems] = useState<AgentKnowledgeSearchItem[]>([])
+  const [knowledgeKey, setKnowledgeKey] = useState('')
   const [knowledgeLoading, setKnowledgeLoading] = useState(false)
   const [knowledgeError, setKnowledgeError] = useState('')
   const [includeArchived, setIncludeArchived] = useState(false)
@@ -135,16 +159,37 @@ export function AppSearchModal({
   const listRef = useRef<HTMLDivElement>(null)
 
   const trimmedQuery = query.trim()
-  const shouldSearchFiles = (scope === 'all' || scope === 'files') && trimmedQuery.length > 0
+  const memorySource = scope === 'memory' ? selectedSource : 'project'
+  const memoryScopeLabel = memorySource === 'personal' ? tr('个人笔记', 'Personal notes')
+    : memorySource === 'bot' ? tr('指定 Bot 的记忆', 'A specific bot’s memory') : ''
+  const fileScope = scope === 'all' || scope === 'files'
+  const shouldSearchFiles = fileScope && (trimmedQuery.length > 0 || Boolean(findRequest))
   const shouldSearchMessages = (scope === 'all' || scope === 'messages') && trimmedQuery.length > 0
   const shouldSearchKnowledge =
-    (scope === 'all' || scope === 'memory' || scope === 'skills' || scope === 'tasks') && trimmedQuery.length > 0
+    (scope === 'all' || (scope === 'memory' && memorySource === 'project') || scope === 'skills' || scope === 'tasks') && trimmedQuery.length > 0
   const targetProjects = useMemo(() => (projectScope === 'all' ? projects : [activeProject]), [activeProject, projectScope, projects])
   const targetProjectKey = useMemo(() => targetProjects.map((project) => `${project.id}:${project.path}`).join('\n'), [targetProjects])
+  const currentFolder = findRequest?.folders[findRequest.folders.length - 1]
+  const directory = currentFolder?.directory
+  const scopeLabel = directory?.label ?? (memoryScopeLabel || (projectScope === 'all' ? t('search.projectScope.all') : activeProject.name))
+  const placeholder = t(scope === 'files' ? 'search.filePlaceholder' : 'search.placeholder', { project: scopeLabel })
+  // 按项目绑定与查询词验证结果，切换范围的首帧也不能操作上一轮的命中。
+  const fileRequestKey = shouldSearchFiles
+    ? JSON.stringify([projectScope, targetProjects.map(p => [p.name, fileProjectKey(p)]), directory, trimmedQuery, fileRetry])
+    : ''
+  const visibleFiles = filePage?.key === fileRequestKey ? filePage : undefined
+  const fileLoading = shouldSearchFiles && !visibleFiles
+  const fileError = visibleFiles?.incomplete.length
+    ? t('search.incompleteFiles', { projects: visibleFiles.incomplete.join(locale === 'zh' ? '、' : ', ') })
+    : ''
   const recentDays = recentFilter === '7d' ? 7 : recentFilter === '30d' ? 30 : undefined
+  const currentKnowledgeKey = JSON.stringify([scope, targetProjectKey, trimmedQuery, recentDays])
+  const lookup = useMemoryLookup(memorySource, targetProjects,
+    scope === 'memory' || scope === 'all' ? trimmedQuery : '', includeArchived, recentDays)
 
   useEffect(() => {
     setScope(initialScope)
+    setFindRequest(undefined)
   }, [initialScope])
 
   useEffect(() => {
@@ -154,49 +199,48 @@ export function AppSearchModal({
     })
   }, [])
 
+  const leaveFilePicker = () => {
+    if (!findRequest) return
+    setQuery(findRequest.term)
+    setScope(findRequest.from)
+    setFindRequest(undefined)
+    inputRef.current?.focus()
+  }
+
+  const backFromFilePicker = () => {
+    if (!findRequest || !currentFolder) return leaveFilePicker()
+    setQuery(currentFolder.previousQuery)
+    setFindRequest({ ...findRequest, folders: findRequest.folders.slice(0, -1) })
+    inputRef.current?.focus()
+  }
+
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape' || document.querySelector('.workspace-file-menu')) return
+      if (event.key !== 'Escape' || event.isComposing || document.querySelector('.workspace-file-menu')) return
       event.preventDefault()
       event.stopPropagation()
-      onClose()
+      if (findRequest) backFromFilePicker()
+      else onClose()
     }
     window.addEventListener('keydown', onKeyDown, { capture: true })
     return () => window.removeEventListener('keydown', onKeyDown, { capture: true })
-  }, [onClose])
+  }, [findRequest, onClose])
 
-  const fileScope = JSON.stringify(activeProject.space?.folders)
   useEffect(() => {
-    if (!shouldSearchFiles) {
-      setFileItems([])
-      setFileLoading(false)
-      setFileError('')
-      return
-    }
-
-    const searchSession = projectContent.createSearchSession()
-    setFileItems([])
-    setFileLoading(true)
-    setFileError('')
-
+    setFilePage(undefined)
+    if (!fileRequestKey) return
+    const controller = new AbortController()
     const timer = window.setTimeout(() => {
-      searchSession.search({
-        projectId: fileScope ? activeProject.id : undefined,
-        rootPath: activeProject.path,
-        query: trimmedQuery,
-        onResult: (result) => {
-          setFileItems(result?.ok ? result.items : [])
-          setFileError(result.ok ? '' : result.message)
-        },
-        onSettled: () => setFileLoading(false),
+      void searchFileProjects(targetProjects, trimmedQuery, controller.signal, undefined, directory).then(page => {
+        if (page && !controller.signal.aborted) setFilePage({ ...page, key: fileRequestKey })
       })
     }, FILE_SEARCH_DEBOUNCE_MS)
 
     return () => {
       window.clearTimeout(timer)
-      searchSession.dispose()
+      controller.abort()
     }
-  }, [activeProject.id, activeProject.path, fileScope, shouldSearchFiles, trimmedQuery])
+  }, [fileRequestKey])
 
   useEffect(() => {
     if (!shouldSearchMessages) {
@@ -258,6 +302,7 @@ export function AppSearchModal({
     }
 
     let cancelled = false
+    setKnowledgeItems([])
     setKnowledgeLoading(true)
     setKnowledgeError('')
 
@@ -272,12 +317,14 @@ export function AppSearchModal({
 
     const timer = window.setTimeout(() => {
       searchAgentKnowledge(
-        targetProjects.map((project) => ({ id: project.id, name: project.name, path: project.path })),
+        targetProjects.filter(p => !p.pathMissing && !isBotHome(p.id))
+          .map((project) => ({ id: project.id, name: project.name, path: project.path })),
         trimmedQuery,
         { kinds: kinds ? [...kinds] : undefined, limit: MAX_SECTION_RESULTS * 4, recentDays },
       )
         .then((result) => {
           if (cancelled) return
+          setKnowledgeKey(currentKnowledgeKey)
           setKnowledgeItems(result.ok ? result.items : [])
           setKnowledgeError(result.ok ? '' : result.message)
         })
@@ -306,19 +353,63 @@ export function AppSearchModal({
     [activeProject, projectSkills, trimmedQuery, t],
   )
   const fileHits = useMemo(
-    () => buildFileHits({ activeProject, fileItems, query: trimmedQuery, t }),
-    [activeProject, fileItems, trimmedQuery, t],
+    () => buildFileHits(visibleFiles?.items ?? [], trimmedQuery, Boolean(findRequest)),
+    [visibleFiles, trimmedQuery, findRequest],
   )
   const messageHits = useMemo(
     () => buildMessageHits({ activeProject, locale, messageItems, threads, projectScope, query: trimmedQuery, recentDays, t }),
     [activeProject, locale, messageItems, threads, projectScope, recentDays, trimmedQuery, t],
   )
   const knowledgeHits = useMemo(
-    () => buildKnowledgeHits({ activeProject, knowledgeItems, locale, projectScope, query: trimmedQuery, t }),
-    [activeProject, knowledgeItems, locale, projectScope, trimmedQuery, t],
+    () => knowledgeKey === currentKnowledgeKey && shouldSearchKnowledge
+      ? buildKnowledgeHits({ activeProject, knowledgeItems, locale, projectScope, query: trimmedQuery, t })
+      : [],
+    [activeProject, currentKnowledgeKey, knowledgeItems, knowledgeKey, locale, projectScope, shouldSearchKnowledge, trimmedQuery, t],
   )
 
-  const sections = useMemo(
+  const memoryHits = useMemo((): SearchHit[] => {
+    const hits: SearchHit[] = []
+    if (memorySource === 'bot') return hits
+    const seen = new Set<string>()
+    for (const note of lookup.matches.items) {
+      const project = targetProjects.find(p => p.id === note.scopeId && !p.pathMissing && !isBotHome(p.id))
+      if (memorySource === 'personal' ? !!note.scopeId : !project) continue
+      const title = note.title
+      const subtitle = [project?.name || label('bank'), label(note.kind), note.archived && label('archived'),
+        formatRelativeTime(note.updatedAt, locale, t), compactText(note.snippet, 140)].filter(Boolean).join(' · ')
+      const titleMatch = scoreText(title, trimmedQuery)
+      const subtitleMatch = scoreText(subtitle, trimmedQuery)
+      hits.push({
+        id: `bank:${note.scopeId ?? ''}:${note.id}`, kind: 'memory', projectId: note.scopeId ?? '',
+        title, subtitle, updatedAt: note.updatedAt, score: titleMatch.score + subtitleMatch.score * 0.3,
+        highlights: buildHighlights(titleMatch, subtitleMatch),
+        note: { id: note.id, scopeId: note.scopeId, archived: note.archived },
+      })
+      if (project) seen.add(`${project.id}/memory/entries/${note.id}.md`)
+    }
+    // 项目共享记录可能同时出现在文件和长期记忆中，优先打开原记录。
+    if (memorySource === 'project' && shouldSearchKnowledge) {
+      for (const hit of knowledgeHits) {
+        if (hit.kind !== 'memory' || !('knowledge' in hit)) continue
+        if (!seen.has(`${hit.projectId}/${hit.knowledge.relativePath}`)) hits.push(hit)
+      }
+    }
+    return hits
+  }, [knowledgeHits, label, locale, lookup.matches, memorySource, shouldSearchKnowledge, t, targetProjects, trimmedQuery])
+  const memoryError = [
+    shouldSearchKnowledge && knowledgeError,
+    lookup.failed && tr('长期记忆读取失败。请在记忆页重试。', 'Could not read long-term memory. Retry on the Memory page.'),
+    lookup.matches.partial && tr('部分长期记忆未载入。', 'Some long-term entries could not be loaded.'),
+  ].filter(Boolean).join(' ')
+  const memoryHint = memorySource === 'bot'
+    ? bots
+      ? tr('未搜索 Bot 私有记忆。请在独立管理页选择 Bot 和项目。', 'Bot memories were not searched. Choose a bot and project in the manager.')
+      : tr('未搜索 Bot 私有记忆。请从主窗口打开 Bot 管理。', 'Bot memories were not searched. Open Bot manager in the main window.')
+    : memorySource === 'personal'
+      ? (trimmedQuery ? tr('个人笔记中没有匹配结果', 'No matching personal notes') : tr('输入标题、正文或标签', 'Enter a title, text or label'))
+      : trimmedQuery ? t('search.noMemoryResults') : t('search.typeForMemory')
+
+  const contentSections = useMemo(
     () =>
       buildSections({
         fileError,
@@ -327,11 +418,15 @@ export function AppSearchModal({
         messageError,
         messageHits,
         messageLoading,
-        knowledgeError,
+        memoryError,
+        memoryHint,
+        memoryHits,
+        memoryTitle: memoryScopeLabel || t('search.section.memory'),
         knowledgeHits,
-        knowledgeLoading,
-        query: trimmedQuery,
+        memoryLoading: lookup.loading || (shouldSearchKnowledge && knowledgeLoading),
+        query: trimmedQuery || directory?.prefix || '',
         scope,
+        scopeLabel,
         skillHits,
         t,
         threadHits,
@@ -340,13 +435,20 @@ export function AppSearchModal({
       fileError,
       fileHits,
       fileLoading,
-      knowledgeError,
+      memoryError,
+      memoryHint,
+      memoryHits,
+      memoryScopeLabel,
+      lookup.loading,
+      shouldSearchKnowledge,
       knowledgeHits,
       knowledgeLoading,
       messageError,
       messageHits,
       messageLoading,
+      directory,
       scope,
+      scopeLabel,
       skillHits,
       t,
       threadHits,
@@ -354,12 +456,23 @@ export function AppSearchModal({
     ],
   )
 
+  const destination = workspaceDestination(trimmedQuery, scope, !!onOpenSideChat, !!onOpenProjectInterface)
+  const sideChatTitle = actionLabel('btw')
+  const sections = useMemo<SearchSection[]>(() => {
+    if (!destination) return contentSections
+    const shortcut: SearchHit = {
+      id: 'navigate-' + destination, kind: 'command', destination, score: 1, projectId: activeProject.id,
+      title: destination === 'btw' ? sideChatTitle : t('runtime.projectRuntime'),
+      subtitle: activeProject.name + ' · ' + (destination === 'btw' ? '/btw' : 'Runtime'),
+    }
+    return [{ key: 'command', title: t('search.navigation'), items: [shortcut] }, ...contentSections]
+  }, [activeProject.id, activeProject.name, contentSections, destination, sideChatTitle, t])
   const flatHits = useMemo(() => sections.flatMap((section) => section.items), [sections])
   const activeHit = flatHits[activeIndex] ?? null
 
   useEffect(() => {
     setActiveIndex(flatHits.length > 0 ? 0 : -1)
-  }, [flatHits.length, scope, trimmedQuery])
+  }, [flatHits.length, scope, projectScope, directory, trimmedQuery])
 
   useEffect(() => {
     if (activeIndex < 0) return
@@ -369,8 +482,29 @@ export function AppSearchModal({
 
   const selectHit = (hit: SearchHit | null) => {
     if (!hit) return
+    if ('note' in hit) {
+      onOpenMemory(hit.note)
+      onClose()
+      return
+    }
+    if ('destination' in hit) {
+      if (hit.destination !== destination || hit.projectId !== activeProject.id) return
+      onClose()
+      if (hit.destination === 'btw') onOpenSideChat?.()
+      else onOpenProjectInterface?.()
+      return
+    }
     if (hit.kind === 'file' || hit.kind === 'directory') {
-      onOpenFile(hit.file)
+      if (findRequest && hit.kind === 'directory') {
+        const owner = targetProjects.find(project => project.id === hit.projectId)
+        if (!owner) return
+        const entry = { directory: fileDirectoryScope(owner, hit.file), previousQuery: query }
+        setFindRequest({ ...findRequest, folders: [...findRequest.folders, entry] })
+        setQuery('')
+        inputRef.current?.focus()
+        return
+      }
+      onOpenFile(hit.file, hit.projectId, findRequest?.term)
       onClose()
       return
     }
@@ -396,7 +530,7 @@ export function AppSearchModal({
           path: hit.knowledge.path,
           relativePath: hit.knowledge.relativePath ?? hit.knowledge.path,
           type: 'file',
-        })
+        }, hit.projectId)
         onClose()
         return
       }
@@ -438,6 +572,7 @@ export function AppSearchModal({
   }
 
   const handleKeyDown = (event: ReactKeyboardEvent<HTMLInputElement>) => {
+    if (event.nativeEvent.isComposing) return
     if (event.key === 'Escape') {
       event.preventDefault()
       onClose()
@@ -475,25 +610,26 @@ export function AppSearchModal({
     <div className="app-search-overlay" onMouseDown={(event) => event.currentTarget === event.target && onClose()}>
       <section className="app-search-panel" role="dialog" aria-modal="true" aria-labelledby="app-search-title" onMouseDown={(event) => event.stopPropagation()}>
         <h2 className="sr-only" id="app-search-title">
-          {t('search.open')}
+          {placeholder}
         </h2>
         <header className="app-search-header">
           <div className="app-search-input-shell">
             <IconInline name="search" className="app-search-input-icon" />
             <label className="sr-only" htmlFor="app-search-input">
-              {t('search.inputLabel')}
+              {placeholder}
             </label>
             <input
               ref={inputRef}
               id="app-search-input"
               type="search"
               value={query}
-              placeholder={t('search.placeholder', { project: activeProject.name })}
-              data-mm-label={t('search.inputLabel')}
-              data-mm-aliases={`${t('search.open')}|${t('search.placeholder', { project: activeProject.name })}`}
-              data-mm-exposure="value"
+              placeholder={placeholder}
+              data-mm-label={placeholder}
+              data-mm-aliases={t('search.open')}
+              data-mm-sensitive={scope === 'memory' || undefined}
+              data-mm-exposure={scope === 'memory' ? undefined : 'value'}
               aria-controls="app-search-results"
-              aria-activedescendant={activeIndex >= 0 ? `app-search-result-${activeIndex}` : undefined}
+              aria-activedescendant={activeHit ? `app-search-result-${activeIndex}` : undefined}
               onChange={(event) => setQuery(event.currentTarget.value)}
               onKeyDown={handleKeyDown}
             />
@@ -516,26 +652,45 @@ export function AppSearchModal({
                 aria-pressed={scope === item}
                 data-mm-label={t(`search.scope.${item}`)}
                 data-mm-aliases={t('search.scopeAria')}
-                onClick={() => setScope(item)}
+                onClick={() => {
+                  if (findRequest && item !== 'files') leaveFilePicker()
+                  setScope(item)
+                }}
               >
                 {t(`search.scope.${item}`)}
               </button>
             ))}
           </nav>
           <div className="app-search-options" aria-label={t('search.filtersAria')}>
-            <label className="app-search-select">
+            {scope === 'memory' && <label className="app-search-select">
+              <span>{tr('来源', 'Source')}</span>
+              <select value={memorySource} data-testid="search-memory-source"
+                data-mm-label={tr('记忆来源', 'Memory source')}
+                onChange={event => setSource(event.currentTarget.value as MemorySource)}>
+                <option value="project">{tr('项目记忆', 'Project memory')}</option>
+                <option value="personal">{tr('个人笔记', 'Personal notes')}</option>
+                <option value="bot">{tr('指定 Bot', 'Specific bot')}</option>
+              </select>
+            </label>}
+            {memorySource === 'project' && <label className="app-search-select">
               <span>{t('search.projectScope.label')}</span>
               <select
-                value={projectScope}
+                value={directory ? 'directory' : projectScope}
+                title={directory?.label}
                 data-mm-label={t('search.projectScope.label')}
                 data-mm-aliases={t('search.filtersAria')}
                 data-mm-exposure="value"
-                onChange={(event) => setProjectScope(event.currentTarget.value as SearchProjectScope)}
+                onChange={(event) => {
+                  if (findRequest && directory) setFindRequest({ ...findRequest, folders: [] })
+                  setProjectScope(event.currentTarget.value as SearchProjectScope)
+                }}
               >
-                <option value="current">{t('search.projectScope.current')}</option>
+                {directory && <option value="directory" disabled>{directory.label}</option>}
+                <option value="current">{t('search.projectScope.current')} · {activeProject.name}</option>
                 <option value="all">{t('search.projectScope.all')}</option>
               </select>
-            </label>
+            </label>}
+            {memorySource !== 'bot' && <>
             <label className="app-search-select">
               <span>{t('search.recent.label')}</span>
               <select
@@ -561,22 +716,62 @@ export function AppSearchModal({
               />
               <span>{t('search.includeArchived')}</span>
             </label>
+            </>}
+            {scope === 'memory' && bots && <button className="btn btn-ghost btn-compact" type="button"
+              data-mm-label={tr('查找 Bot 记忆', 'Find bot memories')} data-testid="search-bot-memory"
+              onClick={() => {
+                bots.open({ initialTab: 'memory', memoryQuery: trimmedQuery })
+                onClose()
+              }}>
+              {tr('查找 Bot 记忆', 'Find bot memories')}
+            </button>}
           </div>
+          {fileScope && (
+            <div className="app-search-file-hint">
+              {findRequest ? (
+                <>
+                  <span title={findRequest.term}>{findRequest.term ? t('search.chooseFileFor', { query: findRequest.term }) : t('search.chooseFile')}</span>
+                  <button type="button" className="btn btn-ghost" data-mm-label={t('search.backToResults')} onClick={backFromFilePicker}>{t('search.backToResults')}</button>
+                </>
+              ) : (
+                <>
+                  <span>{t('search.fileLimits')}</span>
+                  <button type="button" className="btn btn-ghost" data-mm-label={t('search.findInFile')} onClick={() => {
+                    setFindRequest({ term: trimmedQuery, from: scope, folders: [] })
+                    setScope('files')
+                    setQuery('')
+                    inputRef.current?.focus()
+                  }}>{t('search.findInFile')}</button>
+                </>
+              )}
+            </div>
+          )}
+          {scope === 'memory' && memorySource !== 'bot' && <small className="app-search-memory-range">
+            {memorySource === 'personal'
+              ? tr('仅查本机个人长期记忆，未搜索项目和 Bot。', 'Only your personal notes on this device. Projects and bots are excluded.')
+              : trimmedQuery && !lookup.loading && !lookup.failed && !lookup.matches.connected
+                ? tr('仅查项目记忆文件。未接入项目长期记忆，未搜索个人笔记和 Bot。', 'Only project memory files were searched. No connected long-term entries. Personal notes and bots are excluded.')
+                : tr('查项目记忆文件和已接入的长期记忆，未搜索个人笔记和 Bot。', 'Project memory files and connected long-term entries only. Personal notes and bots are excluded.')}
+          </small>}
         </header>
 
         <div ref={listRef} className="app-search-results" id="app-search-results" role="listbox" aria-label={t('search.resultsAria')}>
           {sections.length === 0 ? (
             <div className="app-search-empty" role="status">
-              {trimmedQuery ? t('search.noResults', { project: activeProject.name }) : t('search.empty', { project: activeProject.name })}
+              {t(trimmedQuery ? 'search.noResults' : 'search.empty', { project: scopeLabel })}
             </div>
           ) : (
             sections.map((section) => {
+              const retry = section.key === 'file' && fileError ? (
+                <button type="button" className="btn btn-ghost" data-mm-label={t('search.retryFiles')} onClick={() => setFileRetry(value => value + 1)}>{t('search.retryFiles')}</button>
+              ) : null
               if (section.items.length === 0) {
                 return (
                   <section className="app-search-section" key={section.key}>
                     <h2>{section.title}</h2>
                     <div className={`app-search-empty${section.state === 'error' ? ' is-error' : ''}`} role={section.state === 'error' ? 'alert' : 'status'}>
                       {section.message}
+                      {retry}
                     </div>
                   </section>
                 )
@@ -585,6 +780,7 @@ export function AppSearchModal({
               return (
                 <section className="app-search-section" key={section.key}>
                   <h2>{section.title}</h2>
+                  {section.message && <div className="app-search-empty" role="status">{section.message}{retry}</div>}
                   <div className="app-search-section-list">
                     {section.items.map((hit) => {
                       const index = runningIndex
@@ -596,11 +792,12 @@ export function AppSearchModal({
                           type="button"
                           id={`app-search-result-${index}`}
                           data-search-index={index}
-                          data-workspace-path={'file' in hit ? hit.file.path : undefined}
+                          data-workspace-path={'file' in hit && hit.projectId === activeProject.id ? hit.file.path : undefined}
                           data-workspace-folder={'file' in hit ? hit.file.folderId : undefined}
                           data-directory={hit.kind === 'directory' || undefined}
-                          data-mm-label={hit.title}
-                          data-mm-aliases={[hit.subtitle, actionLabelForHit(hit, t)].filter(Boolean).join('|')}
+                          data-mm-sensitive={'note' in hit || undefined}
+                          data-mm-label={'note' in hit ? tr('查看原记录', 'View original') : hit.title}
+                          data-mm-aliases={'note' in hit ? undefined : [hit.subtitle, actionLabelForHit(hit, t)].filter(Boolean).join('|')}
                           role="option"
                           aria-selected={isActive}
                           className={`app-search-result${isActive ? ' is-active' : ''}`}
@@ -613,7 +810,7 @@ export function AppSearchModal({
                           <span className="app-search-result-copy">
                             <span className="app-search-result-title">{highlightText(hit.title, hit.highlights, 'title')}</span>
                             {hit.subtitle ? (
-                              <span className="app-search-result-subtitle">{highlightText(hit.subtitle, hit.highlights, 'subtitle')}</span>
+                              <span className="app-search-result-subtitle" title={hit.subtitle}>{highlightText(hit.subtitle, hit.highlights, 'subtitle')}</span>
                             ) : null}
                           </span>
                           <span className="app-search-result-action">{actionLabelForHit(hit, t)}</span>
@@ -635,14 +832,18 @@ function buildSections({
   fileError,
   fileHits,
   fileLoading,
-  knowledgeError,
+  memoryError,
+  memoryHint,
+  memoryHits,
+  memoryTitle,
   knowledgeHits,
-  knowledgeLoading,
+  memoryLoading,
   messageError,
   messageHits,
   messageLoading,
   query,
   scope,
+  scopeLabel,
   skillHits,
   t,
   threadHits,
@@ -650,14 +851,18 @@ function buildSections({
   fileError: string
   fileHits: SearchHit[]
   fileLoading: boolean
-  knowledgeError: string
+  memoryError: string
+  memoryHint: string
+  memoryHits: SearchHit[]
+  memoryTitle: string
   knowledgeHits: SearchHit[]
-  knowledgeLoading: boolean
+  memoryLoading: boolean
   messageError: string
   messageHits: SearchHit[]
   messageLoading: boolean
   query: string
   scope: AppSearchScope
+  scopeLabel: string
   skillHits: SearchHit[]
   t: (path: string, vars?: Record<string, string | number>) => string
   threadHits: SearchHit[]
@@ -665,24 +870,23 @@ function buildSections({
   const sections: SearchSection[] = []
   const chatHits = threadHits.filter((hit) => hit.kind === 'chat')
   const taskHits = threadHits.filter((hit) => hit.kind === 'task')
-  const memoryHits = knowledgeHits.filter((hit) => hit.kind === 'memory')
   const knowledgeSkillHits = knowledgeHits.filter((hit) => hit.kind === 'skill' || hit.kind === 'command' || hit.kind === 'agent')
   const knowledgeTaskHits = knowledgeHits.filter((hit) => hit.kind === 'task' || hit.kind === 'home-plugin')
 
   if (scope === 'all' || scope === 'files') {
-    if (fileError) {
-      sections.push({ key: 'file', title: t('search.section.files'), items: [], state: 'error', message: fileError })
-    } else if (fileLoading) {
+    if (fileLoading) {
       sections.push({ key: 'files-loading', title: t('search.section.files'), items: [], state: 'loading', message: t('search.loading') })
     } else if (fileHits.length > 0) {
-      sections.push({ key: 'file', title: t('search.section.files'), items: fileHits.slice(0, MAX_SECTION_RESULTS) })
+      sections.push({ key: 'file', title: t('search.section.files'), items: scope === 'files' ? fileHits : fileHits.slice(0, MAX_SECTION_RESULTS), message: fileError })
+    } else if (fileError) {
+      sections.push({ key: 'file', title: t('search.section.files'), items: [], state: 'error', message: fileError })
     } else if (scope === 'files') {
       sections.push({
         key: 'file',
         title: t('search.section.files'),
         items: [],
         state: 'empty',
-        message: query ? t('search.noFileResults') : t('search.typeForFiles'),
+        message: t(query ? 'search.noFileResults' : 'search.typeForFiles', { project: scopeLabel }),
       })
     }
   }
@@ -706,14 +910,14 @@ function buildSections({
   }
 
   if (scope === 'all' || scope === 'memory') {
-    if (knowledgeError) {
-      sections.push({ key: 'memory', title: t('search.section.memory'), items: [], state: 'error', message: knowledgeError })
-    } else if (knowledgeLoading) {
-      sections.push({ key: 'memory', title: t('search.section.memory'), items: [], state: 'loading', message: t('search.loading') })
-    } else if (memoryHits.length > 0) {
-      sections.push({ key: 'memory', title: t('search.section.memory'), items: memoryHits.slice(0, MAX_SECTION_RESULTS) })
-    } else if (scope === 'memory') {
-      sections.push({ key: 'memory', title: t('search.section.memory'), items: [], state: 'empty', message: query ? t('search.noMemoryResults') : t('search.typeForMemory') })
+    if (memoryHits.length > 0) {
+      sections.push({ key: 'memory', title: memoryTitle, items: scope === 'memory' ? memoryHits : memoryHits.slice(0, MAX_SECTION_RESULTS) })
+    }
+    if (memoryError || memoryLoading) {
+      sections.push({ key: 'memory-status', title: memoryHits.length ? '' : memoryTitle, items: [],
+        state: memoryError ? 'error' : 'loading', message: memoryError || t('search.loading') })
+    } else if (scope === 'memory' && !memoryHits.length) {
+      sections.push({ key: 'memory', title: memoryTitle, items: [], state: 'empty', message: memoryHint })
     }
   }
 
@@ -737,31 +941,23 @@ function buildSections({
   return sections
 }
 
-function buildFileHits({
-  activeProject,
-  fileItems,
-  query,
-  t,
-}: {
-  activeProject: WorkspaceProject
-  fileItems: ProjectFileSearchItem[]
-  query: string
-  t: (path: string, vars?: Record<string, string | number>) => string
-}): SearchHit[] {
+function buildFileHits(fileItems: ScopedFileItem[], query: string, pickingText: boolean): SearchHit[] {
   return fileItems
-    .map((file, index): SearchHit => {
+    .filter(({ file }) => !pickingText || file.type === 'directory' || (!workspaceMedia(file.path) && !/\.(png|jpe?g|gif|webp)$/i.test(file.path)))
+    .map(({ file, projectId, projectName, rank }): SearchHit => {
       const title = file.type === 'directory' ? `${file.label}/` : file.label
-      const subtitle = sourcePath(file)
+      const prefix = projectName + ' · '
       const titleMatch = scoreText(title, query)
-      const subtitleMatch = scoreText(subtitle, query)
+      const subtitleMatch = scoreText(sourcePath(file), query)
+      subtitleMatch.ranges = subtitleMatch.ranges.map(([start, end]) => [start + prefix.length, end + prefix.length])
       return {
-        id: `file:${file.folderId ?? ''}:${file.path}`,
+        id: JSON.stringify(['file', projectId, file.folderId, file.relativePath]),
         kind: file.type,
-        projectId: activeProject.id,
+        projectId,
         title,
-        subtitle: subtitle || t('search.currentProject'),
+        subtitle: prefix + sourcePath(file),
         path: file.path,
-        score: titleMatch.score * 1.4 + subtitleMatch.score + Math.max(0, 24 - index),
+        score: titleMatch.score * 1.4 + subtitleMatch.score + Math.max(0, 24 - rank),
         highlights: buildHighlights(titleMatch, subtitleMatch),
         file,
       }
@@ -1047,6 +1243,8 @@ function knowledgeKindLabel(item: AgentKnowledgeSearchItem, t: (path: string) =>
 }
 
 function actionLabelForHit(hit: SearchHit, t: (path: string) => string): string {
+  if ('note' in hit) return t('search.action.openMemory')
+  if ('destination' in hit) return t('search.action.openChat')
   if (hit.kind === 'file') return t('search.action.openFile')
   if (hit.kind === 'directory') return t('search.action.openDirectory')
   if (hit.kind === 'message') return hit.message.metadata.scopeKind === 'runtime-development' ? t('search.action.openRuntime') : t('search.action.openMessage')
@@ -1062,6 +1260,7 @@ function actionLabelForHit(hit: SearchHit, t: (path: string) => string): string 
 }
 
 function iconForHit(hit: SearchHit): 'checklist' | 'file' | 'folder' | 'message' | 'play' | 'search' {
+  if ('destination' in hit) return hit.destination === 'btw' ? 'message' : 'folder'
   if (hit.kind === 'directory') return 'folder'
   if (hit.kind === 'file') return 'file'
   if (hit.kind === 'memory') return 'file'

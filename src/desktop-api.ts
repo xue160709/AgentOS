@@ -40,7 +40,7 @@ import type {
   AgentWebSearchSettings,
   AgentWebSearchProviderTestResult,
   AgentWebSearchSettingsResult,
-  AgentModeProjectSettings,
+  AgentModeFileCommand,
   AgentModeSettingsResult,
   AgentModeSettingsPatch,
   AgentModeStatusResult,
@@ -127,6 +127,9 @@ export type LocalAppCloseTabResult =
 export type LocalAppPreviewResult =
   | { ok: true; previewId: string; status: 'creating' | 'loading' | 'ready' | 'failed' | 'closed' | 'degraded'; detail?: string }
   | { ok: false; message: string }
+
+export type EditorReturnStatus = 'none' | 'focused' | 'ended' | 'finishing' | 'unavailable' | 'stale'
+export type EditorReturnResult = { status: EditorReturnStatus; name?: string; runtimeScopeId?: string; developmentGeneration?: number }
 
 export type RuntimeInspectResult =
   | (Extract<LocalAppInspectResult, { ok: true }> & { mode: 'development' | 'static'; agentos?: RuntimeStaticDeclaration; hasBuildScript?: boolean; hasStartScript?: boolean; hasDevScript?: boolean })
@@ -217,13 +220,8 @@ export type DesktopAPI = import('./collaboration').CollaborationAPI & import('./
   getTaskHomePlugin?: (rootPath: string, slug: string) => Promise<HomePluginTaskReadResult>
   runTaskHomePlugin?: (rootPath: string, slug: string) => Promise<HomePluginTaskRunResult>
   stopTaskHomePlugin?: (rootPath: string, slug: string, expectedThreadId?: string) => Promise<HomePluginTaskStopResult>
-  getAgentModeStatus?: (rootPath: string, locale?: AppUiLocale) => Promise<AgentModeStatusResult>
-  ensureAgentModeFiles?: (rootPath: string, locale?: AppUiLocale) => Promise<AgentModeFilesResult>
-  setAgentModeState?: (
-    rootPath: string,
-    partial: Partial<Pick<AgentModeProjectSettings, 'enabled' | 'todoEnabled'>>,
-    locale?: AppUiLocale,
-  ) => Promise<AgentModeStatusResult>
+  getAgentModeStatus?: (projectId: string, locale?: AppUiLocale) => Promise<AgentModeStatusResult>
+  agentModeFiles?: (projectId: string, command: AgentModeFileCommand, locale?: AppUiLocale) => Promise<AgentModeFilesResult>
   getAgentModeSettings?: (rootPath: string) => Promise<AgentModeSettingsResult>
   getGlobalMcpSettings?: () => Promise<AgentMcpGlobalSettingsResult>
   saveGlobalMcpSettings?: (settings: Partial<AgentMcpGlobalSettings>) => Promise<AgentMcpGlobalSettingsResult>
@@ -308,6 +306,7 @@ export type DesktopAPI = import('./collaboration').CollaborationAPI & import('./
   ) => Promise<RuntimeSnapshot | null>
   startRuntimeDevelopment?: (runtimeDefinitionId: string, consumerId?: string) => Promise<RuntimeSnapshot>
   openRuntimeDevelopment?: (target: RuntimeDevelopmentTarget, repair?: import('./workbench-repair').RepairKind) => Promise<OpenRuntimeDevelopmentResult>
+  returnToEditor?: (target?: RuntimeDevelopmentTarget) => Promise<EditorReturnResult>
   focusRuntimeDevelopmentConflict?: (conflictToken: string) => Promise<RuntimeDevelopmentResult<void>>
   endRuntimeDevelopment?: (target: RuntimeDevelopmentTarget) => Promise<RuntimeDevelopmentResult<void>>
   openRuntimeDevelopmentThread?: (threadId: string) => Promise<RuntimeDevelopmentResult<void>>

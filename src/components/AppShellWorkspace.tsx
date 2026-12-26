@@ -1,13 +1,15 @@
 import { isBotHome } from '../bot-profiles'
 import { MemoryPage } from './memory/MemoryPage'
+import type { MemoryTarget } from '../memory-contract'
 import { WorkspaceFileActions } from './WorkspaceFileActions'
 /**
  * 中央工作区：聊天页、文档、设置与侧栏抽屉协同。
  * Center pane coordinating Chat/Docs/Settings routes plus auxiliary drawers.
  */
 
-import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState, type RefObject } from 'react'
+import { Suspense, lazy, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react'
 import { useUnreadThreads } from './collaboration/unread'
+import { sideChatAliases } from './sidebar-navigation'
 import { CollaborationPanel, type Fields, type Prefill } from './collaboration/Panel'
 import { useLabels } from './collaboration/labels'
 import { lastGroup } from '../group-chat'
@@ -59,6 +61,7 @@ export const WorkbenchToolSettings = lazy(async () => ({ default: (await import(
 import { useWorkspaceAgentMode } from './useWorkspaceAgentMode'
 import type { AgentModeSettingsResult, HomePluginRunItem } from '../desktop-types'
 import { projectContent } from '../project-content'
+import { fileProjectKey } from './app-file-search'
 import { folderLabel, projectFolderHandle } from '../project-folder-files'
 import { RuntimeWorkspace } from './RuntimeWorkspace'
 import type { ChatBrokerSnapshotSource } from './chat/broker-snapshot-source'
@@ -123,8 +126,11 @@ type AppShellWorkspaceProps = {
   onCancelBuildRuntime?: () => void
   runtimeDevelopment?: RuntimeDevelopmentSnapshot
   onRuntimeDevelopmentAction?: () => void
+  onResumeDevelopment?: () => Promise<void>
   onOpenRuntimeDevelopmentThread?: (threadId: string) => void
+  onOpenProjectInterface?: () => void
   projectDefaultModelPick?: ChatModelPick
+  projectDefaultStatus?: 'loading' | 'error'
   projectHomeModelPick?: ChatModelPick
   /** Broker 快照 seam：传 store 而不是快照对象，避免每条 delta 都换一次 prop。 */
   projectChatSnapshots?: ChatBrokerSnapshotSource
@@ -136,6 +142,7 @@ type AppShellWorkspaceProps = {
   chatRef: RefObject<ChatPageHandle | null>
   onStatusChange: (text: string) => void
   onPrivateThread: () => Promise<void>
+  onOpenMemory: () => void
   onNewThread: (projectId?: string, options?: CreateWorkspaceThreadOptions) => string | void
   onForkThread: (projectId: string, items: TranscriptItem[], title: string, model?: string, modelPick?: ChatModelPick) => void
   onCreateProject: (mode: 'scratch' | 'existing') => void | Promise<void>
@@ -185,8 +192,11 @@ export function AppShellWorkspace({
   onCancelBuildRuntime,
   runtimeDevelopment,
   onRuntimeDevelopmentAction,
+  onResumeDevelopment,
   onOpenRuntimeDevelopmentThread,
+  onOpenProjectInterface,
   projectDefaultModelPick,
+  projectDefaultStatus,
   projectHomeModelPick,
   projectChatSnapshots,
   projectChatEnabled,
@@ -198,6 +208,7 @@ export function AppShellWorkspace({
   onStatusChange,
   onNewThread,
   onPrivateThread,
+  onOpenMemory,
   onForkThread,
   onCreateProject,
   onDevelopProjectApp,
@@ -238,8 +249,13 @@ export function AppShellWorkspace({
   }, [activeProject.id])
   const [filePreview, setFilePreview] = useState<ProjectFilePreviewOverlayState | null>(null)
   const [treeTarget, setTreeTarget] = useState<ProjectFileSearchItem>()
+  const [pendingFile, setPendingFile] = useState<{ item: ProjectFileSearchItem; owner: string; findQuery?: string }>()
   const folderScope = JSON.stringify(activeProject.space?.folders)
   const [searchOpen, setSearchOpen] = useState(false)
+  const [memoryRequest, setMemoryRequest] = useState<{ target: MemoryTarget; id: number }>()
+  useEffect(() => {
+    if (activeViewId !== 'memory') setMemoryRequest(undefined)
+  }, [activeViewId])
   const [searchRequest, setSearchRequest] = useState<{ scope: AppSearchScope; query?: string; id: number }>({ scope: 'all', id: 0 })
   const [agentSettingsOpen, setAgentSettingsOpen] = useState(false)
   const [agentSettingsPanel, setAgentSettingsPanel] = useState<AgentSettingsPanelId>('project')
@@ -318,11 +334,11 @@ export function AppShellWorkspace({
     if (!showAgentStatusToolbar && agentStatusOpen) setAgentStatusOpen(false)
   }, [agentStatusOpen, showAgentStatusToolbar])
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     filePreviewRequestRef.current += 1
     setFilePreview(null)
     setTreeTarget(undefined)
-  }, [activeProject.id, activeProject.path, folderScope])
+  }, [activeProject.id, activeProject.path, activeProject.pathMissing, folderScope])
 
   useEffect(() => {
     if (activeViewId !== 'home' || showProjectApp) {
@@ -499,7 +515,7 @@ export function AppShellWorkspace({
   }, [openSearch])
 
   const openProjectFilePreview = useCallback(
-    async (node: FileTreeNode, folderId?: string) => {
+    async (node: FileTreeNode, folderId?: string, findQuery?: string) => {
       const media = workspaceMedia(node.path)
       if (media && mediaRef.current) {
         filePreviewRequestRef.current++
@@ -535,7 +551,7 @@ export function AppShellWorkspace({
           return
         }
         if (result.ok) {
-          setFilePreview({ status: 'ready', file: { ...result, relativePath: prefix + result.relativePath } })
+          setFilePreview({ status: 'ready', file: { ...result, relativePath: prefix + result.relativePath }, findQuery })
           return
         }
         setFilePreview({
@@ -560,21 +576,37 @@ export function AppShellWorkspace({
   )
 
   const openSearchFileResult = useCallback(
-    (item: ProjectFileSearchItem) => {
-      if (item.type === 'directory') {
-        setTreeTarget(item)
-        setSidePanel({ open: true, tab: 'files' })
-        return
-      }
-      void openProjectFilePreview({
-        name: item.label,
-        path: item.path,
-        relativePath: item.relativePath,
-        type: item.type,
-      }, item.folderId)
+    (item: ProjectFileSearchItem, projectId = activeProject.id, findQuery?: string) => {
+      const target = projects.find(project => project.id === projectId)
+      if (!target || isBotHome(target.id)) return
+      setPendingFile({ item, owner: fileProjectKey(target), findQuery })
+      if (target.id !== activeProject.id || activeViewId !== 'home' || recent || isRuntimeActive) onSelectProject(target.id)
     },
-    [openProjectFilePreview, setSidePanel],
+    [projects, activeProject.id, activeViewId, recent, isRuntimeActive, onSelectProject],
   )
+
+  // 等目标项目及文件夹绑定生效后再打开，避免同名相对路径在原项目下解析。
+  useEffect(() => {
+    if (!pendingFile) return
+    if (pendingFile.owner !== fileProjectKey(activeProject)) {
+      setPendingFile(undefined)
+      return
+    }
+    if (activeViewId !== 'home' || recent || isRuntimeActive) return
+    setPendingFile(undefined)
+    const { item, findQuery } = pendingFile
+    if (item.type === 'directory') {
+      setTreeTarget(item)
+      setSidePanel({ open: true, tab: 'files' })
+      return
+    }
+    void openProjectFilePreview({
+      name: item.label,
+      path: item.path,
+      relativePath: item.relativePath,
+      type: item.type,
+    }, item.folderId, findQuery)
+  }, [pendingFile, activeProject, activeViewId, recent, isRuntimeActive, openProjectFilePreview, setSidePanel])
 
   const openSearchMessageResult = useCallback(
     (threadId: string, itemId?: string) => {
@@ -686,10 +718,11 @@ export function AppShellWorkspace({
               <span>{runtimeDevelopmentUi.actionLabel}</span>
             </button> : null}
             {canDiscuss && (['btw','team'] as const).map(tab=><button data-mm-label={label(tab==='btw'?'btw':'teamTab')} type="button" key={tab}
+              data-mm-aliases={tab === 'btw' ? sideChatAliases : undefined}
               className="btn btn-toolbar discussion-trigger" data-testid={'open-'+tab}
-              title={label(tab==='btw'?'btw':unread?'unread':'teamTab')} data-unread={tab==='team'&&unread}
+              title={label(tab==='btw'?'btwHint':unread?'unread':'teamTab')} data-unread={tab==='team'&&unread}
               aria-expanded={discussionTab===tab} onClick={()=>toggleSidePanelTab(tab)}>
-              {tab==='btw'?'BTW':label('teamTab')}
+              {label(tab==='btw'?'btw':'teamTab')}
             </button>)}
             {!recent && !isRuntimeActive && activeViewId !== 'memory' && activeViewId !== 'weixin' ? <SemanticButton
               type="button"
@@ -739,6 +772,7 @@ export function AppShellWorkspace({
             onRepair={onRepairRuntime}
             onCancelBuild={onCancelBuildRuntime}
             onDevelopmentAction={onRuntimeDevelopmentAction}
+            onResumeDevelopment={onResumeDevelopment}
             logsOpen={localAppLogsOpen}
             onLogsToggle={() => setLocalAppLogsOpen((open) => !open)}
             showToolbar={false}
@@ -760,6 +794,7 @@ export function AppShellWorkspace({
             activeProject={activeProject}
             activeThread={activeThread}
             projectDefaultModelPick={projectDefaultModelPick}
+            projectDefaultStatus={projectDefaultStatus}
             projectHomeModelPick={projectHomeModelPick}
             projectChatSnapshots={projectChatSnapshots}
             projectChatEnabled={projectChatEnabled}
@@ -811,7 +846,7 @@ export function AppShellWorkspace({
             onRunProjectSkill={onRunProjectSkill}
             onStopProjectSkillRun={onStopProjectSkillRun}
           />
-          {activeViewId === 'memory' && <MemoryPage onPrivateThread={onPrivateThread} />}
+          {activeViewId === 'memory' && <MemoryPage key={memoryRequest?.id} initialTarget={memoryRequest?.target} onPrivateThread={onPrivateThread} />}
           {activeViewId === 'weixin' && <WeixinPage />}
           {!isRuntimeActive ? <DocsPage hidden={activeViewId !== 'docs'} /> : null}
           {!isRuntimeActive && activeViewId === 'settings' ? (
@@ -836,7 +871,14 @@ export function AppShellWorkspace({
             </Suspense>
           ) : null}
           {!recent && filePreview ? (
-            <ProjectFilePreviewOverlay preview={filePreview} onClose={() => setFilePreview(null)} />
+            <ProjectFilePreviewOverlay
+              key={filePreview.status === 'ready' ? filePreview.file.path : filePreview.status}
+              preview={filePreview}
+              onClose={() => {
+                filePreviewRequestRef.current++
+                setFilePreview(null)
+              }}
+            />
           ) : null}
         </main>
         {canDiscuss && activeThread && <SelectionActions key={activeThread.id} open={(tab,text)=>{
@@ -890,12 +932,18 @@ export function AppShellWorkspace({
           initialQuery={searchRequest.query}
           onClose={() => setSearchOpen(false)}
           onOpenFile={openSearchFileResult}
+          onOpenMemory={target => {
+            setMemoryRequest(previous => ({ target, id: (previous?.id ?? 0) + 1 }))
+            onOpenMemory()
+          }}
           onRunProjectSkill={onRunProjectSkill}
           onAskKnowledge={askAboutKnowledgeResult}
           onInsertKnowledgeContext={insertKnowledgeContext}
           onSelectMessage={openSearchMessageResult}
           onSelectThread={onSelectThread}
           onOpenRuntimeDevelopmentThread={onOpenRuntimeDevelopmentThread}
+          onOpenProjectInterface={onOpenProjectInterface}
+          onOpenSideChat={canDiscuss ? () => setSidePanel({ open: true, tab: 'btw' }) : undefined}
         />
         </Suspense>
       ) : null}

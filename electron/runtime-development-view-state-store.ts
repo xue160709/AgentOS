@@ -103,7 +103,11 @@ export class RuntimeDevelopmentViewStateStore {
         const threadId = patch.selectedThreadId.trim()
         if (!this.threadBelongsToScope(runtimeScopeId, threadId)) throw new Error('runtime-view-state-thread-scope-mismatch')
         next.selectedThreadId = threadId
-      } else delete next.selectedThreadId
+        delete next.newThreadSelected
+      } else {
+        delete next.selectedThreadId
+        next.newThreadSelected = true
+      }
     }
     if (Object.prototype.hasOwnProperty.call(patch, 'bounds')) {
       if (record(patch.bounds)) next.bounds = this.resolveBounds(patch.bounds as RuntimeDevelopmentWindowViewState['bounds'])
@@ -121,6 +125,7 @@ export class RuntimeDevelopmentViewStateStore {
     if (!record(raw) || raw.schemaVersion !== 1 || raw.runtimeScopeId !== runtimeScopeId) return state
     if (typeof raw.draft === 'string' && raw.draft.length <= MAX_DRAFT_LENGTH) state.draft = raw.draft
     if (typeof raw.selectedThreadId === 'string' && raw.selectedThreadId.trim() && this.threadBelongsToScope(runtimeScopeId, raw.selectedThreadId.trim())) state.selectedThreadId = raw.selectedThreadId.trim()
+    if (!state.selectedThreadId && raw.newThreadSelected === true) state.newThreadSelected = true
     if (finite(raw.updatedAt)) state.updatedAt = raw.updatedAt
     if (raw.bounds) state.bounds = this.resolveBounds(raw.bounds)
     return state

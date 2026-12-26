@@ -90,7 +90,7 @@ exports.fixture = ({ profile, load, backends, catalogChanged, emit }) => {
   return { state, installed, versions, opened, logins, installs, manager, backends, sync }
 }
 
-exports.verify = async ({ main, js, body, count, click, capture, until, wait, pass, toolFixture: f }) => {
+exports.verify = async ({ main, js, body, count, click, setValue, capture, until, wait, pass, toolFixture: f }) => {
   const run = (source) => js(main, source)
   const go = (hash) => run('location.hash=' + JSON.stringify(hash))
   const find = (sel) => until(() => count(main, sel), sel)
@@ -113,10 +113,20 @@ exports.verify = async ({ main, js, body, count, click, capture, until, wait, pa
     await find(toggle(id))
     await until(() => run(cs(id) + '.checked && !' + cs(id) + '.disabled'), 'enabled ' + id)
   }
-  await see('原工具或模型不可用')
+  const draft = '请先保留这段日报提问'
+  const noTools = async () => {
+    await see('可以先浏览项目，聊天需要连接一个工具')
+    await find('.composer-notices button[data-mm-label="连接工具"]')
+    await find('textarea.chat-input:enabled')
+    await setValue(main, 'textarea.chat-input', draft)
+    await until(() => run('document.querySelector("textarea.chat-input").value===' + JSON.stringify(draft)), 'draft remains editable')
+    assert.equal(await count(main, '#btn-send:disabled'), 1, 'no eligible tools, even with text')
+    assert.equal(await count(main, '.composer-model-switch'), 0)
+  }
+  await noTools()
   assert.ok((await body(main)).includes('日报'))
   await snap('01-history')
-  await go('settings/general')
+  await press('.composer-notices button[data-mm-label="连接工具"]')
   await find(install(cc))
   assert.equal(await count(main, '.model-tools .model-tool'), 4)
   assert.equal(await count(main, '.model-tools [role=switch]'), 0)
@@ -163,7 +173,10 @@ exports.verify = async ({ main, js, body, count, click, capture, until, wait, pa
   await press(details)
   await go('')
   await find('#composer-model-trigger')
-  await until(async () => !(await body(main)).includes('原工具或模型不可用'), 'recover selection')
+  await find('#btn-send:enabled')
+  assert.equal(await run('document.querySelector("textarea.chat-input").value'), draft)
+  assert.ok(!(await body(main)).includes('原工具或模型不可用'))
+  assert.equal(await count(main, '.composer-notices button[data-mm-label="连接工具"]'), 0)
   pass('AC-CLI-001/002/006 historical view, missing tools, cancel, retry, navigate, login and recover')
   await go('settings/general')
   await ready(cc)
@@ -270,7 +283,7 @@ exports.verify = async ({ main, js, body, count, click, capture, until, wait, pa
   for (const id of ids) await press(toggle(id))
   await until(() => ids.every((id) => !f.backends.backends[id].enabled), 'disabled all')
   await go('')
-  await see('原工具或模型不可用')
+  await noTools()
   await go('settings/general')
   await find(toggle(cc))
   assert.equal(await count(main, '.model-tools [role=switch]:checked'), 0)
@@ -286,6 +299,9 @@ exports.verify = async ({ main, js, body, count, click, capture, until, wait, pa
   await ready('codex')
   await go('')
   await find('#composer-model-trigger:enabled')
+  await see('原工具或模型不可用')
+  await find('[data-testid=switch-model-codex]')
+  assert.equal(await count(main, '#btn-send:disabled'), 1)
   await wait(300)
   await press('#composer-model-trigger')
   await find('.composer-backend select')

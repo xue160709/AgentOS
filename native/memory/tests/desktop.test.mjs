@@ -7,6 +7,40 @@ import { pathToFileURL } from 'node:url'
 import { fixture } from './fixture.mjs'
 
 const content = { kind: 'decision', title: 'Export', body: 'Offline first', project: 'Data' }
+test('UX-13: explicit owner search isolates personal notes, selected project IDs and archived entries', async (t) => {
+  const { act, enable, change, projects, cli } = fixture(t)
+  const content = { kind: 'note', title: '通知格式', body: '周五 确认投影线' + '。'.repeat(250) + '正文末尾', project: '' }
+  await enable('A')
+  await enable('B')
+  const personal = await change('create', {}, { content })
+  const projectA = await change('create', { scopeId: 'A' }, { content })
+  const projectB = await change('create', { scopeId: 'B' }, { content, shared: true })
+  const search = (source, projectIds = [], more = {}) =>
+    act('memory_search', { source, query: '通知格式', projectIds, ...more })
+  const ids = async (...args) => (await search(...args)).items.map((item) => item.id).sort()
+  const local = await search('personal')
+  assert.deepEqual(local.items.map((item) => item.id), [personal.id])
+  assert.ok(!JSON.stringify(local).includes('正文末尾'))
+  assert.equal(local.items[0].body, undefined)
+  assert.deepEqual(await ids('personal', [], { query: '投影线 周五' }), [personal.id])
+  assert.equal(cli(['search', '通知格式']).total, 0)
+  assert.deepEqual(await ids('project', ['A']), [projectA.id])
+  assert.deepEqual(await ids('project', ['B']), [projectB.id])
+  assert.deepEqual(await ids('project', ['A', 'B']), [projectA.id, projectB.id].sort())
+  assert.deepEqual(await ids('project', []), [])
+  assert.deepEqual(await ids('project', ['missing']), [])
+  await assert.rejects(search('bot', ['A']))
+  await assert.rejects(search('personal', ['A']))
+  await assert.rejects(search('personal', [], { query: '  ' }))
+  await change('archive', personal)
+  assert.deepEqual(await ids('personal'), [])
+  assert.deepEqual(await ids('personal', [], { includeArchived: true }), [personal.id])
+  projects[0].root = projects[1].root
+  assert.deepEqual(await ids('project', ['A']), [])
+  await enable('B', false)
+  assert.deepEqual(await ids('project', ['B']), [])
+})
+
 test('A02-08: only the sealed version is shared, restore and reversion are private', async (t) => {
   const { change, snap, act, cli, paths, revealed } = fixture(t)
   assert.equal((await snap()).cards.length, 0)
@@ -785,8 +819,14 @@ test('M01/M06: Agent Mode drafts do not ask agents to persist every turn or dupl
     target: 'node20',
   })
   const { createRequire } = await import('node:module')
-  const { ensureAgentModeFiles } = createRequire(import.meta.url)(runner)
-  const settings = { resolve: async () => ({ enabled: true, todoEnabled: false }), saveState: async () => {} }
+  const { AgentModeFileService } = createRequire(import.meta.url)(runner)
+  const settings = { readModeState: () => ({ enabled: true, todoEnabled: false }), saveModeState() {} }
+  const ensureAgentModeFiles = async (root, store, locale) => {
+    const service = new AgentModeFileService(store, () => root)
+    const preview = await service.run('fixture', { type: 'preview', intent: 'enable' }, locale)
+    assert.equal(preview.ok, true)
+    return service.run('fixture', { type: 'confirm', token: preview.token }, locale)
+  }
   for (const [locale, cwd] of [['zh', project], ['en', other]]) {
     const manual = '# User project\nKeep this policy and the manual notes.\n'
     writeFileSync(path.join(cwd, 'AGENTS.md'), manual)

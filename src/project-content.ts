@@ -62,7 +62,7 @@ export class ProjectContent {
       try {
         const result = await this.getProjectChat()?.searchProjectFiles({ projectId, query })
         if (!result?.ok) return createProjectFileSearchFailure(rootPath, result?.error.message ?? PROJECT_FILE_SEARCH_UNAVAILABLE_MESSAGE)
-        return { ok: true, rootPath, items: result.value.map(item => ({ ...item, path: item.relativePath })) }
+        return { ok: true, rootPath, items: result.value.map(item => ({ ...item, path: item.relativePath })), ...(result.partial ? { partial: true } : {}) }
       } catch (error) {
         return createProjectFileSearchFailure(rootPath, formatProjectFileSearchError(error))
       }

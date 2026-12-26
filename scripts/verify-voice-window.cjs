@@ -300,6 +300,19 @@ function handlers() {
     ipcMain.handle(channel, adapter[name] ?? (() => ({ ok: false, currentVersion: 'test', message: 'fixture: ' + name })))
   }
   const { PROJECT_CHAT_INVOKE_CHANNELS: channel, PROJECT_CHAT_EVENT_CHANNELS: outgoing } = load('src/project-chat-ipc-seam.ts')
+  // Use the production, profile-scoped store in both broker modes. Otherwise the
+  // composer reports a read failure before a memory or settings check can begin.
+  const { ComposerDraftStore, parseDraftRequest } = load('electron/composer-draft-store.ts')
+  const composerDrafts = new ComposerDraftStore(profile)
+  ipcMain.handle(channel.composerDraft, async (event, data) => {
+    const request = parseDraftRequest(data?.request)
+    if (event.sender !== main.webContents || event.senderFrame !== main.webContents.mainFrame ||
+        !request || !workspace.projects.some(project => project.id === data.projectId)) {
+      return { ok: false, code: 'invalid-argument', message: 'Draft unavailable in this fixture.' }
+    }
+    return { ok: true, value: await composerDrafts.request(['main-window', data.projectId], request) }
+  })
+  app.once('before-quit', () => composerDrafts.flush())
   // Only a missing getSnapshot channel selects the fallback chat transport.
   // In broker mode acknowledge the write and broadcast the new projection.
   if (broker) {

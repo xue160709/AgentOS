@@ -19,6 +19,7 @@ export function projectCliBackends(raw: unknown): CliAgentBackendSettings | unde
     const config: CliAgentBackendConfig = {
       enabled: entry.enabled === true,
       ...(typeof entry.installed === 'boolean' ? { installed: entry.installed } : {}),
+      ...(entry.nativeIssue === 'checking' || entry.nativeIssue === 'login' || entry.nativeIssue === 'connection' ? { nativeIssue: entry.nativeIssue } : {}),
       executablePath: '',
       defaultModel: typeof entry.defaultModel === 'string' ? entry.defaultModel : '',
       models: Array.isArray(entry.models) ? entry.models.filter((m): m is string => typeof m === 'string') : [],

@@ -60,6 +60,36 @@ function harness(options = {}) {
   return { core, project, runtime, runner, events, resolved, projects: () => projects, runtimes: () => runtimes }
 }
 
+test('UX-01 a rejected creation prompt is retryable and never claims a new model or an accepted message', async () => {
+  const h = harness({ runnerSubmit: (_input, runner) => {
+    if (runner.submitted.length === 1) throw Error('submit rejected')
+    return { requestId: 'accepted' }
+  } })
+  const caller = authority('project:p1')
+  h.resolved.get('project:p1').runtimeDefinitionId = undefined
+  const created = await h.runtime.createThread(caller, { title: 'Create' }, 'app-command')
+  const input = { threadId: created.value.threadId, text: 'Create this page', modelPick: { backendId: 'codex', providerId: 'codex', anthropicModel: 'fixture' } }
+  const gate = deferred()
+  let projectBusy = false
+  const waitForProjectTask = h.core.enqueue(async () => { await gate.promise; projectBusy = true })
+  const queued = h.runtime.submitRun(caller, input, { creation: true, canStart: () => !projectBusy })
+  gate.resolve()
+  await waitForProjectTask
+  assert.equal((await queued).error.code, 'thread-busy')
+  assert.equal(h.runner.submitted.length, 0)
+  assert.deepEqual(h.runtimes().runtimeDevelopmentThreads[0].chatState.items, [])
+  const rejected = await h.runtime.submitRun(caller, input, { creation: true })
+  assert.equal(rejected.ok, false)
+  const thread = h.runtimes().runtimeDevelopmentThreads[0]
+  assert.equal(thread.creationSource.kind, 'app-command')
+  assert.deepEqual(thread.chatState.items, [])
+  assert.equal(thread.chatState.modelPick, undefined)
+  assert.equal(h.project.projectBusy('p1'), false)
+  assert.equal((await h.runtime.submitRun(caller, input, { creation: true })).ok, true)
+  assert.equal(h.runtimes().runtimeDevelopmentThreads[0].chatState.items.length, 1)
+  assert.deepEqual(h.runner.submitted[1].modelPick, input.modelPick)
+})
+
 test('AC-CMP-03 project and Runtime submit the selected excerpt once and persist display metadata only', async () => {
   for (const runtime of [true, false]) {
     const h = harness()

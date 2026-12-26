@@ -7,6 +7,7 @@ import type {
 import type { RendererCapabilityRegistry, RuntimeDevelopmentCapability } from './project-chat-ipc'
 import type { RuntimeDevelopmentAuthority } from './runtime-development-coordinator'
 import type { RuntimeDevelopmentViewStateStore } from './runtime-development-view-state-store'
+import type { EditorReturnStatus } from '../src/desktop-api'
 
 export type RuntimeDevelopmentWindowWebContents = { id: number; on(event: 'destroyed', listener: () => void): void }
 export type RuntimeDevelopmentWindow = {
@@ -14,6 +15,8 @@ export type RuntimeDevelopmentWindow = {
   loadURL(url: string): Promise<void>
   show(): void
   focus(): void
+  isMinimized?(): boolean
+  restore?(): void
   isDestroyed(): boolean
   destroy(): void
   getBounds?(): { x: number; y: number; width: number; height: number }
@@ -24,6 +27,7 @@ export type RuntimeDevelopmentWindow = {
 
 export type RuntimeDevelopmentWindowCreationOptions = {
   title: string
+  show?: boolean
   width: number
   height: number
   x?: number
@@ -53,6 +57,9 @@ export type RuntimeDevelopmentWindowManagerOptions = {
   viewStateStore: Pick<RuntimeDevelopmentViewStateStore, 'get' | 'save' | 'flush' | 'resolveBounds'>
   prepare(runtimeScopeId: RuntimeScopeId): Promise<RuntimeDevelopmentWindowPreparation>
   activate(preparation: RuntimeDevelopmentWindowPreparation): Promise<RuntimeDevelopmentSnapshot | null>
+  snapshot(runtimeScopeId: RuntimeScopeId): RuntimeDevelopmentSnapshot | undefined
+  resumeActiveWindow(authority: RuntimeDevelopmentAuthority): RuntimeDevelopmentSnapshot | null
+  onSelectThread(webContentsId: number, authority: RuntimeDevelopmentAuthority, threadId?: string): void
   requestExit(authority: RuntimeDevelopmentAuthority): void
   onCapabilityRegistered?(capability: RuntimeDevelopmentCapability): void
   onWindowState?(webContentsId: number, state: { visible: boolean; focused: boolean }): void
@@ -62,6 +69,9 @@ export type RuntimeDevelopmentWindowManagerOptions = {
   onWindowCleanup(webContentsId: number): void
 }
 
+// 只通知发起本次新窗口的调用者，复用窗口的请求不会取得它的清理权限。
+type CreatedWindowHook = (window: RuntimeDevelopmentWindow, authority: RuntimeDevelopmentAuthority) => void
+
 type WindowEntry = {
   runtimeScopeId: RuntimeScopeId
   window: RuntimeDevelopmentWindow
@@ -69,7 +79,32 @@ type WindowEntry = {
   authority: RuntimeDevelopmentAuthority
   context: RuntimeDevelopmentWindowContext
   closeRequested: boolean
+  closing?: Promise<void>
   cleaned: boolean
+}
+
+type EditorSource = { webContentsId: number; selectedThreadId?: string }
+type Recovery = { authority: RuntimeDevelopmentAuthority; source?: EditorSource; current: () => boolean }
+
+function sameSession(current: RuntimeDevelopmentAuthority | undefined, expected: RuntimeDevelopmentAuthority): boolean {
+  return current?.runtimeScopeId === expected.runtimeScopeId && current.routeGeneration === expected.routeGeneration &&
+    current.developmentGeneration === expected.developmentGeneration
+}
+
+function focusWindow(window: RuntimeDevelopmentWindow): void {
+  if (window.isMinimized?.()) window.restore?.()
+  window.show()
+  window.focus()
+}
+
+function logFlushFailure(): void {
+  console.warn('[runtime-development/window]', { code: 'view-state-flush-failed' })
+}
+
+function inactiveStatus(snapshot: RuntimeDevelopmentSnapshot): EditorReturnStatus {
+  if (snapshot.errorCode || snapshot.phase === 'needs_attention' || snapshot.phase === 'preview_update_failed') return 'unavailable'
+  if (snapshot.phase === 'saving' || snapshot.phase === 'exit_requested') return 'finishing'
+  return 'ended'
 }
 
 /** One Runtime scope owns one native window and one capability generation at a time. */
@@ -79,7 +114,7 @@ export class RuntimeDevelopmentWindowManager {
 
   constructor(private readonly options: RuntimeDevelopmentWindowManagerOptions) {}
 
-  async open(runtimeScopeId: RuntimeScopeId, repair?: RuntimeDevelopmentWindowContext['repair']): Promise<{ window: RuntimeDevelopmentWindow; context: RuntimeDevelopmentWindowContext }> {
+  async open(runtimeScopeId: RuntimeScopeId, repair?: RuntimeDevelopmentWindowContext['repair'], created?: CreatedWindowHook): Promise<{ window: RuntimeDevelopmentWindow; context: RuntimeDevelopmentWindowContext }> {
     // Double clicks can arrive before prepare() has created a BrowserWindow.
     // Wait for capability activation before routing a follow-up brief.
     const pending = this.opening.get(runtimeScopeId)
@@ -95,12 +130,11 @@ export class RuntimeDevelopmentWindowManager {
         current.context = { ...current.context, repair }
         this.options.onRepair?.(current.webContentsId, current.authority, repair)
       }
-      current.window.show()
-      current.window.focus()
+      focusWindow(current.window)
       return { window: current.window, context: current.context }
     }
     if (current) this.cleanup(current)
-    const operation = this.create(runtimeScopeId, repair)
+    const operation = this.create(runtimeScopeId, repair, created)
     this.opening.set(runtimeScopeId, operation)
     try {
       return await operation
@@ -109,13 +143,59 @@ export class RuntimeDevelopmentWindowManager {
     }
   }
 
-  private async create(runtimeScopeId: RuntimeScopeId, repair?: RuntimeDevelopmentWindowContext['repair']) {
+  /** 返回只聚焦原窗口。原窗口已关闭时，只能为仍在运行的同一任务恢复视图。 */
+  async resume(authority: RuntimeDevelopmentAuthority, source?: EditorSource, valid = () => true): Promise<EditorReturnStatus> {
+    const scope = authority.runtimeScopeId
+    const current = () => valid() && sameSession(this.options.snapshot(scope), authority)
+    const closing = this.windows.get(scope)?.closing
+    if (closing) await closing
+    if (!current()) return 'stale'
+    const snapshot = this.options.snapshot(scope)!
+    if (snapshot.phase === 'closed') return inactiveStatus(snapshot)
+    const pending = this.opening.get(scope)
+    if (pending) {
+      const opened = await pending
+      return current() && this.windows.get(scope)?.window === opened.window ? 'focused' : 'stale'
+    }
+    const entry = this.windows.get(scope)
+    if (entry && this.isCurrent(entry)) {
+      if (!sameSession(entry.authority, authority) || (source && source.webContentsId !== entry.webContentsId)) return 'stale'
+      if (source) this.options.onSelectThread(entry.webContentsId, authority, source.selectedThreadId)
+      focusWindow(entry.window)
+      return 'focused'
+    }
+    if (!snapshot.activeRunCount && !snapshot.waitingPromptCount) return inactiveStatus(snapshot)
+    const stillRunning = () => {
+      const latest = this.options.snapshot(scope)
+      return current() && Boolean(latest?.activeRunCount || latest?.waitingPromptCount)
+    }
+    const operation = this.create(scope, undefined, undefined, { authority, source, current: stillRunning })
+    this.opening.set(scope, operation)
+    try {
+      await operation
+      return 'focused'
+    } catch {
+      if (!current()) return 'stale'
+      const latest = this.options.snapshot(scope)
+      return latest && !latest.activeRunCount && !latest.waitingPromptCount ? inactiveStatus(latest) : 'unavailable'
+    } finally {
+      if (this.opening.get(scope) === operation) this.opening.delete(scope)
+    }
+  }
+
+  private async create(runtimeScopeId: RuntimeScopeId, repair?: RuntimeDevelopmentWindowContext['repair'], created?: CreatedWindowHook, recovery?: Recovery) {
     const preparation = await this.options.prepare(runtimeScopeId)
     if (repair) preparation.context = { ...preparation.context, repair }
+    if (recovery) {
+      if (!recovery.current() || !sameSession(preparation.authority, recovery.authority)) throw new Error('runtime-window-stale')
+      if (recovery.source) await this.saveViewState(runtimeScopeId, { patch: { selectedThreadId: recovery.source.selectedThreadId } })
+    }
     const viewState = await this.options.viewStateStore.get(runtimeScopeId)
+    if (recovery && !recovery.current()) throw new Error('runtime-window-stale')
     const bounds = this.options.viewStateStore.resolveBounds(viewState.bounds)
     const title = `${preparation.context.runtimeName} · ${preparation.context.ownerLabel} · ${this.options.editTitle?.() ?? 'Runtime 开发'} · AgentOS`
     const window = this.options.createWindow({
+      ...(recovery ? { show: false } : {}),
       title, width: bounds.width, height: bounds.height, x: bounds.x, y: bounds.y, minWidth: 720, minHeight: 560,
       webPreferences: { preload: this.options.preloadPath, contextIsolation: true, nodeIntegration: false, sandbox: true, additionalArguments: ['--agentos-window-kind=runtime-development'] },
     })
@@ -130,23 +210,32 @@ export class RuntimeDevelopmentWindowManager {
     window.on('focus', reportState)
     window.on('show', reportState)
     window.on('hide', reportState)
-    window.on('blur', () => { void this.flush(entry); reportState() })
+    window.on('blur', () => { void this.flush(entry).catch(logFlushFailure); reportState() })
     window.on('close', (event) => this.nativeClose(entry, event))
     window.on('closed', () => this.windowGone(entry))
     window.webContents.on('destroyed', () => this.windowGone(entry))
     try {
       await window.loadURL(runtimeDevelopmentWindowUrl(this.options.rendererEntry, runtimeScopeId))
       if (!this.isCurrent(entry)) throw new Error('runtime-development-window-stale-before-activation')
-      const development = await this.options.activate(preparation)
+      // 加载期间可能已结束。恢复不能进入普通 open/reenter 分支重新启动任务或网页。
+      const development = recovery
+        ? recovery.current() && this.options.resumeActiveWindow(recovery.authority)
+        : await this.options.activate(preparation)
       if (!development) throw new Error('runtime-development-window-activation-failed')
-      if (!this.isCurrent(entry) || development.runtimeScopeId !== runtimeScopeId || development.routeGeneration !== preparation.authority.routeGeneration || development.developmentGeneration < preparation.authority.developmentGeneration) throw new Error('runtime-development-window-stale-after-activation')
+      if (development.runtimeScopeId !== runtimeScopeId || development.routeGeneration !== preparation.authority.routeGeneration || development.developmentGeneration < preparation.authority.developmentGeneration) throw new Error('runtime-development-window-stale-after-activation')
       entry.authority = { runtimeScopeId, routeGeneration: development.routeGeneration, developmentGeneration: development.developmentGeneration }
+      // activate() 可能更新会话代号，此时窗口也可能恰好已经被用户关闭。
+      created?.(window, entry.authority)
+      if (!this.isCurrent(entry)) throw new Error('runtime-development-window-stale-after-activation')
       entry.context = { ...preparation.context, scopeAvailable: preparation.context.scopeAvailable, development }
       if (!this.registerCapability(entry)) throw new Error('runtime-development-window-capability-refresh-failed')
       this.options.onActivated?.(window.webContents.id, development)
+      if (recovery) focusWindow(window)
       reportState()
       return { window, context: entry.context }
     } catch (error) {
+      // 恢复后若窗口未能显示，仍由原任务正常收尾，不能留下没有窗口的活跃占用。
+      if (recovery && entry.context.development && this.isCurrent(entry)) this.beginClose(entry)
       this.cleanupAndDestroy(entry)
       throw error
     }
@@ -157,12 +246,10 @@ export class RuntimeDevelopmentWindowManager {
 
   async saveViewState(runtimeScopeId: RuntimeScopeId, input: SaveRuntimeDevelopmentWindowViewStateInput) { return this.options.viewStateStore.save(runtimeScopeId, input) }
 
-  async close(runtimeScopeId: RuntimeScopeId): Promise<boolean> {
+  async close(runtimeScopeId: RuntimeScopeId, expectedWindow?: RuntimeDevelopmentWindow): Promise<boolean> {
     const entry = this.windows.get(runtimeScopeId)
-    if (!entry || entry.window.isDestroyed()) return false
-    this.beginClose(entry)
-    await this.flush(entry)
-    if (!entry.window.isDestroyed()) entry.window.destroy()
+    if (!entry || entry.window.isDestroyed() || (expectedWindow && entry.window !== expectedWindow)) return false
+    await this.closeEntry(entry)
     return true
   }
 
@@ -172,9 +259,15 @@ export class RuntimeDevelopmentWindowManager {
     if (entry.cleaned || entry.window.isDestroyed()) return
     event?.preventDefault()
     if (entry.closeRequested) return
+    void this.closeEntry(entry).catch(logFlushFailure)
+  }
+
+  private closeEntry(entry: WindowEntry): Promise<void> {
+    if (entry.closing) return entry.closing
     this.beginClose(entry)
-    // close 事务不等待 Run/build；这里只等待独立 view-state 写链落盘再销毁视图。
-    void this.flush(entry).finally(() => { if (!entry.window.isDestroyed()) entry.window.destroy() })
+    // 等待视图写入后再销毁。此时的返回请求必须等待该窗口清理完成，不能聚焦将被销毁的对象。
+    entry.closing = this.flush(entry).finally(() => { if (!entry.window.isDestroyed()) entry.window.destroy() })
+    return entry.closing
   }
 
   private beginClose(entry: WindowEntry): void {
@@ -189,17 +282,22 @@ export class RuntimeDevelopmentWindowManager {
     // A renderer-initiated window.close() can destroy the web contents without
     // dispatching the cancellable BrowserWindow close event. Use only the IDs
     // captured on activation: BrowserWindow may already throw on property access.
-    if (!entry.closeRequested && entry.context.development?.projectApp && this.windows.get(entry.runtimeScopeId) === entry) {
-      console.info('[runtime-development/window]', { code: 'project-app-renderer-closed' })
+    if (!entry.closeRequested && entry.context.development && this.windows.get(entry.runtimeScopeId) === entry) {
+      console.info('[runtime-development/window]', { code: 'editor-renderer-closed' })
       this.beginClose(entry)
     }
     this.cleanup(entry)
   }
 
   private async flush(entry: WindowEntry): Promise<void> {
-    const bounds = entry.window.getBounds?.()
-    if (bounds) await this.options.viewStateStore.save(entry.runtimeScopeId, { patch: { bounds } })
-    await this.options.viewStateStore.flush()
+    try {
+      const bounds = entry.window.getBounds?.()
+      if (bounds) await this.options.viewStateStore.save(entry.runtimeScopeId, { patch: { bounds } })
+      await this.options.viewStateStore.flush()
+    } catch {
+      // 窗口位置写入失败不能卡住关闭，也不能留下已失效的窗口权限。
+      console.error('[runtime-development/window]', { code: 'window-bounds-save-failed' })
+    }
   }
 
   private registerCapability(entry: WindowEntry): boolean {

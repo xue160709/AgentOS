@@ -19,6 +19,10 @@ export type BotMemory = {
   sourceThreadId?: string
   updatedAt: number
 }
+export type BotMemoryView = 'general' | 'paused' | `project:${string}`
+export function botMemoryView(projectId?: string): BotMemoryView {
+  return projectId && !isBotHome(projectId) ? `project:${projectId}` : 'general'
+}
 export type BotBinding = {
   active?: BotRef
   participants: BotRef[]
@@ -30,10 +34,10 @@ export type BotStoreCommand =
   | { kind: 'list' }
   | { kind: 'save'; id?: string; revision?: number; draft: BotDraft }
   | { kind: 'archive'; id: string; revision: number; archived: boolean }
-  | { kind: 'memories'; id: string }
-  | { kind: 'remember'; allowScopeChange?: true; id: string; revision: number; memoryId?: string; text: string; projectId?: string; sourceThreadId?: string }
-  | { kind: 'forget'; id: string; revision: number; memoryId: string }
-export type BotStoreResult = { profiles: BotProfile[]; memories?: BotMemory[]; savedId?: string }
+  | { kind: 'memories'; id: string; view?: BotMemoryView }
+  | { kind: 'remember'; view?: BotMemoryView; allowScopeChange?: true; id: string; revision: number; memoryId?: string; text: string; projectId?: string; sourceThreadId?: string }
+  | { kind: 'forget'; view?: BotMemoryView; id: string; revision: number; memoryId: string }
+export type BotStoreResult = { profiles: BotProfile[]; memories?: BotMemory[]; canAddMemory?: boolean; savedId?: string }
 export type BotBindInput = {
   projectId: string
   threadId: string

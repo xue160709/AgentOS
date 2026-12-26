@@ -91,7 +91,10 @@ require('node:readline').createInterface({input:process.stdin}).on('line',line=>
   )
   backends[id] = {
     enabled: true,
-    models: process.argv.includes('--group') && id === 'antigravity' ? [model, 'claude-opus-5-5-high'] : [model],
+    // Ambiguity requires two distinct families. Effort levels of the same model
+    // collapse to one guest, and a unique match is selected automatically.
+    models: process.argv.includes('--group') && id === 'antigravity'
+      ? [model, 'claude-opus-5-5-high', 'claude-opus-4-6-high'] : [model],
     defaultModel: model,
     executablePath,
   }
@@ -139,6 +142,13 @@ write(join(profile, 'chat-workspace.json'), {
 app.setPath('userData', profile)
 app.setPath('sessionData', profile)
 app.setPath('home', home)
+if (process.env.COLLAB_HEADLESS === '1') {
+  app.setActivationPolicy?.('prohibited')
+  app.dock?.hide()
+  app.on('browser-window-created', (_, window) => {
+    window.show = window.showInactive = () => {}
+  })
+}
 process.env.HOME = home
 for (const key of ['CODEX_HOME', 'CLAUDE_CONFIG_DIR', 'DSH_HOME', 'VITE_DEV_SERVER_URL']) delete process.env[key]
 const schemes = [

@@ -12,7 +12,7 @@ import './bot-workspace.css'
 
 const NewGroup = lazy(() => import('./BotGroupDialog').then(module => ({ default: module.BotGroupDialog })))
 const Manager = lazy(() => import('./BotManager').then(module => ({ default: module.BotManager })))
-type Panel = Pick<BotManagerProps, 'initialId' | 'initialTab' | 'suggestion'>
+type Panel = Pick<BotManagerProps, 'initialId' | 'initialTab' | 'suggestion' | 'memoryQuery'>
 type BotActions = {
   profiles: BotProfile[]
   workspace: WorkspaceMetadataState
@@ -29,6 +29,7 @@ export function useBots() { return useContext(Context) }
 
 type Props = {
   enabled: boolean
+  settingsOpen: boolean
   workspace: WorkspaceMetadataState
   chatRef: RefObject<ChatPageHandle | null>
   intent: { current: number }
@@ -40,11 +41,12 @@ type Props = {
   children: ReactNode
 }
 
-export function BotWorkspace({ enabled, workspace, chatRef, intent, refresh, create, onLocation, onSelect, isBusy, children }: Props) {
+export function BotWorkspace({ enabled, settingsOpen, workspace, chatRef, intent, refresh, create, onLocation, onSelect, isBusy, children }: Props) {
   const { t, locale } = useI18n()
   const [profiles, setProfiles] = useState<BotProfile[]>([])
   const [panel, setPanel] = useState<Panel>()
-  const [group, setGroup] = useState<{bot?:string}>()
+  const [group, setGroup] = useState<{bot?:string; projectId:string; paused?:boolean}>()
+  const pauseGroup = () => setGroup(draft => draft ? {...draft, paused:true} : undefined)
   const [loaded, setLoaded] = useState(false)
   const [pending, setPending] = useState(false)
   const [issue, setIssue] = useState('')
@@ -87,7 +89,7 @@ export function BotWorkspace({ enabled, workspace, chatRef, intent, refresh, cre
   }
   const select = (id: string) => {
     setPanel(undefined)
-    setGroup(undefined)
+    pauseGroup()
     onSelect(id)
     requestAnimationFrame(() => void chatRef.current?.focusComposer())
   }
@@ -123,11 +125,13 @@ export function BotWorkspace({ enabled, workspace, chatRef, intent, refresh, cre
   })
   const projects = workspace.projects.filter(p => !isBotHome(p.id))
   const groupProject = projects.find(p=>p.id===workspace.activeProjectId && !p.pathMissing) ?? projects.find(p=>!p.pathMissing)
-  const newGroup = groupProject && window.desktop?.collaborate ? (bot?:string) => setGroup({bot}) : undefined
+  const newGroup = groupProject && window.desktop?.collaborate ? (bot?:string) =>
+    setGroup(draft => draft ? {...draft, paused:false} : {bot, projectId:groupProject.id}) : undefined
   return <Context.Provider value={{profiles, workspace, pending, loaded, chat, bind, select, newGroup, open: (value = {}) => setPanel(value)}}>
     {children}
-    {group && groupProject && <Suspense fallback={null}>
-      <NewGroup profiles={profiles} projects={projects} initialProjectId={groupProject.id} initialBot={group.bot}
+    {group && <Suspense fallback={null}>
+      <NewGroup profiles={profiles} projects={projects} initialProjectId={group.projectId} initialBot={group.bot}
+        suspended={!!group.paused || settingsOpen || !!panel} onPause={pauseGroup} onProfiles={setProfiles}
         onClose={()=>setGroup(undefined)}
         onAdd={()=>setPanel({initialTab:'new'})}
         onCreated={async (projectId,threadId)=>{

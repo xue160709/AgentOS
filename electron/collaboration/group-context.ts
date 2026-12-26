@@ -19,7 +19,21 @@ export function publicContext(items: TranscriptItem[]) {
 }
 
 export function discussionSnapshot(items: TranscriptItem[], round: string) {
-  const { turns, through } = discussionTurns(items, round)
+  // The broker owns this boundary. Apply it before ranking/compaction, including
+  // future directed turns and interrupted restarts whose messages are skipped.
+  let start = -1
+  for (let i = items.length - 1; i >= 0; i--) {
+    const item = items[i]
+    if (item.type === 'message' && item.group?.kind === 'request' && item.group.reopenAfter && !item.group.copied) {
+      start = i
+      break
+    }
+  }
+  const history = discussionTurns(items, round)
+  const { through } = history
+  const turns = start < 0 ? history.turns : discussionTurns(
+    items.slice(start).filter(i => i.type === 'message' && i.group && !i.group.copied), round,
+  ).turns
   const request = turns.find(({ message: m }) => m.group?.round === round && m.group.kind === 'request')
   if (!request) throw new Error('changed')
   // The goal is already carried separately in the prompt. Count it once and preserve it in full.

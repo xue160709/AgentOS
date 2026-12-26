@@ -59,6 +59,8 @@ export type RuntimeChatBrokerOptions = {
   onTerminal?: (route: ChatBrokerRequestRoute, requestId: string, phase: 'succeeded' | 'failed' | 'cancelled') => void | Promise<void>
 }
 
+type CreationContext = { creation: true; canStart?: () => boolean }
+
 type RuntimeAuthorityResult = { ok: true; scope: ResolvedRuntimeChatScope } | { ok: false; error: ReturnType<typeof projectChatError> }
 
 /** Runtime facade 只操作 R3-01 collection；Project workspace 永远不是它的 fallback。 */
@@ -140,7 +142,7 @@ export class RuntimeChatBroker {
     })
   }
 
-  createThread(authority: RuntimeChatAuthority, input: CreateRuntimeChatThreadInput): Promise<ProjectChatResult<{ threadId: string; runtimeThreadRevision: number }>> {
+  createThread(authority: RuntimeChatAuthority, input: CreateRuntimeChatThreadInput, source: 'user' | 'app-command' = 'user'): Promise<ProjectChatResult<{ threadId: string; runtimeThreadRevision: number }>> {
     return this.options.core.enqueue(async () => {
       const authorized = this.authorize(authority, true); if (!authorized.ok) return authorized
       const title = input.title.trim(); if (!title) return this.fail('invalid-argument', 'Thread title is required.')
@@ -149,7 +151,7 @@ export class RuntimeChatBroker {
         id: this.createId('runtime-thread'), purpose: 'runtime-development', runtimeScopeId: authority.runtimeScopeId,
         runtimeDefinitionId: authorized.scope.runtimeDefinitionId, runtimeOwner: authorized.scope.runtimeOwner,
         ...(authorized.scope.projectAppId ? { projectAppId: authorized.scope.projectAppId } : {}),
-        title, createdAt: now, updatedAt: now, creationSource: { kind: 'user' }, chatState: { model: 'Claude Agent', cwd: authorized.scope.cwd, items: [] },
+        title, createdAt: now, updatedAt: now, creationSource: { kind: source }, chatState: { model: 'Claude Agent', cwd: authorized.scope.cwd, items: [] },
       }
       const saved = await this.options.store.save({ ...state, runtimeDevelopmentThreads: [thread, ...state.runtimeDevelopmentThreads] }, state.runtimeThreadRevision)
       this.broadcastSnapshot(authority.runtimeScopeId)
@@ -157,7 +159,7 @@ export class RuntimeChatBroker {
     })
   }
 
-  async submitRun(authority: RuntimeChatAuthority, input: SubmitRuntimeChatRunInput): Promise<ProjectChatResult<{ requestId: string }>> {
+  async submitRun(authority: RuntimeChatAuthority, input: SubmitRuntimeChatRunInput, context?: CreationContext): Promise<ProjectChatResult<{ requestId: string }>> {
     if (this.options.prepare) {
       const pick = input.modelPick ?? this.thread(this.options.store.read(), authority.runtimeScopeId, input.threadId)?.chatState.modelPick
       if (pick?.backendId === 'deepseek-harness') {
@@ -165,7 +167,7 @@ export class RuntimeChatBroker {
         if (issue) return this.fail('invalid-argument', issue)
       }
     }
-    return this.options.core.enqueue(() => this.submit(authority, input))
+    return this.options.core.enqueue(() => this.submit(authority, input, context))
   }
 
   forkThread(authority: RuntimeChatAuthority, input: ForkRuntimeChatThreadInput): Promise<ProjectChatResult<{ threadId: string; runtimeThreadRevision: number }>> {
@@ -278,11 +280,17 @@ export class RuntimeChatBroker {
   onWebContentsUnavailable(webContentsId: number): Promise<void> { return this.options.core.refreshPromptOwners('runtime', undefined, webContentsId) }
   idle(): Promise<void> { return this.options.core.idle() }
 
-  private async submit(authority: RuntimeChatAuthority, input: SubmitRuntimeChatRunInput): Promise<ProjectChatResult<{ requestId: string }>> {
+  private async submit(authority: RuntimeChatAuthority, input: SubmitRuntimeChatRunInput, creation?: CreationContext): Promise<ProjectChatResult<{ requestId: string }>> {
     const authorized = this.authorize(authority, true); if (!authorized.ok) return authorized
     if (this.options.developmentCoordinator && !this.options.developmentCoordinator.canSubmit(authority)) return this.fail('thread-busy', 'Runtime development is ending.', true)
     const state = this.options.store.read(); const thread = this.thread(state, authority.runtimeScopeId, input.threadId)
     if (!thread || thread.archivedAt) return this.fail('thread-not-found', 'Thread not found.')
+    // 此标记只来自 Main。用写队列内的最新事实保护另一窗口已经提交的内容。
+    if (creation?.canStart && !creation.canStart()) return this.fail('thread-busy', 'Project is busy.')
+    if (creation && (thread.creationSource.kind !== 'app-command' || thread.chatState.items.length ||
+      thread.projectAppId || authorized.scope.runtimeDefinitionId || !input.modelPick || this.permissionMode() === 'plan')) {
+      return this.fail('invalid-argument', 'Creation conditions changed.')
+    }
     if (!input.text.trim() && !input.attachments?.length) return this.fail('invalid-argument', 'Run text is required.')
     if (this.busy(authority.runtimeScopeId, thread.id)) return this.fail('thread-busy', 'Thread already has an active run.')
     if (implicitBackendSwitch(thread.chatState, input.modelPick)) return this.fail('invalid-argument', '请先在原 Claude 线程中确认新的后端和模型。')
@@ -322,13 +330,15 @@ export class RuntimeChatBroker {
     const history = buildHandoffContext(thread.chatState.items) ?? input.handoffContext?.trim().slice(-12000)
     const effectiveHandoffContext = persisted.chatState.sessionId ? undefined : history
     await this.options.store.save({ ...state, runtimeDevelopmentThreads: state.runtimeDevelopmentThreads.map((candidate) => candidate.id === thread.id ? persisted : candidate) }, state.runtimeThreadRevision)
-    return this.submitAccepted(authority, authorized.scope, persisted, input.text, attachments, effectiveHandoffContext, now, persisted.chatState.sessionId ? history : undefined)
+    return this.submitAccepted(authority, authorized.scope, persisted, input.text, attachments, effectiveHandoffContext, now, persisted.chatState.sessionId ? history : undefined, creation ? thread : undefined)
   }
 
-  private async submitAccepted(authority: RuntimeChatAuthority, scope: ResolvedRuntimeChatScope, thread: RuntimeDevelopmentThread, text: string, attachments: SubmitRuntimeChatRunInput['attachments'], handoffContext: string | undefined, now: number, retryHandoffContext?: string): Promise<ProjectChatResult<{ requestId: string }>> {
+  private async submitAccepted(authority: RuntimeChatAuthority, scope: ResolvedRuntimeChatScope, thread: RuntimeDevelopmentThread, text: string, attachments: SubmitRuntimeChatRunInput['attachments'], handoffContext: string | undefined, now: number, retryHandoffContext?: string, beforeCreation?: RuntimeDevelopmentThread): Promise<ProjectChatResult<{ requestId: string }>> {
     const pending = this.createId('pending-run'); const permissionMode = this.permissionMode()
+    let submitted: { requestId: string }
     try {
-      const submitted = await this.options.core.submit({
+      if (beforeCreation && permissionMode === 'plan') throw new Error('runtime-creation-read-only')
+      submitted = await this.options.core.submit({
         scopeKind: 'runtime', scopeId: authority.runtimeScopeId, threadId: thread.id,
         routeGeneration: scope.routeGeneration, developmentGeneration: scope.developmentGeneration, startedAt: now,
       }, {
@@ -339,12 +349,20 @@ export class RuntimeChatBroker {
         projectRuntimePrompt: scope.runtimeOwner.kind === 'project', projectApp: Boolean(scope.projectAppId),
         permissionMode, runtimeRoot: scope.runtimeRoot,
       }, pending)
-      this.broadcastSnapshot(authority.runtimeScopeId); return { ok: true, value: { requestId: submitted.requestId } }
     } catch {
       const state = this.options.store.read(); const failedAt = this.now()
+      if (beforeCreation) {
+        // 自动创建是一次受控投递，未受理的预写消息不能阻止下次重试。普通聊天仍保留失败记录。
+        await this.options.store.save({ ...state, runtimeDevelopmentThreads: state.runtimeDevelopmentThreads.map(candidate =>
+          candidate.id === thread.id ? beforeCreation : candidate) }, state.runtimeThreadRevision)
+        this.broadcastSnapshot(authority.runtimeScopeId)
+        return this.fail('sdk-submit-failed', 'Unable to submit the creation request.')
+      }
       await this.options.store.save({ ...state, runtimeDevelopmentThreads: state.runtimeDevelopmentThreads.map((candidate) => candidate.id !== thread.id ? candidate : { ...candidate, updatedAt: failedAt, chatState: { ...candidate.chatState, items: [...candidate.chatState.items, { type: 'message', id: `assistant-${pending}`, role: 'assistant', content: 'Unable to submit the run.', status: 'error', createdAt: now, startedAt: now, completedAt: failedAt, durationMs: Math.max(0, failedAt - now) }] } }) }, state.runtimeThreadRevision)
       this.broadcastSnapshot(authority.runtimeScopeId); return this.fail('sdk-submit-failed', 'Unable to submit the run.')
     }
+    this.broadcastSnapshot(authority.runtimeScopeId)
+    return { ok: true, value: { requestId: submitted.requestId } }
   }
 
   private mutateThread(authority: RuntimeChatAuthority, input: RuntimeChatThreadInput, mutate: (thread: RuntimeDevelopmentThread, now: number) => RuntimeDevelopmentThread, requireIdle = false): Promise<ProjectChatResult<void>> {

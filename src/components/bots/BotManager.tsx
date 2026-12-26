@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
-import type { BotDraft, BotProfile, BotStoreCommand, BotStoreResult } from '../../bot-profiles'
+import { botMemoryView, type BotDraft, type BotMemoryView, type BotProfile, type BotStoreCommand, type BotStoreResult } from '../../bot-profiles'
 import { IconInline } from '../../icon-inline'
 import { useI18n } from '../../i18n/i18n'
 import { backendDisplayName, modelPickFromRow, resolveBackendId, sameModelPick } from '../../model-pick'
@@ -7,6 +7,7 @@ import { useCatalog } from '../collaboration/models'
 import type { ThreadMetadata, WorkspaceProject } from '../types'
 import { botError, draftOf, modelOptions, nameError, type MemoryDraft } from './editor'
 import { BotMemories } from './BotMemories'
+import { useBots } from './BotWorkspace'
 import './bot-manager.css'
 
 export type BotManagerProps = {
@@ -15,6 +16,7 @@ export type BotManagerProps = {
   threads: ThreadMetadata[]
   initialId?: string
   initialTab?: 'profile' | 'memory' | 'new'
+  memoryQuery?: string
   suggestion?: { text: string; sourceThreadId: string; projectId?: string }
   onClose: () => void
   onProfiles: (profiles: BotProfile[]) => void
@@ -57,12 +59,17 @@ function ConfirmAction({ request, close }: { request: Confirm; close: () => void
 }
 
 export function BotManager({
-  profiles, projects, threads, initialId, initialTab, suggestion, onClose, onChat, onProfiles, onOpenThread,
+  profiles, projects, threads, initialId, initialTab, suggestion, memoryQuery, onClose, onChat, onProfiles, onOpenThread,
 }: BotManagerProps) {
   const { locale } = useI18n()
   const tr = (zh: string, en: string) => locale === 'zh' ? zh : en
+  const activeProjectId = useBots()?.workspace.activeProjectId
+  // 切换 Bot 时沿用用户刚选的项目范围，避免回到当前项目并展示意外的记忆。
+  const [memoryScope, setMemoryScope] = useState<BotMemoryView>(() =>
+    botMemoryView(projects.find(p => !p.pathMissing && p.id === activeProjectId)?.id))
+  const [search, setSearch] = useState(memoryQuery ?? '')
   const [page, setPage] = useState<Page>(() => ({
-    id: initialTab === 'new' ? undefined : initialId ?? (suggestion ? undefined : profiles.find(p => !p.archived)?.id),
+    id: initialTab === 'new' ? undefined : initialId ?? (suggestion || initialTab === 'memory' ? undefined : profiles.find(p => !p.archived)?.id),
     memory: initialTab === 'memory' || !!suggestion, suggestion,
   }))
   const [dirty, setDirty] = useState(false)
@@ -139,7 +146,7 @@ export function BotManager({
     <button key={p.id} type="button" className="bot-manager-entry" data-testid="bot-entry"
       data-mm-label={tr('管理 Bot ' + p.name, 'Manage bot ' + p.name)} data-bot-id={p.id}
       disabled={busy} aria-current={page.id === p.id} title={p.name + ' · ' + p.role}
-      onClick={() => { if (p.id !== page.id) guard(() => show({ id: p.id })) }}>
+      onClick={() => { if (p.id !== page.id) guard(() => show({ id: p.id, memory: page.memory })) }}>
       <span aria-hidden="true">{Array.from(p.name)[0]}</span>
       <span><strong>{p.name}</strong><small>{p.role}</small></span>
     </button>
@@ -187,7 +194,7 @@ export function BotManager({
                   </button>
                 })}
               </div>
-            ) : <h2>{page.copy ? tr('复制为新 Bot', 'Duplicate bot') : tr('添加 Bot', 'Add bot')}</h2>}
+            ) : <h2>{page.memory ? tr('查找 Bot 记忆', 'Find bot memories') : page.copy ? tr('复制为新 Bot', 'Duplicate bot') : tr('添加 Bot', 'Add bot')}</h2>}
             <button type="button" className="btn btn-toolbar" aria-label={close} title={close} data-testid="bot-close"
               data-mm-label={close}
               disabled={busy} onClick={() => guard(onClose)}><IconInline name="x" /></button>
@@ -196,8 +203,11 @@ export function BotManager({
             aria-labelledby={bot ? 'bot-tab-' + (page.memory ? 'memory' : 'profile') : undefined}>
             {(page.id || page.suggestion) && !bot ? (
               <p role="alert">{tr('找不到这位 Bot。请选择其他助手。', 'Bot unavailable. Please choose another bot.')}</p>
+            ) : page.memory && !bot ? (
+              <p role="status">{tr('请选择一位 Bot，再按项目查找。群聊不读取这些记忆。', 'Select a bot, then choose a project. Group chats never read these memories.')}</p>
             ) : bot && page.memory ? (
               <BotMemories {...actions} bot={bot} projects={projects} threads={threads} suggestion={page.suggestion}
+                view={memoryScope} setView={setMemoryScope} query={search} setQuery={setSearch}
                 openThread={id => guard(() => { onClose(); onOpenThread(id) })} />
             ) : (
               <ProfileForm {...actions} bot={bot} copy={page.copy} profiles={profiles}

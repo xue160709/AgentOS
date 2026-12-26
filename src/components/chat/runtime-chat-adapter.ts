@@ -24,6 +24,7 @@ export function runtimeChatApi(): RuntimeChatAPI | undefined {
 export function createRuntimeChatBridge(): ChatBridge {
   return {
     kind: 'runtime',
+    bindDrafts: () => async request => runtimeChatApi()?.composerDraft(request),
     createThread: async (input) => runtimeChatApi()?.createThread(input),
     submitRun: async (input) => runtimeChatApi()?.submitRun(input),
     forkThread: async (input) => runtimeChatApi()?.forkThread(input),

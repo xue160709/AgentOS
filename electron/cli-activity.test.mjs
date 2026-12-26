@@ -92,6 +92,21 @@ function temp(t) {
   t.after(() => rmSync(home, { recursive: true, force: true }))
   return home
 }
+test('UX-19 application exit stops the recent index once, refuses late reads and preserves late usage', async t => {
+  const home = temp(t)
+  const script = join(home, 'delayed.cjs')
+  appendFileSync(script, 'require("node:worker_threads").parentPort.on("message", () => {})')
+  const service = new ActivityService(home, home, script, () => [])
+  t.after(() => service.close())
+  const pending = assert.rejects(service.list({}), /activity unavailable/)
+  const stop = service.close()
+  assert.equal(service.close(), stop)
+  await Promise.all([stop, pending])
+  await assert.rejects(service.list({}), /activity unavailable/)
+  const receipt = { session: 'fixture', model: 'offline', counts: { total: 1 } }
+  service.record(receipt)
+  assert.deepEqual(JSON.parse(readFileSync(join(home, 'token-receipts.jsonl'), 'utf8')), receipt)
+})
 async function catalogFor(t) {
   const home = temp(t)
   const now = Date.now()

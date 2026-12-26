@@ -352,6 +352,40 @@ button.app-file-tree-row {
   gap: calc(var(--spacing) * 1);
 }
 
+.project-file-preview-find {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--spacing);
+  padding: calc(var(--spacing) * 2) calc(var(--spacing) * 3);
+  border-bottom: 1px solid var(--color-token-border-light);
+  color: var(--color-token-text-secondary);
+  font-size: var(--text-sm);
+  font-variant-numeric: tabular-nums;
+}
+
+.project-file-preview-find input {
+  flex: 1 1 120px;
+  min-width: 0;
+  height: 32px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--color-token-border);
+  color: var(--color-token-text-primary);
+  background: var(--color-token-main-surface-primary);
+  font: inherit;
+  padding: 0 calc(var(--spacing) * 2);
+}
+
+.project-file-preview-find input:focus {
+  outline: 2px solid var(--color-focus-border);
+}
+
+.project-file-preview-text mark {
+  color: var(--color-token-text-primary);
+  background: var(--color-token-warning-background);
+  outline: 1px solid var(--color-token-warning-foreground);
+}
+
 .project-file-preview-chip {
   display: inline-flex;
   align-items: center;

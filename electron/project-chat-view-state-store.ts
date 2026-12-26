@@ -69,8 +69,13 @@ export class ProjectChatViewStateStore {
       updatedAt: this.now(),
     }
     if (Object.prototype.hasOwnProperty.call(patch, 'selectedThreadId')) {
-      if (typeof patch.selectedThreadId === 'string' && patch.selectedThreadId.trim()) next.selectedThreadId = patch.selectedThreadId.trim()
-      else delete next.selectedThreadId
+      if (typeof patch.selectedThreadId === 'string' && patch.selectedThreadId.trim()) {
+        next.selectedThreadId = patch.selectedThreadId.trim()
+        delete next.newThreadSelected
+      } else {
+        delete next.selectedThreadId
+        next.newThreadSelected = true
+      }
     }
     if (Object.prototype.hasOwnProperty.call(patch, 'bounds')) {
       if (patch.bounds) next.bounds = this.resolveBounds(patch.bounds)
@@ -102,6 +107,7 @@ export class ProjectChatViewStateStore {
     if (!raw || raw.schemaVersion !== 1 || raw.projectId !== projectId) return state
     if (typeof raw.draft === 'string' && raw.draft.length <= MAX_DRAFT_LENGTH) state.draft = raw.draft
     if (typeof raw.selectedThreadId === 'string' && raw.selectedThreadId.trim()) state.selectedThreadId = raw.selectedThreadId.trim()
+    if (!state.selectedThreadId && raw.newThreadSelected === true) state.newThreadSelected = true
     if (isFiniteNumber(raw.externalTaskSeenAt)) state.externalTaskSeenAt = raw.externalTaskSeenAt
     if (isFiniteNumber(raw.updatedAt)) state.updatedAt = raw.updatedAt
     if (raw.bounds) state.bounds = this.resolveBounds(raw.bounds)

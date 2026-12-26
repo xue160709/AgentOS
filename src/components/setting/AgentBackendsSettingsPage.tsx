@@ -148,14 +148,26 @@ export function AgentBackendsSettingsPage() {
       setUnavailable(true)
     }
   }
-  const focusTool = (id: Id) => {
-    setActive(id)
+  const revealTool = (id: Id) => {
     requestAnimationFrame(() => {
       const el = document.getElementById('model-tool-' + id)
-      el?.scrollIntoView({ block: 'nearest' })
-      el?.querySelector<HTMLButtonElement>('button:not(:disabled)')?.focus({ preventScroll: true })
+      if (!el) return
+      const action = el.querySelector<HTMLElement>('[data-tool-next]:not(:disabled)')
+        ?? el.querySelector<HTMLElement>('button:not(:disabled)')
+      ;(action ?? el).scrollIntoView({ block: 'nearest' })
+      action?.focus({ preventScroll: true })
     })
   }
+  const focusTool = (id: Id) => {
+    setActive(id)
+    revealTool(id)
+  }
+  // 首次打开时，哈希变化可能早于异步配置返回。只在工具行首次可用时补定位。
+  const ready = Boolean(settings)
+  useEffect(() => {
+    const id = requested()
+    if (ready && id) revealTool(id)
+  }, [ready])
   useEffect(() => {
     if (confirm) dialog.current?.showModal()
     else dialog.current?.close()
@@ -353,6 +365,13 @@ export function AgentBackendsSettingsPage() {
                       : id === 'claude-code',
                   )
                   const more = t('settings.tools.more', { name: label })
+                  const signIn = !missing && config.enabled && needsLogin && id !== 'deepseek-harness' && (
+                    <button className="btn btn-secondary btn-compact" data-tool-next=""
+                      data-mm-label={t('settings.tools.login', { name: label })} type="button" disabled={busy}
+                      onClick={() => void command('login', id)}>
+                      {t('settings.tools.login', { name: label })}
+                    </button>
+                  )
                   const toggle = () => {
                     void autoSave.flush()
                     setPersonal(undefined)
@@ -401,6 +420,7 @@ export function AgentBackendsSettingsPage() {
                           </span>
                         </div>
                         <div className="model-tool-actions">
+                          {!selected && signIn}
                           {missing && manage}
                           {canCancel ? (
                             <button
@@ -418,6 +438,7 @@ export function AgentBackendsSettingsPage() {
                                 type="button"
                                 className="btn btn-secondary btn-compact model-tool-action"
                                 data-testid={action + '-' + id}
+                                data-tool-next={missing ? '' : undefined}
                                 data-mm-label={t(`settings.tools.${action}`) + ' ' + label}
                                 onClick={() =>
                                   manual && !missing
@@ -436,6 +457,7 @@ export function AgentBackendsSettingsPage() {
                                 type="checkbox"
                                 className="settings-switch-input"
                                 role="switch"
+                                data-tool-next={!config.enabled ? '' : undefined}
                                 aria-label={t('settings.cli.enable', { name: label })}
                                 data-mm-label={t('settings.cli.enable', { name: label })}
                                 checked={config.enabled}
@@ -499,17 +521,7 @@ export function AgentBackendsSettingsPage() {
                       {selected && (
                         <div className="model-tool-panel" id={'panel-' + id}>
                           <div className="model-tool-actions">
-                            {!missing && config.enabled && needsLogin && id !== 'deepseek-harness' && (
-                              <button
-                                className="btn btn-secondary btn-compact"
-                                data-mm-label={t('settings.tools.login', { name: label })}
-                                type="button"
-                                disabled={busy}
-                                onClick={() => void command('login', id)}
-                              >
-                                {t('settings.tools.login', { name: label })}
-                              </button>
-                            )}
+                            {signIn}
                             {!missing && config.enabled && id !== 'antigravity' && (
                               <button
                                 className="btn btn-secondary btn-compact"

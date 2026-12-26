@@ -123,11 +123,12 @@ async function chat(kind) {
 
     threadRunStates:{},chatBridge:bridge,projectChatSnapshots:store,projectChatEnabled:true,agentMode:{enabled:false},
     onStatusChange:noop,onRefreshAgentStatus:noop,hiddenSkillPaths:[],onThreadChatStateChange:noop,
-    projectWindow:kind==='main'?undefined:{draft:'',onDraftChange:noop}}
+    projectWindow:kind!=='main'}
   threadChatStore.set('t',{model:'same',modelPick,items:[{id:'msg',type:'message',role:'user',status:'done',content:'old-history'}]})
+  let generation=0
   const render=()=>root.render(<I18nProvider>
     <MultimodalProvider config={agentOsMultimodalConfig} resolverMode="rule-first" language="zh-CN" device="desktop">
-      <ChatPage key={kind} {...props}/>
+      <ChatPage key={kind+generation} {...props}/>
     </MultimodalProvider>
   </I18nProvider>)
   render(); await wait();await wait()
@@ -366,12 +367,79 @@ async function chat(kind) {
   ]})
   await wait()
   const retryInput=find('#chat-form textarea')
-  check(!find('.composer-restore') && retryInput.value==='legacy-draft','retry would overwrite draft')
+  const recover = action => find(`#chat-transcript .chat-recovery [data-recovery="${action}"]`)
+  let copied
+  Object.defineProperty(navigator, 'clipboard', { configurable:true, value:{ writeText: async value => { copied=value } } })
+  check(recover('restore') && retryInput.value==='legacy-draft','recovery disappeared behind a draft')
+  await click(recover('copy'))
+  check(copied==='recover me' && retryInput.value==='legacy-draft','copy touched draft or copied the failure')
+  await click(recover('restore'))
+  await shot('recover-failed')
+  await click(recover('cancel'))
+  check(retryInput.value==='legacy-draft' && submitted.length===3,'cancelling recovery changed a draft')
+  await click(recover('restore'))
+  await click(recover('append'))
+  check(retryInput.value==='legacy-draft\n\nrecover me' && submitted.length===3,'append lost text or resent')
+  await click(recover('restore'))
+  await click(recover('replace'))
+  check(retryInput.value==='legacy-draft\n\nrecover me','replace skipped confirmation')
+  await key(recover('cancel'),'Escape')
+  check(retryInput.value==='legacy-draft\n\nrecover me' && recover('restore'),'Escape changed draft')
+  await click(recover('restore'))
+  await click(recover('replace'))
+  await click(recover('confirm'))
+  check(retryInput.value==='recover me' && submitted.length===3,'confirmed replace did not restore original')
   await change(retryInput,'')
-  check(find('.composer-restore'),'failed response lacks retry action')
-  await click(find('.composer-restore'))
-  check(retryInput.value==='recover me' && document.activeElement===retryInput && submitted.length===3 && !find('.composer-restore'),
+  await click(recover('restore'))
+  check(retryInput.value==='recover me' && document.activeElement===retryInput && submitted.length===3 && !recover('restore'),
     'retry should restore only the original text, without resending')
+  await click(find('#btn-send'))
+  await until(()=>submitted.length>3,'manual retry did not submit')
+  check(submitted.length===4 && submitted[3].text==='recover me' && !retryInput.value,
+    'manual retry must submit exactly once and clear only the accepted draft')
+  includeImage=false
+  threadChatStore.set('t',{model:'same',modelPick,items:[
+    {...message('file-question','retry this file'),attachments:[{id:'old-ref',kind:'text',name:'previous.txt',size:8,path:'',mimeType:'text/plain'}]},
+    {...message('file-error','offline','assistant'),status:'error'},
+  ]})
+  await wait()
+  check(recover('files') && !find('.composer-attachment'),'lost reselect action or silently reattached a file')
+  await click(recover('files'))
+  await change(retryInput,'new draft')
+  await click(recover('restore'))
+  await click(recover('replace'))
+  await change(retryInput,'edited during confirmation')
+  check(!recover('confirm') && all('.composer-attachment').length===2,'stale confirmation could overwrite edits')
+  await click(recover('restore'))
+  await click(recover('append'))
+  check(all('.composer-attachment').length===2 && retryInput.value==='edited during confirmation\n\nretry this file',
+    'append removed current files')
+  await click(recover('restore'))
+  await click(recover('replace'))
+  await click(recover('confirm'))
+  check(!find('.composer-attachment') && retryInput.value==='retry this file' && submitted.length===4,
+    'replace kept unrelated files or sent automatically')
+  // A slow or failed draft read must not be bypassed via controls next to
+  // the failed turn. Copy stays available without writing to the draft.
+  let releaseDraft, writes=0, reads=0
+  bridge.bindDrafts = () => async request => {
+    if(request.op!=='read'){writes++;return ok(null)}
+    if(++reads===1) return new Promise(resolve=>{releaseDraft=resolve})
+    return ok({version:'saved-v1',text:'not yet loaded',references:[]})
+  }
+  generation++
+  render()
+  await until(()=>releaseDraft && recover('restore'),'delayed read never started')
+  check(recover('restore').disabled && recover('files').disabled,'restored over loading draft')
+  await click(recover('copy'))
+  check(copied==='retry this file' && !writes,'copy during hydration edited draft')
+  releaseDraft({ok:false,error:{code:'internal-error',message:'read failed'}})
+  const retrySelector='.composer-notices button[data-mm-label="重试读取"]'
+  await until(()=>find(retrySelector),'missing draft retry')
+  check(recover('restore').disabled && recover('files').disabled && !writes,'restored over unread draft')
+  await click(find(retrySelector))
+  await until(()=>!recover('restore')?.disabled && find('#chat-input').value==='not yet loaded','retry did not unlock')
+  check(reads===2 && !writes && submitted.length===4,'restore check sent or overwrote the saved draft')
   passed.push('PASS '+kind+' · '+innerWidth+'px · grouped controls, permissions, @ references, message range, scope, menus, IME, stale reader, local commands, focus, expiry, cancellation, handoff, attachments, direct command, question, denial, stop, late stop, dsh retry, failed selection, image correction, legacy isolation, restore failed prompt')
 }
 async function probe(){

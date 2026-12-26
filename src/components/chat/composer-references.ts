@@ -1,8 +1,33 @@
 import type { ClaudeChatAttachment } from '../../claude-chat-types'
+import type { DraftReference } from '../../composer-draft'
+import type { ProjectChatAttachment } from '../../project-chat-contract'
+import { sourcePath } from '../../project-folder-files'
 import { HANDOFF_MAX_CHARS, HANDOFF_MAX_MESSAGES } from '../../chat-handoff'
 import type { RecentChat } from '../../cli-activity'
 import type { ChatMessageItem, TranscriptItem, ThreadMetadata, WorkspaceProject } from '../types'
 import { backendDisplayName } from '../../model-pick'
+
+// 编辑时保留来源，构建请求时附件上没有草稿字段。未授权的任意路径、剪贴板内容都只在内存中使用。
+const sources = new WeakMap<ClaudeChatAttachment, DraftReference>()
+export function draftReference(file: ClaudeChatAttachment): DraftReference {
+  return sources.get(file) ?? { kind: 'reselect' }
+}
+
+export function quoteFile(attachment: ProjectChatAttachment, ref: { folderId?: string; folderLabel?: string; relativePath: string }) {
+  const displayPath = sourcePath(ref)
+  const { folderId, folderLabel, relativePath } = ref
+  const preview = displayPath.length > 160 && folderLabel
+    ? folderLabel.slice(0, 48) + '/…/' + relativePath.slice(-109)
+    : displayPath.slice(-160)
+  const text = attachment.kind === 'text' ? displayPath + '\n\n' + attachment.text : undefined
+  const file: ClaudeChatAttachment = {
+    ...attachment, path: '', id: 'file-ref-' + crypto.randomUUID(), preview,
+    ...(folderLabel ? { name: folderLabel + ' · ' + attachment.name } : {}),
+    ...(text ? { text, size: new TextEncoder().encode(text).length } : {}),
+  }
+  sources.set(file, { kind: 'file', relativePath, ...(folderId ? { folderId } : {}) })
+  return file
+}
 
 export type SourceChat = {
   key: string
@@ -91,5 +116,6 @@ export function quoteChat(draft: ReferenceDraft, selected: string, lang: 'zh' | 
     preview: [range, source.project, source.tool].filter(Boolean).join(' · ').slice(0, 160),
     size: new TextEncoder().encode(text).length,
   }
+  sources.set(attachment, { kind: 'chat', source: source.key, messages: chosen.map(message => message.id), single: !!selected })
   return { attachment, partial, count: chosen.length }
 }

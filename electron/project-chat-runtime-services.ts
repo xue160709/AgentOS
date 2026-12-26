@@ -45,7 +45,11 @@ export type ProjectChatScopedReadOptions = {
   realpath(input: string): Promise<string>
 }
 
-export function createProjectChatScopedReadCollaborator(options: ProjectChatScopedReadOptions) {
+type ProjectFileServices = Pick<ProjectChatScopedReadOptions, 'workspace' | 'searchProjectFiles' | 'realpath'>
+
+// Broker and legacy lookups must derive folder access from the
+// current workspace and recheck the binding after asynchronous reads.
+function createProjectFileAccess(options: ProjectFileServices) {
   const projectPath = (projectId: string, allowSecondary = false) => {
     const state = options.workspace.read()
     const project = state?.projects.find((item) => item.id === projectId)
@@ -70,6 +74,52 @@ export function createProjectChatScopedReadCollaborator(options: ProjectChatScop
     if (path.relative(root, canonical)) throw new Error('project-folder-unavailable')
     return canonical
   }
+  async function searchProjectFiles(input: SearchProjectChatFilesInput, onPartial?: () => void): Promise<ProjectChatFileSearchItem[]> {
+    const { project, folders, check } = fileScope(input.projectId)
+    if (!folders) {
+      const files = projectFiles(await options.searchProjectFiles(project.path, input.query), onPartial)
+      check()
+      return files
+    }
+    // Bound concurrency and interleave per-folder rankings so a busy primary
+    // directory doesn't hide every match in another attached repository.
+    const lists: ProjectChatFileSearchItem[][] = []
+    const query = input.query.replaceAll('\\', '/')
+    const filter = folders.find(folder => query.startsWith(folderLabel(folder, folders) + '/'))
+    const selected = filter ? [filter] : folders
+    const term = filter ? query.slice(folderLabel(filter, folders).length + 1) : query
+    for (let offset = 0; offset < selected.length; offset += 4) {
+      check()
+      const batch = await Promise.allSettled(selected.slice(offset, offset + 4).map(async folder => {
+        const root = await boundRoot(folder.path)
+        const files = projectFiles(await options.searchProjectFiles(root, term), onPartial)
+        await boundRoot(root)
+        const label = folders.length > 1 ? folderLabel(folder, folders) : undefined
+        return files.map(file => ({ ...file, folderId: folder.id, ...(label ? { folderLabel: label } : {}) }))
+      }))
+      for (const result of batch) {
+        if (result.status === 'fulfilled') lists.push(result.value)
+        else onPartial?.()
+      }
+    }
+    check()
+    if (!lists.length) throw new Error('project-folders-unavailable')
+    const files: ProjectChatFileSearchItem[] = []
+    const limit = Math.max(24, folders.length)
+    for (let i = 0; files.length < limit && lists.some(list => i < list.length); i++) {
+      for (const list of lists) if (list[i] && files.length < limit) files.push(list[i])
+    }
+    return files
+  }
+  return { projectPath, fileScope, boundRoot, searchProjectFiles }
+}
+
+export function createScopedProjectFileSearch(options: ProjectFileServices) {
+  return createProjectFileAccess(options).searchProjectFiles
+}
+
+export function createProjectChatScopedReadCollaborator(options: ProjectChatScopedReadOptions) {
+  const { projectPath, fileScope, boundRoot, searchProjectFiles } = createProjectFileAccess(options)
   // Command discovery and native status must follow the same pinned cwd as
   // submission. A missing or detached thread must never fall back to another repo.
   const conversation = (projectId: string, threadId?: string) => {
@@ -116,40 +166,7 @@ export function createProjectChatScopedReadCollaborator(options: ProjectChatScop
       await scope.check()
       return projectContext(context)
     },
-    async searchProjectFiles(input: SearchProjectChatFilesInput): Promise<ProjectChatFileSearchItem[]> {
-      const { project, folders, check } = fileScope(input.projectId)
-      if (!folders) {
-        const files = projectFiles(await options.searchProjectFiles(project.path, input.query))
-        check()
-        return files
-      }
-      // Bound concurrency and interleave per-folder rankings so a busy primary
-      // directory doesn't hide every match in another attached repository.
-      const lists: ProjectChatFileSearchItem[][] = []
-      const query = input.query.replaceAll('\\', '/')
-      const filter = folders.find(folder => query.startsWith(folderLabel(folder, folders) + '/'))
-      const selected = filter ? [filter] : folders
-      const term = filter ? query.slice(folderLabel(filter, folders).length + 1) : query
-      for (let offset = 0; offset < selected.length; offset += 4) {
-        check()
-        const batch = await Promise.allSettled(selected.slice(offset, offset + 4).map(async folder => {
-          const root = await boundRoot(folder.path)
-          const files = projectFiles(await options.searchProjectFiles(root, term))
-          await boundRoot(root)
-          const label = folders.length > 1 ? folderLabel(folder, folders) : undefined
-          return files.map(file => ({ ...file, folderId: folder.id, ...(label ? { folderLabel: label } : {}) }))
-        }))
-        for (const result of batch) if (result.status === 'fulfilled') lists.push(result.value)
-      }
-      check()
-      if (!lists.length) throw new Error('project-folders-unavailable')
-      const files: ProjectChatFileSearchItem[] = []
-      const limit = Math.max(24, folders.length)
-      for (let i = 0; files.length < limit && lists.some(list => i < list.length); i++) {
-        for (const list of lists) if (list[i] && files.length < limit) files.push(list[i])
-      }
-      return files
-    },
+    searchProjectFiles,
     async pickAttachments(input?: { allowImages?: boolean }): Promise<unknown> {
       return options.pickAttachments(input?.allowImages === true)
     },
@@ -294,8 +311,9 @@ function projectContext(raw: unknown): ProjectChatAgentContext {
   }) }
 }
 
-function projectFiles(raw: unknown): ProjectChatFileSearchItem[] {
+function projectFiles(raw: unknown, onPartial?: () => void): ProjectChatFileSearchItem[] {
   if (!record(raw) || raw.ok !== true || !Array.isArray(raw.items)) throw new Error('search-invalid')
+  if (raw.partial === true) onPartial?.()
   return raw.items.map((item) => { if (!record(item) || !strings(item, ['label', 'relativePath']) || (item.type !== 'file' && item.type !== 'directory')) throw new Error('search-invalid'); const relativePath = normalizeProjectChatRelativePath(item.relativePath); if (!relativePath) throw new Error('search-invalid'); return { label: item.label, relativePath, type: item.type } })
 }
 function record(value: unknown): value is Record<string, unknown> { return value !== null && typeof value === 'object' && !Array.isArray(value) }

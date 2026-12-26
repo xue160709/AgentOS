@@ -172,8 +172,12 @@ export class ProjectChatBroker implements ClaudeChatEventSink {
 
   /** Check inside the workspace write queue, before detaching any directory grant. */
   projectBusy(projectId: string): boolean {
-    return this.core.promptSnapshots('project', projectId).length > 0 ||
-      this.core.runSnapshots('project', projectId).some(({ phase }) => phase !== 'succeeded' && phase !== 'failed' && phase !== 'cancelled')
+    return this.busyThreadId(projectId) !== undefined
+  }
+
+  busyThreadId(projectId: string): string | undefined {
+    return this.core.promptSnapshots('project', projectId)[0]?.threadId ??
+      this.core.runSnapshots('project', projectId).find(({ phase }) => phase !== 'succeeded' && phase !== 'failed' && phase !== 'cancelled')?.threadId
   }
 
   /** The caller already holds the workspace write queue. Clear both the
@@ -380,7 +384,7 @@ export class ProjectChatBroker implements ClaudeChatEventSink {
               }
             : change.op === 'exclude'
               ? { excluded: [...(item.group.excluded ?? []), change.pick] }
-              : { closed: true }
+              : { closed: true, closedAfter: last?.id }
         items[i] = { ...item, group: { ...item.group, ...patch } }
       }
       const group = change.op === 'append' && change.message.group

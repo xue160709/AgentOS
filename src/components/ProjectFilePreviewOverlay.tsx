@@ -4,11 +4,12 @@ import { FileActions } from './WorkspaceFileActions'
  * Project file preview overlay scoped to the center workspace only.
  */
 
-import { useEffect, useMemo } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { IconInline } from '../icon-inline'
 import { useI18n } from '../i18n/i18n'
 import type { ProjectFilePreviewResult } from './types'
 import { renderMarkdown } from './chat/markdown'
+import { findPreviewMatch } from './preview-find'
 
 type ProjectFilePreviewReady = Extract<ProjectFilePreviewResult, { ok: true }>
 
@@ -22,6 +23,7 @@ export type ProjectFilePreviewOverlayState =
   | {
       status: 'ready'
       file: ProjectFilePreviewReady
+      findQuery?: string
     }
   | {
       status: 'error'
@@ -42,21 +44,62 @@ export function ProjectFilePreviewOverlay({ preview, onClose }: ProjectFilePrevi
   const relativePath = preview.status === 'ready' ? preview.file.relativePath : preview.relativePath
   const kind = preview.status === 'ready' ? preview.file.kind : null
   const size = preview.status === 'ready' ? preview.file.size : null
+  const canFind = preview.status === 'ready' && kind !== 'image'
+  const content = canFind ? preview.file.content ?? '' : ''
+  const [findQuery, setFindQuery] = useState(preview.status === 'ready' ? preview.findQuery : undefined)
+  const [matchIndex, setMatchIndex] = useState(0)
+  const findOpen = canFind && findQuery !== undefined
+  const findInput = useRef<HTMLInputElement>(null)
+  const findButton = useRef<HTMLButtonElement>(null)
+  const marker = useRef<HTMLElement>(null)
+  const match = useMemo(() => findPreviewMatch(content, findQuery ?? '', matchIndex), [content, findQuery, matchIndex])
+  const moveMatch = (step: number) => {
+    if (match.total) setMatchIndex(current => (current + step + match.total) % match.total)
+  }
+  const openFind = () => {
+    setFindQuery(current => current ?? '')
+    findInput.current?.focus()
+    findInput.current?.select()
+  }
+  const closeFind = () => {
+    setFindQuery(undefined)
+    setMatchIndex(0)
+    findButton.current?.focus()
+  }
   const markdownHtml = useMemo(() => {
     if (preview.status !== 'ready' || preview.file.kind !== 'markdown') return ''
     return renderMarkdown(preview.file.content ?? '')
   }, [preview])
 
   useEffect(() => {
+    if (findOpen) {
+      findInput.current?.focus()
+      findInput.current?.select()
+    }
+  }, [findOpen])
+
+  useEffect(() => {
+    marker.current?.scrollIntoView({ block: 'center' })
+  }, [match])
+
+  useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape' || document.querySelector('.workspace-file-menu')) return
+      if (event.isComposing || document.querySelector('.workspace-file-menu, .app-search-overlay')) return
+      if (canFind && (event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'f') {
+        event.preventDefault()
+        event.stopImmediatePropagation()
+        openFind()
+        return
+      }
+      if (event.key !== 'Escape') return
       event.preventDefault()
       event.stopImmediatePropagation()
-      onClose()
+      if (findOpen) closeFind()
+      else onClose()
     }
     window.addEventListener('keydown', onKeyDown, { capture: true })
     return () => window.removeEventListener('keydown', onKeyDown, { capture: true })
-  }, [onClose])
+  }, [onClose, canFind, findOpen])
 
   return (
     <div className="project-file-preview-overlay" onMouseDown={(event) => event.currentTarget === event.target && onClose()}>
@@ -72,6 +115,12 @@ export function ProjectFilePreviewOverlay({ preview, onClose }: ProjectFilePrevi
             </div>
           </div>
           <div className="project-file-preview-actions">
+            {canFind && (
+              <button type="button" ref={findButton} className="btn btn-toolbar" aria-expanded={findOpen}
+                aria-label={t('filePanel.find')} title={t('filePanel.find')} data-mm-label={t('filePanel.find')} onClick={openFind}>
+                <IconInline name="search" />
+              </button>
+            )}
             {preview.status === 'ready' && <FileActions target={{ source: preview.file.path, literal: true }} />}
             {kind ? <span className="project-file-preview-chip">{previewKindLabel(kind, t)}</span> : null}
             {size !== null ? <span className="project-file-preview-chip">{formatBytes(size)}</span> : null}
@@ -87,6 +136,30 @@ export function ProjectFilePreviewOverlay({ preview, onClose }: ProjectFilePrevi
             </button>
           </div>
         </header>
+
+        {findOpen && (
+          <div className="project-file-preview-find" role="search" aria-label={t('filePanel.find')}>
+            <input ref={findInput} type="search" value={findQuery}
+              aria-label={t('filePanel.find')} placeholder={t('filePanel.find')} data-mm-label={t('filePanel.find')}
+              onChange={event => { setFindQuery(event.currentTarget.value); setMatchIndex(0) }}
+              onKeyDown={event => {
+                if (event.key !== 'Enter' || event.nativeEvent.isComposing) return
+                event.preventDefault()
+                moveMatch(event.shiftKey ? -1 : 1)
+              }}
+            />
+            <span role="status">{findQuery ? (match.total ? (matchIndex + 1) + ' / ' + match.total : t('filePanel.findNone')) : ''}</span>
+            {([-1, 1, 0] as const).map(step => {
+              const label = t(step === -1 ? 'filePanel.findPrevious' : step === 1 ? 'filePanel.findNext' : 'filePanel.findClose')
+              return (
+                <button key={step} type="button" className="btn btn-toolbar" disabled={step !== 0 && match.total === 0}
+                  title={label} aria-label={label} data-mm-label={label} onClick={() => step === 0 ? closeFind() : moveMatch(step)}>
+                  <IconInline name={step === -1 ? 'arrowUp' : step === 1 ? 'arrowDown' : 'x'} />
+                </button>
+              )
+            })}
+          </div>
+        )}
 
         <div className="project-file-preview-content">
           {preview.status === 'loading' ? (
@@ -114,12 +187,14 @@ export function ProjectFilePreviewOverlay({ preview, onClose }: ProjectFilePrevi
             )
           ) : null}
 
-          {preview.status === 'ready' && preview.file.kind === 'markdown' ? (
+          {kind === 'markdown' && !findOpen ? (
             <article className="markdown-body project-file-preview-markdown" dangerouslySetInnerHTML={{ __html: markdownHtml }} />
           ) : null}
 
-          {preview.status === 'ready' && (preview.file.kind === 'text' || preview.file.kind === 'json') ? (
-            <pre className={`project-file-preview-text${preview.file.kind === 'json' ? ' is-json' : ''}`}>{preview.file.content ?? ''}</pre>
+          {canFind && (kind !== 'markdown' || findOpen) ? (
+            <pre className={`project-file-preview-text${kind === 'json' ? ' is-json' : ''}`}>{match.start < 0 ? content : (
+              <>{content.slice(0, match.start)}<mark ref={marker}>{content.slice(match.start, match.end)}</mark>{content.slice(match.end)}</>
+            )}</pre>
           ) : null}
         </div>
       </section>

@@ -1092,6 +1092,124 @@ html[data-window-effects='mac-vibrancy'] .app-sidebar {
   justify-content: flex-end;
 }
 
+/* Keep the current project and the four navigation groups reachable even with a long project list. */
+.sidebar-action-group {
+  flex: none;
+  min-width: 0;
+}
+.sidebar-action-group > .app-sidebar-section-label {
+  margin-block: var(--spacing);
+}
+.sidebar-action-pair {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 7.75em), 1fr));
+  gap: var(--spacing);
+  font-size: var(--text-sm);
+}
+.sidebar-action-pair > button {
+  min-width: 0;
+  margin: 0;
+  gap: calc(var(--spacing) * 1.5);
+  padding-inline: calc(var(--spacing) * 1.5);
+  font-size: inherit;
+  color: var(--color-token-text-secondary);
+}
+.sidebar-action-pair > button > :first-child {
+  flex: none;
+}
+.sidebar-action-pair > button > span:last-child {
+  overflow-wrap: anywhere;
+}
+.sidebar-action-pair .app-sidebar-new-thread {
+  color: var(--color-token-text-primary);
+  font-weight: var(--font-weight-semibold);
+  background: var(--color-token-list-active-selection-background);
+}
+.sidebar-action-pair .app-sidebar-new-thread:hover {
+  background: var(--color-token-list-hover-background);
+}
+.sidebar-project-heading,
+.sidebar-secondary .runtime-tabs-section .app-sidebar-section-heading {
+  margin: var(--spacing) 0 0;
+}
+.sidebar-project-heading > .app-sidebar-section-label {
+  flex: none;
+}
+.sidebar-locate-project,
+.sidebar-collection-toggle {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: var(--spacing);
+  min-height: 28px;
+  padding: 0 calc(var(--spacing) * 1.5);
+  font: inherit;
+  font-size: var(--text-sm);
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--color-token-text-secondary);
+  cursor: pointer;
+}
+.sidebar-locate-project {
+  margin-inline-end: auto;
+  font-weight: var(--font-weight-semibold);
+  color: var(--color-token-text-primary);
+}
+.sidebar-locate-project svg,
+.sidebar-collection-toggle > span:first-child {
+  display: inline-flex;
+  flex: none;
+}
+.sidebar-locate-project span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sidebar-collection-toggle {
+  flex: none;
+  text-align: start;
+  overflow-wrap: anywhere;
+}
+.sidebar-collection-toggle[aria-expanded="false"] svg { transform: rotate(-90deg); }
+.sidebar-collection-toggle small {
+  margin-inline-start: auto;
+  font-size: var(--text-xs);
+  font-variant-numeric: tabular-nums;
+}
+.sidebar-locate-project:hover,
+.sidebar-collection-toggle:hover {
+  background: var(--color-token-list-hover-background);
+}
+.sidebar-locate-project:focus-visible,
+.sidebar-collection-toggle:focus-visible,
+.sidebar-action-pair button:focus-visible {
+  outline: 2px solid var(--color-token-focus-border);
+  outline-offset: -2px;
+}
+.app-project-group.is-active > .app-project-row {
+  background: var(--color-token-list-active-selection-background);
+}
+.app-project-group.is-active .app-project-name {
+  font-weight: var(--font-weight-semibold);
+}
+.app-thread-list:empty { padding: 0; }
+.sidebar-secondary {
+  flex: none;
+  min-width: 0;
+  max-height: 40%;
+  overflow-y: auto;
+  border-top: 1px solid var(--color-token-sidebar-edge-border);
+  padding-block: var(--spacing);
+}
+.sidebar-secondary .runtime-tabs-list { margin-bottom: 0; }
+.sidebar-secondary .sidebar-action-group:not(:has(button)) { display: none; }
+@media (pointer: coarse) {
+  .sidebar-action-pair > button,
+  .sidebar-locate-project,
+  .sidebar-collection-toggle { min-height: var(--size-target-touch); }
+}
+
 .app-sidebar-update-button {
   display: inline-flex;
   align-items: center;

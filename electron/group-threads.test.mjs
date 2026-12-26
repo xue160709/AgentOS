@@ -1028,6 +1028,91 @@ const planner = { ...host, bot: { id: 'p-1', name: '林舟' } }
 const reviewer = { ...host, bot: { id: 'p-2', name: '小满' } }
 const moderator = { ...host, bot: { id: 'p-3', name: '主持' } }
 const team = [planner, reviewer]
+test('UX-08 结束后保留位置，重新邀请只共享确认的新议题，重启和点名也不会带回私聊', async (t) => {
+  const calls = []
+  const h = botHarness(async (r) => {
+    calls.push(r)
+    const text = r.prompt.startsWith('You are the moderator')
+      ? '{"criteria":"对比","tasks":["列证据","查风险"]}'
+      : r.prompt.startsWith('Moderate the discussion')
+        ? '{"action":"finish","summary":"结论","evidence":"依据"}'
+        : '成员回答'
+    return { text, tokens: 10 }
+  })
+  t.after(h.close)
+  const first = h.group(team, { text: '第一轮旧议题' })
+  await h.send(first)
+  await h.idle()
+  const extra = note('assistant', '结束前最后一句')
+  h.items().push(extra)
+  await h.send({ kind: 'leaveGroup', round: first.id })
+  h.restart()
+  assert.equal(lastGroup(h.items()), undefined)
+  const closed = m.exports.latestGroup(h.items())
+  assert.equal(closed.closed, true)
+  assert.equal(closed.closedAfter, extra.id)
+  assert.deepEqual(m.exports.previousGuests(closed), team)
+  assert.equal(groupIntent('你们再聊聊，能不能先借？', team, currentGuests(closed), host), undefined)
+  const following = await h.broker.submitRun({
+    projectId: 'a', threadId: 'main', text: 'PRIVATE_AFTER_END', routeGeneration: 1,
+  })
+  assert.equal(following.ok, true)
+  assert.equal(h.submissions.length, 1)
+  assert.equal(calls.length, 4)
+  h.broker.publish({ type: 'result', requestId: following.value.requestId, result: 'AFTER_END_REPLY', sessionId: 'private' })
+  await h.broker.idle()
+  h.restart()
+  h.items().push(note('user', 'AFTER_END_USER'), note('assistant', 'AFTER_END_ANSWER'))
+  assert.deepEqual([...m.exports.groupEndMarkers(h.items())], [extra.id])
+  const next = h.group(team, { text: '共享的借用方案', reopenAfter: first.id })
+  await assert.rejects(h.send({ ...next, reopenAfter: randomUUID() }), /changed/)
+  await h.send(next)
+  await h.idle()
+  await h.send(next)
+  assert.equal(calls.length, 8)
+  for (const r of calls.slice(4)) {
+    assert.match(r.prompt, /共享的借用方案/)
+    assert.doesNotMatch(JSON.stringify(r), /第一轮旧议题|结束前最后一句|PRIVATE_AFTER_END|AFTER_END|NEVER_SHARE_PRIVATE_MEMORY/)
+  }
+  h.restart()
+  h.items().push(note('user', 'HOST_ONLY_FOLLOWUP'))
+  await assert.rejects(h.send({ ...next, id: randomUUID() }), /changed/)
+  await h.send(h.group([reviewer], { members: team, text: '@小满 继续' }))
+  await h.idle()
+  assert.equal(calls.length, 9)
+  assert.match(calls.at(-1).prompt, /共享的借用方案/)
+  assert.doesNotMatch(JSON.stringify(calls.at(-1)), /第一轮旧议题|PRIVATE_AFTER_END|AFTER_END|HOST_ONLY_FOLLOWUP|NEVER_SHARE_PRIVATE_MEMORY/)
+})
+
+test('UX-08 分支副本不显示群聊结束，原名单不包括移除的成员', () => {
+  const group = { round: randomUUID(), kind: 'request', host, members: team, excluded: [reviewer], closed: true }
+  const copied = { ...note('user', 'copy'), group: m.exports.copiedGroup(group) }
+  const original = { ...note('user', 'question'), group }
+  assert.equal(m.exports.latestGroup([copied]), undefined)
+  assert.deepEqual([...m.exports.groupEndMarkers([copied])], [])
+  assert.deepEqual([...m.exports.groupEndMarkers([original])], [original.id])
+  assert.deepEqual(m.exports.previousGuests(group), [planner])
+})
+
+test('UX-08 新讨论中断后，后续点名仍隔离上一次群聊和仅向主持发送的内容', async t => {
+  const h = setup(t, (_request, payload) => payload.goal === 'SUSPEND_NEW' ? new Promise(() => {}) : undefined)
+  const first = h.group([neon])
+  await h.send(first)
+  await h.idle()
+  await h.send({ kind:'leaveGroup', round:first.id })
+  h.items().push(note('user','AFTER_LEAVE_PRIVATE'))
+  const restart = h.group([neon], {text: 'SUSPEND_NEW', reopenAfter: first.id})
+  await h.send(restart)
+  await h.wait(() => h.calls.some(call => call.goal === 'SUSPEND_NEW'))
+  await h.send({ kind: 'stopGroup', round: restart.id })
+  h.restart()
+  await h.send(h.group([neon], {text:'NEW_QUESTION'}))
+  await h.idle()
+  assert.equal(h.calls.at(-1).goal, 'NEW_QUESTION')
+  assert.deepEqual(h.calls.at(-1).publicMessages, [])
+  assert.doesNotMatch(h.calls.at(-1).prompt, /CLOCK-72|AFTER_LEAVE_PRIVATE|SUSPEND_NEW/)
+})
+
 function botHarness(turn, prepare = (options) => options) {
   const bots = new Map(
     [...team, moderator].map((p) => [

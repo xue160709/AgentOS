@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
-import type { BotMemory, BotProfile, BotStoreResult } from '../../bot-profiles'
+import { botMemoryView, type BotMemory, type BotMemoryView, type BotProfile, type BotStoreResult } from '../../bot-profiles'
 import { IconInline } from '../../icon-inline'
 import type { ThreadMetadata, WorkspaceProject } from '../types'
 import type { EditorActions } from './BotManager'
@@ -10,17 +10,25 @@ type Props = EditorActions & {
   projects: WorkspaceProject[]
   threads: ThreadMetadata[]
   suggestion?: MemoryDraft
+  view: BotMemoryView
+  setView: (view: BotMemoryView) => void
+  query: string
+  setQuery: (value: string) => void
   openThread: (id: string) => void
 }
-type MemoryList = { items: BotMemory[]; revision: number }
+type MemoryList = { items: BotMemory[]; revision: number; canAddMemory: boolean }
 
 function unpack(result: BotStoreResult, botId: string): MemoryList {
   const profile = result.profiles.find(p => p.id === botId)
-  if (!profile || !result.memories) throw Error()
-  return { items: result.memories, revision: profile.revision }
+  if (!profile || !result.memories || typeof result.canAddMemory !== 'boolean') throw Error()
+  return { items: result.memories, revision: profile.revision, canAddMemory: result.canAddMemory }
 }
 
-export function BotMemories({ bot, projects, threads, suggestion, openThread, busy, tr, change, run, confirm }: Props) {
+export function BotMemories({ bot, projects, threads, suggestion, view, setView, query, setQuery, openThread, busy, tr, change, run, confirm }: Props) {
+  const available = memoryProjects(projects)
+  const currentProject = available.find(p => botMemoryView(p.id) === view)
+  const [savedId, setSavedId] = useState('')
+  const savedRow = useRef<HTMLElement>(null)
   const [list, setList] = useState<MemoryList>()
   const [attempt, retry] = useState(0)
   const [error, setError] = useState<string>()
@@ -32,7 +40,7 @@ export function BotMemories({ bot, projects, threads, suggestion, openThread, bu
     setList(undefined)
     async function load() {
       try {
-        const response = await window.botProfiles?.invoke({ kind: 'memories', id: bot.id })
+        const response = await window.botProfiles?.invoke({ kind: 'memories', id: bot.id, view })
         if (cancelled) return
         if (!response) throw Error()
         if (response.ok) setList(unpack(response.value, bot.id))
@@ -43,7 +51,7 @@ export function BotMemories({ bot, projects, threads, suggestion, openThread, bu
     }
     void load()
     return () => { cancelled = true }
-  }, [bot.id, attempt])
+  }, [bot.id, attempt, view, currentProject?.path])
 
   const source = (threadId?: string) => threads.find(t => t.id === threadId)
   const sourceThread = source(draft?.sourceThreadId)
@@ -56,15 +64,18 @@ export function BotMemories({ bot, projects, threads, suggestion, openThread, bu
     ? tr('项目目录已变更，记忆已暂停。', 'The project folder changed. This memory is paused.')
     : tr('原项目不可用，记忆已暂停。', 'The original project is unavailable. This memory is paused.')
   const approval = tr('允许新目录使用这条记忆', 'Allow the new folder to use this memory')
-  const full = (list?.items.length ?? 0) >= 100
+  const full = list?.canAddMemory === false
   const stale = !!list && list.revision !== bot.revision
   const all = tr('所有项目和私聊', 'All projects and private chats')
+  const terms = query.trim().toLowerCase().split(/\s+/)
+  const matches = list?.items.filter(item => terms.every(term => item.text.toLowerCase().includes(term))) ?? []
   const missing = tr('原项目不可用', 'Original project unavailable')
-  const editing = !!draft
+  const editing = !!draft && (!!draft.id || !full)
   useEffect(() => {
     if (editing && list) input.current?.focus()
   }, [editing, list])
   const update = (next?: MemoryDraft) => {
+    setSavedId('')
     setDraft(next)
     change(!!next && !!(next.id || next.text || next.projectId))
   }
@@ -78,15 +89,26 @@ export function BotMemories({ bot, projects, threads, suggestion, openThread, bu
   function save(event: FormEvent) {
     event.preventDefault()
     if (blocked || !command) return
-    run(command, tr('记忆已保存，从下一条消息起生效。', 'Memory saved. Applies to the next message.'), finish)
+    if (command.kind !== 'remember') return
+    const next = botMemoryView(command.projectId)
+    const location = bot.name + ' · ' + (projectChoice?.name ?? all)
+    run({ ...command, view: next }, tr('已保存到 ', 'Saved to ') + location, result => {
+      finish(result)
+      setView(next)
+      setQuery('')
+      setSavedId(result.memories?.[0]?.id ?? '')
+    })
   }
   function forget(item: BotMemory) {
     if (!canWrite) return
     confirm({
       message: tr('让「' + bot.name + '」忘记这条记忆？原聊天将保留。', 'Ask ' + bot.name + ' to forget this memory? The original chat will remain.'),
       action: tr('忘记', 'Forget'),
-      apply: () => run({ kind: 'forget', id: bot.id, revision: bot.revision, memoryId: item.id },
-        tr('已忘记，原聊天已保留。', 'Memory removed. Original chat preserved.'), finish),
+      apply: () => run({ kind: 'forget', id: bot.id, revision: bot.revision, memoryId: item.id, view },
+        tr('已忘记，原聊天已保留。', 'Memory removed. Original chat preserved.'), result => {
+          setSavedId('')
+          finish(result)
+        }),
     })
   }
   function renderSource(item: MemoryDraft) {
@@ -105,12 +127,36 @@ export function BotMemories({ bot, projects, threads, suggestion, openThread, bu
         <h3>{tr(bot.name + ' 的记忆', 'Memories for ' + bot.name)}</h3>
         {!editing && !bot.archived && <button type="button" className="btn btn-ghost" data-testid="bot-memory-add"
           data-mm-label={tr('添加记忆', 'Add memory')}
-          disabled={!canWrite || full} onClick={() => update({ text: '' })}>
+          disabled={!canWrite || full} onClick={() => update({ text: '', projectId: currentProject?.id })}>
           <IconInline name="plus" />{tr('添加记忆', 'Add memory')}
         </button>}
       </div>
       <p>{tr('仅这位 Bot 在选定范围内使用。群聊不会读取这些记忆。',
         'Only this bot uses these memories, within their selected scope. Group chats never use them.')}</p>
+      {!editing && <div className="bot-columns">
+        <label>{tr('查找范围', 'Search in')}
+          <select data-testid="bot-memory-filter" data-mm-label={tr('Bot 记忆范围', 'Bot memory scope')}
+            data-mm-sensitive="true" value={view} disabled={busy}
+            onChange={event => {
+              setList(undefined)
+              setSavedId('')
+              change(false)
+              setView(event.target.value as BotMemoryView)
+            }}>
+            <option value="general">{tr('通用记忆', 'General memories')}</option>
+            {!currentProject && view.startsWith('project:') && <option value={view} disabled>{missing}</option>}
+            {available.map(p => <option key={p.id} value={botMemoryView(p.id)}>
+              {tr('仅限项目 · ', 'Project only · ')}{p.name}
+            </option>)}
+            <option value="paused">{tr('已暂停的记忆', 'Paused memories')}</option>
+          </select>
+        </label>
+        <label>{tr('搜索这位 Bot 的记忆', 'Search this bot’s memories')}
+          <input type="search" value={query} data-testid="bot-memory-query" data-mm-sensitive="true"
+            data-mm-label={tr('查找 Bot 记忆', 'Find bot memories')}
+            onChange={event => { setQuery(event.target.value); setSavedId('') }} />
+        </label>
+      </div>}
       {error !== undefined ? <div>
         <p role="alert">{botError(error, tr) || tr('读取记忆失败。', 'Could not load memories.')}</p>
         <button type="button" className="btn btn-ghost" data-mm-label={tr('重新读取记忆', 'Retry loading memories')}
@@ -121,8 +167,11 @@ export function BotMemories({ bot, projects, threads, suggestion, openThread, bu
         {list.items.reduce((sum, item) => sum + item.text.length + 3, 0) > 8000 &&
           <p>{tr('每次优先使用范围内最近编辑的记忆，合计最多约 8,000 字。',
             'Each reply uses the most recently edited memories in scope, up to about 8,000 characters.')}</p>}
-        {full && !bot.archived && <p role="alert">{tr('已有 100 条记忆，忘记一条后才能再添加。', '100 memories saved. Remove one to add another.')}</p>}
-        {draft && !bot.archived ? (
+        {full && !bot.archived && <p role="status" data-testid="bot-memory-full">{tr(
+          '这位 Bot 的记忆已满。仍可编辑已有记忆，忘记一条后可继续添加。',
+          'This bot’s memory is full. You can still edit entries or remove one to add another.',
+        )}</p>}
+        {editing && draft && !bot.archived ? (
           <form onSubmit={save} className="bot-memory-form" noValidate>
             <fieldset disabled={busy}>
               <label>{draft.id ? tr('编辑记忆', 'Edit memory') : draft.sourceThreadId
@@ -173,11 +222,18 @@ export function BotMemories({ bot, projects, threads, suggestion, openThread, bu
           </form>
         ) : (
           <>
-            {!list.items.length && <p className="bot-memory-empty">{tr('还没有记忆。可以手动添加，也可以在聊天里选择要记住的内容。',
-              'No memories yet. Add one here or choose what to remember from a chat.')}</p>}
-            {list.items.map((item, index) => {
+            {savedId && matches.some(item => item.id === savedId) && <button type="button" className="bot-source"
+              data-testid="bot-memory-original" data-mm-label={tr('查看原记录', 'View original')}
+              onClick={() => { savedRow.current?.focus(); savedRow.current?.scrollIntoView({ block: 'nearest' }) }}>
+              {tr('查看原记录', 'View original')}
+            </button>}
+            {!matches.length && <p role="status" className="bot-memory-empty">{query.trim()
+              ? tr('这位 Bot 在所选范围内没有匹配的记忆。', 'No matching memories for this bot in the selected scope.')
+              : tr('所选范围内还没有记忆。', 'No memories in this scope yet.')}</p>}
+            {matches.map((item, index) => {
               const project = projects.find(p => p.id === item.projectId && !p.pathMissing)
-              return <article key={item.id} data-testid="bot-memory-row">
+              return <article key={item.id} data-testid="bot-memory-row" data-mm-sensitive="true"
+                ref={item.id === savedId ? savedRow : undefined} tabIndex={-1}>
                 {item.scopeUnavailable && <p className="bot-memory-paused" data-testid="bot-memory-paused">
                   {pausedNote(!!project)}
                 </p>}

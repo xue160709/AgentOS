@@ -24,6 +24,7 @@ export const PROJECT_CHAT_INVOKE_CHANNELS = {
   openWorkspaceTabProjectChat: 'project-chat:open-workspace-tab-project-chat',
   openProjectPreview: 'project-chat:open-project-preview',
   openProjectPathRecovery: 'project-chat:open-project-path-recovery',
+  composerDraft: 'project-chat:composer-draft',
   getWindowViewState: 'project-chat:get-window-view-state',
   saveWindowViewState: 'project-chat:save-window-view-state',
   markExternalTasksSeen: 'project-chat:mark-external-tasks-seen',

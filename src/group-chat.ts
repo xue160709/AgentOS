@@ -23,6 +23,10 @@ export type GroupMessage = {
   shared?: SharedSize
   outcome?: string
   closed?: boolean
+  /** Anchor the end notice after the actual last turn, even after a host-only follow-up. */
+  closedAfter?: string
+  /** First public request after an explicit restart. Earlier chat stays private. */
+  reopenAfter?: string
   // Copied speech keeps its author, without reactivating the parent's roster.
   copied?: true
 }
@@ -43,6 +47,7 @@ export type GroupStart = {
   targets: GroupParticipant[]
   budget: number
   revisions: number
+  reopenAfter?: string
 }
 export type GroupChange = {
   threadId: string
@@ -123,20 +128,46 @@ export function publicGroup(raw: unknown): GroupMessage | undefined {
     ...(g.tokens && Number.isSafeInteger(g.tokens) && g.tokens > 0 ? { tokens: g.tokens } : {}),
     ...(typeof g.outcome === 'string' ? { outcome: g.outcome.slice(0, 32) } : {}),
     ...(g.closed ? { closed: true } : {}),
+    ...(g.closed && !g.copied && typeof g.closedAfter === 'string' && g.closedAfter.length <= 256 && g.closedAfter
+      ? { closedAfter: g.closedAfter } : {}),
+    ...(g.kind === 'request' && !g.copied && typeof g.reopenAfter === 'string' && g.reopenAfter.length <= 128 && g.reopenAfter
+      ? { reopenAfter: g.reopenAfter } : {}),
     ...(g.closed && g.copied === true ? { copied: true as const } : {}),
   }
 }
 
-export function lastGroup(items: TranscriptItem[]) {
+export function latestGroup(items: TranscriptItem[]) {
   for (let i = items.length - 1; i >= 0; i--) {
     const item = items[i]
-    if (item.type === 'message' && item.group) return item.group.closed ? undefined : item.group
+    if (item.type === 'message' && item.group) return item.group.copied ? undefined : item.group
   }
+}
+
+export function lastGroup(items: TranscriptItem[]) {
+  const group = latestGroup(items)
+  return group?.closed ? undefined : group
+}
+
+export function groupEndMarkers(items: TranscriptItem[]) {
+  const ends = new Set<string>()
+  let visible: Set<string> | undefined
+  for (const item of items) {
+    if (item.type !== 'message' || !item.group?.closed || item.group.copied) continue
+    const anchor = item.group.closedAfter
+    if (anchor && anchor !== item.id) visible ??= new Set(items.map(i => i.id))
+    ends.add(anchor && visible?.has(anchor) ? anchor : item.id)
+  }
+  return ends
 }
 
 // 换主持时，若新主持原本就是嘉宾，由上任主持补位。历史发言始终保留原作者。
 export function currentGuests(group?: GroupMessage, host = group?.host) {
   if (!group || group.closed) return []
+  return previousGuests(group, host)
+}
+
+export function previousGuests(group: GroupMessage, host = group.host) {
+  if (group.copied) return []
   return group.members
     .map((m) => (sameParticipant(m, host) ? group.host : m))
     .filter((m) => !sameParticipant(m, host) && !group.excluded?.some((removed) => sameParticipant(m, removed)))
@@ -151,12 +182,14 @@ export function speakerName(p: GroupParticipant) {
 }
 
 export function identity(p: GroupParticipant) {
-  return [p.bot?.name, backendDisplayName(p.backendId), p.anthropicModel, p.providerId, p.reasoningEffort]
+  return [p.bot?.name, backendDisplayName(p.backendId), p.anthropicModel,
+    p.providerId === p.backendId ? undefined : p.providerId, p.reasoningEffort]
     .filter(Boolean)
     .join(' · ')
 }
 
 // 复制的是对话文本和来源。新线程既不继承进行中的群聊，也不为既有用量再记账。
 export function copiedGroup(group: GroupMessage): GroupMessage {
-  return { ...group, closed: true, copied: true, usage: undefined, tokens: undefined, failed: undefined }
+  return { ...group, closed: true, copied: true, closedAfter: undefined, reopenAfter: undefined,
+    usage: undefined, tokens: undefined, failed: undefined }
 }

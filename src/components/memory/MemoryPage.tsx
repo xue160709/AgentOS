@@ -22,7 +22,8 @@ import {
 } from 'lucide-react'
 import Markdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
-import type { MemorySeed, MemoryUsage, MemoryNote as Note, MemorySnapshot } from '../../memory-contract'
+import type { MemorySeed, MemoryUsage, MemoryNote as Note, MemorySnapshot, MemoryTarget } from '../../memory-contract'
+import { useBots } from '../bots/BotWorkspace'
 import { active, call, dateOf, Dialog, keyOf, message, refOf, sources, types, useCopy } from './common'
 import { Connections, Editor, Organize } from './Manage'
 import { Legacy } from './Legacy'
@@ -70,19 +71,26 @@ function within(note: Note, view: string) {
   return note.source === view
 }
 
-export function MemoryPage({ onPrivateThread }: { onPrivateThread?: () => Promise<void> }) {
+export function MemoryPage({ onPrivateThread, initialTarget }: {
+  onPrivateThread?: () => Promise<void>
+  initialTarget?: MemoryTarget
+}) {
   const { tr, label } = useCopy()
+  const bots = useBots()
   const [data, setData] = useState<MemorySnapshot>()
   const [error, setError] = useState('')
   const [pending, setPending] = useState<string[]>([])
   const [panel, setPanel] = useState<Panel>()
-  const [view, setView] = useState('all')
+  const [view, setView] = useState(() => !initialTarget ? 'all' : initialTarget.archived ? 'archived'
+    : initialTarget.scopeId ? 'project:' + initialTarget.scopeId : 'bank')
   const [query, setQuery] = useState('')
   const [kind, setKind] = useState('')
   const [status, setStatus] = useState('')
   const [project, setProject] = useState('')
-  const [selected, select] = useState('')
-  const [reader, showReader] = useState(false)
+  const [selected, select] = useState(() => initialTarget ? [initialTarget.scopeId ?? '', 'bank', initialTarget.id].join('/') : '')
+  const [reader, showReader] = useState(!!initialTarget)
+  const [savedKey, setSavedKey] = useState('')
+  const [locating, setLocating] = useState(!!initialTarget)
   const [limit, setLimit] = useState(60)
   const [editing, edit] = useState<Note>()
   const [seed, setSeed] = useState<MemorySeed>()
@@ -186,7 +194,20 @@ export function MemoryPage({ onPrivateThread }: { onPrivateThread?: () => Promis
           Number(b.pinned) - Number(a.pinned) || b.changed.localeCompare(a.changed) || keyOf(a).localeCompare(keyOf(b)),
       )
   }, [scope, kind, status, project, query])
-  const note = filtered.find((c) => keyOf(c) === selected) ?? filtered[0]
+  const chosen = filtered.find((c) => keyOf(c) === selected)
+  // 仅在原范围内按稳定 ID 重新定位。被移除、已断开或归档状态改变时不跳到同名记录。
+  const missingTarget = locating && !!data && !chosen
+  const note = chosen ?? (locating ? undefined : filtered[0])
+  useEffect(() => {
+    if (!locating || !chosen) return
+    const index = filtered.indexOf(chosen)
+    if (index >= limit) {
+      setLimit(index + 1)
+      return
+    }
+    list.current?.querySelector('[aria-pressed="true"]')?.scrollIntoView({ block: 'nearest' })
+    setLocating(false)
+  }, [chosen, filtered, limit, locating])
   const newItem = useCallback((source?: Note, draft?: MemorySeed) => {
     edit(source)
     setSeed(draft)
@@ -224,6 +245,8 @@ export function MemoryPage({ onPrivateThread }: { onPrivateThread?: () => Promis
     }
   }
   function clear() {
+    setLocating(false)
+    setSavedKey('')
     setKind('')
     setProject('')
     setStatus('')
@@ -236,9 +259,16 @@ export function MemoryPage({ onPrivateThread }: { onPrivateThread?: () => Promis
     showReader(false)
   }
   function focus(c: Note) {
+    setLocating(false)
+    setSavedKey('')
     select(keyOf(c))
     showReader(true)
     setCopied(false)
+  }
+  function viewOriginal(c: Note) {
+    switchTo(active(c) ? (c.scopeId ? 'project:' + c.scopeId : 'bank') : 'archived')
+    focus(c)
+    setLocating(true)
   }
   function focusOutside(c: Note) {
     switchTo(active(c) ? 'all' : c.status === 'pending' ? 'pending' : 'archived')
@@ -358,7 +388,7 @@ export function MemoryPage({ onPrivateThread }: { onPrivateThread?: () => Promis
                 ref={search}
                 placeholder={tr('搜索记忆', 'Search memory')}
                 value={query}
-                onChange={(e) => setQuery(e.target.value)}
+                onChange={(e) => { setLocating(false); setQuery(e.target.value) }}
               />
             </label>
             <button
@@ -383,7 +413,7 @@ export function MemoryPage({ onPrivateThread }: { onPrivateThread?: () => Promis
               <Ellipsis size={18} />
             </button>
           </header>
-          <div className="mem-filters">
+          <div className="mem-filters" onChange={() => setLocating(false)}>
             <select
               data-mm-sensitive="true"
               data-mm-label={tr('类型', 'Type')}
@@ -452,6 +482,19 @@ export function MemoryPage({ onPrivateThread }: { onPrivateThread?: () => Promis
               <RefreshCw size={13} />
             </button>
           </div>
+          {view === 'all' && <div className="mem-scope-hint">
+            <span>{tr('含个人、已接入项目和本机来源。未搜索 Bot 私有记忆。', 'Personal, connected projects and local sources. Bot memories are excluded.')}</span>
+            {bots && <button type="button" data-mm-sensitive="true"
+              data-mm-label={tr('查找 Bot 记忆', 'Find bot memories')} data-testid="memory-open-bot"
+              onClick={() => bots.open({ initialTab: 'memory', memoryQuery: query.trim() })}>
+              {tr('查找 Bot 记忆', 'Find bot memories')}
+            </button>}
+          </div>}
+          {missingTarget && <div role="alert" className="mem-scope-hint">
+            {tr('原记录已变更或不可用。请检查记忆范围或归档。', 'The original entry changed or is unavailable. Check its scope or the archive.')}
+            <button type="button" data-mm-label={tr('返回列表', 'Back to list')}
+              onClick={() => switchTo('all')}>{tr('返回列表', 'Back to list')}</button>
+          </div>}
           {error && <div role="alert">{error}</div>}
           {data?.warnings.length ? (
             <details className="mem-warning">
@@ -567,6 +610,11 @@ export function MemoryPage({ onPrivateThread }: { onPrivateThread?: () => Promis
                 </button>
               )}
             </div>
+            {savedKey === keyOf(note) && <div role="status" className="mem-scope-hint" data-testid="memory-saved">
+              <span>{tr('已保存到', 'Saved to')} {note.scopeName || label('bank')} · {label(note.kind)}</span>
+              <button type="button" data-mm-sensitive="true" data-mm-label={tr('查看原记录', 'View original')}
+                onClick={() => viewOriginal(note)}>{tr('查看原记录', 'View original')}</button>
+            </div>}
             <div className="mem-body">
               <h2>
                 {note.source === 'work' ? label(note.author) + ' · ' + tr('工作交接', 'Work handoff') : note.title}
@@ -759,6 +807,7 @@ export function MemoryPage({ onPrivateThread }: { onPrivateThread?: () => Promis
           saved={async (c) => {
             await refresh()
             focusOutside(c)
+            setSavedKey(keyOf(c))
             setPanel(undefined)
           }}
         />

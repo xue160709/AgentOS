@@ -97,6 +97,8 @@ export function SideChat({
             {t.state === 'done' && (
               <button
                 data-mm-label={label('draft')}
+                title={label('addHint')}
+                aria-description={label('addHint')}
                 data-mm-sensitive="true"
                 data-testid="btw-add"
                 onClick={() => add(t.answer!)}

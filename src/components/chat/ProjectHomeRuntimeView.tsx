@@ -1,9 +1,10 @@
+import { useRef, useState } from 'react'
 import { useI18n } from '../../i18n/i18n'
 import type { RuntimeDefinition, RuntimeServeOverride, RuntimeSnapshot, WorkspaceProject } from '../types'
 import { RuntimePreview } from '../RuntimePreview'
 import { ResizableRuntimePreview } from '../ResizableRuntimePreview'
-import { runtimeDevelopmentStatus, runtimeServeStatus } from '../runtime-event-state'
-import type { RuntimeDevelopmentSnapshot } from '../../runtime-development-contract'
+import { runtimeDevelopmentErrorMessageKey, runtimeDevelopmentStatus, runtimeServeStatus } from '../runtime-event-state'
+import type { OpenRuntimeDevelopmentResult, RuntimeDevelopmentSnapshot } from '../../runtime-development-contract'
 
 export type ProjectHomeRuntimeController = {
   project: WorkspaceProject
@@ -16,7 +17,8 @@ export type ProjectHomeRuntimeController = {
   trustRequired: boolean
   logsOpen: boolean
   onStart: () => void
-  onCreate?: () => void
+  onCreate?: () => Promise<OpenRuntimeDevelopmentResult | undefined>
+  onViewTask?: (threadId: string) => void
   onRefresh: () => void
   onToggleLogs: () => void
   onRestart: () => void
@@ -27,6 +29,75 @@ export type ProjectHomeRuntimeController = {
   runtimeDevelopment?: RuntimeDevelopmentSnapshot
   serveOverride?: RuntimeServeOverride
   onServeOverrideChange?: (next: RuntimeServeOverride | null) => void
+}
+
+type CreationFailure = Extract<OpenRuntimeDevelopmentResult, { ok: false }>['error']
+
+function RuntimeCreationActions({ controller }: { controller: ProjectHomeRuntimeController }) {
+  const { t } = useI18n()
+  const [failure, setFailure] = useState<CreationFailure>()
+  const [pending, setPending] = useState(false)
+  const requesting = useRef(false)
+  const editing = Boolean(controller.runtimeDevelopment && controller.runtimeDevelopment.phase !== 'closed')
+  const create = async () => {
+    if (requesting.current || !controller.onCreate) return
+    requesting.current = true
+    setPending(true)
+    setFailure(undefined)
+    try {
+      const result = await controller.onCreate()
+      if (!result) throw new Error('runtime-unavailable')
+      if (!result.ok) setFailure(result.error)
+    } catch {
+      setFailure({ code: 'runtime-live-preview-unavailable', message: '', retryable: true })
+    } finally {
+      requesting.current = false
+      setPending(false)
+    }
+  }
+  const recover = async (error: CreationFailure, button: HTMLButtonElement) => {
+    if (error.code === 'runtime-creation-model-unavailable') {
+      window.location.hash = 'settings/general/models'
+    } else if (error.code === 'runtime-creation-read-only') {
+      // 只打开本项目输入框已有的权限菜单，由用户自行选择权限。
+      const picker = button.closest('.chat-start-view')?.querySelector<HTMLButtonElement>('.composer-mode-button')
+      picker?.focus()
+      if (picker?.getAttribute('aria-expanded') !== 'true') picker?.click()
+      setFailure(undefined)
+    } else if (error.code === 'runtime-creation-project-busy' && error.threadId) {
+      controller.onViewTask?.(error.threadId)
+      setFailure(undefined)
+    } else if (error.code === 'runtime-development-conflict') {
+      if (requesting.current) return
+      requesting.current = true
+      setPending(true)
+      try {
+        const result = await window.desktop?.focusRuntimeDevelopmentConflict?.(error.conflictToken)
+        setFailure(result?.ok ? undefined : { code: 'runtime-scope-stale', message: '', retryable: true })
+      } catch {
+        setFailure({ code: 'runtime-scope-stale', message: '', retryable: true })
+      } finally {
+        requesting.current = false
+        setPending(false)
+      }
+    } else await create()
+  }
+  const label = t(pending ? 'runtime.developmentOpening' : editing ? 'runtime.creationReturn' : 'runtime.createWithAgent')
+  const recoveryLabel = t(failure?.code === 'runtime-creation-model-unavailable' ? 'runtime.creationConfigure'
+    : failure?.code === 'runtime-creation-project-busy' ? 'runtime.creationViewTask'
+    : failure?.code === 'runtime-creation-read-only' ? 'runtime.creationReviewPermission'
+    : failure?.code === 'runtime-development-conflict' ? 'runtime.switchToActiveRuntime'
+    : editing ? 'runtime.creationReturn' : 'runtime.retry')
+  return <>
+    {controller.onCreate ? <button data-mm-label={label} data-mm-aliases="Runtime|运行时|让 AI 创建" type="button"
+      className="btn btn-primary" data-testid="project-runtime-create" disabled={pending} aria-busy={pending}
+      onClick={() => void create()}>{label}</button> : null}
+    {failure ? <div className="project-runtime-page__failure" data-testid="project-runtime-creation-error" role="alert">
+      <span>{t(runtimeDevelopmentErrorMessageKey(failure.code))}{failure.code === 'runtime-development-conflict' ? ' · ' + failure.conflictingRuntimeName : ''}</span>
+      <button className="btn btn-toolbar" data-mm-label={recoveryLabel} type="button" data-testid="project-runtime-recover"
+        disabled={pending} onClick={event => void recover(failure, event.currentTarget)}>{recoveryLabel}</button>
+    </div> : null}
+  </>
 }
 
 export function ProjectHomeRuntimeView({ controller }: { controller: ProjectHomeRuntimeController }) {
@@ -54,7 +125,22 @@ export function ProjectHomeRuntimeView({ controller }: { controller: ProjectHome
       : serveStatus.action === 'start' ? controller.onStart : undefined
   const logs = runtime?.logs?.slice(-20) ?? []
   return <section className="project-runtime-page" data-testid="project-runtime-page" aria-labelledby="project-runtime-title">
-    <header className="project-runtime-page__header"><div><p className="eyebrow">{t('runtime.projectRuntime')}</p><h2 id="project-runtime-title">{project.name}</h2><p>{controller.runtimeRoot || definition?.rootPath}</p></div><div className="project-runtime-page__actions">{notInitialized ? null : <span data-testid="project-runtime-serve-status" role={serveStatus.alert ? 'alert' : 'status'} aria-busy={serveStatus.busy}>{serveStatus.message}</span>}{serveAction && serveStatus.actionLabel ? <button data-mm-label={serveStatus.actionLabel} type="button" className="btn btn-toolbar" data-testid="project-runtime-serve-action" onClick={serveAction}>{serveStatus.actionLabel}</button> : null}{controller.onDevelopmentAction || controller.onCreate ? <span data-testid="project-runtime-status" role={developmentStatus.alert ? 'alert' : 'status'} aria-busy={developmentStatus.busy}>{notInitialized ? t('runtime.notInitialized') : developmentStatus.message}</span> : null}{notInitialized ? (controller.onCreate ? <button data-mm-label={t('runtime.createWithAgent')} type="button" className="btn btn-primary" data-testid="project-runtime-create" onClick={controller.onCreate}>{t('runtime.createWithAgent')}</button> : null) : (controller.onDevelopmentAction ? <button data-mm-label={developmentStatus.actionLabel} type="button" className="btn btn-primary" data-testid={developmentStatus.action === 'end' ? 'project-runtime-end-development' : 'project-runtime-open-development'} aria-label={developmentStatus.actionLabel} onClick={controller.onDevelopmentAction} disabled={developmentStatus.actionDisabled}>{developmentStatus.actionLabel}</button> : null)}</div></header>
+    <header className="project-runtime-page__header">
+      <div>
+        <p className="eyebrow">{t('runtime.projectRuntime')}</p>
+        <h2 id="project-runtime-title">{project.name}</h2>
+        <p>{controller.runtimeRoot || definition?.rootPath}</p>
+      </div>
+      <div className="project-runtime-page__actions">
+        {notInitialized ? null : <span data-testid="project-runtime-serve-status" role={serveStatus.alert ? 'alert' : 'status'} aria-busy={serveStatus.busy}>{serveStatus.message}</span>}
+        {serveAction && serveStatus.actionLabel ? <button data-mm-label={serveStatus.actionLabel} type="button" className="btn btn-toolbar" data-testid="project-runtime-serve-action" onClick={serveAction}>{serveStatus.actionLabel}</button> : null}
+        {controller.onDevelopmentAction || controller.onCreate ? <span data-testid="project-runtime-status" role={developmentStatus.alert ? 'alert' : 'status'} aria-busy={developmentStatus.busy}>
+          {notInitialized && (!controller.runtimeDevelopment || controller.runtimeDevelopment.phase === 'closed') ? t('runtime.notInitialized') : developmentStatus.message}
+        </span> : null}
+        {notInitialized ? (controller.onCreate ? <RuntimeCreationActions key={controller.mountId} controller={controller} /> : null)
+          : controller.onDevelopmentAction ? <button data-mm-label={developmentStatus.actionLabel} type="button" className="btn btn-primary" data-testid={developmentStatus.action === 'end' ? 'project-runtime-end-development' : 'project-runtime-open-development'} aria-label={developmentStatus.actionLabel} onClick={controller.onDevelopmentAction} disabled={developmentStatus.actionDisabled}>{developmentStatus.actionLabel}</button> : null}
+      </div>
+    </header>
     {controller.misplacedRuntime ? <p className="project-runtime-page__detail" role="alert" data-testid="project-runtime-misplaced">{t('runtime.misplacedRuntime')} {controller.runtimeRoot}</p> : null}
     {!notInitialized && controller.onServeOverrideChange ? <div className="project-runtime-page__actions project-runtime-page__secondary" role="group" aria-label={t('runtime.viewMode')} data-testid="project-runtime-view-mode">
       <span>{t('runtime.viewMode')}</span>

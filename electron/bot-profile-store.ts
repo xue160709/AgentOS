@@ -5,7 +5,7 @@ import {
 } from 'node:fs'
 import path from 'node:path'
 import { z } from 'zod'
-import { botHomeId, isBotHome, type BotMemory, type BotProfile, type BotStoreResult } from '../src/bot-profiles'
+import { botHomeId, botMemoryView, isBotHome, type BotMemory, type BotProfile, type BotStoreResult } from '../src/bot-profiles'
 import { CLI_AGENT_BACKEND_IDS } from '../src/claude-chat-types'
 import { effortLevels } from '../src/reasoning-effort'
 import type { ChatWorkspaceState, WorkspaceProject } from '../src/components/types'
@@ -42,14 +42,15 @@ const record = z.object({
   version: z.literal(1), profile, memories: z.array(diskNote).max(maxNotes),
 }).strict()
 type BotRecord = z.infer<typeof record>
+const view = z.union([z.literal('general'), z.literal('paused'), z.string().regex(/^project:[^\x00-\x1f\x7f]{1,256}$/)]).optional()
 
 const command = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('list') }).strict(),
   z.object({ kind: z.literal('save'), id: key.optional(), revision: revision.optional(), draft }).strict(),
   z.object({ kind: z.literal('archive'), id: key, revision, archived: z.boolean() }).strict(),
-  z.object({ kind: z.literal('memories'), id: key }).strict(),
-  note.extend({ kind: z.literal('remember'), allowScopeChange: z.literal(true).optional(), id: key, revision, memoryId: key.optional() }),
-  z.object({ kind: z.literal('forget'), id: key, revision, memoryId: key }).strict(),
+  z.object({ kind: z.literal('memories'), id: key, view }).strict(),
+  note.extend({ kind: z.literal('remember'), view, allowScopeChange: z.literal(true).optional(), id: key, revision, memoryId: key.optional() }),
+  z.object({ kind: z.literal('forget'), view, id: key, revision, memoryId: key }).strict(),
 ])
 
 function digest(value: unknown) {
@@ -81,9 +82,10 @@ function checkDirectory(dir: string, create: boolean) {
   return !!info
 }
 
-function publicNotes(entry: BotRecord, workspace: ChatWorkspaceState | null): BotMemory[] {
+function publicNotes(entry: BotRecord, workspace: ChatWorkspaceState | null, view?: string) {
   const scopes = new Map<string, string | undefined>()
-  return entry.memories.map(({ scopeKey, ...fields }) => {
+  // 搜索与写后回显只送回所选范围。失效条目仅在本人主动打开“已暂停”时可供重新授权。
+  const memories = entry.memories.map(({ scopeKey, ...fields }): BotMemory => {
     const id = fields.projectId
     if (!id) return fields
     if (!scopes.has(id)) {
@@ -91,7 +93,9 @@ function publicNotes(entry: BotRecord, workspace: ChatWorkspaceState | null): Bo
       scopes.set(id, project && projectKey(project))
     }
     return scopes.get(id) === scopeKey ? fields : {...fields, scopeUnavailable:true}
-  })
+  }).filter(note => !view || (note.scopeUnavailable ? 'paused' : botMemoryView(note.projectId)) === view)
+  // 容量按整位 Bot 判断，范围外条目不返回数量或摘要。
+  return { memories, canAddMemory: !entry.profile.archived && entry.memories.length < maxNotes }
 }
 
 function validateSource(workspace: ChatWorkspaceState | null, id: string, projectId?: string, source?: string) {
@@ -225,7 +229,7 @@ export class BotProfileStore {
     if (cmd.kind === 'list') return { profiles: this.list() }
     const prior = cmd.id ? this.read(cmd.id) : undefined
     if (cmd.id && !prior) throw new Error(unavailable)
-    if (cmd.kind === 'memories' && prior) return { profiles: this.list(), memories: publicNotes(prior, workspace) }
+    if (cmd.kind === 'memories' && prior) return { profiles: this.list(), ...publicNotes(prior, workspace, cmd.view) }
     if (cmd.kind === 'memories') throw new Error(unavailable)
     if (cmd.revision !== prior?.profile.revision) throw new Error(changed)
     const next = (cmd.revision ?? 0) + 1
@@ -248,7 +252,7 @@ export class BotProfileStore {
         updated.memories = updated.memories.filter(m => m.id !== cmd.memoryId)
         if (cmd.kind === 'remember') {
           if (updated.memories.length >= maxNotes) {
-            throw new Error('已达 100 条记忆，请先清理。 / The 100-note limit has been reached.')
+            throw new Error('这位 Bot 的记忆已满，忘记一条后可继续添加。 / This bot’s memory is full. Remove an entry before adding another.')
           }
           const scopeKey = validateSource(workspace, cmd.id, cmd.projectId, cmd.sourceThreadId)
           const previous = cmd.memoryId && prior.memories.find(note => note.id === cmd.memoryId)
@@ -265,7 +269,7 @@ export class BotProfileStore {
     this.write(updated)
     return {
       profiles: this.list(), savedId: updated.profile.id,
-      ...(['remember', 'forget'].includes(cmd.kind) ? { memories: publicNotes(updated, workspace) } : {}),
+      ...(cmd.kind === 'remember' || cmd.kind === 'forget' ? publicNotes(updated, workspace, cmd.view) : {}),
     }
   }
 }

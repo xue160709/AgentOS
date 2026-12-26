@@ -1,117 +1,49 @@
-/**
- * 针对单个项目同步 Agent Mode 状态（IPC + 本地文案）。
- * Hook syncing Agent Mode flags for one workspace project via desktop IPC.
- */
-
-import { useCallback, useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { isBotHome } from '../bot-profiles'
 import { useI18n } from '../i18n/i18n'
-import type { AgentModeStatusResult } from '../desktop-types'
 import type { WorkspaceProject } from './types'
 
-/** 读取/切换 Agent Mode，暴露加载态与提示语 / Fetch toggles, loaders, and status copy */
-export function useWorkspaceAgentMode(project: WorkspaceProject) {
-  const { t, locale } = useI18n()
-  const [enabled, setEnabled] = useState(false)
-  const [todoEnabled, setTodoEnabled] = useState(false)
-  const [loading, setLoading] = useState(false)
-  const [message, setMessage] = useState('')
+type ModeFlags = { enabled: boolean; todoEnabled: boolean }
 
-  const applyStatus = useCallback((status: AgentModeStatusResult) => {
-    if (!status.ok) {
-      setEnabled(false)
-      setTodoEnabled(false)
-      setMessage(status.message)
-      return
-    }
-    setEnabled(status.enabled)
-    setTodoEnabled(status.todoEnabled)
-    setMessage(status.enabled ? t('workspace.agentModeReady') : t('workspace.agentModeNeedsSetup'))
-  }, [t])
-
-  useEffect(() => {
-    setMessage('')
-    const getAgentModeStatus = window.desktop?.getAgentModeStatus
-    if (isBotHome(project.id) || !getAgentModeStatus) {
-      setEnabled(false)
-      setTodoEnabled(false)
-      setMessage(t('workspace.agentModeUnavailable'))
-      return
-    }
-
-    void getAgentModeStatus(project.path, locale)
-      .then(applyStatus)
-      .catch(() => {
-        setEnabled(false)
-        setTodoEnabled(false)
-        setMessage(t('workspace.agentModeUnavailable'))
-      })
-  }, [applyStatus, project.id, project.path, t, locale])
-
-  const enableAgentMode = useCallback(
-    async (opts?: { onSuccess?: () => void }) => {
-      const ensureAgentModeFiles = window.desktop?.ensureAgentModeFiles
-      if (isBotHome(project.id) || !ensureAgentModeFiles) {
-        setMessage(t('workspace.agentModeUnavailable'))
-        return
-      }
-
-      setLoading(true)
-      setMessage(t('workspace.agentModeEnabling'))
-      try {
-        const result = await ensureAgentModeFiles(project.path, locale)
-        setEnabled(result.ok)
-        setMessage(result.message)
-        if (result.ok) {
-          opts?.onSuccess?.()
-          void window.desktop?.getAgentModeStatus?.(project.path, locale).then(applyStatus).catch(() => undefined)
-        }
-      } catch (error) {
-        setEnabled(false)
-        setMessage(error instanceof Error ? error.message : t('workspace.agentModeFailed'))
-      } finally {
-        setLoading(false)
-      }
-    },
-    [applyStatus, locale, project.id, project.path, t],
-  )
-
-  const updateAgentModeState = useCallback(
-    async (partial: { enabled?: boolean; todoEnabled?: boolean }) => {
-      const setAgentModeState = window.desktop?.setAgentModeState
-      if (isBotHome(project.id) || !setAgentModeState) {
-        setMessage(t('workspace.agentModeUnavailable'))
-        return false
-      }
-
-      setLoading(true)
-      setMessage(partial.todoEnabled === undefined ? t('workspace.agentModeDisabling') : t('workspace.todoModeUpdating'))
-      try {
-        const result = await setAgentModeState(project.path, partial, locale)
-        applyStatus(result)
-        if (result.ok && partial.enabled === false) {
-          setMessage(t('workspace.agentModeDisabled'))
-        }
-        return result.ok
-      } catch (error) {
-        setMessage(error instanceof Error ? error.message : t('workspace.agentModeFailed'))
-        return false
-      } finally {
-        setLoading(false)
-      }
-    },
-    [applyStatus, locale, project.id, project.path, t],
-  )
-
-  return {
-    enabled,
-    todoEnabled,
-    loading,
-    message,
-    enableAgentMode,
-    updateAgentModeState,
-  }
+export type WorkspaceAgentModeState = ModeFlags & {
+  loading: boolean
+  message: string
+  project?: Pick<WorkspaceProject, 'id' | 'path' | 'name'>
+  onApplied?: (flags: ModeFlags) => void
 }
 
-/** Hook 返回值类型别名 / Alias for hook consumer props */
-export type WorkspaceAgentModeState = ReturnType<typeof useWorkspaceAgentMode>
+/** 只接受当前项目的状态，已确认的写入结果不能被较早的查询覆盖。 */
+export function useWorkspaceAgentMode(project: WorkspaceProject): WorkspaceAgentModeState {
+  const { t, locale } = useI18n()
+  const key = JSON.stringify([project.id, project.path, locale])
+  const [state, setState] = useState<(ModeFlags & { key: string; error?: string })>()
+  const current = state?.key === key ? state : undefined
+  const sequence = useRef(0)
+
+  useEffect(() => {
+    const request = ++sequence.current
+    setState(undefined)
+    const get = window.desktop?.getAgentModeStatus
+    const failed = (message?: string) => {
+      if (sequence.current === request) setState({ key, enabled: false, todoEnabled: false, error: message || t('workspace.agentModeUnavailable') })
+    }
+    if (isBotHome(project.id) || !get) failed()
+    else void get(project.id, locale).then(result => {
+      if (!result.ok) return failed(result.message)
+      if (sequence.current === request) setState({ key, enabled: result.enabled, todoEnabled: result.todoEnabled })
+    }).catch(() => failed())
+    return () => { sequence.current += 1 }
+  }, [key, project.id, locale, t])
+
+  return {
+    enabled: current?.enabled ?? false,
+    todoEnabled: current?.todoEnabled ?? false,
+    loading: !current,
+    message: current?.error ?? t(current?.enabled ? 'workspace.agentModeReady' : 'workspace.agentModeNeedsSetup'),
+    project,
+    onApplied: ({ enabled, todoEnabled }) => {
+      sequence.current += 1
+      setState({ key, enabled, todoEnabled })
+    },
+  }
+}

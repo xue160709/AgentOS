@@ -316,6 +316,18 @@ html[data-window-effects='mac-vibrancy'] .app-shell-empty {
   line-height: 1.55;
 }
 
+.app-shell-empty__shortcuts {
+  display: flex;
+  gap: var(--space-2);
+  margin-top: var(--space-3);
+  flex-wrap: wrap;
+}
+
+.app-shell-empty__tools-loading {
+  margin: var(--space-4);
+  color: var(--color-token-text-secondary);
+}
+
 .app-shell-empty__flow {
   display: grid;
   grid-template-columns: minmax(260px, 0.82fr) minmax(0, 1.18fr);
@@ -385,6 +397,12 @@ html[data-window-effects='mac-vibrancy'] .app-shell-empty {
   flex-direction: column;
   gap: calc(var(--spacing) * 1);
   margin-top: calc(var(--spacing) * 5);
+}
+.app-shell-empty__provider-select-block > summary {
+  font-size: var(--text-sm);
+  cursor: pointer;
+  color: var(--color-token-text-secondary);
+  margin-bottom: var(--space-3);
 }
 
 .app-shell-empty__provider-select-label {
@@ -651,6 +669,9 @@ html[data-window-effects='mac-vibrancy'] .app-shell-empty {
 }
 
 .app-shell-empty__project-preview strong {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
   color: var(--color-token-text-primary);
   font-size: var(--text-sm);
   font-weight: var(--font-weight-medium);
@@ -678,6 +699,7 @@ html[data-window-effects='mac-vibrancy'] .app-shell-empty {
 }
 
 .app-shell-empty__status {
+  flex: 1;
   min-width: 0;
   margin: 0;
   color: var(--color-token-text-secondary);
@@ -685,9 +707,15 @@ html[data-window-effects='mac-vibrancy'] .app-shell-empty {
   line-height: 1.45;
 }
 
+.app-shell-empty__project-preview + .btn {
+  margin-top: var(--space-2);
+}
+
 .app-shell-empty__submit {
   flex-shrink: 0;
-  min-width: 178px;
+  min-width: 106px;
+  height: 36px;
+  gap: var(--space-1);
 }
 
 @media (max-width: 760px) {

@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 import { existsSync } from 'node:fs'
-import { readFile, realpath, stat } from 'node:fs/promises'
+import { lstat, readFile, realpath, stat } from 'node:fs/promises'
 import * as path from 'node:path'
 import type {
   LocalAppDefinition,
@@ -20,6 +20,7 @@ export type LocalAppInspectFailureCode =
   | 'invalid-root'
   | 'path-missing'
   | 'package-json-missing'
+  | 'standalone-html'
   | 'package-json-invalid'
   | 'dev-script-missing'
   | 'static-declaration-invalid'
@@ -76,6 +77,10 @@ export async function inspectLocalAppDirectory(
       packageJson = JSON.parse(await readFile(packagePath, 'utf8')) as unknown
     } catch (error) {
       const code = (error as NodeJS.ErrnoException)?.code === 'ENOENT' ? 'package-json-missing' : 'package-json-invalid'
+      // 仅检查所选目录下的普通文件，不读网页、不跟随链接，也不据此授予运行权限。
+      if (code === 'package-json-missing' && (await lstat(path.join(canonicalRoot, 'index.html')).catch(() => null))?.isFile()) {
+        return { ok: false, rootPath, code: 'standalone-html', message: 'index.html found without package.json' }
+      }
       return { ok: false, rootPath, code, message: code === 'package-json-missing' ? '缺少 package.json' : 'package.json 无法解析' }
     }
     const staticDeclaration = parseAgentOSStaticDeclaration(packageJson)

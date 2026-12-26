@@ -30,13 +30,15 @@ const home = path.join(tmp, 'home')
 const profile = path.join(tmp, 'profile')
 const project = path.join(home, '示例项目')
 const wrong = path.join(home, '选错的文件夹')
+const singlePage = path.join(home, '仅一个网页')
 const a = path.join(home, '读书清单')
 const b = path.join(home, '旅行相册')
 const moved = path.join(home, '我的相册')
 const broken = path.join(home, '菜谱')
 const server = path.join(home, '日历')
 const write = (p, value) => fs.writeFileSync(p, typeof value === 'object' && !Buffer.isBuffer(value) ? JSON.stringify(value, null, 2) : value)
-for (const dir of [home, profile, out, project, wrong]) fs.mkdirSync(dir, { recursive: true })
+for (const dir of [home, profile, out, project, wrong, singlePage]) fs.mkdirSync(dir, { recursive: true })
+write(path.join(singlePage, 'index.html'), '<!doctype html><input type="checkbox">')
 console.log('Evidence', out, 'Profile', profile)
 function buildScript(folder, version, delay = 80, fail = false) {
   return [
@@ -127,6 +129,18 @@ if (!revisit && !empty) write(workspaceFile, {
 app.setPath('userData', profile)
 app.setPath('sessionData', profile)
 app.setPath('home', home)
+const headless = process.env.WORKBENCH_HEADLESS === '1'
+const requestedFocus = []
+if (headless) {
+  app.setActivationPolicy?.('prohibited')
+  app.dock?.hide()
+  app.on('browser-window-created', (_, window) => {
+    window.show = window.showInactive = () => {}
+    // Hidden macOS windows cannot become key. Record actual focus requests
+    // separately. Normal interactive runs still check native focus below.
+    window.focus = () => { requestedFocus.push(window) }
+  })
+}
 process.env.HOME = home
 // Agent context also considers cwd/.agents. Do not discover the developer checkout.
 process.chdir(home)
@@ -293,7 +307,7 @@ const enterEditor = async () => {
   await present('.chat-window--ready')
 }
 // The composer doubles as Stop while a streamed response is settling.
-const sendButton = '.chat-composer-wrap button[type=submit][title="发送"]'
+const sendButton = '.chat-composer-wrap button[type=submit][title="发消息"][aria-label="发消息"]'
 const endEdit = async () => {
   win = main
   await click(tid('runtime-end-development'))
@@ -327,6 +341,7 @@ async function run() {
     await compactShot('20-small-first', [tid('workbench-first-open')])
     chosen = a
     await click(tid('workbench-first-open'))
+    await click(tid('runtime-choose-new'))
     await confirm()
     await preview('三月')
     await present(tid('runtime-open-development'))
@@ -335,20 +350,32 @@ async function run() {
     assert.equal(JSON.parse(fs.readFileSync(workspaceFile, 'utf8')).projects.length, 0)
     await click(tid('runtime-open-development'))
     await enterEditor()
-    await present('.composer-notices button[data-mm-label="管理工具"]')
+    const editor = win
+    await setDraft(draft)
+    await present('.composer-notices button[data-mm-label="连接工具"]')
     await snap('18-model-missing')
-    await click('.composer-notices button[data-mm-label="管理工具"]')
+    await click('.composer-notices button[data-mm-label="连接工具"]')
     win = main
     await wait('location.hash.startsWith("#settings/general")')
     await present('#model-tools-title')
     await snap('19-model-setup')
+    const editorFocused = () => headless ? requestedFocus.at(-1) === editor : editor.isFocused()
+    requestedFocus.length = 0
     await click(tid('workbench-tools-back'))
     await present(tid('runtime-end-development'))
+    await spin(editorFocused, 'return to original editing window')
+    await present(tid('runtime-resume-development'))
+    requestedFocus.length = 0
+    await js(q(tid('runtime-resume-development')) + '.click();' + q(tid('runtime-resume-development')) + '.click()')
+    await spin(editorFocused, 'repeated return focuses existing editor')
+    assert.equal(BrowserWindow.getAllWindows().filter(w => w.webContents.getURL().includes('runtime-development')).length, 1)
+    assert.equal(await editor.webContents.executeJavaScript("document.querySelector('.chat-composer-wrap textarea').value"), draft)
     assert.equal(submissions.length, 0)
     await endEdit()
     await preview('三月')
     assert.equal(JSON.parse(fs.readFileSync(workspaceFile, 'utf8')).projects.length, 0)
-    pass('no model: editor opens tool settings and returns to the same workbench without sending')
+    pass('no model: editor opens tool settings and returns to the same workbench without sending' +
+      (headless ? ' (focus request only)' : ' (native focus)'))
     const builds = count(a)
     await closeTab()
     await click(tid('workbench-first-open'))
@@ -378,9 +405,21 @@ async function run() {
   }
   chosen = wrong
   await click('.workbench-add-empty')
+  await present(tid('runtime-chooser'))
+  assert.ok(await js(q('#runtime-dialog-help') + ".innerText.includes('dist/index.html')"))
+  await click(tid('runtime-choose-new'))
   await present(tid('runtime-repick'))
+  assert.ok(await js(q('#runtime-dialog-help') + ".innerText.includes('没有找到 package.json')"))
   assert.equal(await js('!!' + q(tid('runtime-trust-confirm'))), false)
   await snap('02-wrong')
+  chosen = singlePage
+  await click(tid('runtime-repick'))
+  await wait(q('#runtime-dialog-help') + ".innerText.includes('找到了 index.html')")
+  await click(tid('runtime-supported-folders') + ' summary')
+  assert.ok(await js(q(tid('runtime-supported-folders')) + ".innerText.includes('dist/index.html')"))
+  assert.deepEqual(fs.readdirSync(singlePage), ['index.html'])
+  assert.equal(await js('!!' + q(tid('runtime-trust-confirm'))), false)
+  pass('UX-15 folder examples, empty and standalone folders, no untrusted side effects')
   chosen = a
   await click(tid('runtime-repick'))
   await present(tid('runtime-trust-confirm'))
@@ -477,7 +516,22 @@ async function run() {
   await gone(tid('workbench-repair'))
   await wait("document.body.innerText.includes('本地模拟已找到生成错误')")
   await present(sendButton)
+  // The reviewed repair uses its own thread. Keep the unsent draft in the
+  // original new-conversation slot and verify it from there, then return.
+  const threadPicker = '.chat-window__thread-picker select'
+  const repairId = submissions[0].data.threadId
+  assert.ok(repairId)
+  await wait(q(threadPicker) + '.value===' + JSON.stringify(repairId))
+  await wait(q('.chat-composer-wrap textarea') + '.value===""')
+  await click('.chat-window__new-thread')
+  await wait(q(threadPicker) + '.value===""')
   await wait(q('.chat-composer-wrap textarea') + '.value===' + JSON.stringify(draft))
+  await js('(()=>{const picker=' + q(threadPicker) + '; picker.value=' + JSON.stringify(repairId) +
+    '; picker.dispatchEvent(new Event("change",{bubbles:true}))})()')
+  await wait(q(threadPicker) + '.value===' + JSON.stringify(repairId))
+  await wait(q('.chat-composer-wrap textarea') + '.value===""')
+  assert.equal(submissions.length, 1)
+  pass('repair thread starts empty and the original unsent draft stays with the new conversation')
   assert.match(fs.readFileSync(path.join(b, 'build.cjs'), 'utf8'), /PRIVATE_TEST_STRING/)
   pass('AI repair confirmation, scoped sender, no raw logs')
   await setDraft('同意，只修复这个网站')

@@ -296,6 +296,7 @@ export type ProjectChatWindowViewState = {
   schemaVersion: 1
   projectId: string
   selectedThreadId?: string
+  newThreadSelected?: true
   draft: string
   externalTaskSeenAt: number
   bounds?: { x?: number; y?: number; width: number; height: number }
@@ -431,6 +432,7 @@ export type ProjectChatAPI = {
   openWorkspaceTabProjectChat(workspaceTabId: string): Promise<ProjectChatResult<void>>
   openProjectPreview(projectId: string): Promise<ProjectChatResult<void>>
   openProjectPathRecovery(projectId: string): Promise<ProjectChatResult<void>>
+  composerDraft(input: { projectId: string; request: import('./composer-draft').DraftRequest }): Promise<import('./composer-draft').DraftResult>
   getWindowViewState(projectId: string): Promise<ProjectChatResult<ProjectChatWindowViewState>>
   saveWindowViewState(input: SaveProjectChatWindowViewStateInput): Promise<ProjectChatResult<ProjectChatWindowViewState>>
   markExternalTasksSeen(projectId: string, seenAt: number): Promise<ProjectChatResult<void>>
@@ -441,7 +443,7 @@ export type ProjectChatAPI = {
   setPermissionMode(mode: ClaudePermissionMode): Promise<ProjectChatResult<ClaudePermissionMode>>
   getModelCatalog(): Promise<ProjectChatResult<ProjectChatModelCatalog>>
   getAgentContext(projectId: string, threadId?: string): Promise<ProjectChatResult<ProjectChatAgentContext>>
-  searchProjectFiles(input: SearchProjectChatFilesInput): Promise<ProjectChatResult<ProjectChatFileSearchItem[]>>
+  searchProjectFiles(input: SearchProjectChatFilesInput): Promise<ProjectChatResult<ProjectChatFileSearchItem[]> & { partial?: true }>
   pickAttachments(options?: { allowImages?: boolean }): Promise<ProjectChatResult<ProjectChatAttachmentSelection>>
   readProjectAttachments(input: ReadProjectChatAttachmentsInput): Promise<ProjectChatResult<ProjectChatAttachmentSelection>>
   getThreadStatus(input: GetProjectChatThreadStatusInput): Promise<ProjectChatResult<ProjectChatThreadStatus>>
@@ -486,7 +488,7 @@ export type ProjectChatContractTypeFixtures = [
     | { projectId: string; title: string; source: 'website'; idempotencyKey: string; bindingId: string; receivedAt: number }
   >>,
   Assert<IsExactly<ProjectChatProjectSnapshot, { id: string; name: string; pathMissing: boolean }>>,
-  Assert<IsExactly<ProjectChatWindowViewState, { schemaVersion: 1; projectId: string; selectedThreadId?: string; draft: string; externalTaskSeenAt: number; bounds?: { x?: number; y?: number; width: number; height: number }; updatedAt: number }>>,
+  Assert<IsExactly<ProjectChatWindowViewState, { schemaVersion: 1; projectId: string; selectedThreadId?: string; newThreadSelected?: true; draft: string; externalTaskSeenAt: number; bounds?: { x?: number; y?: number; width: number; height: number }; updatedAt: number }>>,
   Assert<IsExactly<SaveProjectChatWindowViewStateInput, { projectId: string; patch: Partial<Pick<ProjectChatWindowViewState, 'selectedThreadId' | 'draft' | 'externalTaskSeenAt' | 'bounds'>> }>>,
   Assert<IsExactly<WebsiteBindingPublic, { schemaVersion: 1; bindingId: string; origin: string; displayName: string; projectId: string; status: 'active' | 'revoked'; createdAt: number; revokedAt?: number }>>,
   Assert<IsExactly<ProjectChatAttachment, { id: string; kind: 'text' | 'image'; name: string; mimeType: string; size: number; text?: string; base64?: string; preview?: string; dataUrl?: string }>>,

@@ -3,6 +3,7 @@
  * Persist Agent Mode per-project toggles with USER/IDENTITY.md fallbacks.
  */
 
+import type { AgentModeReceipt } from './agent-mode-files'
 import { needsMcpRepair } from '../src/mcp-connections'
 import { effortField } from '../src/reasoning-effort'
 import { materializeMcp, secureMcp, seal, unseal, type McpVault, type SealedMcp } from './mcp-secrets'
@@ -31,6 +32,7 @@ import type {
 } from '../src/desktop-types'
 
 type StoredAgentModeSettings = {
+  scaffold?: AgentModeReceipt
   enabled?: boolean
   todoEnabled?: boolean
   user?: string
@@ -336,6 +338,20 @@ export class AgentModeSettingsStore {
     }, undefined, payload.expectedMcpRevision)
   }
 
+  // 预览只需模式标记和本次操作的凭据。避免读取 USER/IDENTITY 或因 MCP 迁移产生写入。
+  readModeState(rootPath: string) {
+    const entry = this.readFile(true, true).projects[resolveWorkspacePath(rootPath)]
+    return { enabled: !!entry?.enabled, todoEnabled: !!entry?.todoEnabled, receipt: entry?.scaffold }
+  }
+
+  // 标记与凭据同一次原子替换，不能由 renderer 的普通设置补丁提供。
+  saveModeState(rootPath: string, enabled: boolean, scaffold?: AgentModeReceipt) {
+    const root = resolveWorkspacePath(rootPath)
+    const file = this.readFile()
+    file.projects[root] = { ...file.projects[root], enabled, scaffold }
+    this.writeFile(file)
+  }
+
   async saveState(
     rootPath: string,
     payload: Partial<Pick<AgentModeProjectSettings, 'enabled' | 'todoEnabled'>>,
@@ -405,7 +421,7 @@ export class AgentModeSettingsStore {
     }
   }
 
-  private readFile(readOnlyWithoutLockedMcp = false): AgentModeSettingsFile {
+  private readFile(readOnlyWithoutLockedMcp = false, skipMigration = false): AgentModeSettingsFile {
     if (!existsSync(this.filePath)) return { projects: {} }
     try {
       const raw = JSON.parse(readFileSync(this.filePath, 'utf8')) as unknown
@@ -424,6 +440,7 @@ export class AgentModeSettingsStore {
         if (!value || typeof value !== 'object') continue
         const entry = value as Record<string, unknown>
         projects[resolveWorkspacePath(key)] = {
+          scaffold: entry.scaffold as AgentModeReceipt | undefined,
           enabled: entry.enabled === true,
           todoEnabled: entry.todoEnabled === true,
           user: typeof entry.user === 'string' ? entry.user : undefined,
@@ -438,6 +455,7 @@ export class AgentModeSettingsStore {
         }
       }
       const file = { globalMcpServers, globalMcpServerProbeCache, globalWebSearchSettings, projects, mcpSecrets }
+      if (skipMigration) return file
       // 首次读取旧版时原子迁移。旧签名含明文，不能把旧快照带入新版本。
       if (
         globalMcpServers.some((s) => !s.id || (s.enabled && needsMcpRepair(s))) ||

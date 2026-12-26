@@ -1,5 +1,6 @@
 import { effortField, isEffort } from '../src/reasoning-effort'
 import { projectCliBackends } from './chat-model-projection'
+import { parseDraftRequest, type DraftRequest, type DraftResult } from '../src/composer-draft'
 import { publicModels } from '../src/shared-models'
 /** Injectable Runtime Chat IPC seam. R3-02 deliberately does not register it in main.ts. */
 import type { ChatModelPick } from '../src/claude-chat-types'
@@ -51,7 +52,7 @@ export const RUNTIME_CHAT_INVOKE_CHANNELS = {
   getModelCatalog: 'runtime-chat:get-model-catalog', getAgentContext: 'runtime-chat:get-agent-context', searchFiles: 'runtime-chat:search-files',
   pickAttachments: 'runtime-chat:pick-attachments', readAttachments: 'runtime-chat:read-attachments', getThreadStatus: 'runtime-chat:get-thread-status',
   getWindowContext: 'runtime-chat:get-window-context', getWindowViewState: 'runtime-chat:get-window-view-state', saveWindowViewState: 'runtime-chat:save-window-view-state',
-  reportPresenceSelection: 'runtime-chat:report-presence-selection',
+  composerDraft: 'runtime-chat:composer-draft', reportPresenceSelection: 'runtime-chat:report-presence-selection',
 } as const
 
 export type RuntimeChatBrokerPort = {
@@ -81,6 +82,7 @@ export type RuntimeChatScopedReadCollaborator = {
 }
 
 export type RuntimeChatWindowCollaborator = {
+  composerDraft?(runtimeScopeId: RuntimeScopeId, input: DraftRequest): Promise<DraftResult>
   getWindowContext(webContentsId: number): Promise<ProjectChatResult<RuntimeDevelopmentWindowContext>>
   getWindowViewState(runtimeScopeId: RuntimeScopeId): Promise<ProjectChatResult<RuntimeDevelopmentWindowViewState>>
   saveWindowViewState(runtimeScopeId: RuntimeScopeId, input: SaveRuntimeDevelopmentWindowViewStateInput): Promise<ProjectChatResult<RuntimeDevelopmentWindowViewState>>
@@ -177,6 +179,8 @@ export function createRuntimeChatIpcRouter(options: RuntimeChatIpcRouterOptions)
       if (raw !== undefined || !options.window) return fail('invalid-argument', 'Runtime Chat command input is invalid.')
       return call('getWindowContext', authorized.value, () => options.window!.getWindowContext(authorized.value.webContentsId))
     },
+    composerDraft: (event: ProjectChatIpcEvent, raw: unknown) => route(event, raw, parseDraftRequest, 'composerDraft', (cap, input) =>
+      options.window?.composerDraft?.(cap.runtimeScopeId, input) ?? Promise.resolve(fail('internal-error', 'Draft storage is unavailable.'))),
     async getWindowViewState(event: ProjectChatIpcEvent, raw?: unknown): Promise<ProjectChatResult<RuntimeDevelopmentWindowViewState>> {
       const authorized = authorize(event); if (!authorized.ok) return authorized
       if (raw !== undefined || !options.window) return fail('invalid-argument', 'Runtime Chat command input is invalid.')
@@ -206,6 +210,7 @@ export function createRuntimeChatIpcRouter(options: RuntimeChatIpcRouterOptions)
     [RUNTIME_CHAT_INVOKE_CHANNELS.readAttachments]: (event, payload) => router.readAttachments(event, payload),
     [RUNTIME_CHAT_INVOKE_CHANNELS.getThreadStatus]: (event, payload) => router.getThreadStatus(event, payload),
     [RUNTIME_CHAT_INVOKE_CHANNELS.getWindowContext]: (event, payload) => router.getWindowContext(event, payload),
+    [RUNTIME_CHAT_INVOKE_CHANNELS.composerDraft]: (event, payload) => router.composerDraft(event, payload),
     [RUNTIME_CHAT_INVOKE_CHANNELS.getWindowViewState]: (event, payload) => router.getWindowViewState(event, payload),
     [RUNTIME_CHAT_INVOKE_CHANNELS.saveWindowViewState]: (event, payload) => router.saveWindowViewState(event, payload),
     [RUNTIME_CHAT_INVOKE_CHANNELS.reportPresenceSelection]: (event, payload) => router.reportPresenceSelection(event, payload),

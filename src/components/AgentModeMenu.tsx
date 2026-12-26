@@ -1,9 +1,7 @@
-/**
- * Agent Mode toolbar switch.
- */
-
+import { useEffect, useState } from 'react'
 import { IconInline } from '../icon-inline'
 import { useI18n } from '../i18n/i18n'
+import { AgentModeDialog } from './AgentModeDialog'
 import type { WorkspaceAgentModeState } from './useWorkspaceAgentMode'
 
 type AgentModeMenuProps = {
@@ -11,18 +9,12 @@ type AgentModeMenuProps = {
   onOpenSettings: () => void
 }
 
-/** 右上角 Agent Mode 开关 / Toolbar switch that only toggles Agent Mode readiness */
+/** 工具栏开关仅请求预览，确认后才进入设置。 */
 export function AgentModeMenu({ agent, onOpenSettings }: AgentModeMenuProps) {
   const { t } = useI18n()
-
-  const toggle = (checked: boolean) => {
-    if (checked) {
-      void agent.enableAgentMode({ onSuccess: onOpenSettings })
-    } else {
-      void agent.updateAgentModeState({ enabled: false })
-    }
-  }
-
+  const [previewFor, setPreviewFor] = useState('')
+  const projectKey = JSON.stringify([agent.project?.id, agent.project?.path])
+  useEffect(() => setPreviewFor(''), [projectKey])
   if (agent.enabled) {
     return (
       <button
@@ -41,26 +33,38 @@ export function AgentModeMenu({ agent, onOpenSettings }: AgentModeMenuProps) {
   }
 
   return (
-    <label
-      className={`agent-mode-toolbar-switch${agent.enabled ? ' is-on' : ''}${agent.loading ? ' is-loading' : ''}`}
-      title={agent.enabled ? t('workspace.agentModeReady') : t('workspace.agentModeTitle')}
-      aria-label={t('workspace.agentModeTitle')}
-    >
-      <input
-        className="agent-mode-toolbar-switch__input"
-        type="checkbox"
-        checked={agent.enabled}
-        disabled={agent.loading}
-        data-mm-label={t('workspace.agentModeTitle')}
-        data-mm-aliases={agent.enabled ? t('workspace.agentModeReady') : t('workspace.agentModeToggle')}
-        data-mm-exposure="value"
-        onChange={(event) => toggle(event.target.checked)}
-      />
-      <span className="agent-mode-toolbar-switch__track" aria-hidden="true">
-        <span className="agent-mode-toolbar-switch__thumb">
-          <IconInline name="agent" />
+    <>
+      <label
+        className={`agent-mode-toolbar-switch${agent.loading ? ' is-loading' : ''}`}
+        title={t('workspace.modeFiles.previewEnable')}
+      >
+        <input
+          className="agent-mode-toolbar-switch__input"
+          type="checkbox"
+          role="switch"
+          aria-label={t('workspace.agentModeTitle')}
+          aria-haspopup="dialog"
+          checked={false}
+          disabled={agent.loading || !agent.project}
+          data-mm-label={t('workspace.agentModeTitle')}
+          data-mm-aliases={t('workspace.agentModeToggle')}
+          data-mm-exposure="value"
+          onChange={() => setPreviewFor(projectKey)}
+        />
+        <span className="agent-mode-toolbar-switch__track" aria-hidden="true">
+          <span className="agent-mode-toolbar-switch__thumb">
+            <IconInline name="agent" />
+          </span>
         </span>
-      </span>
-    </label>
+      </label>
+      {previewFor === projectKey && agent.project ? (
+        <AgentModeDialog agent={agent} project={agent.project} initial="enable"
+          onCancel={() => setPreviewFor('')}
+          onComplete={enabled => {
+            setPreviewFor('')
+            if (enabled) onOpenSettings()
+          }} />
+      ) : null}
+    </>
   )
 }

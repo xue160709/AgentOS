@@ -20,6 +20,9 @@ export type RuntimeOnboardingDialogProps = {
 const inspectionHints: Record<string, string> = {
   'invalid-root': 'runtime.folderUnreadable',
   'path-missing': 'runtime.folderUnreadable',
+  'package-json-missing': 'runtime.packageRequired',
+  'standalone-html': 'runtime.standaloneHtmlHelp',
+  'dev-script-missing': 'runtime.unsupportedProjectHelp',
   'package-json-invalid': 'runtime.folderDamaged',
   'static-declaration-invalid': 'runtime.folderDamaged',
 }
@@ -65,7 +68,7 @@ export function RuntimeOnboardingDialog({
   const confirmLabel = t(relocating ? 'runtime.confirmLocation' : 'runtime.trust')
   const heading = !inspect ? t(relocating ? 'runtime.relocate' : 'runtime.newWorkbench')
     : inspect.ok ? t(relocating ? 'runtime.confirmFolderTitle' : 'runtime.addTitle', { name })
-      : t('runtime.wrongFolder')
+      : t(inspect.code === 'standalone-html' ? 'runtime.standaloneHtmlTitle' : 'runtime.wrongFolder')
   return <div className="local-app-dialog-backdrop" role="presentation" onMouseDown={(event) => {
     if (!busy && event.target === event.currentTarget) onCancel()
   }}>
@@ -96,6 +99,11 @@ export function RuntimeOnboardingDialog({
         </details>
       </> : <>
         <p id="runtime-dialog-help" role="alert">{t(inspectionHints[inspect.code] ?? 'runtime.folderHelp')}</p>
+        <details key={inspect.rootPath} data-testid="runtime-supported-folders">
+          <summary data-mm-label={t('runtime.supportedFolders')}>{t('runtime.supportedFolders')}</summary>
+          <p>{t('runtime.chooseHelp')}</p>
+          <p>{t('runtime.supportedScripts')}</p>
+        </details>
         <details><summary data-mm-label={t('runtime.viewRuntime')}>{t('runtime.viewRuntime')}</summary><p>{inspect.rootPath}</p><code>{inspect.message}</code></details>
       </>}
       {error ? <p role="alert" className="local-app-dialog__error">{error}</p> : null}

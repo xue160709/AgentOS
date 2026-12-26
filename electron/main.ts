@@ -15,7 +15,7 @@ import { chooseFiles, saveFile } from './weixin/dialogs'
 import { canNotifyThread } from './weixin/notices'
 import { WeixinService } from './weixin/service'
 import { encryptedAccount } from './weixin/storage'
-import { resolveEffectiveModelPick as resolveWeixinModel } from '../src/model-pick'
+import { resolveEffectiveModelPick } from '../src/model-pick'
 import { Collaboration, reason as collaborationReason } from './collaboration/service'
 import { textTurn } from './collaboration/turn'
 /**
@@ -59,7 +59,6 @@ import en from '../src/locales/en.json'
 import { DESKTOP_EVENT_CHANNELS, DESKTOP_INVOKE_CHANNELS } from '../src/desktop-seam'
 import type {
   AgentProjectDocumentsResult,
-  AgentModeProjectSettings,
   AgentModeSettingsPatch,
   AgentMcpServerConfig, McpAction,
   AppUiLocale,
@@ -79,14 +78,14 @@ import type {
   VoiceCommandMode,
   VoiceCommandSubmitRequest,
 } from '../src/desktop-types'
-import { ensureAgentModeFiles, getAgentModeStatus, setAgentModeState } from './agent-mode-files'
+import { AgentModeFileService, getAgentModeStatus } from './agent-mode-files'
 import { AgentModeSettingsStore, getDefaultWebSearchSettings, normalizeWebSearchSettings } from './agent-mode-settings-store'
 import { discoverAgentContext, listProjectSkillNames, searchAgentKnowledge } from './agent-context'
 import { createVoiceWindowBridge, fitVoiceWindow } from './voice-window'
 import { ClaudeAgentRunner } from './claude-agent-runner'
 import { createDshCheck, validateChatSelection, type ChatPreflight } from './chat-preflight'
 import { withClaudeModel } from './agent-backends/model-transport'
-import { AgentBackendSettingsStore, testCliBackendAvailability, withCliInstallationStatus } from './agent-backend-settings'
+import { AgentBackendSettingsStore, testCliBackendAvailability, withCliInstallationStatus as inspectCliSettings } from './agent-backend-settings'
 import { CodexBackendAdapter } from './agent-backends/codex/adapter'
 import { AntigravityBackendAdapter } from './agent-backends/antigravity/adapter'
 import { DeepSeekHarnessBackendAdapter } from './agent-backends/deepseek-harness/adapter'
@@ -96,11 +95,14 @@ import { createClaudeChatWebContentsSink } from './claude-chat-web-contents-sink
 import { ClaudeChatEventMultiplexer } from './claude-chat-event-multiplexer'
 import { createProjectChatProductionComposition, projectChatBrokerV2Enabled } from './project-chat-composition'
 import { ProjectChatBroker } from './project-chat-broker'
-import { RendererCapabilityRegistry, ProjectChatPermissionService, createProjectChatCapabilityBroadcaster, createProjectChatIpcRouter } from './project-chat-ipc'
-import { createProjectChatBrokerRunnerAdapter, createProjectChatScopedReadCollaborator, createRuntimeChatScopedReadCollaborator } from './project-chat-runtime-services'
+import { RendererCapabilityRegistry, ProjectChatPermissionService, createProjectChatCapabilityBroadcaster, createProjectChatIpcRouter, runProjectDraftRequest, runProjectFileSearch } from './project-chat-ipc'
+import { PROJECT_CHAT_INVOKE_CHANNELS } from '../src/project-chat-ipc-seam'
+import { createProjectChatBrokerRunnerAdapter, createProjectChatScopedReadCollaborator, createRuntimeChatScopedReadCollaborator, createScopedProjectFileSearch } from './project-chat-runtime-services'
 import { ProjectChatPresenceRegistry } from './project-chat-presence'
 import { ProjectChatWindowManager } from './project-chat-window-manager'
 import { ProjectChatViewStateStore } from './project-chat-view-state-store'
+import { ComposerDraftStore } from './composer-draft-store'
+import type { DraftRequest, DraftResult } from '../src/composer-draft'
 import { RuntimePreviewLayoutStore } from './runtime-preview-layout-store'
 import { AgentOSDeepLinkQueue, parseAgentOSDeepLink } from './agentos-deep-link'
 import { AgentOSTicketClient, createDeadlineBoundAgentOSTicketTransport, type AgentOSTicketTransport } from './agentos-ticket-client'
@@ -162,6 +164,7 @@ import { fingerprintStaticSource, resolveStaticRequest, STATIC_PREVIEW_SCHEME } 
 import type { StaticPreviewRegistry } from './local-app-runtime/static'
 import { RuntimeEditCoordinator } from './runtime-edit-coordinator'
 import { RuntimeChatBroker } from './runtime-chat-broker'
+import { openControlledRuntimeCreation } from './runtime-creation'
 import { repairBrief } from '../src/workbench-repair'
 import { RuntimeDevelopmentCoordinator } from './runtime-development-coordinator'
 import { canonicalizeProspectiveProjectRuntimeRoot, RuntimeDevelopmentRuntimeBridge } from './runtime-development-runtime-bridge'
@@ -181,7 +184,6 @@ import {
   type OpenRuntimeDevelopmentResult,
   type ResolvedRuntimeChatScope,
   type RuntimeDevelopmentResult,
-  type RuntimeDevelopmentThread,
   type RuntimeDevelopmentTarget,
   type RuntimeRootLease,
   type RuntimeScopeId,
@@ -271,6 +273,7 @@ let openWritingChat: ((id: string) => Promise<void>) | undefined
 // Remove opt-in credentials before the app starts any CLI subprocesses.
 const writingPublishing = takePublishingConfig()
 let projectChatCompositionDispose: (() => void) | null = null
+let composerDraftStore: ComposerDraftStore | undefined
 let runtimeDevelopmentCoordinator: RuntimeDevelopmentCoordinator | null = null
 let runtimeDevelopmentRuntimeBridge: RuntimeDevelopmentRuntimeBridge | null = null
 let runtimeDevelopmentThreadStore: RuntimeDevelopmentThreadStore | null = null
@@ -786,6 +789,8 @@ function getClaudeAgentRunner() {
   return claudeAgentRunner
 }
 
+// 聊天、设置和提交前复核共用已确认的本机状态。只向受限窗口投影故障类别。
+const withCliInstallationStatus = (settings: CliAgentBackendSettings) => inspectCliSettings(settings, cliTools)
 const prepareChat = createDshCheck(() => getAgentBackendSettingsStore().load(), testCliBackendAvailability)
 const preflightChat: ChatPreflight = (input) => validateChatSelection(
   input, getClaudeAgentSettingsStore().getSnapshot().settings, withCliInstallationStatus(getAgentBackendSettingsStore().load({forEditing:true})),
@@ -945,6 +950,21 @@ function getChatWorkspaceStore() {
     throw new Error('Chat workspace store is not ready.')
   }
   return chatWorkspaceStore
+}
+
+// Resolve the owner from the authorized window and current workspace. Drafts
+// never enter the transcript, workspace snapshot or model request.
+async function projectComposerDraft(
+  kind: 'main-window' | 'project-chat-window', projectId: string, request: DraftRequest,
+): Promise<DraftResult> {
+  const workspace = getChatWorkspaceStore()
+  const snapshot = workspace.current() ?? workspace.read()
+  if (!snapshot?.projects.some(p => p.id === projectId) ||
+    (request.threadId && !snapshot.threads.some(row => row.projectId === projectId && row.id === request.threadId))) {
+    return { ok: false, error: { code: 'thread-not-found', message: 'Draft target is unavailable.', retryable: false } }
+  }
+  const drafts = composerDraftStore ??= new ComposerDraftStore(app.getPath('userData'))
+  return { ok: true, value: await drafts.request([kind, projectId], request) }
 }
 
 function getDesktopPreferencesStore() {
@@ -1161,7 +1181,13 @@ function installProjectChatProductionComposition(): void {
     readAttachments: (files, images) => readChatAttachments(files, images, true), realpath: (input) => fs.realpath(input),
   })
   const rendererEntry = VITE_DEV_SERVER_URL ?? pathToFileURL(path.join(RENDERER_DIST, 'index.html')).toString()
+  const drafts = composerDraftStore ??= new ComposerDraftStore(app.getPath('userData'))
   const viewStateStore = new ProjectChatViewStateStore({ userDataPath: app.getPath('userData') })
+  const readProjectChatView = async (projectId: string) => {
+    const state = await viewStateStore.get(projectId)
+    return drafts.migrateLegacy(['project-chat-window', projectId], state,
+      () => viewStateStore.save({ projectId, patch: { draft: '', selectedThreadId: state.selectedThreadId } }))
+  }
   const runtimeViewStateStore = new RuntimeDevelopmentViewStateStore({
     userDataPath: app.getPath('userData'),
     projectAppId: scope => resolveRuntimeChatScope(scope)?.projectAppId,
@@ -1169,6 +1195,11 @@ function installProjectChatProductionComposition(): void {
       thread.runtimeScopeId === runtimeScopeId && thread.id === threadId && thread.projectAppId === resolveRuntimeChatScope(runtimeScopeId)?.projectAppId),
   })
   const runtimeWindowManager = new RuntimeDevelopmentWindowManager({
+    snapshot: scope => runtimeCoordinator.snapshot(scope),
+    resumeActiveWindow: authority => runtimeCoordinator.resumeActiveWindow(authority),
+    onSelectThread: (id, authority, threadId) => {
+      if (presence.runtimeSelection(id) !== threadId) runtimeDeliver(id, { type: 'select-thread', ...authority, threadId })
+    },
     editTitle: () => (normalizeUiLocale(getDesktopPreferencesStore().read().locale) === 'zh' ? zh : en).runtime.modifyWithAi,
     onRepair: (id, authority, brief) => runtimeDeliver(id, { type: 'repair', ...authority, brief }),
     createWindow: (options) => new BrowserWindow(options), rendererEntry, preloadPath: path.join(__dirname, 'preload.mjs'), capabilities, viewStateStore: runtimeViewStateStore,
@@ -1252,7 +1283,8 @@ function installProjectChatProductionComposition(): void {
           const created = await broker.createThread({ projectId, title: copy.createWithAgent, source: 'app-command' })
           if (!created.ok) return created
           const threadId = created.value.threadId
-          await viewStateStore.save({ projectId, patch: { selectedThreadId: threadId, draft: '' } })
+          await readProjectChatView(projectId)
+          await viewStateStore.save({ projectId, patch: { selectedThreadId: threadId } })
           const projectWindow = await manager.open(projectId)
           const target = BrowserWindow.getAllWindows().find((candidate) => candidate.webContents.id === projectWindow.webContents.id)
           target?.webContents.send('project-chat:event', { type: 'select-thread', projectId, threadId })
@@ -1277,7 +1309,8 @@ function installProjectChatProductionComposition(): void {
           showMainWindow(); mainWindow.webContents.send('project-chat:event', { type: 'open-project-path-recovery', projectId })
           return { ok: true as const, value: undefined }
         },
-        getWindowViewState: async (projectId: string) => ({ ok: true as const, value: await viewStateStore.get(projectId) }),
+        composerDraft: projectComposerDraft,
+        getWindowViewState: async (projectId: string) => ({ ok: true as const, value: await readProjectChatView(projectId) }),
         saveWindowViewState: async (input: { projectId: string; patch: Parameters<typeof viewStateStore.save>[0]['patch'] }) => ({ ok: true as const, value: await viewStateStore.save(input) }),
         listWebsiteBindings: async () => ({ ok: true as const, value: await (websiteBindingStore ??= new WebsiteBindingStore({ userDataPath: app.getPath('userData'), safeStorage })).list() }),
         revokeWebsiteBinding: async (bindingId: string) => {
@@ -1308,7 +1341,22 @@ function installProjectChatProductionComposition(): void {
         const resolved = resolveRuntimeChatScope(capability.runtimeScopeId)
         return { ok: true, value: { ...context, scopeAvailable: resolved?.available !== false, development: runtimeCoordinator.snapshot(capability.runtimeScopeId) } }
       },
-      getWindowViewState: async (runtimeScopeId) => ({ ok: true, value: await runtimeViewStateStore.get(runtimeScopeId) }),
+      composerDraft: async (runtimeScopeId, request) => {
+        const owner = resolveRuntimeChatScope(runtimeScopeId)
+        if (!owner || (request.threadId && !(runtimeStore.current() ?? runtimeStore.read()).runtimeDevelopmentThreads.some(row =>
+          row.id === request.threadId && row.runtimeScopeId === runtimeScopeId && row.projectAppId === owner.projectAppId))) {
+          return { ok: false, error: { code: 'thread-not-found', message: 'Draft target is unavailable.', retryable: false } }
+        }
+        return { ok: true, value: await drafts.request(['runtime-development', runtimeScopeId, owner.projectAppId], request) }
+      },
+      getWindowViewState: async (runtimeScopeId) => {
+        const appId = resolveRuntimeChatScope(runtimeScopeId)?.projectAppId
+        const state = await runtimeViewStateStore.get(runtimeScopeId)
+        return { ok: true, value: await drafts.migrateLegacy(['runtime-development', runtimeScopeId, appId], state, () => {
+          if (resolveRuntimeChatScope(runtimeScopeId)?.projectAppId !== appId) throw new Error('runtime-scope-stale')
+          return runtimeViewStateStore.save(runtimeScopeId, { patch: { draft: '', selectedThreadId: state.selectedThreadId } })
+        }) }
+      },
       saveWindowViewState: async (runtimeScopeId, input) => ({ ok: true, value: await runtimeWindowManager.saveViewState(runtimeScopeId, input) }),
       reportPresenceSelection: (webContentsId, runtimeScopeId, input) => {
         if (input.selectedThreadId && !runtimeStore.read().runtimeDevelopmentThreads.some((thread) => thread.runtimeScopeId === runtimeScopeId && thread.id === input.selectedThreadId && thread.projectAppId === resolveRuntimeChatScope(runtimeScopeId)?.projectAppId)) return { ok: false, error: { code: 'thread-not-found', message: 'Thread not found.', retryable: false } }
@@ -1324,18 +1372,69 @@ function installProjectChatProductionComposition(): void {
     runtimeWindowManager.dispose(); runtimeBridge.dispose(); runtimeDevelopmentRuntimeBridge = null; runtimeBroker.dispose(); runtimeCoordinator.dispose(); composition.dispose()
     throw error
   }
+  // 只在主进程保存来源。主窗收到的是一次性凭证，不接受渲染层传入窗口或对话身份。
+  type SettingsSource = Exclude<NonNullable<ReturnType<typeof capabilities.get>>, { kind: 'main-window' }>
+  let settingsOrigin: { token: string; source: SettingsSource; selectedThreadId?: string } | undefined
+  let settingsRevision = 0
   const openBackendSettings = (event: Electron.IpcMainEvent, id: unknown) => {
     const sender = capabilities.get(event.sender.id)
     if (!sender || (sender.kind !== 'project-chat-window' && sender.kind !== 'runtime-development')) return
     if (event.senderFrame !== event.sender.mainFrame || typeof id !== 'string' || (id !== 'add' && id !== 'models' && !runner.getRegistry().resolve(id))) return
+    ++settingsRevision
+    settingsOrigin = { token: randomUUID(), source: sender, selectedThreadId: presence.runtimeSelection(sender.webContentsId) }
     showMainWindow()
-    mainWindow.webContents.send('agentos:open-backend-settings', id)
+    mainWindow.webContents.send('agentos:open-backend-settings', id, settingsOrigin.token)
   }
   ipcMain.on('agentos:open-backend-settings', openBackendSettings)
+  ipcMain.handle(DESKTOP_INVOKE_CHANNELS.returnToEditor, async (event, rawTarget: unknown, token: unknown) => {
+    if (!isAuthorizedMainWindowInvoke(event)) return { status: 'stale' }
+    const revision = settingsRevision
+    const origin = rawTarget === undefined && typeof token === 'string' && token === settingsOrigin?.token ? settingsOrigin : undefined
+    if (rawTarget === undefined && !origin) return { status: 'none' }
+    if (origin) settingsOrigin = undefined
+    const source = origin?.source
+    if (source?.kind === 'project-chat-window') {
+      const parent = BrowserWindow.getAllWindows().find(item => !item.isDestroyed() && item.webContents.id === source.webContentsId)
+      if (!parent || capabilities.get(source.webContentsId) !== source || broker.routeGenerationOf(source.projectId) !== source.routeGeneration) return { status: 'none' }
+      if (parent.isMinimized()) parent.restore()
+      parent.show()
+      parent.focus()
+      return { status: 'focused' }
+    }
+    console.info('[runtime-development/ipc] enter', { operation: 'return', fromSettings: !!origin })
+    try {
+      const scope = source?.runtimeScopeId ?? await runChatWorkspaceOperation(async () =>
+        resolveRuntimeDevelopmentTarget(rawTarget, getChatWorkspaceStore().read())?.runtimeScopeId)
+      if (!scope) return { status: 'stale' }
+      const snapshot = runtimeCoordinator.snapshot(scope)
+      const name = runtimeWindowIdentity(scope).runtimeName
+      if (!snapshot) return { status: 'ended', name }
+      const authority = {
+        runtimeScopeId: scope, routeGeneration: source?.routeGeneration ?? snapshot.routeGeneration,
+        developmentGeneration: source?.developmentGeneration ?? snapshot.developmentGeneration,
+      }
+      const valid = () => {
+        const resolved = resolveRuntimeChatScope(scope)
+        if (revision !== settingsRevision || !resolved || resolved.available === false || resolved.routeGeneration !== authority.routeGeneration) return false
+        return !origin?.selectedThreadId || runtimeStore.read().runtimeDevelopmentThreads.some(thread =>
+          thread.runtimeScopeId === scope && thread.projectAppId === resolved.projectAppId && thread.id === origin.selectedThreadId && !thread.archivedAt)
+      }
+      const status = await runtimeWindowManager.resume(authority, source ? {
+        webContentsId: source.webContentsId, selectedThreadId: origin?.selectedThreadId,
+      } : undefined, valid)
+      console.info('[runtime-development/ipc] return', { status })
+      return { status, name, runtimeScopeId: scope, developmentGeneration: authority.developmentGeneration }
+    } catch {
+      console.warn('[runtime-development/ipc] fail', { operation: 'return', code: 'editor-unavailable' })
+      return { status: 'unavailable' }
+    }
+  })
   projectChatBroker = composition.broker
   projectChatCompositionDispose = () => {
+    drafts.flush()
     openWritingChat = undefined
     ipcMain.removeListener('agentos:open-backend-settings', openBackendSettings)
+    ipcMain.removeHandler(DESKTOP_INVOKE_CHANNELS.returnToEditor)
     for (const channel of runtimeChannels.splice(0).reverse()) ipcMain.removeHandler(channel)
     runtimeWindowManager.dispose(); runtimeBridge?.dispose(); runtimeDevelopmentRuntimeBridge = null; runtimeBroker.dispose(); runtimeCoordinator.dispose(); composition.dispose()
     runtimeDevelopmentWindowManager = null; runtimeDevelopmentCoordinator = null; runtimeDevelopmentThreadStore = null; runtimeDevelopmentBroker = null
@@ -1390,6 +1489,7 @@ async function clearChatWorkspaceData(userDataPath: string): Promise<void> {
       await localAppPreviewManager?.closeAll()
       projectRuntimeHosts.clear()
 
+      composerDraftStore?.flush()
       await removeWorkspaceArtifacts(userDataPath)
   await taskHomePluginManager?.refreshFromWorkspace()
 }
@@ -1400,6 +1500,7 @@ async function clearClaudeAgentSettingsData(userDataPath: string): Promise<void>
 
 async function removeWorkspaceArtifacts(userDataPath: string): Promise<void> {
   await Promise.all([
+    removeIfExists(path.join(userDataPath, 'composer-drafts')),
     removeIfExists(path.join(userDataPath, 'chat-workspace.json')),
     removeIfExists(path.join(userDataPath, 'chat-workspace.sqlite')),
     removeIfExists(path.join(userDataPath, 'chat-workspace.sqlite-wal')),
@@ -1618,37 +1719,6 @@ function conflictingRuntimeRootLease(error: unknown): RuntimeRootLease | null {
     : null
 }
 
-async function submitControlledRuntimeCreationPrompt(
-  runtimeScopeId: RuntimeScopeId,
-  snapshot: import('../src/runtime-development-contract').RuntimeDevelopmentSnapshot,
-): Promise<boolean> {
-  const broker = runtimeDevelopmentBroker
-  const store = runtimeDevelopmentThreadStore
-  const manager = runtimeDevelopmentWindowManager
-  if (!broker || !store || !manager || !snapshot.canSubmit) return false
-  const authority = {
-    runtimeScopeId,
-    routeGeneration: snapshot.routeGeneration,
-    developmentGeneration: snapshot.developmentGeneration,
-  }
-  const copy = (normalizeUiLocale(getDesktopPreferencesStore().read().locale) === 'zh' ? zh : en).runtime
-  let thread: RuntimeDevelopmentThread | undefined = store.read().runtimeDevelopmentThreads
-    .filter((candidate) => candidate.runtimeScopeId === runtimeScopeId && !candidate.archivedAt)
-    .sort((left, right) => right.updatedAt - left.updatedAt)[0]
-  if (!thread) {
-    const created = await broker.createThread(authority, { title: copy.createWithAgent })
-    if (!created.ok) return false
-    thread = store.read().runtimeDevelopmentThreads.find((candidate) => candidate.id === created.value.threadId)
-  }
-  if (!thread) return false
-  await manager.saveViewState(runtimeScopeId, { patch: { selectedThreadId: thread.id, draft: '' } })
-  // A repeated click focuses the same durable creation conversation and never
-  // submits a second controlled prompt after the first accepted message.
-  if (thread.chatState.items.some((item) => item.type === 'message' && item.role === 'user')) return true
-  const submitted = await broker.submitRun(authority, { threadId: thread.id, text: copy.createPrompt })
-  return submitted.ok
-}
-
 async function assertRuntimeTrust(definition: RuntimeDefinition): Promise<string> {
   const canonicalRoot = await canonicalizeLocalAppRoot(definition.rootPath).catch(() => {
     throw new Error('local-app-path-missing')
@@ -1809,6 +1879,7 @@ async function prepareForAppQuit(): Promise<void> {
       Promise.all([
         localAppPreviewManager?.closeAll() ?? Promise.resolve(),
         runtimeDevelopmentRuntimeBridge?.releaseProspectiveLeases() ?? Promise.resolve(),
+        activity?.close(),
         cliTools?.dispose(), disposeAllStdioJsonRpcClients(), closeClaudeSessions(), claudeAgentRunner?.dispose(),
         localAppRuntimeManager?.stopAll('app-quit') ?? Promise.resolve(),
       ]),
@@ -1866,7 +1937,10 @@ if (gotSingleInstanceLock) {
     }
   })
 
+  // 关闭窗口可能跳过 renderer 的 beforeunload。退出前以及所有窗口关闭后都排空本机草稿。
+  app.on('will-quit', () => composerDraftStore?.flush())
   app.on('before-quit', (event) => {
+    composerDraftStore?.flush()
     if (!localAppQuitCleanup && hasDirtyWriting() && win && !win.isDestroyed()) {
       const leave = dialog.showMessageBoxSync(win, {
         type: 'warning', message: '写作中还有未保存的修改',
@@ -1907,7 +1981,7 @@ if (gotSingleInstanceLock) {
       change(state) {
         if (win && !win.isDestroyed()) win.webContents.send('weixin:state', state)
       },
-      resolve: pick => resolveWeixinModel(getClaudeAgentSettingsStore().getSnapshot().settings,
+      resolve: pick => resolveEffectiveModelPick(getClaudeAgentSettingsStore().getSnapshot().settings,
         pick, withCliInstallationStatus(getAgentBackendSettingsStore().load({ forEditing: true }))),
       async answer(pick, prompt, signal) {
         const reply = await textTurn(getClaudeAgentRunner().getRegistry(), r => activityService().record(r),
@@ -2054,20 +2128,34 @@ if (gotSingleInstanceLock) {
       if (!resolvedTarget || !runtimeDevelopmentWindowManager || !runtimeDevelopmentRuntimeBridge || !localAppRuntimeManager) return runtimeDevelopmentFailure('runtime-scope-stale', 'Runtime 归属已变化，请刷新后重试。')
       const scope = resolveRuntimeChatScope(resolvedTarget.runtimeScopeId)
       if (!scope) return runtimeDevelopmentFailure('runtime-root-missing', 'Runtime 路径不可用，请检查后重试。')
-      const authority = {
-        runtimeScopeId: resolvedTarget.runtimeScopeId,
-        routeGeneration: scope.routeGeneration,
-        developmentGeneration: scope.developmentGeneration,
-      }
       if (resolvedTarget.uninitialized) {
-        try {
-          await runtimeDevelopmentRuntimeBridge.acquireProspective(authority)
-        } catch (error) {
-          const conflictingLease = conflictingRuntimeRootLease(error)
-          if (conflictingLease) return runtimeDevelopmentConflict(event.sender.id, conflictingLease)
-          console.error('[runtime-development/ipc] fail', { operation: 'open', code: 'runtime-root-missing' })
-          return runtimeDevelopmentFailure('runtime-root-missing', 'Runtime 路径不可用，请检查后重试。')
+        const { target, runtimeScopeId } = resolvedTarget
+        if (repair !== undefined || target.kind !== 'project-runtime' || scope.available === false ||
+            !runtimeDevelopmentCoordinator || !runtimeDevelopmentBroker || !runtimeDevelopmentThreadStore || !projectChatBroker) {
+          return runtimeDevelopmentFailure('runtime-scope-stale', '创建条件已变化，请刷新后重试。')
         }
+        const project = projectChatBroker
+        const copy = (normalizeUiLocale(getDesktopPreferencesStore().read().locale) === 'zh' ? zh : en).runtime
+        return openControlledRuntimeCreation({
+          scope, copy, coordinator: runtimeDevelopmentCoordinator, manager: runtimeDevelopmentWindowManager,
+          broker: runtimeDevelopmentBroker, store: runtimeDevelopmentThreadStore, bridge: runtimeDevelopmentRuntimeBridge,
+          busyThreadId: () => project.busyThreadId(target.projectId),
+          permission: () => getDesktopPreferencesStore().read().chatPermissionMode ?? 'auto',
+          model: bound => resolveEffectiveModelPick(getClaudeAgentSettingsStore().getSnapshot().settings,
+            bound ?? getAgentModeSettingsStore().getProjectModelPick(scope.projectModelRoot ?? scope.cwd),
+            withCliInstallationStatus(getAgentBackendSettingsStore().load({ forEditing: true }))),
+          preflight: preflightChat, prepare: prepareChat,
+          current: () => {
+            const current = resolveRuntimeChatScope(runtimeScopeId)
+            return projectChatBroker === project && current?.routeGeneration === scope.routeGeneration &&
+              current.available !== false && !current.projectAppId && !current.runtimeDefinitionId && current.cwd === scope.cwd &&
+              projectRuntimeMountIds.get(target.projectId) === target.mountId
+          },
+          conflict: error => {
+            const lease = conflictingRuntimeRootLease(error)
+            return lease ? runtimeDevelopmentConflict(event.sender.id, lease) : undefined
+          },
+        })
       }
       const definition = scope.runtimeDefinitionId ? readRuntimeDefinition(scope.runtimeDefinitionId) : null
       // 仅接受意图。授权、目录与故障摘要均由 Main 确定，在切换到修改会话之前截取。
@@ -2093,16 +2181,9 @@ if (gotSingleInstanceLock) {
         const opened = await runtimeDevelopmentWindowManager.open(resolvedTarget.runtimeScopeId, brief)
         const development = opened.context.development
         const developmentGeneration = development?.developmentGeneration ?? resolveRuntimeChatScope(resolvedTarget.runtimeScopeId)?.developmentGeneration ?? 1
-        if (resolvedTarget.uninitialized && (!development || !(await submitControlledRuntimeCreationPrompt(resolvedTarget.runtimeScopeId, development)))) {
-          await runtimeDevelopmentWindowManager.close(resolvedTarget.runtimeScopeId)
-          await runtimeDevelopmentRuntimeBridge.abort(authority)
-          console.error('[runtime-development/ipc] fail', { operation: 'controlled-create', code: 'runtime-development-busy' })
-          return runtimeDevelopmentFailure('runtime-development-busy', '创建请求暂未提交，请在开发窗口中重试。', true)
-        }
         console.info('[runtime-development/ipc] success', { operation: 'open', scopeKind: parseRuntimeScopeId(resolvedTarget.runtimeScopeId)?.kind })
         return { ok: true, value: { runtimeScopeId: resolvedTarget.runtimeScopeId, developmentGeneration } }
       } catch (error) {
-        if (resolvedTarget.uninitialized) await runtimeDevelopmentRuntimeBridge.abort(authority)
         const conflictingLease = conflictingRuntimeRootLease(error)
         if (conflictingLease) return runtimeDevelopmentConflict(event.sender.id, conflictingLease)
         // load/runtime 错误可能包含本地路径；默认日志只保留固定错误码。
@@ -2387,6 +2468,7 @@ if (gotSingleInstanceLock) {
     })
     const requireActivity = (event: Electron.IpcMainInvokeEvent) => {
       requireMainDocument(event)
+      if (isQuitting) throw new Error('Activity unavailable while quitting')
       return activityService()
     }
     ipcMain.handle(DESKTOP_INVOKE_CHANNELS.collaborate, async (event,input:unknown)=>{
@@ -3363,6 +3445,21 @@ if (gotSingleInstanceLock) {
     ipcMain.handle(DESKTOP_INVOKE_CHANNELS.searchProjectFiles, (_event, rootPath: string, query: string) => {
       return searchProjectFiles(rootPath, query)
     })
+    if (!PROJECT_CHAT_BROKER_V2_ENABLED) {
+      const search = createScopedProjectFileSearch({
+        workspace: { read: () => getChatWorkspaceStore().read() },
+        searchProjectFiles: async (root, query) => searchProjectFiles(root, query),
+        realpath: root => fs.realpath(root),
+      })
+      ipcMain.handle(PROJECT_CHAT_INVOKE_CHANNELS.searchProjectFiles, (event, input: unknown) => {
+        requireMainDocument(event)
+        return runProjectFileSearch(input, search)
+      })
+      ipcMain.handle(PROJECT_CHAT_INVOKE_CHANNELS.composerDraft, (event, input: unknown) => {
+        requireMainDocument(event)
+        return runProjectDraftRequest(input, 'main-window', projectComposerDraft)
+      })
+    }
     ipcMain.handle(DESKTOP_INVOKE_CHANNELS.searchChatHistory, (event, projectId: unknown, query: unknown, options: unknown) => {
       requireMainDocument(event)
       const normalizedOptions: ChatHistorySearchOptions = isRecord(options)
@@ -3474,18 +3571,37 @@ if (gotSingleInstanceLock) {
       requireProjectPluginPath(rootPath)
       return getTaskHomePluginManager().stopTask(rootPath, slug, expectedThreadId)
     })
-    ipcMain.handle(DESKTOP_INVOKE_CHANNELS.getAgentModeStatus, (_event, rootPath: string, rawLocale?: unknown) => {
-      return getAgentModeStatus(rootPath, getAgentModeSettingsStore(), resolveAgentModeIpcLocale(rawLocale))
+    // 预览、确认和关闭都以主窗口当前授权的项目记录为准。与移动/移除项目共用串行队列。
+    const agentModeRoot = (id: string) => {
+      const store = getChatWorkspaceStore()
+      const project = (store.current() ?? store.read())?.projects.find(item => item.id === id)
+      if (!project || project.pathMissing || isBotHome(id) || internalBotPath(userDataPath, project.path)) return
+      return resolveProjectPath(project.path)
+    }
+    const agentFiles = new AgentModeFileService(getAgentModeSettingsStore(), agentModeRoot)
+    ipcMain.handle(DESKTOP_INVOKE_CHANNELS.getAgentModeStatus, (event, id: unknown, rawLocale?: unknown) => {
+      requireMainDocument(event)
+      return runChatWorkspaceOperation(async () => {
+        requireMainDocument(event)
+        const root = typeof id === 'string' && agentModeRoot(id)
+        if (!root) return { ok: false, rootPath: '', message: '' }
+        return getAgentModeStatus(root, getAgentModeSettingsStore(), resolveAgentModeIpcLocale(rawLocale))
+      })
     })
-    ipcMain.handle(DESKTOP_INVOKE_CHANNELS.ensureAgentModeFiles, (_event, rootPath: string, rawLocale?: unknown) => {
-      return ensureAgentModeFiles(rootPath, getAgentModeSettingsStore(), resolveAgentModeIpcLocale(rawLocale))
+    ipcMain.handle(DESKTOP_INVOKE_CHANNELS.agentModeFiles, (event, id: unknown, command: unknown, rawLocale?: unknown) => {
+      requireMainDocument(event)
+      return runChatWorkspaceOperation(async () => {
+        requireMainDocument(event)
+        const action = isRecord(command) && typeof command.type === 'string' && ['preview', 'confirm', 'cancel', 'disable'].includes(command.type) ? command.type : 'invalid'
+        safeConsoleInfo('[Agent Mode] start', { action })
+        const result = await agentFiles.run(id, command, resolveAgentModeIpcLocale(rawLocale))
+        safeConsoleInfo('[Agent Mode] result', {
+          action, ok: result.ok, status: result.ok ? result.type : result.code,
+          count: 'files' in result ? result.files.length : 0,
+        })
+        return result
+      })
     })
-    ipcMain.handle(
-      DESKTOP_INVOKE_CHANNELS.setAgentModeState,
-      (_event, rootPath: string, partial: Partial<AgentModeProjectSettings>, rawLocale?: unknown) => {
-        return setAgentModeState(rootPath, partial, getAgentModeSettingsStore(), resolveAgentModeIpcLocale(rawLocale))
-      },
-    )
     ipcMain.handle(DESKTOP_INVOKE_CHANNELS.getAgentModeSettings, (_event, rootPath: string) => {
       return getAgentModeSettingsStore().getResult(rootPath)
     })

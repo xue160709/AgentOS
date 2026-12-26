@@ -13,6 +13,7 @@ import {
   type RefObject,
 } from 'react'
 import { useLabels } from './collaboration/labels'
+import { sideChatAliases } from './sidebar-navigation'
 import { IconInline } from '../icon-inline'
 import { useI18n } from '../i18n/i18n'
 import type { AppFileTreePaneHandle } from './AppFileTreePane'
@@ -108,7 +109,7 @@ export function AppWorkspaceSidePanel({
   const names = {
     media: zh ? '预览' : 'Preview',
     files: label('files'),
-    btw: 'BTW',
+    btw: label('btw'),
     team: label('teamTab'),
     start: zh ? '开始' : 'Start',
     browser: zh ? '浏览器' : 'Browser',
@@ -126,7 +127,7 @@ export function AppWorkspaceSidePanel({
       zh ? '在「' + project.name + '」主目录运行命令' : 'Run commands in ' + project.name,
     ],
     ['browser', names.browser, zh ? '打开网页或本地服务' : 'Visit a website or local service'],
-    ['btw', 'BTW', zh ? '在当前对话旁追问' : 'Ask a side question in this chat'],
+    ['btw', names.btw, label('btwHint')],
     ['team', names.team, zh ? '联系其他对话' : 'Work with other threads'],
   ]
   useEffect(() => {
@@ -221,7 +222,8 @@ export function AppWorkspaceSidePanel({
             <div key={id} data-workspace-path={actionSource(local.find(tab => tab.id === id))} className={'side-tab ' + kind + (activeTab === id ? ' current' : '')}>
               <button
                 role="tab"
-                title={name}
+                title={kind === 'btw' ? label('btwHint') : name}
+                data-mm-aliases={kind === 'btw' ? sideChatAliases : undefined}
                 aria-selected={activeTab === id}
                 data-testid={'drawer-' + id}
                 aria-pressed={activeTab === id}
@@ -308,6 +310,7 @@ export function AppWorkspaceSidePanel({
                   key={kind}
                   className={kind}
                   data-mm-label={name}
+                  data-mm-aliases={kind === 'btw' ? sideChatAliases : undefined}
                   data-testid={'side-new-' + kind}
                   onClick={() => create(kind)}
                 >

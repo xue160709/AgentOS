@@ -1,5 +1,6 @@
 import { effortField, isEffort } from '../src/reasoning-effort'
 import { isBotHome } from '../src/bot-profiles'
+import { parseDraftRequest, type DraftRequest, type DraftResult } from '../src/composer-draft'
 import { projectCliBackends } from './chat-model-projection'
 import { publicModels } from '../src/shared-models'
 /**
@@ -136,6 +137,7 @@ export type ProjectChatWindowCollaborator = {
   openWorkspaceTabProjectChat?(workspaceTabId: string): Promise<ProjectChatResult<void>>
   openProjectPreview?(projectId: string): Promise<ProjectChatResult<void>>
   openProjectPathRecovery?(projectId: string): Promise<ProjectChatResult<void>>
+  composerDraft?(kind: RendererCapability['kind'], projectId: string, input: DraftRequest): Promise<DraftResult>
   getWindowViewState?(projectId: string): Promise<ProjectChatResult<ProjectChatWindowViewState>>
   saveWindowViewState?(input: SaveProjectChatWindowViewStateInput): Promise<ProjectChatResult<ProjectChatWindowViewState>>
   listWebsiteBindings?(): Promise<ProjectChatResult<WebsiteBindingPublic[]>>
@@ -147,7 +149,7 @@ export type ProjectChatWindowCollaborator = {
 export type ProjectChatScopedReadCollaborator = {
   getModelCatalog?(projectId?: string): Promise<unknown>
   getAgentContext?(projectId: string, threadId?: string): Promise<unknown>
-  searchProjectFiles?(input: SearchProjectChatFilesInput): Promise<unknown>
+  searchProjectFiles?(input: SearchProjectChatFilesInput, onPartial?: () => void): Promise<unknown>
   pickAttachments?(options?: { allowImages?: boolean }): Promise<unknown>
   readProjectAttachments?(input: ReadProjectChatAttachmentsInput): Promise<unknown>
   getThreadStatus?(input: GetProjectChatThreadStatusInput): Promise<unknown>
@@ -206,6 +208,7 @@ export type ProjectChatIpcRouter = {
   openWorkspaceTabProjectChat(event: ProjectChatIpcEvent, workspaceTabId: unknown): Promise<ProjectChatResult<void>>
   openProjectPreview(event: ProjectChatIpcEvent, projectId: unknown): Promise<ProjectChatResult<void>>
   openProjectPathRecovery(event: ProjectChatIpcEvent, projectId: unknown): Promise<ProjectChatResult<void>>
+  composerDraft(event: ProjectChatIpcEvent, payload: unknown): Promise<DraftResult>
   getWindowViewState(event: ProjectChatIpcEvent, projectId: unknown): Promise<ProjectChatResult<ProjectChatWindowViewState>>
   saveWindowViewState(event: ProjectChatIpcEvent, input: unknown): Promise<ProjectChatResult<ProjectChatWindowViewState>>
   markExternalTasksSeen(event: ProjectChatIpcEvent, projectId: unknown, seenAt: unknown): Promise<ProjectChatResult<void>>
@@ -216,7 +219,7 @@ export type ProjectChatIpcRouter = {
   setPermissionMode(event: ProjectChatIpcEvent, mode: unknown): Promise<ProjectChatResult<ClaudePermissionMode>>
   getModelCatalog(event: ProjectChatIpcEvent): Promise<ProjectChatResult<ProjectChatModelCatalog>>
   getAgentContext(event: ProjectChatIpcEvent, projectId: unknown): Promise<ProjectChatResult<ProjectChatAgentContext>>
-  searchProjectFiles(event: ProjectChatIpcEvent, input: unknown): Promise<ProjectChatResult<ProjectChatFileSearchItem[]>>
+  searchProjectFiles(event: ProjectChatIpcEvent, input: unknown): Promise<ProjectChatResult<ProjectChatFileSearchItem[]> & { partial?: true }>
   pickAttachments(event: ProjectChatIpcEvent, options: unknown): Promise<ProjectChatResult<ProjectChatAttachmentSelection>>
   readProjectAttachments(event: ProjectChatIpcEvent, input: unknown): Promise<ProjectChatResult<ProjectChatAttachmentSelection>>
   getThreadStatus(event: ProjectChatIpcEvent, input: unknown): Promise<ProjectChatResult<ProjectChatThreadStatus>>
@@ -416,6 +419,12 @@ export function createProjectChatIpcRouter(options: ProjectChatIpcRouterOptions)
       if (!projectId) return fail('invalid-argument', 'Project id is required.')
       return call(async () => options.collaborator?.openProjectPathRecovery ? await options.collaborator.openProjectPathRecovery(projectId) : unimplemented<void>())
     },
+    async composerDraft(event: ProjectChatIpcEvent, raw: unknown): Promise<DraftResult> {
+      const projectId = recordProjectId(raw)
+      const capability = authorize(event, projectId ?? undefined)
+      if (!capability.ok) return capability
+      return runProjectDraftRequest(raw, capability.value.kind, options.collaborator?.composerDraft)
+    },
     async getWindowViewState(event: ProjectChatIpcEvent, rawProjectId: unknown) {
       const projectId = validString(rawProjectId)
       const capability = authorize(event, projectId ?? undefined)
@@ -499,10 +508,7 @@ export function createProjectChatIpcRouter(options: ProjectChatIpcRouterOptions)
       const input = searchProjectFilesInput(raw)
       const capability = authorize(event, input?.projectId)
       if (!capability.ok) return capability
-      if (!input) return fail('invalid-argument', 'File search input is invalid.')
-      return call(async () => options.scopedRead?.searchProjectFiles
-        ? projectFileSearchItems(await options.scopedRead.searchProjectFiles(input)) ?? unimplemented<ProjectChatFileSearchItem[]>()
-        : unimplemented<ProjectChatFileSearchItem[]>())
+      return runProjectFileSearch(input, options.scopedRead?.searchProjectFiles)
     },
     async pickAttachments(event: ProjectChatIpcEvent, raw: unknown) {
       const capability = authorize(event)
@@ -552,6 +558,7 @@ export function createProjectChatIpcRouter(options: ProjectChatIpcRouterOptions)
     [PROJECT_CHAT_INVOKE_CHANNELS.openWorkspaceTabProjectChat]: (event, payload) => router.openWorkspaceTabProjectChat(event, payload),
     [PROJECT_CHAT_INVOKE_CHANNELS.openProjectPreview]: (event, payload) => router.openProjectPreview(event, payload),
     [PROJECT_CHAT_INVOKE_CHANNELS.openProjectPathRecovery]: (event, payload) => router.openProjectPathRecovery(event, payload),
+    [PROJECT_CHAT_INVOKE_CHANNELS.composerDraft]: (event, payload) => router.composerDraft(event, payload),
     [PROJECT_CHAT_INVOKE_CHANNELS.getWindowViewState]: (event, payload) => router.getWindowViewState(event, payload),
     [PROJECT_CHAT_INVOKE_CHANNELS.saveWindowViewState]: (event, payload) => router.saveWindowViewState(event, payload),
     [PROJECT_CHAT_INVOKE_CHANNELS.markExternalTasksSeen]: (event, payload) => isRecord(payload) ? router.markExternalTasksSeen(event, payload.projectId, payload.seenAt) : router.markExternalTasksSeen(event, undefined, undefined),
@@ -668,6 +675,7 @@ function saveWindowViewStateInput(raw: unknown): SaveProjectChatWindowViewStateI
   const projectId = validString(raw.projectId)
   if (!projectId) return null
   const patch: SaveProjectChatWindowViewStateInput['patch'] = {}
+  if ('selectedThreadId' in raw.patch && raw.patch.selectedThreadId === undefined) patch.selectedThreadId = undefined
   if (raw.patch.selectedThreadId !== undefined) {
     const selectedThreadId = validString(raw.patch.selectedThreadId)
     if (!selectedThreadId) return null
@@ -715,6 +723,38 @@ function searchProjectFilesInput(raw: unknown): SearchProjectChatFilesInput | nu
   if (!isRecord(raw)) return null
   const projectId = validString(raw.projectId)
   return projectId && typeof raw.query === 'string' ? { projectId, query: raw.query } : null
+}
+
+export async function runProjectDraftRequest(
+  raw: unknown,
+  kind: RendererCapability['kind'],
+  apply?: (kind: RendererCapability['kind'], projectId: string, request: DraftRequest) => Promise<DraftResult>,
+): Promise<DraftResult> {
+  const projectId = recordProjectId(raw)
+  const request = isRecord(raw) && Object.keys(raw).length === 2 ? parseDraftRequest(raw.request) : null
+  if (!projectId || !request) return fail('invalid-argument', 'Draft input is invalid.')
+  if (!apply) return fail('internal-error', 'Draft storage is unavailable.')
+  try { return await apply(kind, projectId, request) }
+  catch { return fail('internal-error', 'Draft storage is unavailable.') }
+}
+
+// Call only after authorizing the sender. Both main-window implementations
+// use this projection. A failed lookup never retries with a renderer path.
+export async function runProjectFileSearch(
+  raw: unknown,
+  search: ProjectChatScopedReadCollaborator['searchProjectFiles'],
+): Promise<ProjectChatResult<ProjectChatFileSearchItem[]> & { partial?: true }> {
+  const input = searchProjectFilesInput(raw)
+  if (!input) return fail('invalid-argument', 'File search input is invalid.')
+  if (isBotHome(input.projectId)) return fail('sender-not-authorized', 'Sender is not authorized.')
+  let partial = false
+  try {
+    const files = search && projectFileSearchItems(await search(input, () => { partial = true }))
+    if (!files) return fail('internal-error', 'Project Chat operation is unavailable.')
+    return files.ok && partial ? { ...files, partial: true } : files
+  } catch {
+    return fail('internal-error', 'Project Chat is temporarily unavailable.')
+  }
 }
 
 function pickerInput(raw: unknown): { allowImages?: boolean } | undefined | null {

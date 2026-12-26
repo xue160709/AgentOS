@@ -1017,52 +1017,149 @@
   }
 }
 
-.agent-settings-confirm {
-  position: absolute;
-  inset: 0;
-  z-index: 2;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: calc(var(--spacing) * 4);
-  background: color-mix(in oklab, var(--color-token-main-surface-primary) 48%, transparent);
-}
-
-@supports ((-webkit-backdrop-filter: blur(1px)) or (backdrop-filter: blur(1px))) {
-  .agent-settings-confirm {
-    -webkit-backdrop-filter: blur(8px);
-    backdrop-filter: blur(8px);
-  }
-}
-
-.agent-settings-confirm__panel {
-  width: min(420px, 100%);
-  padding: calc(var(--spacing) * 4);
+.mode-files {
+  max-width: none;
+  max-height: none;
+  width: min(560px, calc(100vw - 32px));
+  margin: auto;
+  padding: 0;
   border: 1px solid var(--color-token-border);
   border-radius: var(--radius-lg);
+  color: var(--color-token-text-primary);
   background: var(--color-token-main-surface-primary);
   box-shadow: 0 18px 56px color-mix(in oklab, var(--color-token-foreground) 20%, transparent);
+  font: inherit;
+  text-align: left;
 }
 
-.agent-settings-confirm__panel h3 {
-  margin: 0;
-  color: var(--color-token-text-primary);
+.mode-files::backdrop {
+  background: color-mix(in oklab, var(--color-token-main-surface-primary) 52%, transparent);
+  backdrop-filter: blur(8px);
+}
+
+.mode-files__panel {
+  display: flex;
+  flex-direction: column;
+  max-height: min(680px, calc(100vh - 48px));
   font-size: var(--text-base);
-  line-height: 1.35;
-}
-
-.agent-settings-confirm__panel p {
-  margin: calc(var(--spacing) * 2) 0 0;
-  color: var(--color-token-text-secondary);
-  font-size: var(--text-sm);
   line-height: 1.5;
 }
 
-.agent-settings-confirm__actions {
+.mode-files header,
+.mode-files__body,
+.mode-files footer {
+  padding: calc(var(--spacing) * 4) calc(var(--spacing) * 5);
+}
+
+.mode-files h2 {
+  margin: 0 0 var(--spacing);
+  font-size: var(--text-lg);
+  font-weight: 600;
+}
+
+.mode-files header code {
+  display: block;
+  overflow: auto;
+  max-height: 4.5em;
+  color: var(--color-token-text-secondary);
+}
+
+.mode-files code,
+.mode-files pre {
+  font-family: var(--font-mono, monospace);
+  font-size: var(--text-sm);
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+
+.mode-files__body {
+  min-height: 0;
+  overflow: auto;
+  padding-top: 0;
+  overscroll-behavior: contain;
+}
+
+.mode-files p {
+  margin: 0;
+  color: var(--color-token-text-secondary);
+}
+
+.mode-files p + p,
+.mode-files ul {
+  margin: calc(var(--spacing) * 3) 0 0;
+}
+
+.mode-files [role="alert"],
+.mode-files__row:is([data-action="failed"], [data-action="partial"]) > span {
+  color: var(--color-token-danger-foreground);
+}
+
+.mode-files ul {
+  list-style: none;
+  padding: 0;
+  border-block: 1px solid var(--color-token-border-light);
+}
+
+.mode-files__row {
+  display: grid;
+  grid-template-columns: minmax(6em, max-content) minmax(0, 1fr);
+  align-items: baseline;
+  column-gap: var(--spacing);
+  padding: calc(var(--spacing) * 2) 0;
+  font-size: var(--text-sm);
+  color: var(--color-token-text-secondary);
+}
+
+.mode-files__row + .mode-files__row {
+  border-top: 1px solid var(--color-token-border-light);
+}
+
+.mode-files__row code {
+  color: var(--color-token-text-primary);
+}
+
+.mode-files__row small {
+  display: block;
+  font-size: inherit;
+}
+
+.mode-files__row summary {
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+
+.mode-files__row summary span {
+  margin-inline-start: calc(var(--spacing) * 2);
+  color: var(--color-token-info-foreground);
+}
+
+.mode-files__row pre {
+  margin: calc(var(--spacing) * 2) 0 0;
+  padding: calc(var(--spacing) * 2);
+  border-radius: var(--radius-sm);
+  background: var(--color-token-main-surface-secondary);
+  color: var(--color-token-text-primary);
+  white-space: pre-wrap;
+}
+
+.mode-files footer {
   display: flex;
+  flex-wrap: wrap;
   justify-content: flex-end;
   gap: calc(var(--spacing) * 2);
-  margin-top: calc(var(--spacing) * 4);
+  padding-top: calc(var(--spacing) * 2);
+}
+
+.mode-files footer button {
+  min-height: 36px;
+  height: auto;
+  max-width: 100%;
+  white-space: normal;
+}
+
+.mode-files :is(button, summary):focus-visible {
+  outline: 2px solid var(--color-token-focus-border);
+  outline-offset: 1px;
 }
 
 .project-home-task-form {

@@ -19,13 +19,14 @@ export type RuntimeWorkspaceProps = {
   onBuild?: () => void
   onCancelBuild?: () => void
   onDevelopmentAction?: () => void
+  onResumeDevelopment?: () => Promise<void>
   logsOpen?: boolean
   onLogsToggle?: () => void
   showToolbar?: boolean
   runtimeDevelopment?: RuntimeDevelopmentSnapshot
 }
 
-export function RuntimeWorkspace({ tab, definition, runtime, onRepair, onRetry, onReload, onRelocate, onBuild, onDevelopmentAction, logsOpen = false, onLogsToggle, showToolbar = true, runtimeDevelopment }: RuntimeWorkspaceProps) {
+export function RuntimeWorkspace({ tab, definition, runtime, onRepair, onRetry, onReload, onRelocate, onBuild, onDevelopmentAction, onResumeDevelopment, logsOpen = false, onLogsToggle, showToolbar = true, runtimeDevelopment }: RuntimeWorkspaceProps) {
   const { t } = useI18n()
   const logs = useMemo(() => runtime?.logs?.slice(-12) ?? [], [runtime?.logs])
   const developmentStatus = runtimeDevelopmentStatus(t, runtimeDevelopment)
@@ -44,6 +45,10 @@ export function RuntimeWorkspace({ tab, definition, runtime, onRepair, onRetry, 
     try { await action() } finally { pending.current = false; setBusy(false) }
   }
   const name = tab.title || definition.name
+  const resume = onResumeDevelopment && runtimeDevelopment?.canEnd ? <button
+    type="button" className="btn btn-toolbar" data-testid="runtime-resume-development"
+    data-mm-label={t('runtime.resumeModification')} disabled={busy}
+    onClick={() => void run(onResumeDevelopment)}>{t('runtime.resumeModification')}</button> : null
   const refresh = onBuild ?? onRetry
   const retry = { label: t('runtime.retry'), run: refresh, testId: 'runtime-retry' }
   const relocate = { label: t('runtime.relocate'), run: onRelocate, testId: 'runtime-relocate' }
@@ -79,6 +84,7 @@ export function RuntimeWorkspace({ tab, definition, runtime, onRepair, onRetry, 
           t('runtime.locateHelp', { name }), relocate)
       case 'open-failed': {
         if (runtime?.errorCode === 'root-busy') return recovery(t('runtime.developmentConflict'), t('runtime.waitForEdit'), { ...retry, run: onRetry })
+        if (runtime?.errorCode === 'standalone-html') return recovery(t('runtime.standaloneHtmlTitle'), t('runtime.standaloneHtmlHelp'), relocate)
         if (['invalid-root', 'package-json-missing', 'package-json-invalid', 'dev-script-missing', 'static-declaration-invalid'].includes(runtime?.errorCode ?? '')) {
           return recovery(t('runtime.wrongFolder'), t('runtime.folderHelp'), relocate)
         }
@@ -103,15 +109,16 @@ export function RuntimeWorkspace({ tab, definition, runtime, onRepair, onRetry, 
       <div className="local-app-workspace__toolbar-title"><strong id="runtime-workspace-title">{tab.title || definition.name}</strong></div>
       <div className="local-app-workspace__actions">
         {onDevelopmentAction && controls.edit ? <>{controls.editing ? <span className="local-app-runtime-compact-status" data-testid="runtime-status" role={developmentStatus.alert ? 'alert' : 'status'} aria-busy={developmentStatus.busy}>{developmentStatus.message}</span> : null}
+        {resume}
         <button data-mm-label={developmentStatus.actionLabel} type="button" className="btn btn-primary" data-testid={developmentStatus.action === 'end' ? 'runtime-end-development' : 'runtime-open-development'} aria-label={developmentStatus.actionLabel} onClick={onDevelopmentAction} disabled={developmentStatus.actionDisabled}>{developmentStatus.actionLabel}</button></> : null}
         {controls.refresh ? <button data-mm-label={t('runtime.refresh')} type="button" className="btn btn-toolbar" data-testid="runtime-refresh" onClick={onReload}>{t('runtime.refresh')}</button> : null}
       </div>
     </header> : null}
     {!showToolbar && onDevelopmentAction && runtimeDevelopment && runtimeDevelopment.phase !== 'closed' && view.kind !== 'update-failed'
       ? <div className={developmentStatus.alert ? 'runtime-workbench-warning' : 'runtime-workbench-updating'} data-testid="runtime-status"
-        role={developmentStatus.alert ? 'alert' : 'status'} aria-busy={developmentStatus.busy}>{developmentStatus.message}</div> : null}
+        role={developmentStatus.alert ? 'alert' : 'status'} aria-busy={developmentStatus.busy}>{developmentStatus.message} {resume}</div> : null}
     {view.kind === 'update-failed' ? <div className="runtime-workbench-warning" role="alert" data-testid="runtime-update-failed">
-      <span>{t('runtime.keptPrevious')}</span>{actions(retry, 'update')}
+      <span>{t('runtime.keptPrevious')}</span>{!showToolbar && resume}{actions(retry, 'update')}
     </div> : null}
     {/* Outside the stage: the native Preview view paints over any DOM inside its bounds. */}
     {view.kind === 'updating' && view.pageVisible ? <div className="runtime-workbench-updating" role="status" aria-busy="true" data-testid="runtime-updating">{t('runtime.serveUpdating')}</div> : null}

@@ -4,6 +4,7 @@ import { gt, valid } from 'semver'
 import {
   CLI_AGENT_BACKEND_IDS,
   type CliAgentBackendId as Id,
+  type CliAgentBackendConfig,
   type CliAgentBackendSettings,
 } from '../../src/claude-chat-types'
 import type { ToolCommand, ToolProblem, ToolState, ToolsSnapshot } from '../../src/cli-tools'
@@ -96,6 +97,7 @@ export class CliToolManager {
   private cache: VersionCache = {}
   private readonly states: ToolsSnapshot['tools'] = {}
   private readonly connections = new Map<Id, Pick<ToolState, 'path' | 'account' | 'connected'>>()
+  private readonly nativeIssues = new Map<Id, { path: string; issue: NonNullable<CliAgentBackendConfig['nativeIssue']> }>()
   private readonly checking = new Map<Id, AbortController>()
   private readonly jobs = new Map<Id, { controller: AbortController; done: Promise<void> }>()
   private readonly fallback = new Map<Id, string | undefined>()
@@ -126,7 +128,13 @@ export class CliToolManager {
           this.begin(id, 'daily')
       }
     }
-    for (const id of CLI_AGENT_BACKEND_IDS) this.begin(id, 'inspect')
+    for (const id of CLI_AGENT_BACKEND_IDS) {
+      this.begin(id, 'inspect')
+      // 初次显示模型前只读本机登录状态，不启动会话、不发送提示，也不等待发行站点。
+      if (id !== 'deepseek-harness') void this.checkConnection(id, true).catch(() => {
+        console.warn('[cli-tools] account status unavailable', { id })
+      })
+    }
     this.timer = setInterval(tick, 3600000)
     this.timer.unref()
   }
@@ -172,8 +180,13 @@ export class CliToolManager {
     if (!this.disposed) this.options.emit(this.snapshot())
   }
 
+  nativeModelIssue(id: Id, path: string) {
+    const known = this.nativeIssues.get(id)
+    return known?.path === path ? known.issue : undefined
+  }
+
   // 登录和本机握手独立于发行站点的检查，不写入版本缓存。
-  private async checkConnection(id: Id) {
+  private async checkConnection(id: Id, accountOnly = false) {
     const read = () => this.options.store.load({ forEditing: true }).backends[id]
     const config = read()
     const found = this.runtime.locate(id, config.executablePath)
@@ -183,6 +196,7 @@ export class CliToolManager {
     if (!config.enabled || !path || this.disposed) return
     const controller = new AbortController()
     this.checking.set(id, controller)
+    if (accountOnly) this.nativeIssues.set(id, { path, issue: 'checking' })
     const publish = (info: Pick<ToolState, 'account' | 'connected'>) => {
       this.connections.set(id, { path, ...info })
       this.sequence++
@@ -194,7 +208,7 @@ export class CliToolManager {
         cliUsage
           .use(id, () => this.runtime.readAccount(found, controller.signal))
           .catch(() => 'unknown' as const),
-        this.runtime
+        accountOnly ? undefined : this.runtime
           .testCliBackendAvailability(
             {
               backendId: id,
@@ -224,11 +238,22 @@ export class CliToolManager {
         probe?.discoveredModels?.length || account === 'signedOut' || account === 'expired'
           ? updateDiscoveredModels(id, path, probe?.discoveredModels)
           : false
-      publish({ account, connected: probe?.handshake === 'passed' })
-      if (changed || id === 'codex') this.options.catalogChanged()
+      const before = this.nativeModelIssue(id, path)
+      const issue = account === 'signedOut' || account === 'expired' ? 'login'
+        : probe?.handshake === 'failed' || probe?.available === false ? 'connection' : undefined
+      if (issue) this.nativeIssues.set(id, { path, issue })
+      else this.nativeIssues.delete(id)
+      publish({ account, connected: accountOnly ? undefined : probe?.handshake === 'passed' })
+      if (changed || id === 'codex' || before !== issue) this.options.catalogChanged()
       return account
     } finally {
-      if (this.checking.get(id) === controller) this.checking.delete(id)
+      if (this.checking.get(id) === controller) {
+        this.checking.delete(id)
+        if (this.nativeIssues.get(id)?.issue === 'checking') {
+          this.nativeIssues.delete(id)
+          if (!this.disposed) this.options.catalogChanged()
+        }
+      }
     }
   }
 

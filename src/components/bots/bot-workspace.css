@@ -111,10 +111,8 @@
 .bot-workspace-error button { margin-inline-start: 8px; background: transparent; color: inherit; cursor: pointer; border: 0; }
 @container composer-footer (width <= 590px) {
   .bot-picker-current { max-width: 4em; }
-  .bot-picker-trigger { padding-inline: 3px; }
-}
-@container composer-footer (width <= 490px) {
-  .bot-picker-current { display: none; }
+  /* The left controls wrap in a split view. Keep the recipient next to its icon. */
+  .bot-picker-trigger { padding-inline: 3px; max-width: 100%; }
 }
 .chat-message-actions:has(.bot-proposal) { opacity: 1; transform: none; }
 .chat-message-action.bot-proposal { color: var(--color-token-text-secondary); padding: 0 8px; border: 1px solid var(--color-token-border); }
@@ -139,7 +137,16 @@
 .bot-group-dialog p[role=alert] { color: var(--color-token-text-primary); }
 .bot-group-dialog header, .bot-group-dialog footer, .bot-group-member, .bot-group-dialog .discussion-row { display: flex; align-items: center; gap: 8px; }
 .bot-group-dialog header { justify-content: space-between; }
-.bot-group-dialog footer { justify-content: flex-end; }
+.bot-group-dialog footer { justify-content: flex-end; flex-wrap: wrap; }
+.bot-group-dialog summary, .bot-group-dialog p { overflow-wrap: anywhere; }
+.bot-group-dialog .bot-group-setup { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); margin-top: var(--space-2); }
+.bot-group-setup p { flex: 1 1 210px; }
+.bot-group-setup button { border: 1px solid var(--color-token-border); }
+.bot-group-dialog [data-testid="bot-group-discard"] { margin-inline-end: auto; }
+.bot-group-dialog :is(button, select, textarea, summary):focus-visible {
+  outline: 2px solid var(--color-token-focus-border);
+  outline-offset: 2px;
+}
 .bot-group-dialog fieldset { padding: 0; min-width: 0; border: 0; gap: 4px; }
 .bot-group-dialog legend { padding: 0; margin-bottom: 7px; }
 .bot-group-member, .bot-group-dialog textarea, .bot-group-dialog select {

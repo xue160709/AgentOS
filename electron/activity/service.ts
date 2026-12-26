@@ -69,6 +69,7 @@ export function workspaceRows(state: ChatWorkspaceState | null, runtime: ChatThr
 
 export class ActivityService {
   private worker?: Worker
+  private closing?: Promise<number>
   private idleTimer?: NodeJS.Timeout
   private seq = 0
   private pending = new Map<number, { resolve: (value: unknown) => void; reject: () => void }>()
@@ -84,7 +85,7 @@ export class ActivityService {
   record(receipt: Receipt) {
     // 单一主进程只追加数值和归属。主窗口关闭后进程仍可能收到在途请求的末次用量。
     appendFileSync(this.ledger, JSON.stringify(receipt) + '\n', { mode: 0o600 })
-    if (this.worker) this.worker.postMessage({ id: 0, request: { kind: 'record', receipt } })
+    if (this.worker && !this.closing) this.worker.postMessage({ id: 0, request: { kind: 'record', receipt } })
   }
   list(raw: unknown) {
     const query = recentQuery(raw)
@@ -129,6 +130,7 @@ export class ActivityService {
     return worker
   }
   private send(request: ActivityRequest) {
+    if (this.closing) return Promise.reject(new Error('activity unavailable'))
     const worker = this.worker ?? this.start()
     clearTimeout(this.idleTimer)
     const id = ++this.seq
@@ -153,7 +155,7 @@ export class ActivityService {
   }
   // 大库只在查询时常驻。下次打开由本地缓存与只读目录重新核对，不保留正文。
   private releaseWhenIdle(worker: Worker) {
-    if (this.pending.size || this.worker !== worker) return
+    if (this.closing || this.pending.size || this.worker !== worker) return
     clearTimeout(this.idleTimer)
     this.idleTimer = setTimeout(() => {
       if (this.worker !== worker || this.pending.size) return
@@ -163,6 +165,8 @@ export class ActivityService {
   }
   close() {
     clearTimeout(this.idleTimer)
-    return this.worker?.terminate()
+    // Final shutdown only. Pending reads settle in the exit listener. Late
+    // usage is still written to the ledger without starting another worker.
+    return this.closing ??= this.worker?.terminate() ?? Promise.resolve(0)
   }
 }

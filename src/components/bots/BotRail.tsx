@@ -23,17 +23,21 @@ export function ThreadIdentity({thread}: {thread:ThreadMetadata}) {
   return thread.bot?.active ? <BotAvatar bot={thread.bot.active} /> : null
 }
 
+export function NewGroupChatButton() {
+  const bots = useBots()
+  const { locale } = useI18n()
+  const create = locale === 'en' ? 'New group chat' : '新建群聊'
+  return bots?.newGroup ? <button type="button" data-testid="bot-create-group" className="app-nav-item"
+    disabled={bots.pending} title={create} data-mm-label={create} onClick={() => bots.newGroup?.()}>
+    <UsersRound size={16} strokeWidth={1.65}/><span>{create}</span></button> : null
+}
+
 export function BotManageButton() {
   const bots = useBots()
   const { locale } = useI18n()
   const label = locale === 'en' ? 'Bot manager' : 'Bot 管理'
-  const create = locale === 'en' ? 'New group chat' : '新建群聊'
-  return bots ? <>
-    {bots.newGroup && <button type="button" data-testid="bot-create-group" className="app-nav-item"
-      disabled={bots.pending} data-mm-label={create} onClick={() => bots.newGroup?.()}>
-      <UsersRound size={16} strokeWidth={1.65}/><span>{create}</span></button>}
-    <button type="button" data-testid="bot-manage" className="app-nav-item" data-mm-label={label}
-    onClick={() => bots.open()}><Bot size={16} strokeWidth={1.65} /><span>{label}</span></button></> : null
+  return bots ? <button type="button" data-testid="bot-manage" className="app-nav-item" data-mm-label={label}
+    title={label} onClick={() => bots.open()}><Bot size={16} strokeWidth={1.65} /><span>{label}</span></button> : null
 }
 
 type Props = {
