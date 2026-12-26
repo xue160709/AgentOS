@@ -220,6 +220,7 @@ export type ThreadRunStatus = 'running' | 'waiting' | 'asking'
 
 /** 会话中的一条用户或助手消息 / Transcript user or assistant message */
 export type ChatMessageItem = {
+  bot?: import('../bot-profiles').BotRef
   group?: import('../group-chat').GroupMessage
   type: 'message'
   id: string
@@ -438,6 +439,7 @@ export type ChatThreadBase = {
 }
 
 export type WorkspaceThread = ChatThreadBase & {
+  bot?: import('../bot-profiles').BotBinding
   projectId: string
   /** 特殊线程用途，例如项目首页插件定制 / Special thread purpose, such as project home customization */
   purpose?: 'home-plugin-customization' | 'home-plugin-card-customization' | 'task-run' | 'skill-run'

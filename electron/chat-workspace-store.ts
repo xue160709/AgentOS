@@ -10,6 +10,8 @@ import { mkdir, rename, unlink, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import {
   normalizeChatWorkspaceState,
+  normalizeStoredModelPick,
+  publicBotThread,
   normalizeProjectThreadCreationSource,
   readChatThreadRollout,
   serializeChatThreadRollout,
@@ -79,6 +81,8 @@ type ThreadRow = {
   pinnedAt: number | null
   archivedAt: number | null
   sessionId: string | null
+  sessionBackendId: ChatState['sessionBackendId'] | null
+  botJson: string | null
   model: string | null
   modelPickJson: string | null
   cwd: string | null
@@ -170,6 +174,7 @@ export class ChatWorkspaceStore {
   private pendingDurableState: ChatWorkspaceState | null = null
   private durableFlushHandle: ReturnType<typeof setTimeout> | null = null
   private durableChain: Promise<void> = Promise.resolve()
+  private durableWrites = 0
   private readonly durableFlushDelayMs: number
 
   constructor(userDataPath: string, options: ChatWorkspaceStoreOptions = {}) {
@@ -190,7 +195,9 @@ export class ChatWorkspaceStore {
     // A staged streaming mutation is strictly newer than anything on disk.
     // Re-reading here would both hand out a transcript rolled back to the last
     // durable commit and overwrite the projection the next fold builds on.
-    if (this.pendingDurableState) return this.currentState
+    // save 和 flush 已对外发布新状态，但异步落盘尚未完成。此时读取旧磁盘会
+    // 回滚群聊尾标，导致刚写入的计划被误判为另一轮对话的变更。
+    if (this.pendingDurableState || this.durableWrites > 0) return this.currentState
     const fromJson = this.readJsonSnapshot()
     // The JSON mirror is a complete snapshot. In the common case it has the
     // same revision as SQLite, so compare only the tiny SQLite cursor first
@@ -247,7 +254,7 @@ export class ChatWorkspaceStore {
     this.cancelDurableFlush()
     this.hasLocalWrites = true
     this.currentState = toSave
-    await this.enqueueDurable(() => this.writeDurable(toSave))
+    await this.enqueueDurable(toSave)
     return toSave
   }
 
@@ -278,11 +285,11 @@ export class ChatWorkspaceStore {
     const pending = this.pendingDurableState
     if (!pending) {
       // Still join the chain so callers observe in-flight writes.
-      await this.enqueueDurable(async () => {})
+      await this.durableChain
       return
     }
     this.pendingDurableState = null
-    await this.enqueueDurable(() => this.writeDurable(pending))
+    await this.enqueueDurable(pending)
   }
 
   /** True while a streaming mutation has not reached disk yet. */
@@ -302,12 +309,13 @@ export class ChatWorkspaceStore {
   }
 
   /** Serialize durable writes so a scheduled flush cannot interleave with save(). */
-  private enqueueDurable(operation: () => Promise<void>): Promise<void> {
-    const next = this.durableChain.then(operation, operation)
-    this.durableChain = next.then(
-      () => undefined,
-      () => undefined,
-    )
+  private enqueueDurable(state: ChatWorkspaceState): Promise<void> {
+    // 排队中的新版与正在写盘的版本都需要保护。失败也要释放保护，让下次 read 恢复持久快照。
+    this.durableWrites++
+    const next = this.durableChain
+      .then(() => this.writeDurable(state))
+      .finally(() => { this.durableWrites-- })
+    this.durableChain = next.catch(() => undefined)
     return next
   }
 
@@ -360,7 +368,8 @@ export class ChatWorkspaceStore {
           'skill_path AS skillPath, skill_command AS skillCommand, skill_title AS skillTitle,',
           'created_at AS createdAt, updated_at AS updatedAt,',
           'pinned_at AS pinnedAt, archived_at AS archivedAt,',
-          'session_id AS sessionId, model, model_pick_json AS modelPickJson, cwd, creation_source_json AS creationSourceJson',
+          'session_id AS sessionId, session_backend_id AS sessionBackendId, bot_json AS botJson,',
+          'model, model_pick_json AS modelPickJson, cwd, creation_source_json AS creationSourceJson',
           'FROM threads',
           'ORDER BY pinned_at DESC NULLS LAST, updated_at DESC, created_at DESC',
         ].join(' '),
@@ -407,7 +416,7 @@ export class ChatWorkspaceStore {
           updatedAt: project.updatedAt,
           pinnedAt: project.pinnedAt ?? undefined,
         })),
-        threads: threads.map((thread): WorkspaceThread => ({
+        threads: threads.map((thread) => ({
           id: thread.id,
           projectId: thread.projectId,
           title: thread.title,
@@ -421,6 +430,7 @@ export class ChatWorkspaceStore {
           pinnedAt: thread.pinnedAt ?? undefined,
           archivedAt: thread.archivedAt ?? undefined,
           creationSource: normalizeProjectThreadCreationSource(safeJsonParse(thread.creationSourceJson ?? undefined, undefined)),
+          bot: thread.botJson == null ? undefined : safeJsonParse(thread.botJson, {}),
           chatState: this.readRolloutChatState(thread),
         })),
         sidebarPrefs: safeJsonParse(meta?.sidebarPrefsJson, undefined),
@@ -513,6 +523,8 @@ export class ChatWorkspaceStore {
           pinned_at INTEGER,
           archived_at INTEGER,
           session_id TEXT,
+          session_backend_id TEXT,
+          bot_json TEXT,
           model TEXT NOT NULL DEFAULT 'Claude Agent',
           model_pick_json TEXT,
           cwd TEXT,
@@ -582,13 +594,14 @@ export class ChatWorkspaceStore {
         statements.push(
           `INSERT INTO threads (
              id, project_id, rollout_path, created_at, updated_at, title, pinned_at, archived_at,
-             purpose, home_plugin_slug, skill_path, skill_command, skill_title, session_id, model, model_pick_json, cwd, creation_source_json, message_count, first_user_message, preview, response_duration_ms
+             purpose, home_plugin_slug, skill_path, skill_command, skill_title, session_id, session_backend_id, bot_json, model, model_pick_json, cwd, creation_source_json, message_count, first_user_message, preview, response_duration_ms
            )
            VALUES (
              ${sqlValue(thread.id)}, ${sqlValue(thread.projectId)}, ${sqlValue(rolloutPath)}, ${sqlValue(thread.createdAt)},
              ${sqlValue(thread.updatedAt)}, ${sqlValue(thread.title)}, ${sqlValue(thread.pinnedAt)}, ${sqlValue(thread.archivedAt)},
              ${sqlValue(thread.purpose)}, ${sqlValue(thread.homePluginSlug)}, ${sqlValue(thread.skillPath)}, ${sqlValue(thread.skillCommand)}, ${sqlValue(thread.skillTitle)},
-             ${sqlValue(thread.chatState.sessionId)}, ${sqlValue(thread.chatState.model)}, ${sqlValue(thread.chatState.modelPick ? JSON.stringify(thread.chatState.modelPick) : undefined)}, ${sqlValue(thread.chatState.cwd)}, ${sqlValue(JSON.stringify(thread.creationSource))},
+             ${sqlValue(thread.chatState.sessionId)}, ${sqlValue(thread.chatState.sessionBackendId)}, ${sqlValue(JSON.stringify(thread.bot))},
+             ${sqlValue(thread.chatState.model)}, ${sqlValue(thread.chatState.modelPick ? JSON.stringify(thread.chatState.modelPick) : undefined)}, ${sqlValue(thread.chatState.cwd)}, ${sqlValue(JSON.stringify(thread.creationSource))},
              ${sqlValue(messageCount(thread.chatState.items))}, ${sqlValue(firstUser)}, ${sqlValue(preview)},
              ${sqlValue(responseDurationMs)}
            )
@@ -606,6 +619,8 @@ export class ChatWorkspaceStore {
              pinned_at = excluded.pinned_at,
              archived_at = excluded.archived_at,
              session_id = excluded.session_id,
+             session_backend_id = excluded.session_backend_id,
+             bot_json = excluded.bot_json,
              model = excluded.model,
              model_pick_json = excluded.model_pick_json,
              cwd = excluded.cwd,
@@ -648,8 +663,10 @@ export class ChatWorkspaceStore {
         const rolloutPath = existingRolloutPaths.get(thread.id) ?? this.rolloutPathForThread(thread)
         await mkdir(path.dirname(rolloutPath), { recursive: true })
         const tmpPath = `${rolloutPath}.tmp`
-        await writeFile(tmpPath, serializeChatThreadRollout(thread, {
+        const rollout = publicBotThread(thread)
+        await writeFile(tmpPath, serializeChatThreadRollout(rollout, {
           projectId: thread.projectId,
+          ...(rollout.bot && { bot: rollout.bot }),
           purpose: thread.purpose,
           homePluginSlug: thread.homePluginSlug,
           skillPath: thread.skillPath,
@@ -664,13 +681,19 @@ export class ChatWorkspaceStore {
   private readRolloutChatState(thread: ThreadRow): ChatState {
     const fallback: ChatState = {
       sessionId: thread.sessionId ?? undefined,
+      sessionBackendId: thread.sessionBackendId ?? undefined,
       model: thread.model || 'Claude Agent',
-      modelPick: safeModelPick(safeJsonParse(thread.modelPickJson ?? undefined, undefined)),
+      modelPick: normalizeStoredModelPick(safeJsonParse(thread.modelPickJson ?? undefined, undefined)),
       cwd: thread.cwd ?? undefined,
       items: [],
     }
     if (!thread.rolloutPath || !existsSync(thread.rolloutPath)) return fallback
-    try { return readChatThreadRollout(readFileSync(thread.rolloutPath, 'utf8'), fallback) } catch { return fallback }
+    try {
+      const restored = readChatThreadRollout(readFileSync(thread.rolloutPath, 'utf8'), fallback)
+      // Rollouts are replaced before the SQLite transaction. A crash in between
+      // must not pair the old binding's stamp with another identity's new handle.
+      return thread.botJson ? { ...fallback, items: restored.items } : restored
+    } catch { return fallback }
   }
 
   private rolloutPathForThread(thread: WorkspaceThread): string {
@@ -751,6 +774,12 @@ export class ChatWorkspaceStore {
       }
       if (columns.length > 0 && !columns.some((column) => column.name === 'model_pick_json')) {
         this.runSql('ALTER TABLE threads ADD COLUMN model_pick_json TEXT;')
+      }
+      if (columns.length > 0 && !columns.some((column) => column.name === 'bot_json')) {
+        this.runSql('ALTER TABLE threads ADD COLUMN bot_json TEXT;')
+      }
+      if (columns.length > 0 && !columns.some((column) => column.name === 'session_backend_id')) {
+        this.runSql('ALTER TABLE threads ADD COLUMN session_backend_id TEXT;')
       }
       if (columns.length > 0 && !columns.some((column) => column.name === 'creation_source_json')) {
         this.runSql('ALTER TABLE threads ADD COLUMN creation_source_json TEXT;')
@@ -1376,17 +1405,6 @@ function safeJsonParse(value: string | undefined, fallback: unknown): unknown {
   } catch {
     return fallback
   }
-}
-
-function safeModelPick(value: unknown): ChatState['modelPick'] {
-  if (!isRecord(value)) return undefined
-  const rawBackendId = typeof value.backendId === 'string' ? value.backendId.trim() : ''
-  const providerId = typeof value.providerId === 'string' ? value.providerId.trim() : ''
-  const anthropicModel = typeof value.anthropicModel === 'string' ? value.anthropicModel.trim() : ''
-  if (!providerId || !anthropicModel) return undefined
-  return rawBackendId && rawBackendId !== 'claude-code'
-    ? { backendId: rawBackendId, providerId, anthropicModel }
-    : { providerId, anthropicModel }
 }
 
 function itemTimestamp(item: TranscriptItem, fallback: number): number {

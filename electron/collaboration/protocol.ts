@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { isBotId } from '../../src/bot-profiles'
 import { isCompactCommand } from '../../src/chat-preflight'
 import { CLI_AGENT_BACKEND_IDS } from '../../src/claude-chat-types'
 import { effortLevels } from '../../src/reasoning-effort'
@@ -21,7 +22,22 @@ const destination = z.union([
 ])
 const budget = z.union([z.literal(50000), z.literal(120000), z.literal(250000)])
 const revisions = z.number().int().min(0).max(2)
-const picks = z.array(pick).min(1).max(3)
+// 仅原线程群聊可携带 Bot 引用，侧聊和分支仍只接受纯型号。
+const participant = pick.extend({
+  bot: z
+    .object({
+      id: z.string().refine(isBotId),
+      name: z
+        .string()
+        .trim()
+        .min(1)
+        .max(40)
+        .regex(/^[^\u0000-\u001f@]+$/),
+    })
+    .strict()
+    .optional(),
+})
+const picks = z.array(participant).min(1).max(3)
 const base = { threadId: id }
 const command = z.union([
   z.object({ kind: z.literal('inbox') }).strict(),
@@ -30,7 +46,7 @@ const command = z.union([
       ...base,
       kind: z.literal('group'),
       id: key,
-      host: pick,
+      host: participant,
       text: text.refine((value) => !isCompactCommand(value)),
       members: picks,
       targets: picks,
@@ -39,7 +55,7 @@ const command = z.union([
     })
     .strict(),
   z.object({ ...base, kind: z.enum(['stopGroup', 'leaveGroup']), round: key }).strict(),
-  z.object({ ...base, kind: z.literal('excludeGuest'), round: key, pick }).strict(),
+  z.object({ ...base, kind: z.literal('excludeGuest'), round: key, pick: participant }).strict(),
   z.object({ ...base, kind: z.enum(['detach', 'groupStatus']) }).strict(),
   z
     .object({

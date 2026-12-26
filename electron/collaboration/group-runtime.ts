@@ -9,13 +9,16 @@ import {
   type GroupChange,
   type GroupKind,
 } from '../../src/group-chat'
-import { sameModelPick, sameModelTarget } from '../../src/model-pick'
+import { normalizeModelPick, sameModelPick } from '../../src/model-pick'
+import { groupHost, sameGroupPick, sameParticipant, type GroupParticipant } from '../../src/group-members'
+import { groupBots, type GetBot } from './group-bots'
 import { discussionTurns } from '../../src/discussion-context'
 import { discussionSnapshot } from './group-context'
 import { runDiscussion, type Contribution } from './group-flow'
 import type { TextRequest, TextReply } from './turn'
 
 type Port = {
+  getBot?: GetBot
   current: (id: string) => { thread: WorkspaceThread; project: { name: string } }
   commit: (change: GroupChange) => Promise<void>
   valid: (pick: ChatModelPick) => boolean
@@ -49,30 +52,55 @@ const code = (e: unknown) =>
 export class GroupRuntime {
   private closed = false
   private live = new Map<string, Live>()
+  private starting = new Set<string>()
   constructor(private port: Port) {}
   activity(id: string) {
     return this.live.get(id)?.activity
   }
 
+  busy(id: string) {
+    return this.starting.has(id) || this.live.has(id)
+  }
   async start(c: GroupStart) {
+    // 首条消息写盘期间也要阻止切换主持。命令队列串行执行各次 start。
+    this.starting.add(c.threadId)
+    try {
+      await this.begin(c)
+    } finally {
+      this.starting.delete(c.threadId)
+    }
+  }
+  private async begin(c: GroupStart) {
     const { thread } = this.port.current(c.threadId)
     const duplicate = thread.chatState.items.find((i) => i.type === 'message' && i.group?.round === c.id)
     if (duplicate) return
-    if (thread.chatState.modelPick && !sameModelPick(thread.chatState.modelPick, c.host))
+    if (
+      thread.bot?.active?.id !== c.host.bot?.id ||
+      (thread.chatState.modelPick && !sameModelPick(thread.chatState.modelPick, c.host))
+    )
       throw new Error('changed')
+    const bots = groupBots(c.host, c.members, this.port.getBot)
     const picks = [c.host, ...c.members]
-    if (picks.some((p, i) => !this.port.valid(p) || picks.slice(0, i).some((q) => sameModelTarget(p, q))))
-      throw new Error('unavailable')
+    for (const [i, pick] of picks.entries()) {
+      const model = normalizeModelPick(pick)
+      if (!model || !this.port.valid(model) || picks.slice(0, i).some((q) => sameParticipant(pick, q)))
+        throw new Error('unavailable')
+    }
     if (
       c.targets.some(
         (p, i) =>
-          !c.members.some((q) => sameModelPick(p, q)) ||
-          c.targets.slice(0, i).some((q) => sameModelTarget(p, q)),
+          !c.members.some((q) => sameGroupPick(p, q)) || c.targets.slice(0, i).some((q) => sameParticipant(p, q)),
       )
     )
       throw new Error('invalid')
     await this.stop(c.threadId, undefined, 'interrupted')
     const { thread: current } = this.port.current(c.threadId)
+    bots.check()
+    if (
+      current.bot?.active?.id !== c.host.bot?.id ||
+      (current.chatState.modelPick && !sameModelPick(current.chatState.modelPick, c.host))
+    )
+      throw new Error('changed')
     const through = discussionTurns(current.chatState.items).through
     const now = Date.now()
     const message: ChatMessageItem = {
@@ -99,7 +127,7 @@ export class GroupRuntime {
       done: Promise.resolve(),
     }
     this.live.set(c.threadId, run)
-    run.done = this.execute(c, run, message.id)
+    run.done = this.execute(c, run, message.id, bots)
   }
   async stop(id: string, round?: string, reason = 'stopped') {
     const run = this.live.get(id)
@@ -108,15 +136,15 @@ export class GroupRuntime {
     run.control.abort()
     await run.done
   }
-  async exclude(id: string, round: string, pick: ChatModelPick) {
+  async exclude(id: string, round: string, pick: GroupParticipant) {
     if (this.live.has(id)) throw new Error('busy')
     const { thread } = this.port.current(id)
     const group = lastGroup(thread.chatState.items)
-    const host = thread.chatState.modelPick ?? group?.host
+    const host = groupHost(thread.chatState.modelPick ?? group?.host, thread.bot?.active)
     const guests = currentGuests(group, host)
-    if (!host || group?.round !== round || !guests.some((p) => sameModelTarget(p, pick)))
-      throw new Error('changed')
-    const change = guests.length === 1 ? { op: 'leave' as const } : { op: 'exclude' as const, pick }
+    const guest = guests.find((p) => sameParticipant(p, pick))
+    if (!host || group?.round !== round || !guest) throw new Error('changed')
+    const change = guests.length === 1 ? { op: 'leave' as const } : { op: 'exclude' as const, pick: guest }
     await this.port.commit({ ...change, host, threadId: id, expectedTail: tail(thread), round })
   }
   async leave(id: string, round: string) {
@@ -133,9 +161,9 @@ export class GroupRuntime {
       run.control.abort()
     }
   }
-  private async execute(c: GroupStart, run: Live, initial: string) {
+  private async execute(c: GroupStart, run: Live, initial: string, bots: ReturnType<typeof groupBots>) {
     const { activity, control } = run
-    const failed: ChatModelPick[] = []
+    const failed: GroupParticipant[] = []
     const { threadId, host, members, targets, id: round } = c
     let expectedTail = initial
     const timer = setTimeout(() => {
@@ -145,14 +173,19 @@ export class GroupRuntime {
     const check = () => {
       if (control.signal.aborted || this.live.get(threadId) !== run) throw new Error('interrupted')
       const { thread, project } = this.port.current(threadId)
-      if (tail(thread) !== expectedTail || !sameModelPick(thread.chatState.modelPick, host))
+      bots.check()
+      if (
+        tail(thread) !== expectedTail ||
+        thread.bot?.active?.id !== host.bot?.id ||
+        !sameModelPick(thread.chatState.modelPick, host)
+      )
         throw new Error('changed')
       return { thread, project }
     }
     // 仅写入串行，模型并发。取消后即使某个工具没有响应中断信号也不能卡住新轮次。
     let publishing = Promise.resolve()
     const publish = (
-      speaker: ChatModelPick,
+      speaker: GroupParticipant,
       kind: GroupKind,
       text: string,
       { through, tokens, reportedModel, shared }: Contribution,
@@ -195,13 +228,14 @@ export class GroupRuntime {
     }
     const snapshot = () => discussionSnapshot(check().thread.chatState.items, round)
     const speak = async (
-      pick: ChatModelPick,
+      pick: GroupParticipant,
       instruction: string,
       context: ReturnType<typeof discussionSnapshot>,
       extra: object = {},
     ) => {
       const { project } = check()
-      if (!this.port.valid(pick)) throw new Error('unavailable')
+      const model = normalizeModelPick(pick)
+      if (!model || !this.port.valid(model)) throw new Error('unavailable')
       if (activity.calls >= 2 + targets.length + 2 * c.revisions) throw new Error('limit')
       if (activity.spent >= activity.budget) throw new Error('budget')
       activity.pending.push(pick)
@@ -218,7 +252,8 @@ export class GroupRuntime {
             ...extra,
           })
         const reply = await this.port.turn({
-          pick,
+          pick: model,
+          botInstructions: bots.instructions(pick),
           project: project.name,
           prompt,
           locale: this.port.locale?.(),
@@ -228,8 +263,7 @@ export class GroupRuntime {
         await publishing
         check()
         if (!reply.text.trim()) throw new Error('failed')
-        if (!reply.tokens || !Number.isSafeInteger(reply.tokens) || reply.tokens < 1)
-          throw new Error('unknown')
+        if (!reply.tokens || !Number.isSafeInteger(reply.tokens) || reply.tokens < 1) throw new Error('unknown')
         activity.spent += reply.tokens
         return { ...reply, tokens: reply.tokens, through: context.through, shared: context.shared }
       } catch (error) {

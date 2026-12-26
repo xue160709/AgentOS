@@ -55,6 +55,8 @@ export type AgentBackendRuntimeMutationCheck = {
 }
 
 export type AgentBackendTurnContext = {
+  /** Explicit private or isolated turns must not start user-configured Claude hooks. */
+  isolateSettings?: boolean
   /** 仅限主进程隔离的文本请求；不继承会话、工具、技能或项目目录。 */
   textOnly?: boolean
   requestId: string

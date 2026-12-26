@@ -9,11 +9,14 @@ const js = buildSync({
   stdin: {
     contents: [
       'src/group-chat',
+      'src/group-members',
+      'electron/collaboration/turn',
       'src/chat-handoff',
       'src/group-intent',
       'src/thread-family',
       'src/chat-workspace-persistence',
       'electron/project-chat-broker',
+      'electron/chat-workspace-store',
       'electron/collaboration/service',
       'electron/collaboration/group-context',
       'electron/workspace-mirror-policy',
@@ -1019,4 +1022,362 @@ test('AC-GC-001/2 direct questions in a child do not evict the parent task at th
     assert.ok(call.prompt.includes(marker), marker)
   assert.equal(call.publicMessages.length, 17)
   assert.equal(h.calls.length, 2)
+})
+
+const planner = { ...host, bot: { id: 'p-1', name: '林舟' } }
+const reviewer = { ...host, bot: { id: 'p-2', name: '小满' } }
+const moderator = { ...host, bot: { id: 'p-3', name: '主持' } }
+const team = [planner, reviewer]
+function botHarness(turn, prepare = (options) => options) {
+  const bots = new Map(
+    [...team, moderator].map((p) => [
+      p.bot.id,
+      {
+        ...p.bot,
+        role: p.bot.name + '的职责',
+        instructions: p.bot.name + '的独立指令',
+        revision: 1,
+        ...(p === planner ? { modelPick: host } : {}),
+        memory: 'NEVER_SHARE_PRIVATE_MEMORY',
+      },
+    ]),
+  )
+  let service
+  class WithBots extends m.exports.Collaboration {
+    constructor(options) {
+      super({ ...prepare(options), getBot: (id) => bots.get(id) })
+      service = this
+    }
+  }
+  return {
+    ...groupHarness({ ...m.exports, Collaboration: WithBots }, host, turn),
+    bots,
+    busy: () => service.isGroupBusy('main'),
+  }
+}
+test('AC-BOT-008 同一模型的主持和嘉宾按稳定 ID 点名，普通模型别名不唤醒 Bot', () => {
+  const resolve = (text) => groupIntent(text, [...all, ...team, moderator], team, moderator)
+  assert.deepEqual(resolve('@小满 复核一下')?.targets, [reviewer])
+  for (const body of ['@小满 复核一下', '小满，你怎么看', '请 @小满 复核一下']) {
+    assert.deepEqual(m.exports.groupRecipients(body, resolve(body), team).targets, [reviewer])
+    assert.deepEqual(m.exports.groupRecipients(body, resolve(body), []).targets, [])
+  }
+  assert.equal(m.exports.groupRecipients('@失效的成员', undefined, team).missing, true)
+  const named = { ...reviewer, bot: { ...reviewer.bot, name: '小满 (QA) ✨' } }
+  assert.deepEqual(groupIntent('@小满 (QA) ✨ 继续', [named, planner], [], host)?.targets, [named])
+  const alex = { ...reviewer, bot: { ...reviewer.bot, name: 'Alex' } }
+  assert.equal(groupIntent('@Alex助理 继续', [alex], [], host), undefined)
+  assert.deepEqual(groupIntent('@Alex please verify', [alex], [], host)?.targets, [alex])
+  const everyone = { ...reviewer, bot: { ...reviewer.bot, name: '所有人' } }
+  assert.deepEqual(groupIntent('@所有人 继续', [everyone, planner], [everyone, planner], host)?.targets, [
+    everyone,
+  ])
+  assert.deepEqual(resolve('@小满 @林舟 请看看')?.targets, [reviewer, planner])
+  assert.deepEqual(resolve('和林舟、小满讨论风险')?.targets, team)
+  assert.deepEqual(resolve('小满，你怎么看')?.targets, [reviewer])
+  assert.deepEqual(resolve('@Luna 继续')?.targets, [host])
+  assert.deepEqual(resolve('@all 评论')?.targets, team)
+  for (const s of ['“@小满 继续”', '@小满 的观点', '取消邀请 @小满', '@小满 先不要回答', '@小满助理 继续'])
+    assert.equal(resolve(s), undefined, s)
+  const sameName = { ...planner, bot: { ...planner.bot, name: reviewer.bot.name } }
+  assert.deepEqual(groupIntent('@小满 看看', [sameName, reviewer], [], host)?.unresolved[0].choices, [
+    sameName,
+    reviewer,
+  ])
+})
+test('AC-BOT-008 受限群聊按 Bot 署名，重启保留历史，点名只调用一位，公开内容不带角色配置或记忆', async (t) => {
+  const calls = []
+  const h = botHarness(async (r) => {
+    calls.push(r)
+    const text = r.prompt.startsWith('You are the moderator')
+      ? '{"criteria":"对比","tasks":["列证据","查风险"]}'
+      : r.prompt.startsWith('Moderate the discussion')
+        ? '{"action":"finish","summary":"结论","evidence":"依据"}'
+        : '相同结论'
+    return { text, tokens: 10 }
+  })
+  t.after(h.close)
+  h.lookup().bot = { active: moderator.bot, participants: [moderator.bot] }
+  await h.send(h.group(team, { host: moderator }))
+  await h.idle()
+  assert.deepEqual(
+    h.items().map((i) => i.group.speaker?.bot?.id),
+    [undefined, 'p-3', 'p-1', 'p-2', 'p-3'],
+  )
+  assert.equal(h.items().at(-1).group.outcome, 'done')
+  assert.equal(calls.length, 4)
+  for (const [index, p] of [moderator, planner, reviewer, moderator].entries()) {
+    const r = calls[index]
+    assert.match(r.botInstructions, new RegExp(p.bot.name + '的独立指令'))
+    assert.match(r.botInstructions, new RegExp(p.bot.name + '的职责'))
+    assert.deepEqual(r.pick, host)
+    assert.doesNotMatch(JSON.stringify(r), /NEVER_SHARE_PRIVATE_MEMORY/)
+  }
+  assert.doesNotMatch(JSON.stringify(h.items()), /NEVER_SHARE_PRIVATE_MEMORY|独立指令|的职责/)
+  h.restart()
+  assert.equal(h.items()[2].group.speaker.bot.name, '林舟')
+  h.lookup().bot = { active: moderator.bot, participants: [moderator.bot] }
+  await h.send(h.group([reviewer], { host: moderator, members: team }))
+  await h.idle()
+  assert.equal(calls.length, 5)
+  assert.match(calls.at(-1).botInstructions, /小满的独立指令/)
+  assert.equal(h.items().at(-1).group.speaker.bot.id, 'p-2')
+  assert.deepEqual(currentGuests(lastGroup(h.items()), moderator), team)
+})
+
+test('AC-BOT-008 主进程按可信资料拒绝冒名、降级、越权点名及私聊协作', async (t) => {
+  const calls = []
+  const h = botHarness(async (r) => {
+    calls.push(r)
+    return { text: 'unexpected', tokens: 1 }
+  })
+  t.after(h.close)
+  for (const cmd of [
+    h.group([{ ...planner, bot: { ...planner.bot, name: '其他人' } }]),
+    h.group([{ ...planner, bot: { ...planner.bot, id: 'missing' } }]),
+    h.group([{ ...planner, bot: { ...planner.bot, instructions: '偷偷替换' } }]),
+    h.group([{ ...planner, bot: { ...planner.bot, memory: '私有记忆' } }]),
+    h.group([{ ...planner, reasoningEffort: 'high' }]),
+    h.group([{ ...neon, bot: planner.bot }]),
+    h.group([{ ...neon, bot: reviewer.bot }]),
+    h.group([planner], { members: [reviewer] }),
+    h.group([{ ...planner, bot: { ...planner.bot, name: '改名' } }], { members: team }),
+    h.group([planner, planner]),
+    h.group([reviewer], { host: moderator }),
+    { kind: 'branch', id: randomUUID(), title: 'branch', pick: planner },
+  ])
+    await assert.rejects(h.send(cmd), /invalid|unavailable|changed/)
+  h.bots.get('p-1').archived = true
+  await assert.rejects(h.send(h.group([planner])), /unavailable/)
+  h.lookup().bot = { active: moderator.bot, participants: [moderator.bot] }
+  await assert.rejects(h.send(h.group([reviewer])), /changed/)
+  const home = 'bot-home:p-1'
+  h.state().projects.push({ ...h.state().projects[0], id: home })
+  h.state().threads.push(base('private', undefined, home))
+  for (const command of [
+    h.group([reviewer], { threadId: 'private' }),
+    { kind: 'branch', id: randomUUID(), threadId: 'private', title: 'branch', pick: host },
+    ...[
+      { projectId: home, threadId: 'private' },
+      { projectId: home, pick: host, title: 'new' },
+    ].map((target) => ({
+      kind: 'start',
+      id: randomUUID(),
+      mode: 'mail',
+      targets: [target],
+      text: 'hello',
+      budget: 50000,
+      revisions: 1,
+    })),
+  ])
+    await assert.rejects(h.send(command), /unavailable/)
+  assert.equal(h.state().threads.length, 2)
+  assert.equal(h.items().length, 0)
+  assert.equal(calls.length, 0)
+})
+
+test('AC-BOT-008 运行中停止、资料变更或切换同型号主持后，迟到的 Bot 回答不落盘', async (t) => {
+  let finish
+  const h = botHarness(
+    () =>
+      new Promise((resolve) => {
+        finish = resolve
+      }),
+  )
+  t.after(h.close)
+  for (const action of ['stop', 'revision', 'moderator']) {
+    const command = h.group([reviewer], { members: team })
+    await h.send(command)
+    assert.equal(h.busy(), true)
+    if (action === 'stop') await h.send({ kind: 'stopGroup', round: command.id })
+    if (action === 'revision') h.bots.get(reviewer.bot.id).revision++
+    if (action === 'moderator') h.lookup().bot = { active: moderator.bot, participants: [moderator.bot] }
+    finish({ text: '迟到的回复', tokens: 1 })
+    await h.idle()
+    await new Promise((resolve) => setImmediate(resolve))
+    assert.equal(h.busy(), false)
+    assert.doesNotMatch(JSON.stringify(h.items()), /迟到的回复/)
+    assert.equal(h.items().at(-1).group.outcome, action === 'stop' ? 'stopped' : 'changed')
+  }
+})
+
+test('AC-BOT-008 Bot 改名后保留历史作者，移除只影响对应 ID', async (t) => {
+  const h = botHarness(async () => ({ text: '答复', tokens: 3 }))
+  t.after(h.close)
+  const round = h.group([reviewer], { members: team })
+  await h.send(round)
+  await h.idle()
+  const bot = h.bots.get(reviewer.bot.id)
+  bot.name = '新名字'
+  bot.revision++
+  const renamed = { ...reviewer, bot: { id: bot.id, name: bot.name } }
+  await assert.rejects(h.send(h.group([reviewer])), /unavailable/)
+  await h.send({ kind: 'excludeGuest', round: round.id, pick: renamed })
+  assert.deepEqual(currentGuests(lastGroup(h.items())), [planner])
+  await h.send(h.group([renamed], { members: [planner, renamed] }))
+  await h.idle()
+  h.restart()
+  const answers = h.items().filter((i) => i.group?.kind === 'answer')
+  assert.deepEqual(
+    answers.map((i) => i.group.speaker.bot.name),
+    ['小满', '新名字'],
+  )
+  const g = answers[0].group
+  assert.equal(
+    publicGroup({ ...g, speaker: { ...reviewer, bot: planner.bot, anthropicModel: 'other' } }),
+    undefined,
+  )
+  assert.equal(
+    publicGroup({ ...g, speaker: { ...reviewer, bot: { ...reviewer.bot, id: '../invalid' } } }),
+    undefined,
+  )
+  assert.deepEqual(
+    publicGroup({ ...g, speaker: { ...reviewer, bot: { ...reviewer.bot, memory: 'no' } } }).speaker,
+    reviewer,
+  )
+})
+
+test('AC-BOT-008 适配器边界只收到本次 Bot 的职责、纯型号和受限工具权限', async (t) => {
+  const seen = []
+  const adapter = {
+    id: host.backendId,
+    isEnabled: () => true,
+    async runTurn(c) {
+      seen.push(c)
+      const session = randomUUID()
+      c.reportUsage({ session, key: 'one', model: host.anthropicModel, counts: { total: 3 } })
+      c.emit({ type: 'result', sessionId: session, result: 'received' })
+    },
+  }
+  const h = botHarness((r) => m.exports.textTurn({ get: () => adapter }, () => {}, r))
+  t.after(h.close)
+  await h.send(h.group([planner], { members: team }))
+  await h.idle()
+  await h.send(h.group([reviewer], { members: team }))
+  await h.idle()
+  assert.equal(seen.length, 2)
+  assert.notEqual(seen[0].threadId, seen[1].threadId)
+  for (const [i, c] of seen.entries()) {
+    assert.equal(c.textOnly, true)
+    assert.equal(c.sessionId, undefined)
+    assert.equal(c.effectivePermissionMode, 'plan')
+    assert.equal((await c.requestPermission({})).behavior, 'deny')
+    assert.deepEqual(c.modelPick, host)
+    assert.deepEqual(c.payload.modelPick, host)
+    assert.match(c.appendSystemPrompt, new RegExp(team[i].bot.name + '的独立指令'))
+    assert.doesNotMatch(c.appendSystemPrompt, new RegExp(team[1 - i].bot.name + '的独立指令'))
+    assert.match(c.appendSystemPrompt, /No tools/)
+    assert.doesNotMatch(JSON.stringify(c), /NEVER_SHARE_PRIVATE_MEMORY/)
+    assert.doesNotMatch(c.prompt, /独立指令/)
+  }
+})
+
+test('AC-BOT-008 首次写盘期间忙碌，失败后解锁，邀请候选只带公开身份且过滤归档', async (t) => {
+  let rejectStart
+  const h = botHarness(
+    async () => assert.fail('cannot dispatch'),
+    (options) => ({
+      ...options,
+      commitGroup: () =>
+        new Promise((_, reject) => {
+          rejectStart = reject
+        }),
+    }),
+  )
+  t.after(h.close)
+  const profiles = [...h.bots.values()]
+  profiles.push({ ...profiles[0], id: 'archived', archived: true })
+  assert.deepEqual(m.exports.groupBotPicks(profiles, host), [planner, reviewer, moderator])
+  assert.deepEqual(m.exports.groupBotPicks(profiles, neon)[0], planner)
+  assert.deepEqual(m.exports.groupBotPicks(profiles, neon)[1], { ...neon, bot: reviewer.bot })
+  assert.deepEqual(m.exports.groupHost(host, { ...moderator.bot, name: '旧称' }, profiles), moderator)
+  const promise = h.send(h.group([reviewer]))
+  await h.wait(() => !!rejectStart)
+  assert.equal(h.busy(), true)
+  rejectStart(new Error('storage'))
+  await assert.rejects(promise, /storage/)
+  assert.equal(h.busy(), false)
+})
+
+for (const overlap of ['request', 'plan']) {
+  test('AC-BOT-008 保存 ' + overlap + ' 时读取真实工作区，不回滚群聊尾标或误停讨论', async (t) => {
+    let initial, store, observed
+    const calls = []
+    const h = botHarness(
+      async (r) => {
+        calls.push(r)
+        const text = r.prompt.startsWith('You are the moderator')
+          ? '{"criteria":"对比","tasks":["列证据","查风险"]}'
+          : r.prompt.startsWith('Moderate the discussion')
+            ? '{"action":"finish","summary":"结论","evidence":"依据"}'
+            : '已检查'
+        return { text, tokens: 3 }
+      },
+      (options) => {
+        store = new m.exports.ChatWorkspaceStore(options.dir)
+        initial = store.save(options.workspace())
+        const broker = new m.exports.ProjectChatBroker({
+          store: {
+            read: () => store.read(),
+            save(next) {
+              const saving = store.save(next)
+              // 模拟主窗口在写盘过程中同步读取工作区。群聊用 current() 校验，不能读回旧尾标。
+              if (next.threads[0].chatState.items.at(-1)?.group?.kind === overlap && !observed) {
+                observed = store.read()?.threads[0].chatState.items.at(-1)?.group?.kind ?? 'empty'
+              }
+              return saving
+            },
+          },
+          runner: {},
+        })
+        return {
+          ...options,
+          workspace: () => store.current() ?? store.read(),
+          commitGroup: (change) => broker.commitGroup(change),
+        }
+      },
+    )
+    t.after(h.close)
+    await initial
+    await h.send(h.group(team))
+    await h.idle()
+    const rows = store.read().threads[0].chatState.items
+    assert.deepEqual(
+      { outcome: rows.at(-1).group.outcome, calls: calls.length, observed },
+      {
+        outcome: 'done',
+        calls: 4,
+        observed: overlap,
+      },
+    )
+    assert.deepEqual(
+      rows.map((i) => i.group.kind),
+      ['request', 'plan', 'answer', 'answer', 'summary'],
+    )
+  })
+}
+
+test('AC-BOT-008 刷新流式记录或连续写盘也不回滚，写盘失败后可读取已提交快照', async (t) => {
+  const seed = groupHarness(m.exports, host, async () => assert.fail('no calls'))
+  t.after(seed.close)
+  const store = new m.exports.ChatWorkspaceStore(seed.state().projects[0].path)
+  const state = (revision) => ({ ...seed.state(), workspaceRevision: revision })
+  await store.save(state(1))
+  store.stage(state(2))
+  const flush = store.flushPending()
+  const whileFlushing = store.read().workspaceRevision
+  await flush
+  assert.equal(whileFlushing, 2)
+  const first = store.save(state(3))
+  const second = store.save(state(4))
+  await first
+  const whileQueued = store.read().workspaceRevision
+  await second
+  assert.equal(whileQueued, 4)
+  assert.equal(store.current().workspaceRevision, 4)
+  store.writeDurable = async () => {
+    throw new Error('failed write')
+  }
+  await assert.rejects(store.save(state(5)), /failed write/)
+  assert.equal(store.read().workspaceRevision, 4)
 })

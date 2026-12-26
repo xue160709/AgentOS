@@ -1,5 +1,5 @@
 import { publicName, speakerName, type GroupStart, type GroupKind } from '../../src/group-chat'
-import type { ChatModelPick } from '../../src/claude-chat-types'
+import { participantKey, type GroupParticipant } from '../../src/group-members'
 import { redact, type discussionSnapshot } from './group-context'
 import { planFrom, reviewFrom, signature } from './protocol'
 
@@ -13,8 +13,8 @@ export type Contribution = {
 }
 type DiscussionPort = {
   snapshot: () => Snapshot
-  speak: (pick: ChatModelPick, instruction: string, context: Snapshot, extra: object) => Promise<Contribution>
-  publish: (pick: ChatModelPick, kind: GroupKind, text: string, reply: Contribution) => Promise<void>
+  speak: (pick: GroupParticipant, instruction: string, context: Snapshot, extra: object) => Promise<Contribution>
+  publish: (pick: GroupParticipant, kind: GroupKind, text: string, reply: Contribution) => Promise<void>
 }
 
 // 只负责编排对话。调用、存储、取消、重试和权限由外部运行时处理。
@@ -24,14 +24,14 @@ export async function runDiscussion(c: GroupStart, { speak, publish, snapshot }:
   const start = snapshot()
   const roster = targets.map((p, i) => ({ member: i + 1, model: redact(publicName(p)) }))
   const seen = new Set<string>()
-  const reply = async (p: ChatModelPick, task: string | undefined, context: Snapshot) => {
+  const reply = async (p: GroupParticipant, task: string | undefined, context: Snapshot) => {
     const answer = await speak(
       p,
       'You are a guest in a group conversation. Answer your assignment (or the goal if no assignment) directly with specific reasoning. Address objections if supplied. Do not speak for anyone else.',
       context,
       { yourName: redact(publicName(p)), ...(task ? { task: redact(task) } : {}) },
     )
-    const key = publicName(p) + '/' + signature(answer.text)
+    const key = participantKey(p) + '/' + signature(answer.text)
     if (seen.has(key)) throw new Error('repeat')
     seen.add(key)
     await publish(p, 'answer', answer.text, answer)

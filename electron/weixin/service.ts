@@ -181,9 +181,9 @@ export class WeixinService {
     const signal = this.controller.signal
     this.notices = new Notices(account, () => {
       try { this.host.save(account) } catch { this.update({ feedback: 'failure' }) }
-    }, (text, key) => {
+    }, (text, key, stillPending) => {
       void this.serial(async () => {
-        if (signal.aborted || !account.prefs?.[key]) return
+        if (signal.aborted || !account.prefs?.[key] || (stillPending && !stillPending())) return
         try {
           await this.pushText(account, text, signal)
           if (!signal.aborted) this.append({ role: 'notice', text })

@@ -189,13 +189,14 @@ export type ProjectChatFileDiffFile = {
   truncated?: boolean
 }
 export type ProjectChatTranscriptItem =
-  | { type: 'message'; group?: import('./group-chat').GroupMessage; id: string; role: 'user' | 'assistant'; content: string; status: 'done' | 'streaming' | 'error' | 'cancelled'; createdAt?: number; startedAt?: number; completedAt?: number; durationMs?: number; attachments?: ProjectChatMessageAttachment[] }
+  | { type: 'message'; bot?: import('./bot-profiles').BotRef; group?: import('./group-chat').GroupMessage; id: string; role: 'user' | 'assistant'; content: string; status: 'done' | 'streaming' | 'error' | 'cancelled'; createdAt?: number; startedAt?: number; completedAt?: number; durationMs?: number; attachments?: ProjectChatMessageAttachment[] }
   | import('./components/types').AgentStep
   | import('./components/types').ChatSubagentItem
   | { type: 'activity'; id: string; title: string; status: 'running' | 'done' | 'error' | 'info'; detail?: string; preview?: string }
   | { type: 'context_compaction'; id: string; status: ClaudeContextCompactionStatus; trigger: ClaudeContextCompactionTrigger; preTokens?: number; postTokens?: number; durationMs?: number; preservedMessageCount?: number; summary?: string; error?: string; createdAt?: number; updatedAt?: number }
   | { type: 'file_diff'; id: string; changeSetId: string; backendId?: AgentBackendId; rewindable?: boolean; files: ProjectChatFileDiffFile[]; status: ClaudeFileChangeSetStatus; detail?: string }
 export type ProjectChatThreadSnapshot = {
+  bot?: import('./bot-profiles').BotBinding
   link?: import('./thread-family').ThreadLink
   id: string
   projectId: string

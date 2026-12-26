@@ -1,3 +1,7 @@
+import { BOT_CHANNEL, isBotHome } from '../src/bot-profiles'
+import { BotProfileStore } from './bot-profile-store'
+import { dispatchBotCommand } from './bot-commands'
+import { botSessionOwner, forbiddenBotProject, guardLegacyBotAccess, internalBotPath } from './bot-boundaries'
 import { MemoryService, memoryPaths, dispatchMemory } from './memory-service'
 import { bindSideTools } from './side-tools'
 import { ProjectAppEngine } from './project-app/engine'
@@ -8,6 +12,7 @@ import { ProjectAppTasks } from './project-app/tasks'
 import { canonicalDirectory, prepareProjectSpace, folderAvailable } from './project-app/source'
 import type { AppCommand } from '../src/project-app/contract'
 import { chooseFiles, saveFile } from './weixin/dialogs'
+import { canNotifyThread } from './weixin/notices'
 import { WeixinService } from './weixin/service'
 import { encryptedAccount } from './weixin/storage'
 import { resolveEffectiveModelPick as resolveWeixinModel } from '../src/model-pick'
@@ -108,7 +113,7 @@ import { buildMcpExecutableEnv } from './claude-agent-runner/mcp'
 import { testWebSearchProviderSettings } from './claude-agent-runner/web-search'
 import { ClaudeAgentSettingsStore } from './claude-agent-settings'
 import { ChatWorkspaceStore } from './chat-workspace-store'
-import { validatedWorkspaceMirror } from './workspace-mirror-policy'
+import { publicBotWorkspace, validatedWorkspaceMirror } from './workspace-mirror-policy'
 import { migrateAttachmentThumbnails, shrinkAttachmentThumbnail } from './chat-attachment-thumbnail'
 import { ChatWorkspaceCoordinator } from './chat-workspace-coordinator'
 import { DesktopPreferencesStore } from './desktop-preferences-store'
@@ -591,6 +596,7 @@ function createWindow() {
     recordActivity,
     turn => agentMemory?.turn(turn) ?? Promise.resolve(''),
     thread => agentMemory?.isolated(thread) ?? Promise.resolve(false),
+    id => botSessionOwner(chatWorkspaceStore?.current() ?? chatWorkspaceStore?.read(), id),
   )
 
   taskHomePluginManager = new TaskHomePluginManager({
@@ -705,6 +711,7 @@ function createVoiceCommandWindow(): BrowserWindow {
     title: 'AgentOS Voice Command',
     ...getVoiceCommandWindowMaterialOptions(),
     webPreferences: {
+      additionalArguments: ['--agentos-window-kind=voice'],
       preload: path.join(__dirname, 'preload.mjs'),
       devTools: isDevRuntime,
     },
@@ -833,12 +840,14 @@ async function runAttachmentThumbnailMigration(): Promise<void> {
   }
 }
 
+let botStore: BotProfileStore
 let collaboration: Collaboration | undefined
 function collaborationService() {
   const broker = projectChatBroker
   const runner = claudeAgentRunner
   if (!broker || !runner) throw new Error('unavailable')
   return collaboration ??= new Collaboration({
+    getBot: id => botStore.get(id),
     dir: app.getPath('userData'),
     workspace: () => chatWorkspaceStore?.current() ?? chatWorkspaceStore?.read() ?? null,
     valid: modelPick => !preflightChat({modelPick, text:'discussion'}),
@@ -863,7 +872,7 @@ function projectApps() {
     runtime: app.isPackaged ? path.join(process.resourcesPath, 'project-app')
       : path.join(MAIN_DIST, 'project-app'),
     theme: () => nativeTheme.shouldUseDarkColors ? 'dark' : 'light',
-    locale, project: id => (chatWorkspaceStore?.current() ?? chatWorkspaceStore?.read())?.projects.find(p => p.id === id),
+    locale, project: id => isBotHome(id) ? undefined : (chatWorkspaceStore?.current() ?? chatWorkspaceStore?.read())?.projects.find(p => p.id === id),
     notice: event => {
       if (win && !win.isDestroyed()) win.webContents.send(DESKTOP_EVENT_CHANNELS.onProjectAppNotice, event)
     },
@@ -880,7 +889,7 @@ function projectApps() {
       ...options,
       collection: {
         base: canonicalDirectory(path.join(app.getPath('userData'), 'project-apps')),
-        projects: () => (chatWorkspaceStore?.current() ?? chatWorkspaceStore?.read())?.projects ?? [],
+        projects: () => (chatWorkspaceStore?.current() ?? chatWorkspaceStore?.read())?.projects.filter(p => !isBotHome(p.id)) ?? [],
       },
       window: () => win ?? undefined,
       citations: path.join(canonicalDirectory(path.join(app.getPath('userData'), 'project-apps')), 'shared-references'),
@@ -898,7 +907,7 @@ function projectApps() {
       illustration: () => createIllustrationBridge({
         projectId: options.projectId, folders: options.folders, check: options.check,
         broker: () => projectChatBroker,
-        projects: () => (chatWorkspaceStore?.current() ?? chatWorkspaceStore?.read())?.projects ?? [],
+        projects: () => (chatWorkspaceStore?.current() ?? chatWorkspaceStore?.read())?.projects.filter(p => !isBotHome(p.id)) ?? [],
         modelPick: root => getAgentModeSettingsStore().getProjectModelPick(root),
         preflight: pick => preflightChat({modelPick:pick,text:'md-infographic'}),
         openProjectWindow: async id => {
@@ -1032,7 +1041,7 @@ function initializeAgentOSExternalTasks(): void {
   })
   agentOSPairingService ??= new AgentOSPairingService({
     tickets: new AgentOSTicketClient(createAgentOSTicketTransport()), bindings: websiteBindingStore,
-    projects: async () => chatWorkspaceStore?.read()?.projects.map((project) => ({ id: project.id, pathMissing: project.pathMissing })) ?? [],
+    projects: async () => chatWorkspaceStore?.read()?.projects.filter(p => !isBotHome(p.id)).map((project) => ({ id: project.id, pathMissing: project.pathMissing })) ?? [],
     publish: (pairing) => {
       if (pairing) showMainWindow()
       if (win && !win.isDestroyed()) win.webContents.send('project-chat:event', { type: 'agentos-pairing', pairing })
@@ -1055,12 +1064,19 @@ function installProjectChatProductionComposition(): void {
     if (target && !target.isDestroyed()) target.send('project-chat:event', event)
   })
   const broker = new ProjectChatBroker({
+    bots: botStore,
+    groupBusy: threadId => collaboration?.isGroupBusy(threadId) ?? false,
     preflight: preflightChat, prepare: prepareChat,
     store: workspace,
     runner: createProjectChatBrokerRunnerAdapter(runner),
     runExclusive: (operation) => runChatWorkspaceOperation(async () => operation()),
     permissionMode: () => getDesktopPreferencesStore().read().chatPermissionMode ?? 'auto',
-    promptOwnerCandidates: (input) => presence.ownerCandidates(input),
+    promptOwnerCandidates: input => {
+      const candidates = presence.ownerCandidates(input)
+      const thread = workspace.current()?.threads.find(row => row.id === input.threadId)
+      if (!isBotHome(input.projectId) && !thread?.bot?.active) return candidates
+      return mainWindow.isDestroyed() ? [] : candidates.filter(id => id === mainWindow.webContents.id)
+    },
     broadcast: (event) => {
       broadcaster(event)
       agentOSExternalTaskService?.observe(event)
@@ -1402,6 +1418,7 @@ async function removeIfExists(targetPath: string): Promise<void> {
 }
 
 function sendTaskHomePluginEvent(event: HomePluginTaskEvent): void {
+  if (internalBotPath(app.getPath('userData'), event.projectPath)) return
   weixinChannel?.notices?.task(event)
   if (!win || win.isDestroyed()) return
   win.webContents.send(DESKTOP_EVENT_CHANNELS.onHomePluginTaskEvent, event)
@@ -1877,10 +1894,11 @@ if (gotSingleInstanceLock) {
       choose: (screen, signal) => chooseFiles(win!, screen, signal),
       saveFile: (name, read, signal) => saveFile(win!, name, read, signal),
       async respond(input, signal) {
-        if (!projectChatBroker || !win || win.isDestroyed()) return false
+        if (!projectChatBroker || !win || win.isDestroyed() || isBotHome(input.projectId)) return false
         const owner = win.webContents.id
         const snapshot = await projectChatBroker.getSnapshot(input.projectId)
         if (signal.aborted || !weixinChannel?.notices?.questionsEnabled || !snapshot.ok ||
+            !canNotifyThread(snapshot.value, input.threadId) ||
             !snapshot.value.pendingPrompts.some(p => p.ownerWebContentsId === owner &&
           p.promptId === input.promptId && p.threadId === input.threadId && p.requestId === input.requestId &&
           p.kind === 'question' && p.payload.kind === 'question' && p.createdAt + 600000 > Date.now())) return false
@@ -1921,12 +1939,13 @@ if (gotSingleInstanceLock) {
     agentModeSettingsStore = new AgentModeSettingsStore(userDataPath, safeStorage)
     mcpService = new McpService(agentModeSettingsStore,url=>shell.openExternal(url))
     app.once('will-quit',()=>mcpService.close())
+    botStore = new BotProfileStore(userDataPath)
     chatWorkspaceStore = new ChatWorkspaceStore(userDataPath)
     agentMemory = new MemoryService(
       memoryPaths(app.isPackaged ? process.resourcesPath : app.getAppPath(), app.isPackaged),
       () => {
         const workspace = getChatWorkspaceStore()
-        return (workspace.current() ?? workspace.read())?.projects.filter(p => !p.pathMissing).map(p => ({
+        return (workspace.current() ?? workspace.read())?.projects.filter(p => !p.pathMissing && !isBotHome(p.id)).map(p => ({
           id: p.id, name: p.name, root: p.path, additional: p.space?.folders.slice(1).map(f => f.path) ?? [],
         })) ?? []
       },
@@ -2235,26 +2254,45 @@ if (gotSingleInstanceLock) {
     ipcMain.handle(DESKTOP_INVOKE_CHANNELS.cancelSpeechRecognition, (event) => {
       return getSpeechRecognitionService().cancel(BrowserWindow.fromWebContents(event.sender))
     })
-    ipcMain.handle('claude-chat:submit', async (_event, payload: ClaudeChatSubmitPayload & { runtimeRoot?: string }) => {
+    const botWorkspace = () => getChatWorkspaceStore().current() ?? getChatWorkspaceStore().read()
+    ipcMain.handle('claude-chat:submit', async (event, payload: ClaudeChatSubmitPayload & { runtimeRoot?: string }) => {
       const { projectId: _rendererProjectId, projectRuntimePrompt: _rendererRuntimePrompt, runtimeRoot: _runtimeRoot,
         projectApp: _app, additionalDirectories: _directories, offlineDirectoryCount: _offline, ...safePayload } = payload
+      requireMainDocument(event)
+      guardLegacyBotAccess(userDataPath, botWorkspace(), safePayload)
       const issue = preflightChat(safePayload) ?? await prepareChat(safePayload.modelPick)
       if (issue) throw new Error(issue)
       return getClaudeAgentRunner().submit(safePayload)
     })
-    ipcMain.handle('claude-chat:cancel', (_event, requestId?: string) => {
+    ipcMain.handle('claude-chat:cancel', (event, requestId?: string) => {
+      requireMainDocument(event)
       return getClaudeAgentRunner().cancel(requestId)
     })
-    ipcMain.handle('claude-chat:new-thread', (_event, threadId?: string) => {
+    ipcMain.handle('claude-chat:new-thread', (event, threadId?: string) => {
+      requireMainDocument(event)
       return getClaudeAgentRunner().newThread(threadId)
     })
-    ipcMain.handle('claude-chat:get-status', (_event, payload?: ClaudeAgentStatusRequest) => {
+    ipcMain.handle('claude-chat:get-status', async (event, payload?: ClaudeAgentStatusRequest) => {
+      requireMainDocument(event)
+      const state = botWorkspace()
+      const thread = state?.threads.find(t => t.id === payload?.threadId?.trim())
+      if (thread?.bot?.active || isBotHome(thread?.projectId)) {
+        // A health check may inspect the bound tool, never accept a caller's session or location.
+        const status = await getClaudeAgentRunner().getStatus({
+          threadId: thread?.id, modelPick: thread?.chatState.modelPick, refresh: payload?.refresh,
+        })
+        return { ...status, sessionId: undefined }
+      }
+      guardLegacyBotAccess(userDataPath, state, payload)
       return getClaudeAgentRunner().getStatus(payload)
     })
-    ipcMain.handle('claude-chat:answer-permission-request', (_event, payload: ClaudePermissionResponsePayload) => {
+    ipcMain.handle('claude-chat:answer-permission-request', (event, payload: ClaudePermissionResponsePayload) => {
+      requireMainDocument(event)
       return getClaudeAgentRunner().answerPermissionRequest(payload)
     })
-    ipcMain.handle('claude-chat:rewind-files', (_event, payload: ClaudeFileRewindPayload) => {
+    ipcMain.handle('claude-chat:rewind-files', (event, payload: ClaudeFileRewindPayload) => {
+      requireMainDocument(event)
+      guardLegacyBotAccess(userDataPath, botWorkspace(), payload)
       return getClaudeAgentRunner().rewindFiles(payload)
     })
     ipcMain.handle('claude-agent-settings:impact', (event, id: string) => {
@@ -2264,7 +2302,8 @@ if (gotSingleInstanceLock) {
       const related = workspace?.threads.filter(thread => thread.chatState?.modelPick?.providerId === id) ?? []
       const projectIds = new Set(related.map(thread => thread.projectId))
       const names = workspace?.projects.filter(project => projectIds.has(project.id)).map(project => project.name) ?? []
-      return {...bindings, projects:[...new Set([...bindings.projects, ...names])], threads:related.length}
+      const bots = botStore.list().filter(bot => !bot.archived && bot.modelPick?.providerId === id)
+      return {...bindings, projects:[...new Set([...bindings.projects, ...names, ...bots.map(bot => 'Bot · ' + bot.name)])], threads:related.length}
     })
     ipcMain.handle('claude-agent-settings:get', (event) => {
       if (!isAuthorizedMainWindowInvoke(event)) throw new Error('无效的设置请求。')
@@ -2337,6 +2376,11 @@ if (gotSingleInstanceLock) {
       if (!isAuthorizedMainWindowInvoke(event) || event.senderFrame?.url.split('#')[0] !== entry.href)
         throw new Error('Activity access denied')
     }
+    ipcMain.handle(BOT_CHANNEL, (event, command: unknown) => {
+      requireMainDocument(event)
+      const workspace = getChatWorkspaceStore()
+      return dispatchBotCommand(command, botStore, projectChatBroker, workspace.current() ?? workspace.read(), preflightChat)
+    })
     ipcMain.handle(DESKTOP_INVOKE_CHANNELS.projectApp, (event, command: AppCommand) => {
       requireMainDocument(event)
       return projectApps().command(command)
@@ -2356,15 +2400,18 @@ if (gotSingleInstanceLock) {
     ipcMain.handle(DESKTOP_INVOKE_CHANNELS.getThreadTokens, (event,id)=>requireActivity(event).thread(id))
     ipcMain.handle(DESKTOP_INVOKE_CHANNELS.getChatWorkspace, (event) => {
       requireMainDocument(event)
-      return getChatWorkspaceStore().read()
+      return publicBotWorkspace(getChatWorkspaceStore().read())
     })
     ipcMain.handle(DESKTOP_INVOKE_CHANNELS.saveChatWorkspace, (event, state: unknown) => {
       requireMainDocument(event)
       return runChatWorkspaceOperation(async () => {
         const checked = validatedWorkspaceMirror(state, getChatWorkspaceStore().read())
+        if (checked.projects.some(p => !isBotHome(p.id) && internalBotPath(userDataPath, p.path))) {
+          throw new Error('Internal Bot directory cannot be selected as a project.')
+        }
         const saved = await getChatWorkspaceStore().save(checked)
         void taskHomePluginManager?.refreshFromWorkspace(saved)
-        return saved
+        return publicBotWorkspace(saved)
       })
     })
     // `FIX-WS-01`: the only durable writer for project lifecycle and workspace
@@ -2375,6 +2422,7 @@ if (gotSingleInstanceLock) {
       const parsed = parseWorkspaceCommand(rawCommand)
       if (!parsed.ok) return parsed
       const command = parsed.command
+      if (forbiddenBotProject(userDataPath, command)) return {ok:false, code:'invalid-command', message:'助手的私聊和资料目录不能用作项目。'}
       const expectedRevision = typeof rawExpectedRevision === 'number' && Number.isFinite(rawExpectedRevision)
         ? Math.max(0, Math.floor(rawExpectedRevision))
         : undefined
@@ -2402,7 +2450,7 @@ if (gotSingleInstanceLock) {
             createProjectId: () => nextWorkspaceProjectId(current.projects),
           })
           if (!applied.ok) return applied
-          if (!applied.changed) return { ok: true, workspace: current, projectId: applied.projectId }
+          if (!applied.changed) return { ok: true, workspace: publicBotWorkspace(current), projectId: applied.projectId }
           const projectRuntimeDefinition = destructiveProjectId
             ? current.runtimeDefinitions.find((definition) => definition.owner.kind === 'project' && definition.owner.projectId === destructiveProjectId)
             : undefined
@@ -2460,7 +2508,7 @@ if (gotSingleInstanceLock) {
               await clearProjectRuntimeHost(destructiveProjectId)
               invalidateRuntimeDevelopmentRoute(projectRuntimeScopeId(destructiveProjectId), persisted.projects.find((project) => project.id === destructiveProjectId)?.updatedAt ?? 0)
             }
-            return { ok: true, workspace: persisted, projectId: applied.projectId }
+            return { ok: true, workspace: publicBotWorkspace(persisted), projectId: applied.projectId }
           } catch {
             return { ok: false, code: 'workspace-save-failed', message: '工作区保存失败，请重试' }
           }
@@ -2557,7 +2605,7 @@ if (gotSingleInstanceLock) {
           const persisted = getChatWorkspaceStore().read() ?? proposed
           const persistedDefinition = persisted.runtimeDefinitions.find((item) => item.id === definition.id) ?? definition
           const persistedTab = persisted.workspaceTabs.find((item) => item.id === tab.id) ?? tab
-          return { ok: true, workspace: persisted, definition: persistedDefinition, tab: persistedTab }
+          return { ok: true, workspace: publicBotWorkspace(persisted), definition: persistedDefinition, tab: persistedTab }
         })
         if (!committed.ok) return committed
         runtimeManager.register(committed.definition)
@@ -2597,7 +2645,7 @@ if (gotSingleInstanceLock) {
             const persistedDefinition = persisted?.runtimeDefinitions.find((item) => item.id === definition.id)
             const persistedTab = persisted?.workspaceTabs.find((item) => item.id === tab.id && item.runtimeDefinitionId === definition.id)
             if (!persisted || !persistedDefinition || !persistedTab || persisted.activeWorkspaceTabId !== tab.id || persisted.activeProjectId !== current.activeProjectId) throw new Error('runtime-workspace-tab-readback-failed')
-            return { ok: true, workspace: persisted, definition: persistedDefinition, tab: persistedTab }
+            return { ok: true, workspace: publicBotWorkspace(persisted), definition: persistedDefinition, tab: persistedTab }
           } catch {
             return { ok: false, code: 'workspace-save-failed', message: 'Runtime 工作区保存失败，请重试' }
           }
@@ -2628,7 +2676,7 @@ if (gotSingleInstanceLock) {
             await getChatWorkspaceStore().save(proposed)
             const persisted = getChatWorkspaceStore().read()
             if (!persisted || persisted.workspaceTabs.some((item) => item.id === tabId) || persisted.activeWorkspaceTabId !== activeWorkspaceTabId || workspaceRevisionOf(persisted) !== workspaceRevisionOf(proposed)) throw new Error('runtime-workspace-tab-close-readback-failed')
-            return { ok: true, workspace: persisted, tabId, runtimeDefinitionId: closingTab.runtimeDefinitionId, runtime: null }
+            return { ok: true, workspace: publicBotWorkspace(persisted), tabId, runtimeDefinitionId: closingTab.runtimeDefinitionId, runtime: null }
           } catch {
             return { ok: false, code: 'workspace-save-failed', message: 'Runtime 工作区保存失败，请重试' }
           }
@@ -2638,7 +2686,7 @@ if (gotSingleInstanceLock) {
         try { await localAppPreviewManager?.closeForTab(committed.tabId) } catch { warnings.push('Runtime 预览关闭失败，可重试') }
         let runtime: RuntimeSnapshot | null = null
         try { runtime = await localAppRuntimeManager?.release(committed.runtimeDefinitionId, `tab:${committed.tabId}`) ?? null } catch { warnings.push('Runtime 消费者释放失败，可重试') }
-        return { ok: true, workspace: committed.workspace, tabId: committed.tabId, runtimeDefinitionId: committed.runtimeDefinitionId, runtime, warning: warnings.length > 0 ? warnings.join('；') : undefined }
+        return { ok: true, workspace: publicBotWorkspace(committed.workspace), tabId: committed.tabId, runtimeDefinitionId: committed.runtimeDefinitionId, runtime, warning: warnings.length > 0 ? warnings.join('；') : undefined }
       } catch {
         return { ok: false, code: 'workspace-save-failed', message: 'Runtime 工作区保存失败，请重试' }
       }
@@ -2671,7 +2719,7 @@ if (gotSingleInstanceLock) {
           const tab = persisted?.workspaceTabs.find((item) => item.id === tabId)
           const definition = persisted?.runtimeDefinitions.find((item) => item.id === existing.runtimeDefinitionId)
           if (!persisted || !tab || tab.title !== title || !definition) throw new Error('workspace-tab-rename-readback-failed')
-          return { ok: true, workspace: persisted, definition, tab }
+          return { ok: true, workspace: publicBotWorkspace(persisted), definition, tab }
         })
       } catch {
         return { ok: false, code: 'workspace-save-failed', message: 'Workspace Tab 保存失败，请重试' }
@@ -2888,7 +2936,7 @@ if (gotSingleInstanceLock) {
           const revokeOldRoot = oldCanonicalRoot !== inspected.canonicalRoot && !persisted.runtimeDefinitions.some((item) =>
             item.id !== rawId && item.trustStatus === 'trusted' && (item.canonicalRoot ?? item.rootPath) === oldCanonicalRoot,
           )
-          return { ok: true, workspace: persisted, definition: nextDefinition, oldCanonicalRoot, newCanonicalRoot: inspected.canonicalRoot, revokeOldRoot }
+          return { ok: true, workspace: publicBotWorkspace(persisted), definition: nextDefinition, oldCanonicalRoot, newCanonicalRoot: inspected.canonicalRoot, revokeOldRoot }
         } catch (error) {
           if (newTrustGranted && !wasTrustedNewRoot) await trustStore.revoke(inspected.canonicalRoot).catch(() => undefined)
           if (oldStopped || stopAttempted) {
@@ -2926,7 +2974,7 @@ if (gotSingleInstanceLock) {
       } catch {
         warnings.push('新目录运行时启动失败，可重试；旧目录授权暂保留')
       }
-      return { ok: true, workspace: committed.workspace, definition: committed.definition, runtime, warning: warnings.length > 0 ? warnings.join('；') : undefined }
+      return { ok: true, workspace: publicBotWorkspace(committed.workspace), definition: committed.definition, runtime, warning: warnings.length > 0 ? warnings.join('；') : undefined }
     })
     ipcMain.handle(DESKTOP_INVOKE_CHANNELS.revokeRuntimeTrust, async (_event, rawRoot: unknown) => {
       if (typeof rawRoot !== 'string' || !rawRoot.trim()) return
@@ -3241,7 +3289,8 @@ if (gotSingleInstanceLock) {
     ipcMain.handle(DESKTOP_INVOKE_CHANNELS.closeRuntimePreview, (_event, rawPreviewId: unknown) => {
       return typeof rawPreviewId === 'string' ? localAppPreviewManager?.close(rawPreviewId) ?? false : false
     })
-    ipcMain.handle(DESKTOP_INVOKE_CHANNELS.clearChatWorkspaceData, () => {
+    ipcMain.handle(DESKTOP_INVOKE_CHANNELS.clearChatWorkspaceData, event => {
+      requireMainDocument(event)
       return runChatWorkspaceOperation(async () => {
         await clearChatWorkspaceData(userDataPath)
         await getRuntimePreviewLayoutStore().clear()
@@ -3314,7 +3363,8 @@ if (gotSingleInstanceLock) {
     ipcMain.handle(DESKTOP_INVOKE_CHANNELS.searchProjectFiles, (_event, rootPath: string, query: string) => {
       return searchProjectFiles(rootPath, query)
     })
-    ipcMain.handle(DESKTOP_INVOKE_CHANNELS.searchChatHistory, (_event, projectId: unknown, query: unknown, options: unknown) => {
+    ipcMain.handle(DESKTOP_INVOKE_CHANNELS.searchChatHistory, (event, projectId: unknown, query: unknown, options: unknown) => {
+      requireMainDocument(event)
       const normalizedOptions: ChatHistorySearchOptions = isRecord(options)
         ? {
             includeArchived: options.includeArchived === true,
@@ -3325,7 +3375,7 @@ if (gotSingleInstanceLock) {
         const normalizedProjectId = typeof projectId === 'string' ? projectId : ''
         const normalizedQuery = typeof query === 'string' ? query : ''
         const ordinary = getChatWorkspaceStore().searchChatHistory(normalizedProjectId, normalizedQuery, normalizedOptions)
-        if (!ordinary.ok) return ordinary
+        if (!ordinary.ok || isBotHome(normalizedProjectId)) return ordinary
         const runtime = runtimeDevelopmentThreadStore?.search(
           normalizedQuery,
           {
@@ -3364,7 +3414,8 @@ if (gotSingleInstanceLock) {
             const id = typeof project.id === 'string' ? project.id : ''
             const name = typeof project.name === 'string' ? project.name : ''
             const projectPath = typeof project.path === 'string' ? project.path : ''
-            return id && projectPath ? [{ id, name: name || id, path: projectPath }] : []
+            return id && projectPath && !isBotHome(id) && !internalBotPath(userDataPath,projectPath)
+              ? [{ id, name: name || id, path: projectPath }] : []
           })
         : []
       const normalizedOptions: AgentKnowledgeSearchOptions = isRecord(options)
@@ -3379,16 +3430,23 @@ if (gotSingleInstanceLock) {
     ipcMain.handle(DESKTOP_INVOKE_CHANNELS.pathExistsUnderProject, async (_event, rootPath: unknown, relativePath: unknown) => {
       return pathExistsUnderProject(rootPath, relativePath)
     })
+    const requireProjectPluginPath = (rootPath: string) => {
+      if (internalBotPath(userDataPath, rootPath)) throw new Error('助手目录不支持项目卡片。')
+    }
     ipcMain.handle(DESKTOP_INVOKE_CHANNELS.runHomePlugin, (_event, rootPath: string, options?: HomePluginRunOptions) => {
+      requireProjectPluginPath(rootPath)
       return runProjectHomePlugin(rootPath, options)
     })
     ipcMain.handle(DESKTOP_INVOKE_CHANNELS.saveHomePluginOrder, (_event, rootPath: string, order: unknown) => {
+      requireProjectPluginPath(rootPath)
       return saveProjectHomePluginOrder(rootPath, order)
     })
     ipcMain.handle(DESKTOP_INVOKE_CHANNELS.saveHomePluginLayout, (_event, rootPath: string, order: unknown, cards: unknown) => {
+      requireProjectPluginPath(rootPath)
       return saveProjectHomePluginLayout(rootPath, order, cards)
     })
     ipcMain.handle(DESKTOP_INVOKE_CHANNELS.deleteHomePlugin, async (_event, rootPath: string, slug: unknown) => {
+      requireProjectPluginPath(rootPath)
       if (typeof slug === 'string') {
         try {
           await taskHomePluginManager?.prepareDeleteTask(rootPath, slug)
@@ -3401,15 +3459,19 @@ if (gotSingleInstanceLock) {
       return result
     })
     ipcMain.handle(DESKTOP_INVOKE_CHANNELS.saveTaskHomePlugin, (_event, rootPath: string, payload: unknown) => {
+      requireProjectPluginPath(rootPath)
       return getTaskHomePluginManager().saveTask(rootPath, payload as Parameters<TaskHomePluginManager['saveTask']>[1])
     })
     ipcMain.handle(DESKTOP_INVOKE_CHANNELS.getTaskHomePlugin, (_event, rootPath: string, slug: string) => {
+      requireProjectPluginPath(rootPath)
       return getTaskHomePluginManager().readTask(rootPath, slug)
     })
     ipcMain.handle(DESKTOP_INVOKE_CHANNELS.runTaskHomePlugin, (_event, rootPath: string, slug: string) => {
+      requireProjectPluginPath(rootPath)
       return getTaskHomePluginManager().startTask(rootPath, slug)
     })
     ipcMain.handle(DESKTOP_INVOKE_CHANNELS.stopTaskHomePlugin, (_event, rootPath: string, slug: string, expectedThreadId?: string) => {
+      requireProjectPluginPath(rootPath)
       return getTaskHomePluginManager().stopTask(rootPath, slug, expectedThreadId)
     })
     ipcMain.handle(DESKTOP_INVOKE_CHANNELS.getAgentModeStatus, (_event, rootPath: string, rawLocale?: unknown) => {

@@ -1,7 +1,18 @@
 import { useI18n } from '../../i18n/i18n'
 
 const labels: Record<string, [string, string]> = {
-  groupChat: ['邀请模型讨论', 'Invite models'],
+  groupChat: ['邀请成员讨论', 'Invite participants'],
+  inviteBots: ['我的 Bot', 'My bots'],
+  donePickingBots: ['完成', 'Done'],
+  botGroupNote: [
+    '可多选。群聊不读取 Bot 的私有记忆。',
+    'Select one or more. Private bot memories stay out of group chats.',
+  ],
+  botUnavailable: ['模型不可用', 'Model unavailable'],
+  botMissing: [
+    '成员已停用或模型不可用，请移除该成员或检查 Bot 设置。',
+    'A guest or model is unavailable. Remove that guest or check its bot settings.',
+  ],
   branch: ['新建子对话', 'New child thread'],
   branchName: ['子对话标题', 'Child thread title'],
   branchNote: ['带入最近的公开文字，使用独立会话。', 'Starts a separate session with recent public messages.'],
@@ -27,7 +38,7 @@ const labels: Record<string, [string, string]> = {
   pickGuest: ['选择受邀模型', 'Choose a guest'],
   guests: ['群聊成员', 'Group members'],
   removeGuest: ['移除成员', 'Remove guest'],
-  chooseGuest: ['有同名或不可用的模型，请指定。', 'Choose an available model for each name.'],
+  chooseGuest: ['请确认要邀请的成员。', 'Choose a guest for each name.'],
   askGroup: ['问大家', 'Ask everyone'],
   leaveGroup: ['结束群聊', 'End group'],
   stopGroup: ['停止讨论', 'Stop discussion'],
@@ -44,7 +55,7 @@ const labels: Record<string, [string, string]> = {
   seen: ['共享至第', 'Through #'],
   compacted: ['已精简', 'Condensed'],
   seenSuffix: ['条', ''],
-  groupLimit: ['每次最多邀请 3 位不同于主持的模型。', 'Invite up to three models other than the moderator.'],
+  groupLimit: ['最多邀请 3 位成员，主持除外。', 'Invite up to three guests in addition to the moderator.'],
   groupTextOnly: [
     '讨论只支持文字。请先移除附件，或在主对话发送。',
     'Discussion is text only. Remove attachments or send in the main chat.',
@@ -52,7 +63,7 @@ const labels: Record<string, [string, string]> = {
   branchReady: ['为该成员创建子对话', 'Create a child thread for this guest'],
   groupDetails: ['管理讨论', 'Manage discussion'],
   shareThrough: ['已共享至', 'Shared through'],
-  resolveGuest: ['确认受邀模型', 'Confirm guests'],
+  resolveGuest: ['确认受邀成员', 'Confirm guests'],
   groupLength: ['请将讨论问题缩短到 6,000 字以内。', 'Shorten the request to 6,000 characters.'],
   groupInterrupted: ['讨论已中断，可以继续提问。', 'Discussion interrupted. You can ask again.'],
   respondOnly: ['仅问主持', 'Host only'],

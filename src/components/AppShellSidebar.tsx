@@ -20,6 +20,7 @@ import { BookOpen } from 'lucide-react'
 import { IconInline } from '../icon-inline'
 import { SemanticButton, semanticAliases } from '../multimodal/semantic-controls'
 import type { RecentChat } from '../cli-activity'
+import { ThreadIdentity, BotManageButton, BotRail } from './bots/BotRail'
 import { RecentChats } from './RecentChats'
 import type { AppUpdaterState } from '../desktop-types'
 import type { AppLocale } from '../i18n/i18n'
@@ -731,6 +732,7 @@ export function AppShellSidebar({
               </>
             ) : (
               <>
+                <BotManageButton />
                 <button type="button" data-testid="memory-nav" data-mm-label={t('shell.viewMemory')} onClick={onOpenMemory}
                   aria-current={activeViewId === 'memory' ? 'page' : undefined}
                   className={`app-nav-item${activeViewId === 'memory' ? ' is-active' : ''}`}>
@@ -1248,6 +1250,7 @@ export function AppShellSidebar({
                                       }}
                                     >
                                       {depth>0&&<span className="family-branch" data-testid="child-thread" title={collaborationLabel('branch')} aria-hidden="true">↳</span>}
+                                      <ThreadIdentity thread={thread} />
                                       <span className="app-thread-title">{thread.title}</span>
                                       {unreadThreads.has(thread.id) && (
                                         <span className="app-thread-completed-dot" data-testid="collaboration-unread"
@@ -1373,6 +1376,8 @@ export function AppShellSidebar({
                       </MultimodalGroup>
                     )
                   })}
+                  <BotRail active={activeViewId === 'home' && !recent ? activeThreadId : undefined}
+                    confirming={confirmingArchiveThreadId} onArchive={thread=>requestArchive(thread,'button')} onPin={onToggleThreadPinned} />
                   <RecentChats
                     threads={threads}
                     current={activeViewId === 'weixin' ? undefined : recent?.key ?? (activeThreadId ? 'app:' + activeThreadId : undefined)}

@@ -1,0 +1,65 @@
+import type { ChatModelPick } from './claude-chat-types'
+import type { WorkspaceProject } from './components/types'
+
+// 仅姓名与稳定 ID 能进入公开发言。配置、记忆和账号凭证不随消息序列化。
+export type BotRef = { id: string; name: string }
+export type BotProfile = BotRef & {
+  role: string
+  instructions: string
+  modelPick?: ChatModelPick
+  revision: number
+  archived?: boolean
+}
+export type BotDraft = Pick<BotProfile, 'name' | 'role' | 'instructions' | 'modelPick'>
+export type BotMemory = {
+  scopeUnavailable?: boolean
+  id: string
+  text: string
+  projectId?: string
+  sourceThreadId?: string
+  updatedAt: number
+}
+export type BotBinding = {
+  active?: BotRef
+  participants: BotRef[]
+  previousModelPick?: ChatModelPick
+  /** 仅主进程创建和解释。用于隔离同一型号下的不同身份和不同记忆版本。 */
+  sessionStamp?: string
+}
+export type BotStoreCommand =
+  | { kind: 'list' }
+  | { kind: 'save'; id?: string; revision?: number; draft: BotDraft }
+  | { kind: 'archive'; id: string; revision: number; archived: boolean }
+  | { kind: 'memories'; id: string }
+  | { kind: 'remember'; allowScopeChange?: true; id: string; revision: number; memoryId?: string; text: string; projectId?: string; sourceThreadId?: string }
+  | { kind: 'forget'; id: string; revision: number; memoryId: string }
+export type BotStoreResult = { profiles: BotProfile[]; memories?: BotMemory[]; savedId?: string }
+export type BotBindInput = {
+  projectId: string
+  threadId: string
+  routeGeneration: number
+  botId?: string
+  modelPick?: ChatModelPick
+}
+export type BotNewInput = { botId: string; title: string; modelPick?: ChatModelPick }
+export type BotLocation = { project: WorkspaceProject; threadId: string }
+export type BotCommand = BotStoreCommand | ({kind:'bind'} & BotBindInput) | ({kind:'new'} & BotNewInput)
+export type BotResponse = {ok:true; value: BotStoreResult & {location?:BotLocation}} | {ok:false; message:string}
+export interface BotBridge { invoke(command:BotCommand): Promise<BotResponse> }
+declare global { interface Window { botProfiles?: BotBridge } }
+
+export const BOT_CHANNEL = 'agentos:bot-profiles'
+export const BOT_HOME_PREFIX = 'bot-home:'
+export function botHomeId(id: string) { return BOT_HOME_PREFIX + id }
+export function isBotHome(projectId?: string) { return !!projectId?.startsWith(BOT_HOME_PREFIX) }
+export function botRef(bot: BotRef): BotRef { return { id:bot.id, name:bot.name } }
+export function isBotId(value:unknown): value is string {
+  return typeof value === 'string' && /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,79}$/.test(value)
+}
+export function normalizeBotRef(value:unknown): BotRef | undefined {
+  if (!value || typeof value !== 'object') return
+  const { id, name } = value as BotRef
+  if (isBotId(id) && typeof name === 'string' && name.trim() && name.length <= 40 && !/[\u0000-\u001f]/.test(name)) {
+    return {id, name:name.trim()}
+  }
+}

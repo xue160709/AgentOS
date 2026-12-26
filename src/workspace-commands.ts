@@ -13,6 +13,8 @@
  * its own store, so a redacted renderer projection can never be written back.
  */
 
+import { isBotHome } from './bot-profiles'
+import { usesBotHomePath } from './project-path'
 import type { ChatWorkspaceState, ProjectHomeViewMode, WorkspaceMetadataState, WorkspaceProject } from './components/types'
 import { COLLECTION_ITEMS, collectionLibraries } from './project-app/collection'
 
@@ -85,6 +87,10 @@ function readId(value: unknown, label: string): { ok: true; value: string } | { 
   return { ok: true, value: trimmed }
 }
 
+function targetsBotHome(command: { projectId?: unknown; targetProjectId?: unknown }) {
+  return [command.projectId, command.targetProjectId].some(id => typeof id === 'string' && isBotHome(id.trim()))
+}
+
 /**
  * Strict parser. Unknown or extra keys fail the whole command; there is no
  * lenient path that silently drops a field.
@@ -93,6 +99,7 @@ export function parseWorkspaceCommand(
   value: unknown,
 ): { ok: true; command: WorkspaceCommand } | { ok: false; code: 'invalid-command'; message: string } {
   if (!isRecord(value)) return invalid('工作区命令无效')
+  if (targetsBotHome(value)) return invalid('助手私聊不支持项目管理')
   const type = value.type
   if (typeof type !== 'string' || !(type in COMMAND_KEYS)) return invalid('工作区命令类型无效')
   const allowed = COMMAND_KEYS[type as WorkspaceCommandType]
@@ -223,10 +230,11 @@ export function orderedWorkspaceProjectIds(
   projects: readonly WorkspaceProject[],
   persistedOrder: readonly string[],
 ): string[] {
-  const projectIds = new Set(projects.map((project) => project.id))
+  const visible = projects.filter(project => !isBotHome(project.id))
+  const projectIds = new Set(visible.map((project) => project.id))
   const ordered = persistedOrder.filter((id) => projectIds.has(id))
   const orderedSet = new Set(ordered)
-  const remaining = projects
+  const remaining = visible
     .filter((project) => !orderedSet.has(project.id))
     .sort((a, b) => (b.pinnedAt ?? 0) - (a.pinnedAt ?? 0) || b.createdAt - a.createdAt)
     .map((project) => project.id)
@@ -242,7 +250,8 @@ export function createWorkspaceProject<S extends WorkspaceMetadataState>(
   state: S,
   now: number,
 ): S {
-  if (state.projects.some((project) => project.id === input.id)) return state
+  if (isBotHome(input.id) || usesBotHomePath(state.projects, input.path) ||
+      state.projects.some((project) => project.id === input.id)) return state
   const project: WorkspaceProject = {
     id: input.id,
     name: input.name,
@@ -263,7 +272,7 @@ export function createWorkspaceProject<S extends WorkspaceMetadataState>(
 }
 
 export function removeWorkspaceProject<S extends WorkspaceMetadataState>(state: S, projectId: string): S {
-  if (state.projects.length <= 1) return state
+  if (isBotHome(projectId) || state.projects.filter(project => !isBotHome(project.id)).length <= 1) return state
   if (!state.projects.some((project) => project.id === projectId)) return state
   const projects = state.projects.filter((project) => project.id !== projectId)
   const projectHomeViewModes = { ...(state.projectHomeViewModes ?? {}) }
@@ -276,7 +285,7 @@ export function removeWorkspaceProject<S extends WorkspaceMetadataState>(state: 
       (definition) => definition.owner?.kind !== 'project' || definition.owner.projectId !== projectId,
     ),
     projectHomeViewModes,
-    activeProjectId: state.activeProjectId === projectId ? projects[0]?.id ?? '' : state.activeProjectId,
+    activeProjectId: state.activeProjectId === projectId ? projects.find(project => !isBotHome(project.id))?.id ?? '' : state.activeProjectId,
     activeThreadId: state.activeProjectId === projectId ? '' : state.activeThreadId,
     sidebarPrefs: {
       ...state.sidebarPrefs,
@@ -292,6 +301,7 @@ export function relocateWorkspaceProject<S extends WorkspaceMetadataState>(
   path: string,
   now: number,
 ): S {
+  if (isBotHome(projectId) || usesBotHomePath(state.projects, path)) return state
   let changed = false
   const projects = state.projects.map((project) => {
     if (project.id !== projectId) return project
@@ -311,6 +321,7 @@ export function setWorkspaceProjectPinned<S extends WorkspaceMetadataState>(
   pinned: boolean,
   now: number,
 ): S {
+  if (isBotHome(projectId)) return state
   const target = state.projects.find((project) => project.id === projectId)
   if (!target) return state
   if (Boolean(target.pinnedAt) === pinned) return state
@@ -333,7 +344,7 @@ export function reorderWorkspaceProject<S extends WorkspaceMetadataState>(
   targetProjectId: string,
   position: 'before' | 'after',
 ): S {
-  if (projectId === targetProjectId) return state
+  if (isBotHome(projectId) || isBotHome(targetProjectId) || projectId === targetProjectId) return state
   const projectIds = new Set(state.projects.map((project) => project.id))
   if (!projectIds.has(projectId) || !projectIds.has(targetProjectId)) return state
   const currentOrder = orderedWorkspaceProjectIds(state.projects, state.sidebarPrefs.projectOrderIds)
@@ -354,7 +365,7 @@ export function setWorkspacePreferences(
     projectHomeViewModes?: Record<string, ProjectHomeViewMode>
   },
 ): ChatWorkspaceState {
-  const projectIds = new Set(state.projects.map((project) => project.id))
+  const projectIds = new Set(state.projects.filter(project => !isBotHome(project.id)).map((project) => project.id))
   const sidebarPrefs = {
     ...state.sidebarPrefs,
     collapsed: patch.sidebarCollapsed ?? state.sidebarPrefs.collapsed,
@@ -388,10 +399,16 @@ export function applyWorkspaceCommand(
   command: WorkspaceCommand,
   context: WorkspaceCommandContext,
 ): WorkspaceCommandApplyResult {
+  if ('projectId' in command && targetsBotHome(command)) return invalid('助手私聊不支持项目管理')
+  if (('path' in command && usesBotHomePath(state.projects, command.path)) ||
+      context.preparedSpace?.folders.some(folder => usesBotHomePath(state.projects, folder.path))) {
+    return invalid('助手私聊目录无法用作项目')
+  }
   if (command.type === 'project.configure') {
     const space = context.preparedSpace
     if (!space?.folders.length) return invalid('目录尚未验证')
     const projectId = command.projectId ?? context.createProjectId()
+    if (isBotHome(projectId)) return invalid('助手私聊不支持项目管理')
     const old = state.projects.find(p => p.id === projectId)
     if (command.projectId && !old) return { ok: false, code: 'project-missing', message: '项目不存在' }
     if (!command.projectId && old) return invalid('项目标识冲突')
@@ -485,7 +502,7 @@ export function applyWorkspaceCommand(
     if (!state.projects.some((project) => project.id === command.projectId)) {
       return { ok: false, code: 'project-missing', message: '项目不存在' }
     }
-    if (state.projects.length <= 1) {
+    if (state.projects.filter(project => !isBotHome(project.id)).length <= 1) {
       return { ok: false, code: 'project-last-remaining', message: '至少需要保留一个项目' }
     }
     const next = removeWorkspaceProject(state, command.projectId)
@@ -556,7 +573,7 @@ export function workspaceCommandApplied(
     case 'preferences.set': {
       if (command.sidebarCollapsed !== undefined && persisted.sidebarPrefs.collapsed !== command.sidebarCollapsed) return false
       if (command.projectHomeViewModes) {
-        const known = new Set(persisted.projects.map((project) => project.id))
+        const known = new Set(persisted.projects.filter(project => !isBotHome(project.id)).map((project) => project.id))
         for (const [id, mode] of Object.entries(command.projectHomeViewModes)) {
           if (known.has(id) && persisted.projectHomeViewModes?.[id] !== mode) return false
         }

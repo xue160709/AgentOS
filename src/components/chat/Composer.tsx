@@ -42,6 +42,8 @@ type PopoverBox = {
 
 type ComposerProps = {
   groupControls?: React.ReactNode
+  botControls?: React.ReactNode
+  fixedBotModel?: boolean
   onInvite?:()=>void
   onBranch?:()=>void
   backend: string
@@ -125,7 +127,7 @@ export function Composer({
   backend, switching, pickerLocked, permissionManaged, submitIssue, hint, searching, lookupPending, showSettings, showHandoff,
   onBackendChange,
   backendOptions, onConfigure, submitting, submitError, onReload, onRestoreFailed, retryWithAttachments,
-  groupControls,onInvite,onBranch,
+  botControls,fixedBotModel,groupControls,onInvite,onBranch,
   inputValue,
   isRunning,
   disabled = false,
@@ -277,7 +279,7 @@ export function Composer({
       state: {
         open: modelPickerOpen,
         model: displayModelName,
-        enabled: !pickerLocked && !disabled,
+        enabled: !pickerLocked && !disabled && !fixedBotModel,
       },
       hint: { aliases: semanticAliases(t, 'omni.aliases.modelPicker') },
     },
@@ -436,6 +438,7 @@ export function Composer({
           <div className="composer-actions">
             <ComposerAddMenu onInvite={onInvite} onBranch={onBranch} disabled={isRunning || disabled || submitting}
               images={activeModelSupportsImages} onAttach={onAddComposerAttachments} onLookup={startLookup} />
+            {botControls}
             <div className="composer-model-picker" ref={modelPickerRef}>
               <button
                 ref={modelButtonRef}
@@ -447,7 +450,7 @@ export function Composer({
                 aria-label={t('chat.modelPickerAria') + ' · ' + modelLabel}
                 aria-expanded={modelPickerOpen}
                 aria-haspopup="menu"
-                disabled={pickerLocked || disabled}
+                disabled={pickerLocked || disabled || fixedBotModel}
                 onClick={() => {
                   if (pickerLocked) return
                   if (modelPickerOpen && switching) { onBackendChange(); return }

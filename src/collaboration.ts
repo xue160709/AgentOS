@@ -53,7 +53,7 @@ export type CollaborationCommand =
   | { kind: 'inbox' }
   | import('./group-chat').GroupStart
   | { kind: 'stopGroup' | 'leaveGroup'; threadId: string; round: string }
-  | { kind: 'excludeGuest'; threadId: string; round: string; pick: ChatModelPick }
+  | { kind: 'excludeGuest'; threadId: string; round: string; pick: import('./group-members').GroupParticipant }
   | { kind: 'detach' | 'groupStatus'; threadId: string }
   | { kind: 'branch'; threadId: string; id: string; pick: ChatModelPick; title: string; brief?: string }
   | ({ threadId: string } & (

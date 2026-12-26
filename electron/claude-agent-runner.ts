@@ -45,6 +45,7 @@ export class ClaudeAgentRunner {
     recordUsage?: (receipt: import('./activity/usage').Receipt) => void,
     memoryTurn?: import('./agent-runner').AgentRunnerOptions['memoryTurn'],
     memoryIsolated?: import('./agent-runner').AgentRunnerOptions['memoryIsolated'],
+    botSessionOwner?: import('./agent-runner').AgentRunnerOptions['botSessionOwner'],
   ) {
     const registry = new AgentBackendRegistry()
     registry.register(
@@ -70,6 +71,7 @@ export class ClaudeAgentRunner {
       recordUsage,
       memoryTurn,
       memoryIsolated,
+      botSessionOwner,
     })
   }
 

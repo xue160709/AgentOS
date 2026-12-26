@@ -3,6 +3,11 @@
  * Chat surface coordinating composer, model/permission pickers, Agent IPC stream, and per-thread state.
  */
 
+import { BotPicker } from '../bots/BotPicker'
+import { BotAvatar } from '../bots/BotRail'
+import { useBots } from '../bots/BotWorkspace'
+import { groupBotPicks, groupHost } from '../../group-members'
+import { isBotHome } from '../../bot-profiles'
 import { GroupComposer, type GroupHandle } from '../collaboration/GroupComposer'
 import { agyVariant, availableEfforts, effortField, type ReasoningEffort } from '../../reasoning-effort'
 import {
@@ -270,6 +275,7 @@ export type ChatPageHandle = {
   setComposerText: (text: string) => void
   submitComposerDraft: () => Promise<boolean>
   preserveDraftForThread: (threadId: string) => void
+  hasDraftForThread?: (threadId: string) => boolean
   currentModelPick: () => ChatModelPick | undefined
   selectModel: (pick: ChatModelPick, projectId: string, threadId?: string) => Promise<boolean>
   revealMessage: (messageId: string) => boolean
@@ -432,7 +438,12 @@ export const ChatPage = forwardRef<ChatPageHandle, ChatPageProps>(function ChatP
 ) {
   // --- Local state & refs / 组件状态与引用 ---
 
-  const { t } = useI18n()
+  const { t, locale } = useI18n()
+  const botWorkspace = useBots()
+  const bots = botWorkspace?.profiles
+  const privateChat = isBotHome(activeProject.id)
+  const activeBot = activeThread?.bot?.active
+  const profile = activeBot && bots?.find(bot => bot.id === activeBot.id)
   // Project scope 的 bridge 就地构造；Runtime 等其它 scope 由上层注入同一个接口。
   // routeGeneration 每次调用时现读，因此 bridge 不需要随快照重建，也不需要 ChatPage 重渲染。
   const brokerSourceRef = useRef(projectChatSnapshots)
@@ -715,20 +726,26 @@ export const ChatPage = forwardRef<ChatPageHandle, ChatPageProps>(function ChatP
   }, [clearSpeechDraft, setComposerDraftValue])
   // Leaving the app to start a chat must not carry text from the previous conversation.
   // Preserve on-screen drafts in this window only. Standalone development owns its own draft.
-  const composerScope = !projectWindow && chatBridge?.kind !== 'runtime' && activeProject.space?.home?.enabled
+  const botEnabled = !!botWorkspace && projectChatEnabled && !projectWindow && chatBridge?.kind !== 'runtime'
+  const composerScope = !projectWindow && chatBridge?.kind !== 'runtime' && (activeProject.space?.home?.enabled || botEnabled)
     ? JSON.stringify([activeProject.id, activeThread?.id])
     : ''
   const draftOwner = useRef(composerScope)
-  const appDrafts = useRef(new Map<string, string>())
+  const appDrafts = useRef(new Map<string, {text:string; files:ClaudeChatAttachment[]}>())
   useLayoutEffect(() => {
     if (draftOwner.current === composerScope) return
     const previous = draftOwner.current
     draftOwner.current = composerScope
-    if (inputValueRef.current) appDrafts.current.set(previous, inputValueRef.current)
-    else appDrafts.current.delete(previous)
-    if (!activeThread?.id || keepDraftForThreadRef.current !== activeThread.id) {
+    const transfer = !!activeThread?.id && keepDraftForThreadRef.current === activeThread.id
+    if (!transfer && (inputValueRef.current || pendingAttachmentsRef.current.length)) {
+      appDrafts.current.set(previous, {text:inputValueRef.current,files:pendingAttachmentsRef.current})
+    } else appDrafts.current.delete(previous)
+    if (!transfer) {
+      const draft = appDrafts.current.get(composerScope)
       clearSpeechDraft()
-      setComposerDraftValue(appDrafts.current.get(composerScope) ?? '')
+      setComposerDraftValue(draft?.text ?? '')
+      pendingAttachmentsRef.current = draft?.files ?? []
+      setPendingAttachments(pendingAttachmentsRef.current)
     }
     appDrafts.current.delete(composerScope)
     setSubmitError('')
@@ -1176,9 +1193,13 @@ export const ChatPage = forwardRef<ChatPageHandle, ChatPageProps>(function ChatP
     ? t('chat.smartFallback') : permissionModeRows.find(row => row.mode === displayedMode)?.label ?? t('chat.permissionModeAuto')
   const loadingModels = !(projectChatEnabled ? projectModelCatalog : claudeSettingsSnapshot)
   const missingModel = !loadingModels && (!backendRows.length || (!pendingBackend && !currentRow))
-  const selectionIssue = catalogError ? t('chat.errorGeneric') : loadingModels ? t('chat.loadingModels')
+  const changedBotModel = !!profile?.modelPick && !sameModelPick(profile.modelPick, boundPick)
+  const botIssue = botEnabled && activeBot && botWorkspace.loaded && (!profile || profile.archived)
+    ? (locale === 'en' ? 'Bot unavailable. Check Bot manager.' : '助手已停用或不可用，请在 Bot 管理里检查。')
+    : changedBotModel ? (locale === 'en' ? 'Select the assistant to apply its new model.' : '模型已更新，请点助手名称应用新模型。') : ''
+  const selectionIssue = botIssue || (catalogError ? t('chat.errorGeneric') : loadingModels ? t('chat.loadingModels')
     : pickerError || (missingModel ? t((boundPick || legacyClaude) && !pendingBackend ? 'chat.modelUnavailable' : 'chat.noBackendModels')
-      : pendingBackend || applyingPick ? t('chat.chooseModel') : '')
+      : pendingBackend || applyingPick ? t('chat.chooseModel') : ''))
   const inputIssue = (text: string, files: ClaudeChatAttachment[], row?: ChatModelMenuRow) => {
     if (isCompactCommand(text) && files.length) return t('chat.compactAttachments')
     const issue = attachmentIssue(files, Boolean(row?.supportsImages))
@@ -1236,11 +1257,12 @@ export const ChatPage = forwardRef<ChatPageHandle, ChatPageProps>(function ChatP
       allowGroup &&
       trigger?.kind === 'mention' &&
       trigger.start === 0 &&
-      groupIntent(inputValue, modelMenuRows.map(modelPickFromRow), [], boundPick)
+      groupIntent(inputValue, [...modelMenuRows.map(modelPickFromRow), ...groupBotPicks(bots,boundPick)], [],
+        groupHost(boundPick,activeBot,bots))
     )
       return null
     return trigger
-  }, [composerSelection.end, composerSelection.start, inputValue, allowGroup, modelMenuRows, boundPick])
+  }, [composerSelection.end, composerSelection.start, inputValue, allowGroup, modelMenuRows, boundPick, activeBot, bots])
   const activeAutocompleteKey = activeComposerTrigger
     ? `${activeComposerTrigger.kind}:${activeComposerTrigger.start}:${activeComposerTrigger.query}`
     : ''
@@ -1564,7 +1586,7 @@ export const ChatPage = forwardRef<ChatPageHandle, ChatPageProps>(function ChatP
     scrollIntentRef.current = hasSavedScrollTop ? 'none' : 'force-bottom'
     setShowScrollButton(false)
     setModelPickerOpen(false)
-    if (keepDraftForThreadRef.current !== nextThreadId) {
+    if (!draftOwner.current && keepDraftForThreadRef.current !== nextThreadId) {
       pendingAttachmentsRef.current = []
       setPendingAttachments([])
     }
@@ -2151,6 +2173,11 @@ export const ChatPage = forwardRef<ChatPageHandle, ChatPageProps>(function ChatP
         return submitComposerRef.current?.() ?? false
       },
       preserveDraftForThread: (threadId) => { keepDraftForThreadRef.current = threadId },
+      hasDraftForThread: threadId => {
+        if (threadId === activeThreadIdRef.current) return !!(inputValueRef.current || pendingAttachmentsRef.current.length)
+        const owner = threads.find(row=>row.id===threadId)
+        return !!owner && appDrafts.current.has(JSON.stringify([owner.projectId,threadId]))
+      },
       currentModelPick: () => chatBridge?.kind === 'runtime' && (selectionIssue || pickerLocked)
         ? undefined : currentModelPickRef.current,
       selectModel: async (pick, projectId, threadId) => {
@@ -2712,7 +2739,7 @@ export const ChatPage = forwardRef<ChatPageHandle, ChatPageProps>(function ChatP
     if (homeComposerMode === 'data-card-draft' && !hasMessages && !activeThread) {
       return submitDataCardDraft(text)
     }
-    if (groupRef.current && !submitBlockedReason && text.trim()) {
+    if (groupRef.current && !submitBlockedReason && !botIssue && text.trim()) {
       const origin = activeThreadIdRef.current
       const project = brokerScopeIdRef.current
       const routed = await groupRef.current.send(text, !!pendingAttachmentsRef.current.length)
@@ -3003,7 +3030,7 @@ export const ChatPage = forwardRef<ChatPageHandle, ChatPageProps>(function ChatP
 
   // --- Composer subtree (props-only; layout lives in `Composer.tsx`) / Composer 子树（仅传参；布局在 Composer 组件内）---
 
-  const groupEnabled=allowGroup && projectChatEnabled && homeComposerMode==='normal'
+  const groupEnabled=allowGroup && !privateChat && projectChatEnabled && homeComposerMode==='normal'
   const composer = (
     <>
     {referenceDraft && <ComposerReferenceDialog draft={referenceDraft.draft}
@@ -3015,9 +3042,15 @@ export const ChatPage = forwardRef<ChatPageHandle, ChatPageProps>(function ChatP
       }}
     />}
     <Composer
+      fixedBotModel={Boolean(profile?.modelPick)}
+      botControls={botEnabled && !activeThread?.purpose && activeThread?.creationSource.kind !== 'website' && homeComposerMode==='normal'
+        ? <BotPicker key={activeThread?.id ?? activeProject.id} active={activeBot} changed={changedBotModel} models={modelMenuRows} privateChat={privateChat}
+            pick={boundPick ?? (currentRow ? modelPickFromRow(currentRow) : undefined)} locked={pickerLocked || !!submitBlockedReason}
+            reset={() => { setPendingBackend(undefined); setPickerError(''); setSubmitError(''); setModelPickerOpen(false); setHandoffPending(false) }} />
+        : undefined}
       groupControls={groupEnabled?<GroupComposer ref={groupRef} key={activeThread?.id??activeProject.id} text={inputValue}
         thread={activeThread} threads={threads} messageThread={onMessageThread} host={boundPick??(currentRow?modelPickFromRow(currentRow):undefined)}
-        rows={modelMenuRows} settings={projectModelCatalog?.cliBackends} locked={pickerLocked||!!submitBlockedReason}
+        rows={modelMenuRows} bots={bots} settings={projectModelCatalog?.cliBackends} locked={pickerLocked||!!submitBlockedReason||!!botIssue}
         create={async()=>{
           const result=await chatBridge?.createThread({title:t('thread.newThreadTitle')})
           if(!result?.ok){setSubmitError(result?.error.message??t('chat.errorGeneric'));return}
@@ -3174,7 +3207,18 @@ export const ChatPage = forwardRef<ChatPageHandle, ChatPageProps>(function ChatP
           />
         </ChatHtmlFallback.Provider>
       ) : null}
-      {(!showThreadView || agentSettingsOpen) && (
+      {!showThreadView && activeBot && !agentSettingsOpen && (
+        <div className="chat-start-view bot-start">
+          <div className="chat-start-view__hero">
+            <BotAvatar bot={profile ?? activeBot} />
+            <h1>{profile?.name ?? activeBot.name}</h1>
+            <p>{profile?.role}</p>
+            <small>{privateChat ? (locale === 'en' ? 'Private chat' : '独立私聊') : activeProject.name}</small>
+          </div>
+          {composer}
+        </div>
+      )}
+      {((!showThreadView && !activeBot) || agentSettingsOpen) && (
         <ChatStartView
           settingsOnly={showThreadView}
           project={activeProject}

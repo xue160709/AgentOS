@@ -107,3 +107,14 @@
   color: var(--color-token-text-secondary);
   margin-inline-end: 4px;
 }
+.group-bot-invite .group-line {
+  margin-bottom: 4px;
+}
+.group-bot-invite button[data-bot-id] {
+  max-width: min(100%, 230px);
+  box-shadow: inset 0 0 0 1px var(--color-token-border);
+}
+.group-bot-invite .group-bot-done {
+  color: var(--group-accent);
+  font-weight: var(--font-weight-medium);
+}

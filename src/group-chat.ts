@@ -1,6 +1,7 @@
-import type { ChatModelPick } from './claude-chat-types'
+import { normalizeParticipant, sameGroupPick, sameParticipant, type GroupParticipant } from './group-members'
+export type { GroupParticipant } from './group-members'
 import type { TranscriptItem } from './components/types'
-import { backendDisplayName, normalizeModelPick, sameModelTarget } from './model-pick'
+import { backendDisplayName } from './model-pick'
 
 import { MAX_SHARED_CHARS, MAX_SHARED_MESSAGES, type SharedSize } from './discussion-context'
 export { publicName, interruptedRounds, groupDelta } from './discussion-context'
@@ -10,14 +11,14 @@ type GroupUsage = { calls: number; tokens: number }
 export type GroupMessage = {
   round: string
   kind: GroupKind
-  host: ChatModelPick
-  members: ChatModelPick[]
-  speaker?: ChatModelPick
+  host: GroupParticipant
+  members: GroupParticipant[]
+  speaker?: GroupParticipant
   tokens?: number
   reportedModel?: string
   usage?: GroupUsage
-  failed?: ChatModelPick[]
-  excluded?: ChatModelPick[]
+  failed?: GroupParticipant[]
+  excluded?: GroupParticipant[]
   through: number
   shared?: SharedSize
   outcome?: string
@@ -27,7 +28,7 @@ export type GroupMessage = {
 }
 export type GroupActivity = {
   round: string
-  pending: ChatModelPick[]
+  pending: GroupParticipant[]
   calls: number
   spent: number
   budget: number
@@ -36,30 +37,30 @@ export type GroupStart = {
   kind: 'group'
   id: string
   threadId: string
-  host: ChatModelPick
+  host: GroupParticipant
   text: string
-  members: ChatModelPick[]
-  targets: ChatModelPick[]
+  members: GroupParticipant[]
+  targets: GroupParticipant[]
   budget: number
   revisions: number
 }
 export type GroupChange = {
   threadId: string
   expectedTail: string
-  host: ChatModelPick
+  host: GroupParticipant
   signal?: AbortSignal
 } & (
   | { op: 'append'; message: import('./components/types').ChatMessageItem }
-  | { op: 'end'; round: string; outcome: string; failed: ChatModelPick[]; usage: GroupUsage }
+  | { op: 'end'; round: string; outcome: string; failed: GroupParticipant[]; usage: GroupUsage }
   | { op: 'leave'; round: string }
-  | { op: 'exclude'; round: string; pick: ChatModelPick }
+  | { op: 'exclude'; round: string; pick: GroupParticipant }
 )
 
 // 只保留公开身份和调度结果，避免把适配器或会话的私有字段带进快照。
 export function publicGroup(raw: unknown): GroupMessage | undefined {
   if (!raw || typeof raw !== 'object') return
   const g = raw as GroupMessage
-  const host = normalizeModelPick(g.host)
+  const host = normalizeParticipant(g.host)
   if (
     !host ||
     typeof g.round !== 'string' ||
@@ -70,18 +71,18 @@ export function publicGroup(raw: unknown): GroupMessage | undefined {
     g.members.length > 3
   )
     return
-  const members = g.members.map(normalizeModelPick).filter((p): p is ChatModelPick => !!p)
+  const members = g.members.map(normalizeParticipant).filter((p): p is GroupParticipant => !!p)
   if (!members.length || members.length !== g.members.length) return
-  const speaker = normalizeModelPick(g.speaker)
-  if (g.kind === 'request' && speaker) return
-  if (g.kind === 'answer' && (!speaker || !members.some((p) => sameModelTarget(p, speaker)))) return
-  if (g.kind !== 'request' && g.kind !== 'answer' && !sameModelTarget(speaker, host)) return
-  const participants = (list?: ChatModelPick[]) =>
+  const speaker = normalizeParticipant(g.speaker)
+  if (g.kind === 'request' && g.speaker !== undefined) return
+  if (g.kind === 'answer' && (!speaker || !members.some((p) => sameGroupPick(p, speaker)))) return
+  if (g.kind !== 'request' && g.kind !== 'answer' && !sameGroupPick(host, speaker)) return
+  const participants = (list?: GroupParticipant[]) =>
     Array.isArray(list)
       ? list
           .slice(0, 4)
-          .map(normalizeModelPick)
-          .filter((p): p is ChatModelPick => !!p && [host, ...members].some((q) => sameModelTarget(q, p)))
+          .map(normalizeParticipant)
+          .filter((p): p is GroupParticipant => !!p && [host, ...members].some((q) => sameGroupPick(q, p)))
       : []
   const failed = participants(g.failed)
   const excluded = participants(g.excluded)
@@ -137,21 +138,20 @@ export function lastGroup(items: TranscriptItem[]) {
 export function currentGuests(group?: GroupMessage, host = group?.host) {
   if (!group || group.closed) return []
   return group.members
-    .map((m) => (sameModelTarget(m, host) ? group.host : m))
-    .filter(
-      (m) => !sameModelTarget(m, host) && !group.excluded?.some((removed) => sameModelTarget(m, removed)),
-    )
+    .map((m) => (sameParticipant(m, host) ? group.host : m))
+    .filter((m) => !sameParticipant(m, host) && !group.excluded?.some((removed) => sameParticipant(m, removed)))
 }
 
-export function speakerName(p: ChatModelPick) {
+export function speakerName(p: GroupParticipant) {
+  if (p.bot) return p.bot.name
   const model = p.anthropicModel
   if (model.includes('orchestrator')) return model
   const short = model.match(/(?:^|[-_. ])(neon|opus|sonnet|haiku|luna)(?:$|[-_. ])/i)?.[1]
   return short ? short[0].toUpperCase() + short.slice(1).toLowerCase() : model
 }
 
-export function identity(p: ChatModelPick) {
-  return [backendDisplayName(p.backendId), p.anthropicModel, p.providerId, p.reasoningEffort]
+export function identity(p: GroupParticipant) {
+  return [p.bot?.name, backendDisplayName(p.backendId), p.anthropicModel, p.providerId, p.reasoningEffort]
     .filter(Boolean)
     .join(' · ')
 }

@@ -1,3 +1,4 @@
+import { BOT_CHANNEL, type BotBridge } from '../src/bot-profiles'
 /**
  * 预加载脚本：`contextBridge` 暴露受约束的 `desktop` 与 `claudeChat`。
  * Preload bridge exposing constrained `desktop` and `claudeChat` adapters.
@@ -821,6 +822,20 @@ if (isRuntimeDevelopmentWindowProfile()) {
   contextBridge.exposeInMainWorld('runtimeChat', runtimeChatAdapter)
 } else if (isProjectChatWindowProfile()) {
   contextBridge.exposeInMainWorld('projectChat', projectChatAdapter)
+} else if (process.argv.includes('--agentos-window-kind=voice')) {
+  // A command window has no direct access to conversation history, Bot memory or CLI sessions.
+  const {
+    platform, windowEffects, getVoiceContext, onVoiceContext, resizeVoiceWindow, listVoiceSkills,
+    getSpeechRecognitionStatus, onSpeechRecognitionEvent, onVoiceCommandResult, stopSpeechRecognition,
+    startSpeechRecognition, cancelSpeechRecognition, submitVoiceCommand, respondVoiceCommand,
+    getGeminiLiveKeyStatus, controlGeminiLive, sendGeminiLiveAudio, onGeminiLiveEvent, openGeminiLiveSettings,
+  } = desktopAdapter
+  contextBridge.exposeInMainWorld('desktop', {
+    platform, windowEffects, getVoiceContext, onVoiceContext, resizeVoiceWindow, listVoiceSkills,
+    getSpeechRecognitionStatus, onSpeechRecognitionEvent, onVoiceCommandResult, stopSpeechRecognition,
+    startSpeechRecognition, cancelSpeechRecognition, submitVoiceCommand, respondVoiceCommand,
+    getGeminiLiveKeyStatus, controlGeminiLive, sendGeminiLiveAudio, onGeminiLiveEvent, openGeminiLiveSettings,
+  })
 } else {
   contextBridge.exposeInMainWorld('workspaceMedia', {
     open: (project, source, folder) => ipcRenderer.invoke('side:media-open', project, source, folder),
@@ -838,6 +853,9 @@ if (isRuntimeDevelopmentWindowProfile()) {
   contextBridge.exposeInMainWorld('desktop', desktopAdapter)
   contextBridge.exposeInMainWorld('claudeChat', claudeChatAdapter)
   contextBridge.exposeInMainWorld('projectChat', projectChatAdapter)
+  contextBridge.exposeInMainWorld('botProfiles', {
+    invoke: command => ipcRenderer.invoke(BOT_CHANNEL, command),
+  } satisfies BotBridge)
   contextBridge.exposeInMainWorld('agentMemory', {
     invoke: (action, input = {}) => ipcRenderer.invoke('memory:action', action, input),
   } satisfies import('../src/memory-contract').MemoryBridge)

@@ -314,7 +314,7 @@ test('Local App relocation gates the Main revision after renderer flush and retu
   assert.match(handler, /restoreOldRuntime/)
   assert.match(handler, /relocation-recovery-failed/)
   assert.ok(main.indexOf('getChatWorkspaceStore().save(nextState)') < main.indexOf('runtimeManager.register(committed.definition)', mainStart))
-  assert.match(handler, /workspace: persisted/)
+  assert.match(handler, /workspace: publicBotWorkspace\(persisted\)/)
   assert.match(handler, /wasTrustedNewRoot/)
   assert.match(handler, /item\.id !== rawId[\s\S]{0,180}oldCanonicalRoot/)
   const appShell = readFileSync(resolve(root, 'src/components/AppShell.tsx'), 'utf8')

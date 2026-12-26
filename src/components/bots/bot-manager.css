@@ -1,0 +1,178 @@
+.bot-manager, .bot-confirm {
+  box-sizing: border-box;
+  color: var(--color-token-text-primary);
+  background: var(--color-token-menu-background);
+  border: 1px solid var(--color-token-border);
+  border-radius: var(--radius-2xl);
+  box-shadow: var(--shadow-xl);
+  max-width: calc(100vw - var(--space-8));
+  max-height: calc(100vh - var(--space-8));
+  font: inherit;
+  font-size: var(--text-base);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.bot-manager::backdrop, .bot-confirm::backdrop { background: var(--color-token-simple-scrim); }
+.bot-manager { width: 850px; height: 555px; padding: 0; overflow: hidden; }
+.bot-confirm { width: 390px; padding: var(--space-5); }
+.bot-manager .bot-confirm p { margin: 0 0 var(--space-5); color: inherit; font-size: var(--text-base); }
+.bot-manager :is(h2, h3, p) { margin: 0; }
+.bot-manager h2 { font-size: var(--text-heading-sm); font-weight: var(--font-weight-semibold); }
+.bot-manager h3 { font-size: var(--text-base); font-weight: var(--font-weight-semibold); }
+.bot-manager :is(p, small) { font-size: var(--text-sm); color: var(--color-token-text-secondary); }
+.bot-manager strong { font-weight: var(--font-weight-medium); }
+.bot-manager :is(input, select, button, textarea):focus-visible {
+  outline: 2px solid var(--color-focus-border);
+  outline-offset: 1px;
+}
+.bot-manager button:not(.btn) {
+  display: inline-flex;
+  align-items: center;
+  background: transparent;
+  border: 0;
+  border-radius: var(--radius-md);
+  cursor: pointer;
+  font: inherit;
+  color: inherit;
+  padding: var(--space-2) var(--space-3);
+}
+.bot-manager button:not(.btn):is(:hover, :focus-visible):enabled { background: var(--color-token-list-hover-background); }
+.bot-manager button:not(.btn):disabled, .bot-manager :is(input, select, textarea):disabled { opacity: .65; cursor: not-allowed; }
+.bot-manager .btn svg { width: 15px; height: 15px; }
+.bot-manager-grid {
+  display: grid;
+  grid-template-columns: 218px minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+  height: 100%;
+}
+.bot-library, .bot-details, .bot-editor-panel, .bot-profile, .bot-memory-form, .bot-manager fieldset, .bot-manager label {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+.bot-library {
+  border-right: 1px solid var(--color-token-border);
+  background: var(--color-token-background-secondary);
+}
+.bot-library > header, .bot-details > header, .bot-options, .bot-actions, .bot-memory-meta, .bot-tabs, .bot-mode {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+.bot-library > header, .bot-details > header {
+  padding: var(--space-4) var(--space-5);
+  min-height: 36px;
+  box-sizing: content-box;
+  justify-content: space-between;
+}
+.bot-details > header { border-bottom: 1px solid var(--color-token-border); }
+.bot-library-list, .bot-scroll { min-height: 0; overflow: auto; overscroll-behavior: contain; }
+.bot-library-list { padding: var(--space-1) var(--space-3) var(--space-4); }
+.bot-library-list p, .bot-library-caption { display: block; padding: var(--space-2); }
+.bot-library-caption { margin-top: var(--space-3); }
+.bot-manager .bot-manager-entry:not(.btn) {
+  gap: var(--space-3);
+  width: 100%;
+  padding: var(--space-2);
+  text-align: start;
+}
+.bot-manager .bot-manager-entry[aria-current=true]:not(.btn) { background: var(--color-token-list-active-selection-background); }
+.bot-manager-entry > span:first-child {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  flex: none;
+  background: var(--color-token-menu-background);
+  border: 1px solid var(--color-token-border);
+  border-radius: var(--radius-lg);
+  font-weight: var(--font-weight-semibold);
+}
+.bot-manager-entry > span:last-child { min-width: 0; }
+.bot-manager-entry :is(strong, small) { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.bot-tabs, .bot-mode { gap: var(--space-1); }
+.bot-manager .bot-tabs button, .bot-manager .bot-mode button {
+  padding: var(--space-1) var(--space-3);
+  min-height: 30px;
+  color: var(--color-token-text-secondary);
+}
+.bot-manager .bot-tabs [aria-selected=true], .bot-manager .bot-mode [aria-pressed=true] {
+  background: var(--color-token-list-active-selection-background);
+  color: var(--color-token-text-primary);
+  font-weight: var(--font-weight-medium);
+}
+.bot-editor-panel, .bot-profile, .bot-scroll { flex: 1 1 auto; }
+.bot-scroll { padding: var(--space-5) var(--space-6); }
+.bot-scroll > * + * { margin-top: var(--space-3); }
+.bot-manager fieldset { padding: 0; border: 0; margin-inline: 0; gap: var(--space-4); }
+.bot-manager label { gap: var(--space-2); font-weight: var(--font-weight-medium); }
+.bot-columns { display: grid; gap: var(--space-4); grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); }
+.bot-manager :is(input, textarea, select) {
+  box-sizing: border-box;
+  min-width: 0;
+  width: 100%;
+  padding-inline: var(--space-3);
+  height: 36px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--color-token-border-heavy);
+  color: var(--color-token-input-foreground);
+  background: var(--color-token-input-background);
+  font: inherit;
+  font-weight: normal;
+}
+.bot-manager textarea { height: auto; min-height: 90px; padding-block: var(--space-2); resize: vertical; }
+.bot-options { justify-content: space-between; flex-wrap: wrap; }
+.bot-options .bot-mode { font-size: var(--text-sm); }
+.bot-memories > .bot-options + p { margin-top: var(--space-1); }
+.bot-space { flex: 1 1 auto; }
+.bot-actions { justify-content: flex-end; flex-wrap: wrap; }
+.bot-profile footer { justify-content: flex-start; padding: var(--space-4) var(--space-6); border-top: 1px solid var(--color-token-border); }
+.bot-profile footer > .btn-ghost, .bot-memory-meta .btn { border-color: transparent; }
+.bot-submit { display: flex; gap: var(--space-2); align-items: center; margin-left: auto; }
+.bot-feedback:not(:empty) { padding: 0 var(--space-6) var(--space-3); font-size: var(--text-sm); color: var(--color-token-success-foreground); }
+.bot-manager [role=alert] { color: var(--color-token-error-foreground); }
+.bot-manager .bot-feedback[role=alert] { max-height: 15vh; overflow: auto; }
+.bot-editor-panel > p { padding: var(--space-4) var(--space-6); }
+.bot-memory-form { gap: var(--space-5); padding-block: var(--space-3); }
+.bot-memory-empty { padding: var(--space-8) var(--space-5); text-align: center; }
+.bot-memories article { border-top: 1px solid var(--color-token-border); padding-top: var(--space-3); }
+.bot-memory-text { white-space: pre-wrap; user-select: text; }
+.bot-manager .bot-memory-paused { color: var(--color-token-warning-foreground); }
+.bot-memory-paused + .bot-memory-text { margin-top: var(--space-1); }
+.bot-memory-approval {
+  display: grid;
+  gap: var(--space-2);
+  padding: var(--space-3);
+  background: var(--color-token-warning-background);
+  border-radius: var(--radius-md);
+}
+.bot-memory-approval small { overflow-wrap: anywhere; user-select: text; }
+.bot-manager .bot-memory-approval label { flex-direction: row; align-items: center; cursor: pointer; }
+.bot-memory-approval input[type=checkbox] { flex: none; width: 16px; height: 16px; padding: 0; margin: 0; }
+.bot-memory-meta { flex-wrap: wrap; margin-top: var(--space-2); }
+.bot-manager button.bot-source:not(.btn) {
+  max-width: 100%;
+  padding: var(--space-1);
+  text-align: start;
+  font-size: var(--text-sm);
+  color: var(--color-token-link);
+}
+@media (max-width: 735px) {
+  .bot-manager-grid { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
+  .bot-library { border-right: 0; border-bottom: 1px solid var(--color-token-border); }
+  .bot-library > header, .bot-details > header { padding: var(--space-2) var(--space-4); }
+  .bot-library-list { display: flex; align-items: center; gap: var(--space-2); padding: var(--space-1) var(--space-3) var(--space-2); }
+  .bot-library-list :is(.bot-library-caption, p) { margin: 0; padding: 0 var(--space-1); }
+  .bot-library-caption { flex: none; }
+  .bot-manager .bot-manager-entry:not(.btn) { width: auto; flex: 0 0 auto; max-width: 180px; padding: var(--space-1) var(--space-2); }
+  .bot-manager-entry small { display: none; }
+  .bot-scroll, .bot-profile footer { padding: var(--space-3) var(--space-4); }
+  .bot-profile footer .btn-ghost { padding-inline: var(--space-2); }
+  .bot-manager { height: 655px; }
+}
+@media (max-width: 470px) {
+  .bot-columns { grid-template-columns: minmax(0, 1fr); }
+  .bot-manager .bot-mode button { padding-inline: var(--space-2); }
+  .bot-profile footer { gap: var(--space-1); }
+}

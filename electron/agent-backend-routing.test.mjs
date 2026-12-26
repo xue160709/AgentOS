@@ -109,6 +109,7 @@ function makeMockAdapter(id, options = {}) {
         permissionMode: ctx.permissionMode,
         effectivePermissionMode: ctx.effectivePermissionMode,
         runtimeRoot: ctx.runtimeRoot,
+        ...(ctx.isolateSettings ? { isolateSettings: true } : {}),
         ...(ctx.additionalDirectories ? { additionalDirectories: ctx.additionalDirectories } : {}),
       })
       if (options.onRunTurn) {
@@ -713,7 +714,256 @@ test('AC-W05: host handoff at prompt and final result, muted / group / review re
   assert.equal(turns[0].request,turns[1].request)
   assert.ok(turns[1].result)
   for(const [thread,text,extra] of [['muted','继续'],['muted','写测试'],['group','继续',{privateAudience:true}],['root','独立审查'],['one-off','这次不要使用记忆',{handoffContext:'SENSITIVE_OLD_DATA'}]]){
-    assert.doesNotMatch((await submit(thread,text,extra)).prompt,/CHECKPOINT_FROM_CLAUDE|SENSITIVE_OLD_DATA/)
+    const isolated = await submit(thread,text,extra)
+    assert.equal(isolated.isolateSettings, true)
+    assert.doesNotMatch(isolated.prompt,/CHECKPOINT_FROM_CLAUDE|SENSITIVE_OLD_DATA/)
   }
   assert.equal(turns.length,2)
+})
+
+test('AC-BOT-005/006/007: broker → runner → adapter uses the bound model and instructions without leaking to payload, handoff, or another role', async () => {
+  const { ProjectChatBroker } = loadTs(path.resolve(root, 'electron/project-chat-broker.ts'))
+  const registry = new AgentBackendRegistry()
+  const calls = [], handoffs = [], resets = []
+  const adapter = makeMockAdapter('codex', { onRunTurn(ctx) {
+    calls.push({ model: ctx.modelPick, system: ctx.appendSystemPrompt, prompt: ctx.prompt,
+      payload: ctx.payload, session: ctx.sessionId, isolated: ctx.isolateSettings })
+    const event = { requestId: ctx.requestId, sessionId: 'session-' + calls.length }
+    ctx.emit({ ...event, type: 'session_start', model: ctx.modelPick.anthropicModel, cwd: ctx.cwd, backendId: 'codex' })
+    ctx.emit({ ...event, type: 'result', result: ctx.payload.text === '/compact'
+      ? '<handoff>PRIVATE_DIGEST_' + calls.length + '</handoff>' : 'public reply ' + calls.length })
+  } })
+  adapter.resetThread = async id => { resets.push(id) }
+  registry.register(adapter)
+  const pick = { backendId: 'codex', providerId: 'codex', anthropicModel: 'fixture' }
+  const profiles = {
+    a: { id: 'a', name: 'Alpha', instructions: 'ROLE-A', modelPick: pick, revision: 1 },
+    b: { id: 'b', name: 'Beta', instructions: 'ROLE-B', revision: 1 },
+  }
+  let state = { workspaceRevision: 0, projects: [{ id: 'p', path: process.cwd(), name: 'p' }], threads: [] }
+  let muted = false, finish
+  const host = new AgentRunner({
+    registry, cwd: process.cwd(), resolveUiLocale: () => 'zh',
+    resolveAgentModeSettings: async () => ({ enabled: false, todoEnabled: false, mcpServers: [] }),
+    memoryIsolated: async () => muted,
+    memoryTurn: async turn => { handoffs.push(turn); return 'USER_BANK_MEMORY' },
+    eventSink: { publish(event) {
+      broker.publish(event)
+      if (['result', 'error', 'cancelled'].includes(event.type)) finish(event)
+    } },
+  })
+  const broker = new ProjectChatBroker({
+    store: { read: () => state, save: async next => (state = next) },
+    runner: { submit: payload => host.submit(payload), resetThread: id => host.newThread(id) },
+    bots: {
+      get: id => profiles[id],
+      context(id, project) {
+        const profile = profiles[id]
+        return { profile, instructions: profile.instructions, stamp: id + profile.revision,
+          memory: 'MEMORY-' + id + '-' + project.id + '-' + profile.revision }
+      },
+    },
+  })
+  const created = await broker.createThread({ projectId: 'p', title: '新对话', source: 'user' })
+  const route = { projectId: 'p', threadId: created.value.threadId, routeGeneration: 1 }
+  const main = { mainWindow: true, projectRuntimePrompt: false }
+  async function run(text, messageId) {
+    const completed = new Promise(resolve => { finish = resolve })
+    const input = { ...route, text, modelPick: pick, instructions: 'FORGED', bot: { id: 'fake' } }
+    const result = messageId
+      ? await broker.editAndSubmitRun({ ...input, messageId }, main)
+      : await broker.submitRun(input, main)
+    assert.equal(result.ok, true, JSON.stringify(result))
+    const event = await completed
+    assert.equal(event.type, 'result', JSON.stringify(event))
+    await broker.idle()
+    return calls.at(-1)
+  }
+  try {
+    await broker.setThreadModel({ ...route, modelPick: pick })
+    await broker.bindBot({ ...route, botId: 'a' })
+    const a = await run('第一次')
+    assert.deepEqual(a.model, pick)
+    assert.match(a.system, /ROLE-A/)
+    assert.match(a.system, /MEMORY-a-p-1/)
+    assert.equal(a.isolated, true)
+    assert.equal(Object.getOwnPropertySymbols(a.payload).length, 0)
+    assert.doesNotMatch(JSON.stringify([a.payload, a.prompt, state]), /ROLE-|MEMORY-|FORGED/)
+    assert.equal((await run('继续')).session, 'session-1')
+    const hidden = await run('本轮跳过记忆')
+    assert.equal(hidden.session, undefined)
+    assert.match(hidden.system, /ROLE-A/)
+    assert.doesNotMatch(hidden.system, /MEMORY-|USER_BANK_MEMORY/)
+    assert.equal((await run('恢复')).session, undefined)
+    muted = true
+    const isolated = await run('已静音')
+    assert.equal(isolated.session, undefined)
+    assert.doesNotMatch(isolated.system, /MEMORY-/)
+    muted = false
+    profiles.a.revision++
+    const refreshed = await run('更新后')
+    assert.equal(refreshed.session, undefined)
+    assert.match(refreshed.system, /MEMORY-a-p-2/)
+    assert.doesNotMatch(refreshed.system, /MEMORY-a-p-1/)
+    await broker.bindBot({ ...route, botId: 'b' })
+    const other = await run('换人')
+    assert.equal(other.session, undefined)
+    assert.match(other.system, /ROLE-B/)
+    assert.match(other.system, /MEMORY-b-p-1/)
+    assert.doesNotMatch(other.system + other.prompt, /ROLE-A|MEMORY-a|USER_BANK_MEMORY/)
+    const edit = await run('修改问题', state.threads[0].chatState.items.at(-2).id)
+    assert.equal(edit.session, undefined)
+    assert.match(edit.system, /ROLE-B/)
+    assert.equal(handoffs.length, 0)
+    assert.ok(resets.length >= 3)
+    await broker.bindBot(route)
+    const general = await run('通用')
+    assert.equal(general.session, undefined)
+    assert.doesNotMatch(general.system + general.prompt, /ROLE-|MEMORY-[ab]|FORGED/)
+    assert.equal(handoffs.length, 2)
+    await run('/compact')
+    const plainDigest = 'PRIVATE_DIGEST_' + calls.length
+    assert.ok((await run('普通助手继续')).prompt.includes(plainDigest))
+    await broker.bindBot({ ...route, botId: 'a' })
+    const first = await run('请记住我喜欢短回复')
+    assert.match(first.system, /建议记住：简短内容/)
+    assert.match(first.system, /Suggested memory:/)
+    assert.match(first.system, /用户确认/)
+    assert.match(first.system, /密钥/)
+    assert.doesNotMatch(first.prompt, /PRIVATE_DIGEST_/)
+    const resumed = await run('Please remember I prefer short replies')
+    assert.ok(resumed.session)
+    assert.match(resumed.prompt, /Suggested memory:/)
+    assert.doesNotMatch((await run('解释一下记住这个词')).system, /Suggested memory:/)
+    await run('/compact')
+    const digest = 'PRIVATE_DIGEST_' + calls.length
+    const reopened = await run('同一个助手继续')
+    assert.ok(reopened.prompt.includes(digest))
+    assert.doesNotMatch(JSON.stringify(reopened.payload), /PRIVATE_DIGEST_/)
+    await run('/compact')
+    const skipped = await run('请记住简短回复，但本次不要记忆')
+    assert.doesNotMatch(skipped.system + skipped.prompt, /Suggested memory:|PRIVATE_DIGEST_/)
+    await run('/compact')
+    muted = true
+    const quiet = await run('记住：短回复')
+    assert.doesNotMatch(quiet.system + quiet.prompt, /Suggested memory:|PRIVATE_DIGEST_/)
+    muted = false
+    await run('/compact')
+    profiles.a.revision++
+    const revised = await run('更新后')
+    assert.doesNotMatch(revised.system + revised.prompt, /PRIVATE_DIGEST_/)
+    await run('/compact')
+    state.threads[0].creationSource = { kind: 'user', parentThreadId: 'parent' }
+    const shared = await run('记住：短回复')
+    assert.doesNotMatch(shared.system + shared.prompt, /Suggested memory:|PRIVATE_DIGEST_|MEMORY-a-/)
+  } finally {
+    await host.dispose()
+  }
+})
+
+test('AC-BOT-005: a local Codex stdio fixture receives the actual selected model and authorized memory', { timeout: 15000 }, async () => {
+  const { CodexBackendAdapter } = loadTs(path.resolve(root, 'electron/agent-backends/codex/adapter.ts'))
+  const { botTurnKey } = loadTs(path.resolve(root, 'electron/bot-chat.ts'))
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'agentos-bot-stdio-'))
+  const executablePath = path.join(dir, 'fixture.cjs')
+  const log = path.join(dir, 'received.jsonl')
+  fs.writeFileSync(executablePath, `#!/usr/bin/env node
+const send = obj => process.stdout.write(JSON.stringify({ jsonrpc: '2.0', ...obj }) + '\\n')
+require('node:readline').createInterface({ input: process.stdin }).on('line', line => {
+  const { method, id, params } = JSON.parse(line)
+  if (method === 'initialize') send({ id, result: { userAgent: 'fixture' } })
+  if (method === 'thread/start' || method === 'thread/resume') {
+    send({ id, result: { thread: { id: 'fixture-session' } } })
+  }
+  if (method === 'turn/start') {
+    require('node:fs').appendFileSync(${JSON.stringify(log)}, JSON.stringify(params) + '\\n')
+    send({ id, result: { turn: { id: 'turn1' } } })
+    send({ method: 'item/agentMessage/delta', params: { delta: 'reply' } })
+    send({ method: 'turn/completed', params: { turn: { id: 'turn1', status: 'completed' } } })
+  }
+})
+`, { mode: 0o755 })
+  const registry = new AgentBackendRegistry()
+  registry.register(new CodexBackendAdapter(() => ({ enabled: true, executablePath, defaultModel: 'wrong-default', models: ['fixture-model'] })))
+  let finish
+  const runner = new AgentRunner({
+    registry, cwd: dir, resolveUiLocale: () => 'zh',
+    resolveAgentModeSettings: async () => ({ enabled: false, todoEnabled: false, mcpServers: [] }),
+    eventSink: { publish(event) { if (['result', 'error', 'cancelled'].includes(event.type)) finish(event) } },
+  })
+  try {
+    for (const text of ['调研问题', '本次不要记忆']) {
+      const completed = new Promise(resolve => { finish = resolve })
+      runner.submit({
+        text, projectId: 'project', threadId: 'bot-thread', cwd: dir,
+        modelPick: { backendId: 'codex', providerId: 'codex', anthropicModel: 'fixture-model' },
+        [botTurnKey]: { stamp: 'fixture-stamp', instructions: 'ROLE-RESEARCHER', memory: 'SCOPED-NOTE' },
+      })
+      const event = await completed
+      assert.equal(event.type, 'result', JSON.stringify(event))
+    }
+    const [first, second] = fs.readFileSync(log, 'utf8').trim().split('\n').map(line => JSON.parse(line))
+    assert.equal(first.model, 'fixture-model')
+    assert.match(first.input[0].text, /<host_system_instructions>[\s\S]*ROLE-RESEARCHER[\s\S]*SCOPED-NOTE[\s\S]*<\/host_system_instructions>[\s\S]*调研问题/)
+    assert.match(second.input[0].text, /ROLE-RESEARCHER/)
+    assert.doesNotMatch(second.input[0].text, /SCOPED-NOTE/)
+  } finally {
+    await runner.dispose()
+    fs.rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('AC-BOT-007: status, submit and rewind protect live, retired and restored Bot sessions, leaving ordinary sessions usable', async () => {
+  const { botTurnKey, botRewindKey } = loadTs(path.resolve(root, 'electron/bot-chat.ts'))
+  const registry = new AgentBackendRegistry()
+  const probes = [], rewinds = []
+  const adapter = makeMockAdapter('claude-code', { getStatus(ctx) { probes.push(ctx); return { health: 'ready' } } })
+  adapter.rewindFiles = async ctx => { rewinds.push(ctx); return { ok: true, changeSetId: ctx.payload.changeSetId } }
+  registry.register(adapter)
+  let finish
+  const persisted = new Map([['restored-bot-id', { threadId: 'other', stamp: 'other-stamp' }]])
+  const runner = new AgentRunner({
+    registry, cwd: process.cwd(), resolveUiLocale: () => 'zh',
+    resolveAgentModeSettings: async () => ({ enabled: false, todoEnabled: false, mcpServers: [] }),
+    botSessionOwner: id => persisted.get(id),
+    eventSink: { publish(event) { if (['result', 'error', 'cancelled'].includes(event.type)) finish(event) } },
+  })
+  const id = 'agent'
+  const turn = { threadId: id, projectId: 'p', text: 'hello', cwd: process.cwd() }
+  const role = { stamp: 'scope-a', instructions: 'role', memory: 'memo' }
+  const checkpoint = { threadId: id, cwd: process.cwd(), checkpointId: 'checkpoint', changeSetId: 'diff' }
+  async function run(input) {
+    const completed = new Promise(resolve => { finish = resolve })
+    runner.submit(input)
+    const event = await completed
+    assert.equal(event.type, 'result')
+    return event.sessionId
+  }
+  try {
+    const sessionId = await run({ ...turn, [botTurnKey]: role })
+    assert.ok(sessionId)
+    const status = await runner.getStatus({ threadId: id })
+    assert.equal(status.health, 'ready')
+    assert.equal(status.sessionId, undefined)
+    assert.equal((await runner.getStatus({ threadId: 'foreign', sessionId })).sessionId, undefined)
+    assert.equal(probes.at(-1).sessionId, undefined)
+    assert.equal((await runner.getStatus({ threadId: 'other', sessionId: 'restored-bot-id' })).sessionId, undefined)
+    assert.throws(() => runner.submit(turn), /助手|会话/)
+    assert.throws(() => runner.submit({ ...turn, sessionId, [botTurnKey]: { ...role, stamp: 'scope-b' } }), /助手|会话/)
+    assert.throws(() => runner.submit({ ...turn, threadId: 'foreign', sessionId }), /助手|会话/)
+    assert.throws(() => runner.submit({ ...turn, threadId: 'foreign', sessionId: 'restored-bot-id' }), /助手|会话/)
+    assert.equal((await runner.rewindFiles(checkpoint)).ok, false)
+    assert.equal((await runner.rewindFiles({ ...checkpoint, threadId: 'foreign', sessionId })).ok, false)
+    assert.equal((await runner.rewindFiles({ ...checkpoint, sessionId, [botRewindKey]: 'scope-b' })).ok, false)
+    assert.equal(rewinds.length, 0)
+    assert.equal((await runner.rewindFiles({ ...checkpoint, sessionId, [botRewindKey]: 'scope-a' })).ok, true)
+    assert.equal(rewinds.length, 1)
+    await runner.newThread(id)
+    assert.throws(() => runner.submit({ ...turn, sessionId }), /助手|会话/)
+    assert.equal((await runner.rewindFiles({ ...checkpoint, sessionId })).ok, false)
+    const normal = await run(turn)
+    assert.notEqual(normal, sessionId)
+    assert.equal((await runner.getStatus({ threadId: id })).sessionId, normal)
+    assert.equal((await runner.rewindFiles({ ...checkpoint, sessionId: normal })).ok, true)
+  } finally { await runner.dispose() }
 })

@@ -1,5 +1,6 @@
 import { randomBytes } from 'node:crypto'
-import type { AnswerProjectPromptInput, ProjectChatInternalEvent, ProjectChatOwnedPromptSnapshot } from '../../src/project-chat-contract'
+import { isBotHome } from '../../src/bot-profiles'
+import type { AnswerProjectPromptInput, ProjectChatInternalEvent, ProjectChatInternalSnapshot, ProjectChatOwnedPromptSnapshot } from '../../src/project-chat-contract'
 import type { HomePluginTaskEvent } from '../../src/desktop-types'
 import type { WxPrefs } from '../../src/weixin'
 
@@ -11,11 +12,32 @@ export type NoticeData = {
 type Pending = { prompt: ProjectChatOwnedPromptSnapshot; generation: number; expires: number }
 const dayKey = (date: Date) => [date.getFullYear(), date.getMonth()+1, date.getDate()].join('-')
 
+function hasBot(value: unknown) {
+  return !!value && typeof value === 'object' && 'bot' in value && !!value.bot
+}
+
+// 项目标题与提问也可能来自历史 Bot 消息或复制的群聊。找不到原会话时不外发。
+function noticeThread(snapshot: ProjectChatInternalSnapshot, threadId: string) {
+  if (isBotHome(snapshot.projectId) || snapshot.project.id !== snapshot.projectId) return
+  const thread = snapshot.threads.find(t => t.id === threadId && t.projectId === snapshot.projectId)
+  if (!thread || thread.bot) return
+  const privateHistory = thread.chatState.items.some(item => {
+    if (item.type !== 'message') return false
+    const { group } = item
+    return !!item.bot || hasBot(group?.host) || hasBot(group?.speaker) || group?.members.some(hasBot)
+  })
+  if (!privateHistory) return thread
+}
+
+export function canNotifyThread(snapshot: ProjectChatInternalSnapshot, threadId: string) {
+  return !!noticeThread(snapshot, threadId)
+}
+
 export class Notices {
   private pending = new Map<string, Pending>()
   private started = Date.now()
   constructor(private data: NoticeData, private save: () => void,
-    private push: (text: string, key: 'tasks'|'questions'|'daily') => void,
+    private push: (text: string, key: 'tasks'|'questions'|'daily', stillPending?: () => boolean) => void,
     private answer?: (input: AnswerProjectPromptInput) => Promise<boolean>) {}
 
   private remember(id: string) {
@@ -47,7 +69,8 @@ export class Notices {
     if (this.data.prefs.tasks) this.push((failed ? '任务失败 · ' : '任务完成 · ') + name.slice(0,160), 'tasks')
   }
 
-  task({ runtime, task, projectPath }: HomePluginTaskEvent) {
+  task({ runtime, task, projectPath, thread }: HomePluginTaskEvent) {
+    if (isBotHome(thread?.projectId) || hasBot(thread)) return
     if (runtime.status !== 'done' && runtime.status !== 'error') return
     const time = Date.parse(runtime.lastCompletedAt ?? runtime.updatedAt)
     if (!Number.isFinite(time) || time < this.started) return
@@ -58,18 +81,20 @@ export class Notices {
     if (this.data.prefs?.tasks || this.data.prefs?.daily) {
       for (const run of snapshot.runs) {
         if (!run.finishedAt || run.finishedAt < this.started || !['succeeded','failed'].includes(run.phase)) continue
-        const thread = snapshot.threads.find(t => t.id === run.threadId)
-        if (thread?.purpose !== 'task-run') this.result(run.requestId, thread?.title || snapshot.project.name, run.phase === 'failed')
+        if (run.projectId !== snapshot.projectId || this.data.events?.includes(run.requestId)) continue
+        const thread = noticeThread(snapshot, run.threadId)
+        if (thread && thread.purpose !== 'task-run') this.result(run.requestId, thread.title || snapshot.project.name, run.phase === 'failed')
       }
     }
-    const prompts = snapshot.pendingPrompts
+    if (!this.data.prefs?.questions) { this.pending.clear(); return }
+    const prompts = snapshot.pendingPrompts.filter(p => p.ownerWebContentsId === mainId &&
+      p.projectId === snapshot.projectId && canNotifyThread(snapshot, p.threadId))
     for (const [key, item] of this.pending) {
       if (item.prompt.projectId === snapshot.projectId && !prompts.some(p => p.promptId === item.prompt.promptId &&
-        p.requestId === item.prompt.requestId && p.ownerWebContentsId === mainId)) this.pending.delete(key)
+        p.requestId === item.prompt.requestId && p.threadId === item.prompt.threadId)) this.pending.delete(key)
     }
-    if (!this.data.prefs?.questions) { this.pending.clear(); return }
     for (const p of prompts) {
-      if (p.ownerWebContentsId !== mainId || p.createdAt < this.started || p.createdAt+600000 <= Date.now() || p.kind !== 'question' ||
+      if (p.createdAt < this.started || p.createdAt+600000 <= Date.now() || p.kind !== 'question' ||
           p.payload.kind !== 'question' || p.payload.questions.length !== 1) continue
       const q = p.payload.questions[0]
       if (q.multiSelect || !q.options.length || q.options.length > 9 || !this.remember('q:' + p.promptId)) continue
@@ -78,7 +103,7 @@ export class Notices {
         '10 分钟内回复「选择 ' + code + ' 1」选择第 1 项，可替换末尾编号。'].join('\n')
       if (text.length > 1000) continue
       this.pending.set(code, { prompt:p, generation:snapshot.routeGeneration, expires:p.createdAt+600000 })
-      this.push(text, 'questions')
+      this.push(text, 'questions', () => this.pending.has(code))
     }
   }
 

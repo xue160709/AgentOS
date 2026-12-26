@@ -1,16 +1,25 @@
 import { forwardRef, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react'
-import type { ChatModelPick as Pick, CliAgentBackendSettings } from '../../claude-chat-types'
+import type { CliAgentBackendSettings } from '../../claude-chat-types'
+import { isBotHome, type BotProfile } from '../../bot-profiles'
+import {
+  groupBotPicks,
+  groupHost,
+  participantKey,
+  sameParticipant,
+  type GroupParticipant as Pick,
+} from '../../group-members'
 import type { CollaborationCommand } from '../../collaboration'
 import { isCompactCommand } from '../../chat-preflight'
-import { declinedInvitation, groupIntent, redirectsDiscussion } from '../../group-intent'
+import { declinedInvitation, groupIntent, groupRecipients, redirectsDiscussion } from '../../group-intent'
 import { currentGuests, lastGroup, identity, speakerName, type GroupActivity } from '../../group-chat'
 import { familyLink } from '../../thread-family'
-import { modelPickFromRow, modelPickKey, sameModelTarget, type ModelPickMenuRow } from '../../model-pick'
+import { modelPickFromRow, modelRowForPick, normalizeModelPick, type ModelPickMenuRow } from '../../model-pick'
 import { agyVariant } from '../../reasoning-effort'
 import type { ThreadMetadata } from '../types'
 import { useThreadChatSelector } from '../chat/thread-chat-state-store'
 import { useLabels } from './labels'
 import { ModelSelect } from './models'
+import { GroupBotInvite } from './GroupBotInvite'
 import './group.css'
 
 export type GroupHandle = {
@@ -21,6 +30,7 @@ export type GroupHandle = {
 }
 type Props = {
   thread?: ThreadMetadata
+  bots?: BotProfile[]
   threads: ThreadMetadata[]
   text: string
   host?: Pick
@@ -43,7 +53,7 @@ function preferences(): Record<string, string> {
 }
 
 function rosterOf(picks: Pick[], host?: Pick) {
-  return [...new Map(picks.filter((p) => !sameModelTarget(p, host)).map((p) => [modelPickKey(p), p])).values()]
+  return [...new Map(picks.filter((p) => !sameParticipant(p, host)).map((p) => [participantKey(p), p])).values()]
 }
 function useProgress(id?: string) {
   const [progress, set] = useState<GroupActivity>()
@@ -75,7 +85,7 @@ function useProgress(id?: string) {
 }
 
 export const GroupComposer = forwardRef<GroupHandle, Props>(function GroupComposer(
-  { thread, threads, text, host, rows, settings, create, navigate, messageThread, focus, locked },
+  { thread, threads, text, host: hostPick, bots, rows, settings, create, navigate, messageThread, focus, locked },
   ref,
 ) {
   const label = useLabels()
@@ -99,16 +109,22 @@ export const GroupComposer = forwardRef<GroupHandle, Props>(function GroupCompos
     (a, b) => a === b || JSON.stringify(a) === JSON.stringify(b),
   )
   const last = history?.group
-  const roster = currentGuests(last, host)
+  const host = groupHost(hostPick, thread?.bot?.active, bots)
+  const botPicks = useMemo(() => groupBotPicks(bots, hostPick), [bots, hostPick])
+  const currentPick = (p: Pick) => (p.bot ? (botPicks.find((q) => sameParticipant(p, q)) ?? p) : p)
+  const roster = currentGuests(last, host).map(currentPick)
+  const privateChat = isBotHome(thread?.projectId)
   const [mode, setMode] = useState<'invite' | 'branch'>()
   const [choice, choose] = useState<Pick>()
   const [title, rename] = useState('')
-  const [manual, setManual] = useState<Pick[]>()
+  const [invited, setManual] = useState<Pick[]>()
+  const manual = invited?.map(currentPick)
+  const previous = useRef<Pick[] | undefined>(undefined)
   const [budget, setBudget] = useState(120000)
   const [rounds, setRounds] = useState(1)
   const [problem, fail] = useState('')
   const [prefs, setPrefs] = useState(preferences)
-  const hostKey = host && modelPickKey(host)
+  const hostKey = host && participantKey(host)
   useEffect(() => {
     setManual(undefined)
     setMode(undefined)
@@ -130,6 +146,7 @@ export const GroupComposer = forwardRef<GroupHandle, Props>(function GroupCompos
   const parent = threads.find(
     (t) =>
       !t.archivedAt &&
+      !isBotHome(t.projectId) &&
       !t.purpose &&
       t.id !== id &&
       (link.parentThreadId
@@ -143,24 +160,41 @@ export const GroupComposer = forwardRef<GroupHandle, Props>(function GroupCompos
     const unique = new Map<string, Pick>()
     for (const p of catalog) {
       const key =
-        p.backendId === 'antigravity' ? p.providerId + '|' + agyVariant(p.anthropicModel).family : modelPickKey(p)
+        p.backendId === 'antigravity'
+          ? p.providerId + '|' + agyVariant(p.anthropicModel).family
+          : participantKey(p)
       if (!unique.has(key) || p.anthropicModel === preferred) unique.set(key, p)
     }
-    return [...unique.values()]
-  }, [catalog, settings])
+    return [...unique.values(), ...botPicks]
+  }, [catalog, settings, botPicks])
+  const guests = rosterOf([...roster, ...(manual ?? [])], host)
   const parse = (body: string) => {
     if (isCompactCommand(body)) return
-    const typed = groupIntent(body, candidates, roster, host, prefs)
+    const typed = groupIntent(body, candidates, guests, host, prefs)
     if (!typed && progress && roster.length && redirectsDiscussion(body))
       return { targets: roster, unresolved: [] }
     return typed
   }
-  const intent = parse(text)
-  const selected = isCompactCommand(text) ? [] : manual ?? intent?.targets ?? []
-  const unresolved = manual ? [] : (intent?.unresolved ?? [])
-  const visible = rosterOf([...roster, ...selected], host)
+  const recipients = (body: string) => {
+    const request = parse(body)
+    return { request, ...groupRecipients(body, request, isCompactCommand(body) ? [] : manual) }
+  }
+  const { request: intent, targets: selected, unresolved } = recipients(text)
+  const visible = rosterOf([...guests, ...selected], host)
+  const toggleBot = (pick: Pick) => {
+    if (visible.length >= 3 && !visible.some((p) => sameParticipant(p, pick))) {
+      fail(label('groupLimit'))
+      return
+    }
+    const picks = manual ?? selected
+    const next = picks.some((p) => sameParticipant(p, pick))
+      ? picks.filter((p) => !sameParticipant(p, pick))
+      : [...picks, pick]
+    setManual(next.length ? next : undefined)
+    fail('')
+  }
   const resolve = (name: string, p: Pick) => {
-    const aliases = { ...prefs, [name]: modelPickKey(p) }
+    const aliases = { ...prefs, [name]: participantKey(p) }
     setPrefs(aliases)
     try {
       localStorage.setItem(memoryKey, JSON.stringify(aliases))
@@ -190,13 +224,16 @@ export const GroupComposer = forwardRef<GroupHandle, Props>(function GroupCompos
     }
   }
   const open = (next: 'branch' | 'invite', p?: Pick) => {
+    if (privateChat) return
+    if (next === 'invite') previous.current = manual
     setMode(next)
     fail('')
-    choose(p ?? (next === 'branch' ? host : undefined))
+    choose(p ?? (next === 'branch' ? hostPick : undefined))
     rename(p ? speakerName(p) + ' · ' + (thread?.title ?? '') : '')
   }
   const branch = async (p = host, name = '', brief?: string, created?: () => void) => {
-    if (!id || !p) {
+    const model = normalizeModelPick(p)
+    if (!id || !model || privateChat) {
       fail(label('unavailableOwner'))
       return false
     }
@@ -204,7 +241,7 @@ export const GroupComposer = forwardRef<GroupHandle, Props>(function GroupCompos
       kind: 'branch',
       id: crypto.randomUUID(),
       threadId: id,
-      pick: p,
+      pick: model,
       title: (name.trim() || label('branch')).slice(0, 100),
       ...(brief ? { brief } : {}),
     })
@@ -219,7 +256,7 @@ export const GroupComposer = forwardRef<GroupHandle, Props>(function GroupCompos
     if (!last || !id) return
     const result = await run({ kind: 'excludeGuest', threadId: id, round: last.round, pick: p })
     if (result && alive.current) {
-      const next = manual?.filter((q) => !sameModelTarget(p, q))
+      const next = manual?.filter((q) => !sameParticipant(p, q))
       setManual(next?.length ? next : undefined)
     }
   }
@@ -237,7 +274,8 @@ export const GroupComposer = forwardRef<GroupHandle, Props>(function GroupCompos
     branch: (created) => branch(host, '', undefined, created),
     stop,
     async send(body, files) {
-      const request = parse(body)
+      if (privateChat) return 'normal'
+      const { request, targets, unresolved, missing } = recipients(body)
       if (manual?.length === 0 || isCompactCommand(body)) {
         if (progress && !(await stop())) return 'blocked'
         setManual(undefined)
@@ -266,15 +304,24 @@ export const GroupComposer = forwardRef<GroupHandle, Props>(function GroupCompos
         fail(label('unavailableOwner'))
         return 'blocked'
       }
-      if (!manual && request?.unresolved.length) {
+      if (missing) {
+        fail(label('missingGuest'))
+        return 'blocked'
+      }
+      if (unresolved.length) {
         fail(label('chooseGuest'))
         return 'blocked'
       }
-      const targets = manual ?? request?.targets ?? []
       if (request?.branch && !manual && targets.length === 1) {
         return (await branch(targets[0], body, body)) ? 'sent' : 'blocked'
       }
-      const members = rosterOf([...roster, ...targets], host)
+      const members = rosterOf([...guests, ...targets], host)
+      if (
+        members.some((p) => p.bot && (!botPicks.some((q) => sameParticipant(p, q)) || !modelRowForPick(rows, p)))
+      ) {
+        fail(label('botMissing'))
+        return 'blocked'
+      }
       if (!targets.length || members.length > 3) {
         fail(label('groupLimit'))
         return 'blocked'
@@ -302,6 +349,7 @@ export const GroupComposer = forwardRef<GroupHandle, Props>(function GroupCompos
       return 'sent'
     },
   }))
+  if (privateChat) return null
   if (!mode && !last && !progress && !problem && !intent && !manual && !link.parentThreadId && !parent) return null
   const blocked = locked || pending
   const message =
@@ -359,15 +407,17 @@ export const GroupComposer = forwardRef<GroupHandle, Props>(function GroupCompos
           {visible.map((p) => (
             <button
               type="button"
-              key={modelPickKey(p)}
+              key={participantKey(p)}
               className="group-guest"
+              data-bot-id={p.bot?.id}
+              data-addressed={selected.some((x) => sameParticipant(x, p))}
               data-mm-label={identity(p)}
               title={identity(p)}
               disabled={blocked}
-              aria-pressed={selected.some((x) => sameModelTarget(x, p))}
+              aria-pressed={selected.some((x) => sameParticipant(x, p))}
               onClick={() => {
-                const next = selected.some((x) => sameModelTarget(x, p))
-                  ? selected.filter((x) => !sameModelTarget(x, p))
+                const next = selected.some((x) => sameParticipant(x, p))
+                  ? selected.filter((x) => !sameParticipant(x, p))
                   : [...selected, p]
                 setManual(next.length || intent ? next : undefined)
                 fail('')
@@ -377,7 +427,7 @@ export const GroupComposer = forwardRef<GroupHandle, Props>(function GroupCompos
               {speakerName(p)}
             </button>
           ))}
-          {!progress && (selected.length > 0 || unresolved.length > 0 || manual?.length === 0) && (
+          {!progress && (selected.length > 0 || unresolved.length > 0 || !!manual) && (
             <button
               type="button"
               data-mm-label={label('hostOnly')}
@@ -453,7 +503,7 @@ export const GroupComposer = forwardRef<GroupHandle, Props>(function GroupCompos
               value=""
               data-testid="group-resolve"
               onChange={(e) => {
-                const p = catalog.find((q) => modelPickKey(q) === e.target.value)
+                const p = choices.find((q) => participantKey(q) === e.target.value)
                 if (p) resolve(name, p)
               }}
             >
@@ -461,8 +511,9 @@ export const GroupComposer = forwardRef<GroupHandle, Props>(function GroupCompos
                 {label('select')}
               </option>
               {choices.map((p) => (
-                <option key={modelPickKey(p)} value={modelPickKey(p)}>
+                <option key={participantKey(p)} value={participantKey(p)}>
                   {identity(p)}
+                  {p.bot ? ' · ' + (bots?.find((b) => b.id === p.bot?.id)?.role || p.bot.id) : ''}
                 </option>
               ))}
             </select>
@@ -489,9 +540,24 @@ export const GroupComposer = forwardRef<GroupHandle, Props>(function GroupCompos
               }}
             />
           )}
+          {mode === 'invite' && bots && (
+            <GroupBotInvite
+              profiles={bots}
+              candidates={botPicks.filter((p) => !sameParticipant(p, host))}
+              selected={manual ?? selected}
+              rows={rows}
+              disabled={blocked}
+              onToggle={toggleBot}
+              onDone={() => {
+                setMode(undefined)
+                fail('')
+                focus()
+              }}
+            />
+          )}
           <ModelSelect
             catalog={{
-              rows: mode === 'branch' ? rows : rows.filter((r) => !sameModelTarget(modelPickFromRow(r), host)),
+              rows: mode === 'branch' ? rows : rows.filter((r) => !sameParticipant(modelPickFromRow(r), host)),
               settings,
             }}
             value={choice}
@@ -530,7 +596,7 @@ export const GroupComposer = forwardRef<GroupHandle, Props>(function GroupCompos
               </div>
               {id &&
                 roster.map((p) => (
-                  <div key={modelPickKey(p)} className="group-line">
+                  <div key={participantKey(p)} className="group-line">
                     <span title={identity(p)}>{identity(p)}</span>
                     <button
                       type="button"
@@ -541,14 +607,16 @@ export const GroupComposer = forwardRef<GroupHandle, Props>(function GroupCompos
                     >
                       {label('removeGuest')}
                     </button>
-                    <button
-                      type="button"
-                      data-mm-label={label('branchFrom')}
-                      data-testid="guest-branch"
-                      onClick={() => open('branch', p)}
-                    >
-                      {label('branchFrom')}
-                    </button>
+                    {!p.bot && (
+                      <button
+                        type="button"
+                        data-mm-label={label('branchFrom')}
+                        data-testid="guest-branch"
+                        onClick={() => open('branch', p)}
+                      >
+                        {label('branchFrom')}
+                      </button>
+                    )}
                   </div>
                 ))}
             </>
@@ -566,11 +634,11 @@ export const GroupComposer = forwardRef<GroupHandle, Props>(function GroupCompos
                   return
                 }
                 if (!choice) return
-                if (visible.length >= 3 && !visible.some((p) => sameModelTarget(p, choice))) {
+                if (visible.length >= 3 && !visible.some((p) => sameParticipant(p, choice))) {
                   fail(label('groupLimit'))
                   return
                 }
-                setManual(rosterOf([...selected, choice], host))
+                setManual(rosterOf([...(manual ?? selected), choice], host))
                 choose(undefined)
                 setMode(undefined)
                 fail('')
@@ -583,6 +651,7 @@ export const GroupComposer = forwardRef<GroupHandle, Props>(function GroupCompos
               type="button"
               data-mm-label={label('cancel')}
               onClick={() => {
+                if (mode === 'invite') setManual(previous.current)
                 setMode(undefined)
                 fail('')
                 focus()

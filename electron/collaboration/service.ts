@@ -1,3 +1,4 @@
+import { isBotHome, type BotProfile } from '../../src/bot-profiles'
 import type { ChatModelPick } from '../../src/claude-chat-types'
 import type {
   Aside,
@@ -26,6 +27,7 @@ export type ThreadSeed = {
 }
 type Host = {
   dir: string
+  getBot?: (id: string) => BotProfile | undefined
   workspace: () => ChatWorkspaceState | null
   valid: (pick: ChatModelPick) => boolean
   commitGroup?: (change: import('../../src/group-chat').GroupChange) => Promise<void>
@@ -79,6 +81,7 @@ export class Collaboration {
   constructor(private host: Host) {
     this.groups = new GroupRuntime({
       current: (id) => this.thread(id),
+      getBot: host.getBot,
       valid: (p) => host.valid(p),
       turn: (r) => host.turn(r),
       locale: host.locale,
@@ -87,6 +90,9 @@ export class Collaboration {
     })
     this.store = new DiscussionStore(host.dir)
     this.saved = this.store.load()
+  }
+  isGroupBusy(threadId: string): boolean {
+    return this.groups.busy(threadId)
   }
   private update(durable = false, groupThreadId?: string) {
     if (this.closed) return
@@ -100,7 +106,7 @@ export class Collaboration {
   }
   private thread(id: string) {
     const state = requireValue(this.host.workspace())
-    const thread = requireValue(state.threads.find((t) => t.id === id && !t.archivedAt && !t.purpose))
+    const thread = requireValue(state.threads.find((t) => t.id === id && !t.archivedAt && !t.purpose && !isBotHome(t.projectId)))
     const project = requireValue(
       state.projects.find((p) => p.id === thread.projectId && !p.pathMissing && p.path.trim()),
     )
@@ -355,6 +361,7 @@ export class Collaboration {
     const created: ThreadSeed[] = []
     const seen = new Set([source.threadId])
     const peers = c.targets.map((target, i) => {
+      if (isBotHome(target.projectId)) throw new Error('unavailable')
       if ('threadId' in target) {
         const peer = this.peer(target.threadId)
         if (peer.projectId !== target.projectId || seen.has(peer.threadId)) throw new Error('invalid')

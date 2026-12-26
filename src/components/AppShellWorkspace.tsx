@@ -1,3 +1,4 @@
+import { isBotHome } from '../bot-profiles'
 import { MemoryPage } from './memory/MemoryPage'
 import { WorkspaceFileActions } from './WorkspaceFileActions'
 /**
@@ -279,8 +280,9 @@ export function AppShellWorkspace({
   const surface = projectSurface(activeProject, activeThread, hasThreadMessages)
   const showConversationFlow = surface === 'chat'
   const showProjectApp = surface === 'app' && activeViewId === 'home' && !activeWorkspaceTab && !recent
-  const showAgentModeToolbar = activeViewId === 'home' && !showConversationFlow
-  const showAgentStatusToolbar = activeViewId !== 'memory' && activeViewId !== 'weixin' && (activeViewId !== 'home' || showConversationFlow)
+  const privateChat = isBotHome(activeProject.id)
+  const showAgentModeToolbar = !privateChat && activeViewId === 'home' && !showConversationFlow
+  const showAgentStatusToolbar = !privateChat && activeViewId !== 'memory' && activeViewId !== 'weixin' && (activeViewId !== 'home' || showConversationFlow)
   const isRuntimeActive = Boolean(!recent && activeWorkspaceTab && activeRuntimeDefinition && activeViewId === 'home')
   const activeRuntimePreviewId = isRuntimeActive && activeWorkspaceTab && activeRuntime
     ? `preview-${activeWorkspaceTab.id}-${activeRuntime.generation}`
@@ -621,7 +623,7 @@ export function AppShellWorkspace({
   const [prefill, setPrefill] = useState<Prefill>()
   const unread = useUnreadThreads().has(activeThread?.id ?? '')
   const drafts = useRef(new Map<string,Fields>())
-  const canDiscuss = !!(window.desktop?.collaborate && activeThread && !activeThread.purpose && !activeThread.archivedAt && !activeProject.pathMissing &&
+  const canDiscuss = !privateChat && !!(window.desktop?.collaborate && activeThread && !activeThread.purpose && !activeThread.archivedAt && !activeProject.pathMissing &&
     !isRuntimeActive && !recent && activeViewId==='home' && activeThread.projectId===activeProject.id)
   const discussionTab = sidePanel.open && (sidePanel.tab==='btw' || sidePanel.tab==='team') ? sidePanel.tab : undefined
   const clearPrefill = useCallback(()=>setPrefill(undefined),[])
@@ -772,7 +774,7 @@ export function AppShellWorkspace({
               setPrefill({threadId:activeThread.id,tab:'team',text:'',target:{threadId:target.id,projectId:target.projectId}})
               setSidePanel({open:true,tab:'team'})
             }:undefined}
-            allowGroup={canDiscuss || !!(!activeThread && window.desktop?.collaborate && !recent && !isRuntimeActive && activeViewId==='home' && !activeProject.pathMissing)}
+            allowGroup={canDiscuss || !!(!privateChat && !activeThread && window.desktop?.collaborate && !recent && !isRuntimeActive && activeViewId==='home' && !activeProject.pathMissing)}
             onOpenAside={canDiscuss && activeThread ? (text) => {
               if (text) {
                 const question = [drafts.current.get(activeThread.id)?.question, text].filter(Boolean).join('\n')

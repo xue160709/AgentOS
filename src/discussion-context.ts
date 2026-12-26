@@ -1,8 +1,8 @@
 import { redact } from './discussion-redaction'
 import { isCompactCommand } from './chat-preflight'
-import type { ChatModelPick } from './claude-chat-types'
+import { participantKey, type GroupParticipant } from './group-members'
 import type { ChatMessageItem, TranscriptItem } from './components/types'
-import { backendDisplayName, modelPickKey } from './model-pick'
+import { backendDisplayName } from './model-pick'
 
 export const MAX_SHARED_MESSAGES = 18
 export const MAX_SHARED_CHARS = 12_000
@@ -10,8 +10,8 @@ export type SharedSize = { messages: number; characters: number; compacted: bool
 type Turn = { n: number; message: ChatMessageItem }
 type Line = { n: number; from: string; text: string }
 
-export function publicName(p: ChatModelPick) {
-  return backendDisplayName(p.backendId) + ' · ' + p.anthropicModel
+export function publicName(p: GroupParticipant) {
+  return [p.bot?.name, backendDisplayName(p.backendId), p.anthropicModel].filter(Boolean).join(' · ')
 }
 
 export function interruptedRounds(items: TranscriptItem[], activeRound?: string) {
@@ -111,7 +111,7 @@ function priorities(turns: Turn[], max: number, maxChars: number) {
       assistant = true
       add(turn)
     } else if (group?.kind === 'answer' && group.speaker && voices.size < 3) {
-      const author = modelPickKey(group.speaker)
+      const author = participantKey(group.speaker)
       if (!voices.has(author)) add(turn)
       voices.add(author)
     }
@@ -163,7 +163,11 @@ export function packDiscussion(
   let left = maxChars - 2
   for (const turn of ordered) {
     const { group, role, content } = turn.message
-    const from = group?.speaker ? redact(publicName(group.speaker)) : role
+    const from = group?.speaker
+      ? redact(publicName(group.speaker))
+      : role === 'assistant' && turn.message.bot
+        ? redact(turn.message.bot.name)
+        : role
     const line = { n: turn.n, from, text: '' }
     const overhead = JSON.stringify(line).length + (entries.length ? 1 : 0)
     if (left - overhead < 32 * (entries.length + 1)) continue

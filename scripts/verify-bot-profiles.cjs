@@ -1,0 +1,915 @@
+// Run after `node node_modules/vite/bin/vite.js build`: node scripts/verify-bot-profiles.cjs
+// BOT_EVIDENCE chooses the output directory. BOT_BUILD_ROOT may point at a staged Vite build.
+// Three cold starts: create in Chinese, restore in English, start a new group in Chinese.
+// Only the CLI executables and test workspace are fixtures. No remote generation.
+const assert = require('node:assert/strict')
+const { createHash, randomUUID } = require('node:crypto')
+const fs = require('node:fs')
+const { tmpdir } = require('node:os')
+const { join, resolve, dirname } = require('node:path')
+const { pathToFileURL } = require('node:url')
+const { setTimeout: pause } = require('node:timers/promises')
+const { spawnSync } = require('node:child_process')
+const root = resolve(__dirname, '..')
+const json = JSON.stringify
+const write = (file, value) => fs.writeFileSync(file, json(value, null, 2))
+const read = file => JSON.parse(fs.readFileSync(file, 'utf8'))
+const models = { codex: 'gpt-5.6-luna', antigravity: 'gemini-4-neon-low' }
+const cliModel = 'codex:codex:' + models.codex
+const firstName = '小满'
+const secondName = '阿策'
+const instruction = '把访谈原话和你的推断分开，注明还缺哪些证据。'
+const secondInstruction = '评估落地成本，优先指出影响上线的风险。'
+const globalNote = '呈现调研结论时，先写样本量。'
+const localNote = 'Studio 的访谈报告按新老用户分组。'
+const conversation = 'Project discussion'
+const otherConversation = 'Comparison project'
+const offlineName = '叶安'
+const privatePrompt = 'Compare onboarding interviews Q392'
+const explicitNote = '访谈样本按首次注册时间分组。'
+const suggestion = '每轮测试单独汇总访谈样本。'
+const busyPrompt = 'Review the first-run survey draft'
+const stopPrompt = '请稍等，我要调整范围'
+const nextModel = 'gpt-5.5'
+const markers = {instruction,secondInstruction,globalNote,localNote,suggestion,busyPrompt,stopPrompt}
+const caseLabel = 'Bot profiles · production Electron, isolated local CLI doubles (offline)'
+const phases = ['create','restore','group']
+
+// This runs in a temporary executable, never as a replacement for an installed CLI.
+// Only record known fixture markers, not prompts or credentials.
+function fixtureCLI(markers) {
+  const { randomUUID } = require('node:crypto')
+  const { appendFileSync } = require('node:fs')
+  const { join } = require('node:path')
+  if (process.argv.includes('--version')) { console.log('0.177.3'); return }
+  const sessionId = randomUUID()
+  const emit = row => process.stdout.write(JSON.stringify(row) + '\n')
+  const notify = (method, params) => emit({jsonrpc:'2.0', method, params})
+  let resumed = false
+  const answer = (text, model) => {
+    const moderator = text.includes('You are the moderator.')
+    const review = text.includes('Moderate the discussion')
+    const guest = text.includes('You are a guest')
+    const event = {
+      model, resumed, kind: moderator ? 'plan' : review ? 'review' : guest ? 'guest' : 'chat',
+      first: text.includes(markers.instruction), second: text.includes(markers.secondInstruction),
+      global: text.includes(markers.globalNote), local: text.includes(markers.localNote),
+    }
+    appendFileSync(join(__dirname,'calls.jsonl'), JSON.stringify(event) + '\n')
+    if (moderator) return JSON.stringify({ criteria:'Review the proposal', tasks:['Check facts','Check risks'] })
+    if (review) return JSON.stringify({action:'finish', summary:'Ready for review.', evidence:'Facts and risks checked.'})
+    if (guest) return event.first ? 'Checked the research sources.' : 'Checked the implementation cost.'
+    return 'Local fixture done.' + (event.first && event.local ? '\n建议记住：' + markers.suggestion : '')
+  }
+  require('node:readline').createInterface({input:process.stdin}).on('line', line => {
+    const {id,method,params:p} = JSON.parse(line)
+    const result = result => emit({id, jsonrpc:'2.0', result})
+    if (method==='initialize') result({userAgent:'fixture',protocolVersion:1})
+    else if (method==='config/read') result({config:{mcp_servers:{}}})
+    else if (method==='mcpServerStatus/list') result({data:[]})
+    else if (method==='session/new') result({sessionId})
+    else if (method==='session/prompt') {
+      const text=answer(p.prompt[0].text,'antigravity')
+      notify('session/update',{sessionId,update:{sessionUpdate:'agent_message_chunk',content:{type:'text',text}}})
+      result({stopReason:'end_turn',usage:{totalTokens:40,inputTokens:31,outputTokens:9}})
+    } else if (method==='thread/start' || method==='thread/resume') {
+      resumed = method==='thread/resume'
+      result({thread:{id:p.threadId||sessionId}})
+    } else if (method==='turn/start') {
+      const {threadId,model}=p, input=p.input[0].text, text=answer(input,model)
+      result({turn:{id:'turn'}})
+      if(input.includes(markers.stopPrompt) && input.includes('You are a guest'))return
+      const finish=()=>{
+        notify('thread/tokenUsage/updated',{threadId,tokenUsage:{total:{inputTokens:25,outputTokens:15,totalTokens:40}}})
+        notify('turn/completed',{threadId,turn:{id:'turn',status:'completed',items:[{id:'answer',type:'agentMessage',text}]}})
+      }
+      const released=()=>require('node:fs').existsSync(join(__dirname,'released'))
+      if(input.includes(markers.busyPrompt)&&!released()){
+        const timer=setInterval(()=>{if(released()){clearInterval(timer);finish()}},60)
+      } else setTimeout(finish,150)
+    } else if (id!=null) result({})
+  })
+}
+
+function seed(dir) {
+  const now = Date.now()
+  const projects = ['Studio','Client','Lab'].map((name,index)=>({
+    id:'p'+index,name,path:join(dir,'home',name),createdAt:now,updatedAt:now,
+  }))
+  for(const p of projects) fs.mkdirSync(p.path)
+  const backends = {}
+  for(const [id,model] of Object.entries(models)){
+    const executablePath = join(dir,id==='codex'?'codex.cjs':'agy.cjs')
+    fs.writeFileSync(executablePath,'#!/usr/bin/env node\n('+fixtureCLI.toString()+')('+json(markers)+')\n',{mode:0o700})
+    backends[id]={enabled:true,models:id==='codex'?[model,nextModel]:[model],defaultModel:model,executablePath}
+  }
+  write(join(dir,'profile','agent-backend-settings.json'),{version:1,backends})
+  const msg=(role,content)=>({type:'message',id:role,role,status:'done',content})
+  const threads=[{
+    id:'t0',projectId:'p0',title:conversation,createdAt:now,updatedAt:now,creationSource:{kind:'user'},
+    chatState:{model:models.codex,modelPick:{backendId:'codex',providerId:'codex',anthropicModel:models.codex},
+      sessionId:'old-session',sessionBackendId:'codex',
+      items:[msg('user','Existing question'),msg('assistant','Existing answer')]},
+  }]
+  threads.push({
+    ...threads[0],id:'t1',projectId:'p1',title:otherConversation,
+    chatState:{...threads[0].chatState,sessionId:'old-client',items:[msg('user','Client question'),msg('assistant','Client answer')]},
+  })
+  // Give each ordinary project a usable explicit default. A valid home after
+  // archiving the last private chat should recover that same configuration.
+  write(join(dir,'profile','agent-mode-settings.json'),{
+    projects:Object.fromEntries(projects.map(p=>[p.path,{projectModelPick:threads[0].chatState.modelPick}])),
+  })
+  write(join(dir,'profile','chat-workspace.json'),{
+    activeProjectId:'p0',activeThreadId:'t0',projects,threads,
+    sidebarPrefs:{collapsed:false,collapsedProjectIds:[],projectOrderIds:projects.map(p=>p.id)},
+  })
+}
+
+// macOS vibrancy is transparent in capturePage. Keep the original PNGs untouched.
+// Supply a neutral page behind them so reviewers can also read the sidebar.
+function gallery(out,report){
+  const cards = report.phases.flatMap(p=>p.screenshots).map(({file,size,dark})=>
+    '<figure><figcaption>'+file+' · '+size.join(' × ')+'</figcaption><a href="'+file+'">'+
+      '<img alt="'+file+'" loading="lazy" src="'+file+'" style="background:'+(dark?'#252525':'#f3f3f1')+'"></a></figure>')
+  fs.writeFileSync(join(out,'index.html'), `<!doctype html><html lang="zh"><meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Bot 窗口回归截图</title>
+    <style>body{font:16px/1.6 system-ui,sans-serif;max-width:1280px;margin:24px auto;padding:0 16px;color:#252528}
+    figure{margin:24px 0 40px}figcaption{margin-bottom:8px}img{display:block;width:100%;border:1px solid #ddd;border-radius:8px}
+    a{color:#225ca4}h1{font-size:24px;margin:0}</style>
+    <h1>Bot 窗口回归截图</h1><p>真实 Electron 主窗口，使用隔离数据和离线命令行测试替身。
+    点击截图查看原始透明 PNG。<a href="report.json">查看运行记录</a></p>${cards.join('')}</html>`)
+}
+
+function runDesktop() {
+  const dir = fs.mkdtempSync(join(tmpdir(),'agentos-bot-'))
+  const out = resolve(process.env.BOT_EVIDENCE || join(dir,'evidence'))
+  const build = resolve(process.env.BOT_BUILD_ROOT || root)
+  const home = join(dir,'home')
+  for(const path of [out,home,join(dir,'profile'),join(dir,'tmp')]) fs.mkdirSync(path,{recursive:true})
+  console.log(caseLabel,'\nEvidence:',out)
+  // Avoid loading any real .env file at application startup. Only copy the build artifacts.
+  for(const dist of ['dist','dist-electron'])fs.cpSync(join(build,dist),join(dir,dist),{recursive:true})
+  fs.symlinkSync(join(root,'node_modules'),join(dir,'node_modules'),'dir')
+  write(join(dir,'package.json'),{type:'module'})
+  seed(dir)
+  const revision = spawnSync('git',['rev-parse','HEAD'],{cwd:root,encoding:'utf8'}).stdout?.trim()
+  const digest = file=>createHash('sha256').update(fs.readFileSync(file)).digest('hex')
+  const report = {
+    fixture:caseLabel,started:new Date().toISOString(),revision,build,
+    sha256:{main:digest(join(dir,'dist-electron','main.js')),rendererEntry:digest(join(dir,'dist','index.html')),script:digest(__filename)},
+    phases:[],
+  }
+  const key = randomUUID()
+  fs.writeFileSync(join(dir,'.isolation'),key,{mode:0o600})
+  for(const phase of phases){
+    if(phase==='restore'){
+      // Simulate a previously bound tool being turned off between launches.
+      const file=join(dir,'profile','agent-backend-settings.json')
+      const settings=read(file)
+      settings.backends.antigravity.enabled=false
+      write(file,settings)
+    }
+    const child = spawnSync(require('electron'),[__filename,phase],{
+      cwd:dir,stdio:'inherit',timeout:180000,
+      env:{
+        HOME:home,TMPDIR:join(dir,'tmp'),PATH:[dir,dirname(process.execPath),'/usr/bin','/bin'].join(':'),
+        LANG:'en_US.UTF-8',BOT_EVIDENCE:out,BOT_RUN_KEY:key,
+        ...(process.env.DISPLAY?{DISPLAY:process.env.DISPLAY}:{}),
+      },
+    })
+    const evidence = join(out,phase+'.json')
+    if(fs.existsSync(evidence))report.phases.push(read(evidence))
+    write(join(out,'report.json'),report)
+    gallery(out,report)
+    if(child.error)throw child.error
+    assert.equal(child.status,0,phase+' Electron process must succeed')
+    assert.equal(report.phases.at(-1)?.phase,phase)
+    assert.equal(report.phases.at(-1)?.status,'passed')
+  }
+  console.log('All launches passed.',join(out,'report.json'))
+}
+
+async function inElectron() {
+  const {app,BrowserWindow,globalShortcut,nativeTheme,protocol,session} = require('electron')
+  const dir=process.cwd(), phase=process.argv[2], out=process.env.BOT_EVIDENCE
+  assert.ok(phases.includes(phase))
+  assert.ok(process.env.BOT_RUN_KEY && process.env.BOT_RUN_KEY===fs.readFileSync(join(dir,'.isolation'),'utf8'))
+  const profile=join(dir,'profile'),home=join(dir,'home')
+  const errors=[],screenshots=[],checks=[]
+  const save = (status,reason)=>write(join(out,phase+'.json'),{phase,status,checks,screenshots,errors,reason,calls:calls()})
+  const pass = name=>{console.log('✓',name);checks.push(name);save('running')}
+  app.setPath('userData',profile)
+  app.setPath('sessionData',profile)
+  app.setPath('home',home)
+  app.setPath('appData',home)
+  app.commandLine.appendSwitch('disable-background-networking')
+  app.setAsDefaultProtocolClient=()=>false
+  app.setLoginItemSettings=()=>{}
+  globalShortcut.register=()=>false
+  // main.js is loaded via import after Electron initialization; register its schemes up front.
+  const schemes=[{scheme:'agentos-static',privileges:{standard:true,secure:true,supportFetchAPI:true,corsEnabled:false,stream:true}},{scheme:'agentos',privileges:{standard:true,secure:true}}]
+  protocol.registerSchemesAsPrivileged(schemes)
+  protocol.registerSchemesAsPrivileged=s=>assert.deepEqual(s,schemes)
+  app.whenReady().then(()=>session.defaultSession.webRequest.onBeforeRequest({urls:['http://*/*','https://*/*']},(_,cb)=>cb({cancel:true})))
+  globalThis.fetch=async()=>{throw Error('Network disabled for Bot UI tests')}
+  let win
+  const js=src=>win.webContents.executeJavaScript(src,true)
+  const by=id=>'[data-testid="'+id+'"]'
+  const q=s=>'document.querySelector('+json(s)+')'
+  const wait=async (code,label,ms=15000)=>{
+    const until=Date.now()+ms
+    while(Date.now()<until){
+      if(errors.length)throw Error('Renderer error: '+errors.join(' | '))
+      if(await(typeof code==='function'?code():js(code)))return
+      await pause(70)
+    }
+    throw Error('Timeout: '+(label??code))
+  }
+  const visible=selector=>'!!'+q(selector)+'?.getClientRects().length'
+  const ready=selector=>wait(visible(selector),'visible '+selector)
+  const value=selector=>js(q(selector)+'.value')
+  const text=selector=>js(q(selector)+'?.innerText')
+  const click=async selector=>{
+    await wait(visible(selector)+' && !'+q(selector)+'.disabled','enabled '+selector)
+    await js('(()=>{const el='+q(selector)+';el.scrollIntoView({block:"nearest"});el.click()})()')
+    await pause(115)
+  }
+  const press=id=>click(by(id))
+  const fill=async (selector,v)=>{
+    await ready(selector)
+    await js('(()=>{const e='+q(selector)+';Object.getOwnPropertyDescriptor(Object.getPrototypeOf(e),"value").set.call(e,'+json(v)+');e.dispatchEvent(new Event(e.tagName==="SELECT"?"change":"input",{bubbles:true}))})()')
+    await pause(90)
+    assert.equal(await value(selector),v,selector)
+  }
+  const set=(id,v)=>fill(by(id),v)
+  const snap=async name=>{
+    await pause(180)
+    const file=phase+'-'+name+'.png'
+    const image=await win.webContents.capturePage()
+    assert.ok(!image.isEmpty(),file)
+    fs.writeFileSync(join(out,file),image.toPNG())
+    const dark=await js('matchMedia("(prefers-color-scheme: dark)").matches')
+    screenshots.push({file,size:win.getContentSize(),dark})
+  }
+  const bridge=async command=>{
+    const r=await js('window.botProfiles.invoke('+json(command)+')')
+    assert.ok(r.ok,r.message)
+    return r.value
+  }
+  const profiles=async()=> (await bridge({kind:'list'})).profiles
+  const memories=async id=>(await bridge({kind:'memories',id})).memories
+  const workspace=()=>js('window.desktop.getChatWorkspace()')
+  const thread=async id=>(await workspace()).threads.find(t=>t.id===id)
+  const calls=()=>fs.existsSync(join(dir,'calls.jsonl'))?fs.readFileSync(join(dir,'calls.jsonl'),'utf8').trim().split('\n').map(x=>JSON.parse(x)):[]
+  const submit=async prompt=>{await fill('#chat-input',prompt);await click('#btn-send')}
+  const turn=async(prompt,id,whileRunning)=>{
+    const count=calls().length, length=(await thread(id)).chatState.items.length
+    await submit(prompt)
+    if(whileRunning){
+      await wait(()=>calls().length>count,'CLI request received')
+      try { await whileRunning() } finally { fs.writeFileSync(join(dir,'released'),'1') }
+    }
+    await wait(async()=>(await thread(id)).chatState.items.slice(length).some(m=>m.role==='assistant'&&m.status==='done'&&m.content.includes('Local fixture done.')),'CLI answer: '+id)
+    assert.equal(calls().length,count+1)
+    return calls().at(-1)
+  }
+  async function load() {
+    await import(pathToFileURL(join(dir,'dist-electron','main.js')).href)
+    await wait(()=>!!(win=BrowserWindow.getAllWindows().find(w=>w.webContents.getURL().includes('/dist/index.html'))),'production window')
+    win.webContents.on('console-message',(_e,l,m)=>{if(l>=3)errors.push(m.slice(0,220))})
+    win.setContentSize(1280,850)
+    nativeTheme.themeSource='light'
+    await ready('#chat-input')
+    await wait('!!window.projectChat && !!window.desktop')
+  }
+  const has=selector=>js(visible(selector))
+  const entry=id=>by('bot-entry')+'[data-bot-id="'+id+'"]'
+  const profileFor=async id=>(await profiles()).find(p=>p.id===id)
+  const named=async name=>(await profiles()).find(p=>p.name===name)
+  const privates=async id=>(await workspace()).threads.filter(t=>t.projectId==='bot-home:'+id)
+  const markerChecks=(actual,expected)=>{
+    assert.deepEqual(actual,{
+      kind:'chat',model:models.codex,resumed:false,first:false,second:false,global:false,local:false,...expected,
+    })
+  }
+  const noOverflow=async selector=>{
+    await ready(selector)
+    const geometry=await js('(()=>{const el='+q(selector)+';const r=el.getBoundingClientRect();'+
+      'return {left:r.left,right:r.right,width:innerWidth,overflow:el.scrollWidth-el.clientWidth,'+
+      'page:document.documentElement.scrollWidth-innerWidth}})()')
+    assert.ok(geometry.left>=-1 && geometry.right<=geometry.width+1 && geometry.overflow<=2 && geometry.page<=2,
+      'horizontal overflow '+selector+' '+json(geometry))
+  }
+  const closeManager=async()=>{
+    await press('bot-close')
+    await wait('!'+q(by('bot-manager')))
+  }
+  const openProject=async title=>{
+    const target='[...document.querySelectorAll(".app-thread-select")].find(el=>el.querySelector(".app-thread-title")?.textContent==='+json(title)+')'
+    await wait('!!'+target,'project row '+title)
+    await js(target+'.click()')
+    await wait(target+'?.getAttribute("aria-current")==="page"','active '+title)
+    await ready('#chat-input')
+    await pause(160)
+  }
+  const expanded=async(id,child)=>{
+    if(!await has(by(child)))await press('bot-expand-'+id)
+    await ready(by(child))
+  }
+  const selectBot=async(id,threadId='t0')=>{
+    await press('bot-picker')
+    await press('bot-select-'+(id||'default'))
+    await wait(async()=>(await thread(threadId)).bot?.active?.id===id,'bot selection in '+threadId)
+    await wait('!('+visible(by('bot-select-default'))+')')
+    const picker=q(by('bot-picker'))
+    const name=id?(await profileFor(id)).name:await js(q(by('bot-select-default'))+'.textContent.trim()')
+    await wait(picker+'?.getAttribute("aria-label")==='+json(name)+' && !'+picker+'.disabled','active picker '+name)
+  }
+  const saveAs=async name=>{
+    await press('bot-save')
+    await wait(async()=>!!(await named(name)),'saved '+name)
+    const {id}=await named(name)
+    await ready(entry(id))
+    return id
+  }
+  const memoryAdd=async(id,note,project='')=>{
+    await press('bot-memory-add')
+    await set('bot-memory-text',note)
+    await set('bot-memory-scope',project)
+    await press('bot-memory-save')
+    await wait(async()=>(await memories(id)).some(m=>m.text===note&&(m.projectId??'')===project),'saved '+note)
+  }
+  const showPicker=async(lang)=>{
+    await press('bot-picker')
+    const selector=by('bot-select-default')
+    await ready(selector)
+    assert.equal((await text(selector)).trim(),lang==='en'?'General':'通用助手')
+    await noOverflow('.bot-picker-menu:popover-open')
+    await noOverflow(selector)
+    await noOverflow(by('bot-picker'))
+    await snap('picker-'+lang)
+    await press('bot-select-default')
+    await wait('!('+visible(selector)+')')
+  }
+  async function boundaries(){
+    const invalid=await js('window.botProfiles.invoke({kind:"memories",id:"../escape"}).then(r=>!r.ok,()=>true)')
+    assert.equal(invalid,true)
+    const other=new BrowserWindow({show:false,webPreferences:{
+      preload:join(dir,'dist-electron','preload.mjs'),contextIsolation:true,nodeIntegration:false,
+    }})
+    try {
+      await other.loadURL('data:text/html,<title>Untrusted</title>')
+      for(const cmd of [{kind:'list'},{kind:'save',draft:{name:'Unexpected',instructions:'Ignored',role:'Foreign'}}]){
+        assert.equal(await other.webContents.executeJavaScript('!window.botProfiles || window.botProfiles.invoke('+json(cmd)+').then(r=>!r.ok,()=>true)'),true)
+      }
+    } finally {other.destroy()}
+    assert.equal(await named('Unexpected'),undefined)
+    pass('AC-BOT-007 · untrusted renderer and malformed memory ID rejected')
+  }
+
+  async function createProfiles(){
+    await press('bot-create-group')
+    await set('bot-group-project','p1')
+    await set('bot-group-text','暂时保留我的问题')
+    await press('bot-group-add')
+    await ready(by('bot-manager'))
+    await closeManager()
+    assert.equal(await value(by('bot-group-project')),'p1')
+    assert.equal(await value(by('bot-group-text')),'暂时保留我的问题')
+    await press('bot-group-cancel')
+    pass('AC-BOT-010 · adding a bot from the empty group dialog preserves the selected destination and draft')
+    await press('bot-manage')
+    await ready(by('bot-manager'))
+    assert.match(await text(by('bot-manager')),/Bot 管理/)
+    await set('bot-name',firstName)
+    await set('bot-role','用户研究')
+    await set('bot-instructions',instruction)
+    await press('bot-fixed')
+    await wait(q(by('bot-cli'))+'?.querySelector(\'option[value="antigravity"]\') != null','two tools in the catalog')
+    await set('bot-cli','antigravity')
+    const agyModel='antigravity:antigravity:'+models.antigravity
+    await set('bot-model',agyModel)
+    await set('bot-cli','codex')
+    assert.equal(await js('[...'+q(by('bot-model'))+'.options].some(o=>o.value==='+json(agyModel)+')'),false)
+    await set('bot-model',cliModel)
+    await noOverflow(by('bot-manager'))
+    await noOverflow(by('bot-save'))
+    await snap('manager-zh')
+    const first=await saveAs(firstName)
+    assert.equal((await profileFor(first)).modelPick.anthropicModel,models.codex)
+    await press('bot-tab-memory')
+    await memoryAdd(first,globalNote)
+    await memoryAdd(first,localNote,'p0')
+    await snap('memory-zh')
+    await press('bot-tab-profile')
+    await press('bot-copy')
+    assert.equal(await value(by('bot-instructions')),instruction)
+    await set('bot-name',firstName)
+    await press('bot-save')
+    await ready(by('bot-manager')+' [role=alert]')
+    assert.equal((await profiles()).length,1)
+    await set('bot-name',secondName)
+    await set('bot-role','技术评审')
+    await set('bot-instructions',secondInstruction)
+    await press('bot-follow')
+    const second=await saveAs(secondName)
+    assert.notEqual(first,second)
+    assert.equal((await profileFor(second)).modelPick,undefined)
+    assert.equal((await memories(second)).length,0)
+    await press('bot-copy')
+    await set('bot-name',offlineName)
+    await set('bot-instructions','从访谈中整理可复用的研究问题。')
+    await press('bot-fixed')
+    await set('bot-cli','antigravity')
+    await set('bot-model',agyModel)
+    const offline=await saveAs(offlineName)
+    await closeManager()
+    pass('AC-BOT-001/002/006 · configured two CLIs, copied an independent role, rejected duplicate name, saved scoped notes')
+    return {first,second,offline}
+  }
+
+  async function privateChats(first,second){
+    const newChat='bot-new-'+first
+    await press(newChat)
+    await wait(async()=>(await privates(first)).length===1,'first private chat')
+    const [{id}]=await privates(first)
+    await press(newChat)
+    await pause(300)
+    assert.equal((await privates(first)).length,1)
+    markerChecks(await turn(privatePrompt,id),{first:true,global:true})
+    await fill('#chat-input','Keep this draft on chat one')
+    await press(newChat)
+    await wait(async()=>(await privates(first)).length===2,'second private chat')
+    const next=(await privates(first)).find(t=>t.id!==id)
+    await wait(q('#chat-input')+'.value===""','draft did not cross chats')
+    markerChecks(await turn('Review interview risks',next.id),{first:true,global:true})
+    await expanded(first,'bot-thread-'+id)
+    await press('bot-thread-'+id)
+    await wait(q('#chat-input')+'.value==="Keep this draft on chat one"','private draft restored')
+    assert.equal((await privates(second)).length,0)
+    assert.equal(await js('document.querySelectorAll(".app-thread-select").length'),2,'project rows must exclude private chats')
+    await snap('private-zh')
+    pass('AC-BOT-003/005 · empty private chat reused, two histories with independent drafts, no duplicate project row or project memory')
+    return {id,next:next.id}
+  }
+  async function projectSwitches(first,second,id){
+    await openProject(conversation)
+    await showPicker('zh')
+    await fill('#chat-input','Draft survives a role switch')
+    await selectBot(first)
+    assert.equal(await value('#chat-input'),'Draft survives a role switch')
+    assert.ok((await text(by('bot-picker'))).includes(firstName))
+    await snap('project-zh')
+    const request=await turn(busyPrompt,'t0',async()=>{
+      const picker=q(by('bot-picker'))
+      assert.ok(await js('!'+picker+' || '+picker+'.matches(":disabled,[aria-disabled=true]")'),'role switching locked while running')
+      assert.equal((await thread('t0')).bot.active.id,first)
+    })
+    markerChecks(request,{first:true,global:true,local:true})
+    const saved=await thread('t0')
+    assert.ok(saved.chatState.items.some(m=>m.content==='Existing answer'))
+    const response=saved.chatState.items.filter(m=>m.role==='assistant').at(-1)
+    assert.equal(response.bot.id,first)
+    const remember=by('bot-remember-'+response.id)
+    await click(remember)
+    await ready(by('bot-memory-text'))
+    assert.equal(await value(by('bot-memory-text')),suggestion)
+    await set('bot-memory-text','Do not persist this suggestion')
+    await press('bot-cancel')
+    await closeManager()
+    assert.equal((await memories(first)).length,2)
+    await click(remember)
+    await set('bot-memory-text',explicitNote)
+    await set('bot-memory-scope','p0')
+    await press('bot-memory-save')
+    await wait(async()=>(await memories(first)).some(m=>m.text===explicitNote&&m.sourceThreadId==='t0'),'explicit chat memory')
+    await closeManager()
+    await selectBot(second)
+    markerChecks(await turn('Assess the implementation','t0'),{second:true})
+    await selectBot(undefined)
+    markerChecks(await turn('Return to the default assistant','t0'),{})
+    await openProject(otherConversation)
+    await selectBot(first,'t1')
+    markerChecks(await turn('Check the comparison project','t1'),{first:true,global:true})
+    await expanded(first,'bot-thread-'+id)
+    await press('bot-thread-'+id)
+    await press('bot-related-'+first)
+    await ready(by('bot-open-related-t0'))
+    await snap('related-zh')
+    await press('bot-open-related-t0')
+    await wait('document.querySelector(".app-thread-select[aria-current=page] .app-thread-title")?.textContent==='+json(conversation),'original project selected')
+    const result=await workspace(), original=result.threads.find(t=>t.id==='t0')
+    assert.equal(result.threads.length,4)
+    assert.equal(original.bot.active,undefined)
+    assert.ok(original.bot.participants.some(p=>p.id===first))
+    assert.ok(original.bot.participants.some(p=>p.id===second))
+    assert.ok(original.chatState.items.some(m=>m.content==='Existing answer'))
+    assert.equal((await privates(first)).length,2)
+    pass('AC-BOT-004/005 · project draft and history retained, related link resolves one thread, busy switch blocked, effective role and session reset checked at CLI')
+    pass('AC-BOT-006 · explicit memory confirmation, cross-role, cross-project and private memory isolation')
+  }
+
+  const groupHistory=async threadId=>(await thread(threadId)).chatState.items.filter(m=>m.group)
+  const groupDone=(threadId,length=0,outcome='done')=>wait(async()=>{
+    const events=await groupHistory(threadId)
+    const end=events.length>length && events.at(-1).group.outcome
+    if(end)assert.equal(end,outcome,'unexpected group outcome '+json(events.at(-1).group.usage))
+    return end===outcome && await js('window.desktop.collaborate('+json({kind:'get',threadId})+').then(r=>r.ok&&!r.value.group)')
+  },'group outcome '+outcome,25000)
+  async function checkGroup(threadId,before,first,second){
+    const events=await groupHistory(threadId)
+    assert.deepEqual(events.map(m=>m.group.kind),['request','plan','answer','answer','summary'])
+    const {host,members}=events[0].group
+    assert.equal(host.bot,undefined)
+    assert.equal(host.anthropicModel,models.codex)
+    assert.deepEqual(members.map(p=>p.bot.id).sort(),[first,second].sort())
+    const answers=events.filter(m=>m.group.kind==='answer')
+    assert.deepEqual(answers.map(m=>m.group.speaker.bot.id).sort(),[first,second].sort())
+    assert.ok(answers.every(m=>m.group.speaker.anthropicModel===models.codex))
+    for(const id of [first,second])await ready(by('group-speaker')+'[data-bot-id="'+id+'"]')
+    const groupCalls=calls().slice(before)
+    assert.deepEqual(groupCalls.map(c=>c.kind),['plan','guest','guest','review'])
+    assert.ok(groupCalls.every(c=>c.model===models.codex&&!c.global&&!c.local&&!c.resumed))
+    const guests=groupCalls.filter(c=>c.kind==='guest')
+    assert.ok(guests.some(c=>c.first&&!c.second)&&guests.some(c=>c.second&&!c.first))
+    markerChecks(groupCalls[0],{kind:'plan'})
+    markerChecks(groupCalls.at(-1),{kind:'review'})
+    for(const token of [globalNote,localNote,instruction,secondInstruction,explicitNote,privatePrompt]){
+      assert.ok(!json(events).includes(token),'private content in public group messages')
+    }
+    return events
+  }
+
+  async function discussion(first,second){
+    const option=id=>by('group-bot-option')+'[data-bot-id="'+id+'"]'
+    const guest=id=>'.group-guest[data-bot-id="'+id+'"]'
+    const before=calls().length
+    await click('.composer-add')
+    await press('invite-models')
+    await ready(by('group-options'))
+    for(const id of [first,second]){
+      await click(option(id))
+      assert.equal(await js(q(option(id))+'.getAttribute("aria-pressed")'),'true')
+    }
+    await snap('group-invite-zh')
+    await press('group-bot-done')
+    await ready(guest(first))
+    await ready(guest(second))
+    await submit('请分别核对访谈事实和实施风险。')
+    await groupDone('t0')
+    const both=await checkGroup('t0',before,first,second)
+    const addressed=calls().length
+    await fill('#chat-input','@'+firstName+' 请只补充样本范围。')
+    await ready(guest(first)+'[data-addressed=true]')
+    await click('#btn-send')
+    await groupDone('t0',both.length)
+    const targeted=calls().slice(addressed)
+    assert.equal(targeted.length,1)
+    markerChecks(targeted[0],{kind:'guest',first:true})
+    const single=await groupHistory('t0')
+    assert.equal(single.at(-1).group.speaker.bot.id,first)
+    await snap('group-answer-zh')
+    const prior=calls().length
+    await submit('@'+firstName+' '+stopPrompt)
+    await wait(()=>calls().length>prior,'pending group call')
+    await press('group-stop')
+    await groupDone('t0',single.length,'stopped')
+    pass('AC-BOT-008 · same-model guests, distinct public speakers, user-directed single turn, stop, no private memory in CLI input')
+  }
+
+  async function create(){
+    await wait('document.body.innerText.includes("Existing answer")')
+    assert.equal((await profiles()).length,0)
+    await boundaries()
+    const ids=await createProfiles()
+    const chats=await privateChats(ids.first,ids.second)
+    await projectSwitches(ids.first,ids.second,chats.id)
+    await discussion(ids.first,ids.second)
+    write(join(dir,'created.json'),{...ids,...chats})
+    // The next Electron process must recover its own disk state, including language.
+    await js('localStorage.setItem("CodeX-UI-Template-locale-v1","en")')
+    await session.defaultSession.flushStorageData()
+  }
+  async function restoredData({first,second,offline,id,next}){
+    const bot=await profileFor(first)
+    assert.equal(bot.name,firstName)
+    assert.equal(bot.role,'用户研究')
+    assert.equal(bot.instructions,instruction)
+    assert.equal(bot.modelPick.backendId,'codex')
+    assert.equal(bot.modelPick.anthropicModel,models.codex)
+    assert.equal((await profileFor(second)).modelPick,undefined)
+    assert.equal((await profileFor(offline)).modelPick.backendId,'antigravity')
+    assert.deepEqual((await privates(first)).map(t=>t.id).sort(),[id,next].sort())
+    assert.ok((await thread(id)).chatState.items.some(m=>m.content===privatePrompt))
+    const state=await workspace()
+    assert.equal(state.threads.length,4)
+    for(const token of [globalNote,localNote,instruction,secondInstruction,explicitNote]){
+      assert.ok(!json(state.threads).includes(token),'private marker leaked into shared history')
+    }
+    const bots=join(profile,'bots')
+    assert.ok(fs.existsSync(join(bots,first,'agent.json')))
+    for(const file of fs.readdirSync(bots,{recursive:true})){
+      const path=join(bots,file)
+      if(!fs.statSync(path).isFile())continue
+      assert.equal(file.split('/').at(-1),'agent.json','unexpected file in profile storage: '+file)
+      const record=fs.readFileSync(path,'utf8')
+      assert.ok(!record.includes(privatePrompt)&&!record.includes('Existing answer')&&!record.includes('sessionId'))
+    }
+    const recent=await js('window.desktop.listRecentChats({refresh:true,limit:30})')
+    for(const threadId of ['t0','t1',id,next]){
+      assert.equal(recent.rows.filter(r=>r.threadId===threadId).length,1,'recent thread '+threadId)
+    }
+    const search=await js('window.desktop.listRecentChats({search:'+json(conversation)+'})')
+    assert.equal(search.rows.filter(r=>r.threadId==='t0').length,1)
+    await openProject(conversation)
+    for(const botId of [first,second])await ready(by('group-speaker')+'[data-bot-id="'+botId+'"]')
+    await snap('restored-group-en')
+    pass('AC-BOT-001/007/008/009 · cold restart restored profiles, ordinary history, recent/search and group attribution without a second chat store')
+  }
+
+  async function restoredManager({first,offline}){
+    win.setMinimumSize(760,600)
+    win.setContentSize(880,740)
+    nativeTheme.themeSource='dark'
+    await pause(250)
+    assert.ok(win.getContentSize()[0]<=900)
+    await showPicker('en')
+    await press('bot-manage')
+    await click(entry(first))
+    await wait(q(by('bot-model'))+'?.value==='+json(cliModel),'fixed model restored in UI')
+    assert.equal(await value(by('bot-cli')),'codex')
+    assert.equal(await value(by('bot-role')),'用户研究')
+    assert.equal(await value(by('bot-instructions')),instruction)
+    assert.match(await text(by('bot-manager')),/Bot manager/i)
+    for(const id of ['bot-manager','bot-save','bot-close','bot-model','bot-name'])await noOverflow(by(id))
+    await snap('manager-en-narrow')
+    await set('bot-name','Unsaved edit')
+    await press('bot-cancel')
+    await press('bot-confirm')
+    await wait(q(by('bot-name'))+'.value==='+json(firstName),'discard unsaved name')
+    assert.equal((await profileFor(first)).name,firstName)
+    await set('bot-role','访谈研究员')
+    await press('bot-save')
+    await wait(async()=>(await profileFor(first)).role==='访谈研究员','saved role edit')
+    await click(entry(offline))
+    await ready(by('bot-manager')+' [role=alert]')
+    assert.ok(await js(q(by('bot-chat'))+'.disabled && '+q(by('bot-save'))+'.disabled'))
+    await snap('disabled-cli-en')
+    await closeManager()
+    pass('AC-BOT-002/010 · narrow English manager and picker reachable, unsaved edits discarded, unavailable tool blocks chat and save')
+  }
+
+  async function editMemory(first){
+    await expanded(first,'bot-memory-'+first)
+    await press('bot-memory-'+first)
+    const source=by('bot-memory-row')+':has('+by('bot-memory-source')+')'
+    await ready(source)
+    assert.equal((await memories(first)).length,3)
+    assert.ok((await text(source)).includes(explicitNote))
+    await click(source+' '+by('bot-memory-edit'))
+    assert.equal(await value(by('bot-memory-scope')),'p0')
+    await set('bot-memory-text','Edited note')
+    await press('bot-memory-save')
+    await wait(async()=>(await memories(first)).some(m=>m.text==='Edited note'&&m.sourceThreadId==='t0'),'edited memory')
+    await noOverflow(by('bot-manager'))
+    await snap('memory-en-narrow')
+    await click(source+' '+by('bot-memory-forget'))
+    await press('bot-confirm')
+    await wait(async()=>(await memories(first)).length===2,'forgot selected note')
+    assert.ok(!(await memories(first)).some(m=>m.sourceThreadId==='t0'))
+    await closeManager()
+    assert.ok((await thread('t0')).chatState.items.some(m=>m.content===busyPrompt))
+    pass('AC-BOT-006 · scoped note survives restart, editable and removable without deleting source chat')
+  }
+
+  async function archive({first,id}){
+    await expanded(first,'bot-thread-'+id)
+    await press('bot-thread-'+id)
+    await wait('document.body.innerText.includes('+json(privatePrompt)+')','old private history')
+    await press('bot-manage')
+    await click(entry(first))
+    await press('bot-archive')
+    await press('bot-confirm')
+    await wait(async()=>!!(await profileFor(first)).archived,'archived role')
+    await closeManager()
+    await wait('document.body.innerText.includes('+json(privatePrompt)+')','archived history still readable')
+    await snap('archive-en-narrow')
+    const count=calls().length
+    const blocked=await js('window.botProfiles.invoke('+json({kind:'new',botId:first,title:'Do not create'})+').then(r=>!r.ok,()=>true)')
+    assert.equal(blocked,true,'cannot create under an archived identity')
+    if(await has('#chat-input') && !await js(q('#chat-input')+'.matches(":disabled,[readonly]")')){
+      await fill('#chat-input','Do not substitute another assistant')
+      if(await has('#btn-send')&&!await js(q('#btn-send')+'.disabled'))await click('#btn-send')
+      await pause(650)
+    }
+    assert.equal(calls().length,count,'no implicit fallback after archive')
+    assert.equal((await privates(first)).length,2)
+    await press('bot-manage')
+    await click(entry(first))
+    await press('bot-restore')
+    await wait(async()=>!(await profileFor(first)).archived,'restored role')
+    await closeManager()
+    assert.equal((await memories(first)).length,2)
+    assert.ok((await thread(id)).chatState.items.some(m=>m.content===privatePrompt))
+    pass('AC-BOT-009 · archive retains private history, refuses new runs and can be reversed')
+  }
+
+  async function changeFixedModel(first,model){
+    await press('bot-manage')
+    await click(entry(first))
+    const nextKey='codex:codex:'+model
+    await wait('[...('+q(by('bot-model'))+'?.options ?? [])].some(o=>o.value==='+json(nextKey)+')','alternate model in catalog')
+    await set('bot-model',nextKey)
+    await press('bot-save')
+    await wait(async()=>(await profileFor(first)).modelPick.anthropicModel===model,'edited fixed model')
+    await closeManager()
+  }
+
+  async function applyNewModel(first){
+    await openProject(otherConversation)
+    await changeFixedModel(first,nextModel)
+    await fill('#chat-input','Check model selection')
+    await wait('document.body.innerText.includes("apply its new model")','explicit model update notice')
+    assert.ok(await js(q('#btn-send')+'.disabled'),'stale model cannot run')
+    assert.equal((await thread('t1')).chatState.modelPick.anthropicModel,models.codex)
+    await snap('apply-model-en')
+    await selectBot(first,'t1')
+    await wait(async()=>(await thread('t1')).chatState.modelPick.anthropicModel===nextModel,'updated thread binding')
+    assert.equal(await value('#chat-input'),'Check model selection')
+    markerChecks(await turn('Check model selection','t1'),{first:true,global:true,model:nextModel})
+    const past=(await thread('t0')).chatState.items.filter(m=>m.group?.speaker?.bot?.id===first)
+    assert.ok(past.length>=2 && past.every(m=>m.group.speaker.anthropicModel===models.codex))
+    pass('AC-BOT-002/005/008 · changed fixed model blocks stale send, applies explicitly, and leaves old group bylines intact')
+  }
+
+  async function emptyProject(first,offline){
+    const project='.app-project-row[data-project-id="p2"] .app-project-select'
+    const projectThreads=async()=>(await workspace()).threads.filter(t=>t.projectId==='p2')
+    const draft='New study in Lab'
+    await click(project)
+    await ready(project+'[aria-current=true]')
+    assert.equal((await projectThreads()).length,0)
+    await wait(q('#composer-model-trigger')+'?.innerText.includes("luna")','ordinary Lab project default')
+    await fill('#chat-input',draft)
+    await press('bot-picker')
+    const unavailable=by('bot-select-'+offline)
+    await ready(unavailable)
+    assert.equal(await js(q(unavailable)+'.disabled'),true)
+    assert.match(await text(unavailable),/Model unavailable/)
+    assert.equal((await projectThreads()).length,0)
+    await press('bot-select-'+first)
+    await wait(async()=>(await projectThreads()).some(t=>t.bot?.active?.id===first),'single chat created in empty project')
+    const [created]=await projectThreads()
+    const row='.app-project-row[data-project-id="p2"]'
+    const threadRow='.app-project-group:has('+row+') .app-thread-select'
+    await ready(threadRow+'[aria-current=page]')
+    assert.equal(await value('#chat-input'),draft)
+    await click(project)
+    await wait(q('#chat-input')+'.value===""','draft removed from project home')
+    await click(threadRow)
+    await wait(q('#chat-input')+'.value==='+json(draft),'single copy on new thread')
+    assert.equal((await projectThreads()).length,1)
+    assert.equal((await privates(first)).length,2)
+    await snap('empty-project-en')
+    markerChecks(await turn(draft,created.id),{first:true,global:true,model:nextModel})
+    pass('AC-BOT-004 · move a project-home draft exactly once to the first project thread, without a private copy')
+  }
+
+  async function archiveChats({first,id,next}){
+    const live=async()=>(await privates(first)).filter(t=>!t.archivedAt)
+    for(const [chatId,remaining] of [[next,1],[id,0]]){
+      const row='bot-thread-'+chatId, action='bot-archive-thread-'+chatId
+      await expanded(first,row)
+      await press(row)
+      await ready(by(row)+'[aria-current=page]')
+      // The private row reveals its secondary actions on hover or keyboard focus.
+      await js(q(by(row))+'.focus()')
+      await wait(q(by(action))+'.getBoundingClientRect().width>0','visible archive button')
+      await press(action)
+      assert.equal((await live()).length,remaining+1,'first press is confirmation only')
+      await press(action)
+      await wait(async()=>!!(await thread(chatId))?.archivedAt,'archived private thread '+chatId)
+      await wait('!'+q(by(row)),'archived private thread removed from sidebar')
+      assert.equal((await live()).length,remaining)
+    }
+    await ready('.app-project-select[aria-current=true]')
+    await wait(q('#composer-model-trigger')+'?.innerText.includes("luna")','ordinary project default restored')
+    await ready('#chat-input')
+    assert.equal(await value('#chat-input'),'')
+    assert.equal(await js('document.querySelectorAll(".app-project-row[data-project-id^=bot-home]").length'),0)
+    await snap('archived-chats-en')
+    await press('bot-new-'+first)
+    await wait(async()=>(await live()).length===1,'new conversation after archiving')
+    const [replacement]=await live()
+    assert.ok(replacement.id!==id && replacement.id!==next)
+    await ready(by('bot-thread-'+replacement.id)+'[aria-current=page]')
+    assert.equal(await value('#chat-input'),'')
+    markerChecks(await turn('Start a fresh interview',replacement.id),{first:true,global:true,model:nextModel})
+    assert.equal((await live()).length,1)
+    assert.equal(await js('document.querySelectorAll(".app-thread-select").length'),3)
+    pass('AC-BOT-003/009 · confirm archive for both private chats, return to an ordinary project, then create one usable fresh chat')
+  }
+
+  async function restore(){
+    const ids=read(join(dir,'created.json'))
+    await restoredData(ids)
+    await restoredManager(ids)
+    await editMemory(ids.first)
+    await archive(ids)
+    await applyNewModel(ids.first)
+    await emptyProject(ids.first,ids.offline)
+    await archiveChats(ids)
+    await js('localStorage.setItem("CodeX-UI-Template-locale-v1","zh")')
+    await session.defaultSession.flushStorageData()
+  }
+
+  async function sidebarGroup(){
+    const {first,second,offline}=read(join(dir,'created.json'))
+    await ready(by('bot-create-group'))
+    await click('.app-project-row[data-project-id="p1"] .app-project-select')
+    await ready('.app-project-row[data-project-id="p1"] .app-project-select[aria-current=true]')
+    await changeFixedModel(first,models.codex)
+    // Both members have private notes, and the first also has a note scoped
+    // to the exact project hosting this discussion. None may reach a group turn.
+    const original=await memories(first)
+    assert.ok(original.some(m=>m.text===globalNote&&!m.projectId))
+    assert.ok(original.some(m=>m.text===localNote&&m.projectId==='p0'))
+    await press('bot-manage')
+    await click(entry(second))
+    await press('bot-tab-memory')
+    await memoryAdd(second,globalNote)
+    await closeManager()
+    const textToSend='首次使用流程有哪些问题？请分别核对访谈证据和实施风险。'
+    const dialog=by('bot-group-dialog')
+    const project=by('bot-group-project')
+    const start=by('bot-group-start')
+    const prepare=async()=>{
+      await press('bot-create-group')
+      await ready(dialog)
+      assert.match(await text(dialog),/群聊/)
+      await wait(q(project)+'?.querySelector(\'option[value="p0"]\') != null','Studio is a group destination')
+      const options=await js('[...'+q(project)+'.options].map(o=>o.value)')
+      assert.ok(options.every(id=>!id.startsWith('bot-home:')),'internal directories are never group destinations')
+      await set('bot-group-project','p0')
+      await wait(q(dialog+' summary')+'?.innerText.includes('+json(models.codex)+')','default project moderator')
+      await wait(q(by('bot-group-member-'+offline))+'?.disabled','offline group member cannot be selected')
+      await set('bot-group-text',textToSend)
+      for(const id of [first,second]){
+        const member=by('bot-group-member-'+id)
+        await ready(member)
+        const pressed=q(member)+'.getAttribute("aria-pressed")==="true"'
+        if(!await js(pressed))await click(member)
+        await wait(pressed,'selected new group member '+id)
+        if(id===first)assert.ok(await js(q(start)+'.disabled'),'one guest is insufficient for a new group')
+      }
+      await wait('!'+q(start)+'.disabled','complete group form')
+      for(const control of [dialog,project,start,by('bot-group-text')])await noOverflow(control)
+    }
+    const threadIds=async()=>(await workspace()).threads.map(t=>t.id).sort()
+    const initial=await threadIds(), before=calls().length
+    await prepare()
+    await snap('new-group-dialog-zh')
+    await press('bot-group-cancel')
+    await wait('!('+visible(dialog)+')','new group cancelled')
+    assert.deepEqual(await threadIds(),initial,'cancel must not leave a blank thread')
+    assert.equal(calls().length,before,'cancel must not launch any CLI')
+    await prepare()
+    assert.deepEqual(await threadIds(),initial,'only confirmation may create a thread')
+    await press('bot-group-start')
+    await wait('!('+visible(dialog)+')','new group started')
+    const added=async()=>(await workspace()).threads.filter(t=>!initial.includes(t.id))
+    await wait(async()=>(await added()).length>0,'new group thread')
+    const [created]=await added()
+    assert.equal(created.projectId,'p0')
+    await groupDone(created.id)
+    const transcript=await checkGroup(created.id,before,first,second)
+    assert.equal(transcript[0].content,textToSend)
+    assert.deepEqual(await threadIds(),[...initial,created.id].sort(),'exactly one new project thread')
+    await ready('.app-project-group:has(.app-project-row[data-project-id="p0"]) .app-thread-select[aria-current=page]')
+    await snap('new-group-result-zh')
+    pass('AC-BOT-008 · sidebar cancellation has no side effects, one new project discussion runs with a general host and two distinct same-model bots, no private memory')
+  }
+
+  try {
+    await load()
+    if(phase==='create')await create()
+    else if(phase==='restore')await restore()
+    else await sidebarGroup()
+    assert.deepEqual(errors,[],'renderer errors')
+    save('passed')
+    app.exit(0)
+  } catch(error){
+    console.error(error.stack,errors)
+    if(win&&!win.isDestroyed()){
+      await snap('failure').catch(()=>{})
+      console.log(await js('document.body.innerText.slice(-1200)').catch(()=>null))
+    }
+    save('failed',String(error))
+    app.exit(1)
+  }
+}
+
+if(process.versions.electron)inElectron().catch(error=>{console.error(error);process.exit(1)})
+else runDesktop()

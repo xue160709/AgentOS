@@ -1,3 +1,5 @@
+import { BotRemember } from '../bots/BotPicker'
+import { BotAvatar } from '../bots/BotRail'
 /**
  * 会话条目渲染（助手 Markdown、工具卡、思考、活动）。
  * Timeline renderer for messages, tool chips, thinking, and agent activity rows.
@@ -623,6 +625,8 @@ const ChatMessage = memo(function ChatMessage({
     <article className={`chat-message chat-message--${item.role} chat-message--${item.status}`} data-transcript-item-id={item.id}>
       <div className="chat-message__stack">
         {item.group?.speaker&&<GroupSpeaker group={item.group}/>}
+        {item.bot && !item.group && item.role === 'assistant' &&
+          <span className="bot-speaker"><BotAvatar bot={item.bot} />{item.bot.name}</span>}
         {durationLabel || showOutcome ? (
           <span className="chat-message__duration" title={durationLabel ? t('chat.responseDurationTitle') : undefined}>
             <span>{t(responseLabelKey(item.status))}</span>
@@ -645,6 +649,7 @@ const ChatMessage = memo(function ChatMessage({
             >
               <IconInline name="copy" />
             </button>
+            {!readOnly && item.bot && <BotRemember item={item} />}
             {!readOnly && item.role === 'assistant' ? (
               <button
                 type="button"

@@ -210,6 +210,17 @@ test('voice transcript, quote, typing indicator and received attachment URL boun
   assert.deepEqual(events,[1,2])
   assert.equal(incoming(account(),{...msg,item_list:[{...msg.item_list[0],ref_msg:{title:'prior'}}]}),'[引用] prior\nhello')
 })
+const noticeThread = (id='t', projectId='p', extras={}) =>
+  ({id,projectId,title:id,chatState:{items:[]},...extras})
+const noticeRun = (thread,phase='succeeded') => ({
+  projectId:thread.projectId,threadId:thread.id,requestId:'run-'+thread.id,phase,finishedAt:Date.now()
+})
+const noticePrompt = thread => ({
+  projectId:thread.projectId,threadId:thread.id,requestId:'ask-'+thread.id,promptId:'prompt-'+thread.id,
+  createdAt:Date.now(),kind:'question',ownerWebContentsId:7,
+  payload:{kind:'question',permissionRequestId:'ask-'+thread.id,
+    questions:[{question:'Question '+thread.title,multiSelect:false,options:[{label:'Choice '+thread.title}]}]}
+})
 test('notifications are opt-in, deduplicated and summarized once; single choice cannot approve tools',async t=>{
   const sent=[],answers=[]
   const f=fixture(t,async(url,opts)=>{
@@ -221,7 +232,7 @@ test('notifications are opt-in, deduplicated and summarized once; single choice 
   const service=f.service.notices
   const p={projectId:'p',threadId:'t',requestId:'r',promptId:'q',createdAt:Date.now(),kind:'question',ownerWebContentsId:7,
     payload:{kind:'question',permissionRequestId:'q',questions:[{question:'Color?',multiSelect:false,options:[{label:'Red'},{label:'Blue'}]}]}}
-  const event={snapshot:{projectId:'p',project:{name:'sample'},threads:[],runs:[{requestId:'r',phase:'succeeded',finishedAt:Date.now()}],
+  const event={snapshot:{projectId:'p',project:{id:'p',name:'sample'},threads:[noticeThread()],runs:[noticeRun(noticeThread())],
     pendingPrompts:[p,{...p,promptId:'tool',kind:'permission'},{...p,promptId:'other',ownerWebContentsId:8}],routeGeneration:1}}
   service.observe(event,7)
   assert.equal(sent.length,0)
@@ -250,7 +261,7 @@ test('a resolved or expired question cannot be answered from WeChat',async t=>{
   const notices=f.service.notices
   const p={projectId:'p',threadId:'t',requestId:'r',promptId:'q',createdAt:Date.now(),kind:'question',ownerWebContentsId:7,
     payload:{kind:'question',permissionRequestId:'q',questions:[{question:'Color?',multiSelect:false,options:[{label:'Red'}]}]}}
-  const observe=pendingPrompts=>notices.observe({snapshot:{projectId:'p',project:{name:'sample'},runs:[],pendingPrompts,routeGeneration:1}},7)
+  const observe=pendingPrompts=>notices.observe({snapshot:{projectId:'p',project:{id:'p',name:'sample'},threads:[noticeThread()],runs:[],pendingPrompts,routeGeneration:1}},7)
   observe([p])
   await until(()=>sent.length===1)
   observe([])
@@ -260,6 +271,79 @@ test('a resolved or expired question cannot be answered from WeChat',async t=>{
   notices.tick(new Date(Date.now()+601000))
   await notices.respond(sent[1].match(/选择 [a-f0-9]{8} 1/)[0])
   assert.equal(answers.length,0)
+})
+test('Bot homes, project Bots and Bot groups never enter WeChat tasks, questions or daily totals',async t=>{
+  const sent=[]
+  const f=fixture(t,async(url,opts)=>{
+    if(url.endsWith('getupdates'))return pending(opts.signal)
+    sent.push(JSON.parse(opts.body).msg.item_list[0].text_item.text)
+    return json({})
+  },{...account(),context:'ctx',prefs:{questions:true,tasks:true,daily:true,time:'00:00'}})
+  f.action('login')
+  const notices=f.service.notices
+  const bot={id:'demo',name:'BOT_PRIVATE'}
+  const message=fields=>({chatState:{items:[{type:'message',...fields}]}})
+  const normal=noticeThread('normal')
+  const ordinaryGroup=noticeThread('model-group','p',message({group:{host:pick,members:[pick]}}))
+  const hidden=[
+    noticeThread('BOT_PRIVATE-active','p',{bot:{active:bot,participants:[bot]}}),
+    noticeThread('BOT_PRIVATE-former','p',{bot:{participants:[bot]}}),
+    noticeThread('BOT_PRIVATE-history','p',message({bot})),
+    noticeThread('BOT_PRIVATE-host','p',message({group:{host:{...pick,bot},members:[pick]}})),
+    noticeThread('BOT_PRIVATE-member','p',message({group:{host:pick,members:[{...pick,bot}]}})),
+    noticeThread('BOT_PRIVATE-copy','p',message({group:{host:pick,members:[pick],speaker:{...pick,bot},copied:true}})),
+  ]
+  const observe=(projectId,name,threads,candidates=threads)=>notices.observe({snapshot:{
+    projectId,project:{id:projectId,name},threads,routeGeneration:1,
+    runs:candidates.map(thread=>noticeRun(thread,thread.id.startsWith('BOT_PRIVATE')?'failed':'succeeded')),
+    pendingPrompts:candidates.map(noticePrompt)
+  }},7)
+  observe('bot-home:demo','BOT_PRIVATE-home',[noticeThread('BOT_PRIVATE-chat','bot-home:demo')])
+  notices.task({thread:{projectId:'bot-home:demo'},projectPath:'/demo',task:{title:'BOT_PRIVATE-task'},
+    runtime:{status:'done',requestId:'BOT_PRIVATE-plugin',updatedAt:new Date().toISOString()}})
+  assert.equal(f.saved().events,undefined)
+  assert.equal(f.saved().daily,undefined)
+  const threads=[normal,ordinaryGroup,...hidden]
+  observe('p','project',threads,[...threads,noticeThread('BOT_PRIVATE-missing')])
+  notices.tick()
+  await until(()=>sent.some(text=>text.includes('今日汇总')))
+  assert.equal(sent.length,5)
+  assert.match(sent[0],/任务完成 · normal/)
+  assert.match(sent[1],/任务完成 · model-group/)
+  assert.match(sent[2],/Question normal/)
+  assert.match(sent[3],/Choice model-group/)
+  assert.match(sent[4],/已完成 2 项，失败 0 项/)
+  assert.deepEqual(f.saved().events,['run-normal','run-model-group','q:prompt-normal','q:prompt-model-group'])
+  assert.doesNotMatch(JSON.stringify([sent,f.updates]),/BOT_PRIVATE/)
+})
+test('switching a project chat to a Bot revokes both delivered choices and queued questions',async t=>{
+  const sent=[],answers=[]
+  const f=fixture(t,async(url,opts)=>{
+    if(url.endsWith('getupdates'))return pending(opts.signal)
+    sent.push(JSON.parse(opts.body).msg.item_list[0].text_item.text)
+    return json({})
+  },{...account(),context:'ctx',prefs:{questions:true}},undefined,{respond:async a=>{answers.push(a);return true}})
+  f.action('login')
+  const notices=f.service.notices
+  const first=noticeThread('first'),queued=noticeThread('queued'),other=noticeThread('other')
+  const observe=(threads,pendingPrompts)=>notices.observe({snapshot:{
+    projectId:'p',project:{id:'p',name:'project'},threads,runs:[],pendingPrompts,routeGeneration:1
+  }},7)
+  const p=noticePrompt(first),q=noticePrompt(queued)
+  observe([first],[p])
+  await until(()=>sent.length===1)
+  observe([first,queued],[p,q])
+  const bot={id:'demo',name:'demo'}
+  const bound=thread=>({...thread,bot:{active:bot,participants:[bot]}})
+  observe([bound(first),bound(queued),other],[p,q,noticePrompt(other)])
+  await until(()=>sent.some(text=>text.includes('Question other')))
+  assert.equal(sent.length,2)
+  assert.doesNotMatch(JSON.stringify(f.updates),/Question queued/)
+  assert.match(await notices.respond(sent[0].match(/选择 [a-f0-9]{8} 1/)[0]),/不可用/)
+  assert.equal(answers.length,0)
+  await notices.respond(sent[1].match(/选择 [a-f0-9]{8} 1/)[0])
+  assert.equal(answers.length,1)
+  assert.equal(answers[0].threadId,'other')
 })
 test('screenshot cancellation, upload size cap and send failure are visible without a false success',async t=>{
   let choices=0

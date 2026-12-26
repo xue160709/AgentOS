@@ -1,3 +1,4 @@
+import { isBotHome } from '../bot-profiles'
 import type { ChatModelPick } from '../claude-chat-types'
 import type { ProjectChatClientEvent, ProjectChatSnapshot, ProjectChatThreadSnapshot, ProjectChatTranscriptItem } from '../project-chat-contract'
 import type {
@@ -169,12 +170,20 @@ export function applyProjectChatSnapshot<S extends WorkspaceMetadataState>(
   ) {
     return state
   }
-  return {
+  const next = {
     ...state,
     workspaceRevision: Math.max(state.workspaceRevision, snapshot.workspaceRevision),
     projects: state.projects.map((candidate) => candidate.id === snapshot.projectId ? project : candidate),
     threads: [...state.threads.filter((thread) => thread.projectId !== snapshot.projectId), ...nextThreads],
   } as S
+  // A broker archive can remove the last private row while the renderer still
+  // points at it. Reconcile both IDs, so the sidebar, composer and search agree.
+  if (isBotHome(snapshot.projectId) && state.activeProjectId === snapshot.projectId && state.activeThreadId &&
+      !nextThreads.some(t => t.id === state.activeThreadId && !t.archivedAt)) {
+    const remaining = latestVisibleThread(next, snapshot.projectId)
+    return restoreWorkspaceSessionState({ ...next, activeThreadId: remaining?.id ?? '' })
+  }
+  return next
 }
 
 /** 只忽略 `updatedAt` 与 workspaceRevision；标题、置顶、归档、增删线程都算真实变化。 */
@@ -201,6 +210,7 @@ function sameProjectionExceptTimestamps(
     if (
       previous.id !== next.id ||
       previous.title !== next.title ||
+      (previous.bot !== next.bot && JSON.stringify(previous.bot) !== JSON.stringify(next.bot)) ||
       (previous.creationSource?.kind === 'user' && next.creationSource?.kind === 'user' &&
         (previous.creationSource.parentThreadId !== next.creationSource.parentThreadId ||
         previous.creationSource.originThreadId !== next.creationSource.originThreadId)) ||
@@ -223,6 +233,7 @@ function projectChatThreadToWorkspaceThread(thread: ProjectChatThreadSnapshot): 
     id: thread.id,
     projectId: thread.projectId,
     title: thread.title,
+    ...(thread.bot && { bot: thread.bot }),
     purpose: thread.purpose,
     homePluginSlug: thread.homePluginSlug,
     skillCommand: thread.skillCommand,
@@ -271,21 +282,27 @@ export function restoreWorkspaceSessionState<S extends WorkspaceMetadataState>(s
     return { ...state, activeProjectId: '', activeThreadId: '' } as S
   }
 
-  const activeProject = state.projects.find((project) => project.id === state.activeProjectId)
+  // A private chat can be restored and archived like any other thread, but
+  // its internal working directory does not have a selectable project home.
+  const projects = state.projects.filter(project => !isBotHome(project.id) ||
+    (project.id === state.activeProjectId && state.activeThreadId &&
+      state.threads.some(thread => thread.projectId === project.id && !thread.archivedAt)))
+  const activeProject = projects.find((project) => project.id === state.activeProjectId)
   // A linked project has its own home and can have other usable folders.
   // Keep it selected so an offline primary can be repaired in its settings.
   const project =
-    activeProject && (!activeProject.pathMissing || activeProject.space)
+    activeProject && (!activeProject.pathMissing || activeProject.space || isBotHome(activeProject.id))
       ? activeProject
-      : state.projects.find((candidate) => !candidate.pathMissing) ??
+      : projects.find((candidate) => !candidate.pathMissing) ??
         activeProject ??
-        state.projects[0]
+        projects[0]
 
   if (!project) {
     return { ...state, activeProjectId: '', activeThreadId: '' } as S
   }
 
-  const requestedProjectHome = state.activeThreadId === ''
+  const requestedProjectHome = state.activeThreadId === '' ||
+    (isBotHome(state.activeProjectId) && state.activeProjectId !== project.id)
   const activeThread = requestedProjectHome
     ? undefined
     : state.threads.find(
@@ -444,7 +461,7 @@ export class WorkspaceSession {
   }
 
   selectProject<S extends WorkspaceMetadataState>(state: S, projectId: string): S {
-    if (!state.projects.some((project) => project.id === projectId)) return state
+    if (isBotHome(projectId) || !state.projects.some((project) => project.id === projectId)) return state
     return withActiveWorkspaceTab({
       ...state,
       activeProjectId: projectId,
@@ -453,7 +470,7 @@ export class WorkspaceSession {
   }
 
   addThread<S extends WorkspaceMetadataState>(state: S, input: AddWorkspaceThreadInput): S {
-    if (!state.projects.some((project) => project.id === input.projectId)) return state
+    if (isBotHome(input.projectId) || !state.projects.some((project) => project.id === input.projectId)) return state
     if (state.threads.some((thread) => thread.id === input.id)) return state
     const timestamp = input.createdAt ?? this.now()
     const thread: ThreadMetadata & { chatState?: ChatState } = {
@@ -518,6 +535,9 @@ export class WorkspaceSession {
 
     const nextState = { ...state, threads } as S
     const nextActive = latestVisibleThread(nextState, current.projectId)
+    if (!nextActive && isBotHome(current.projectId)) {
+      return this.restore({ ...nextState, activeThreadId: '' })
+    }
     return {
       ...nextState,
       activeProjectId: current.projectId,
@@ -613,7 +633,7 @@ export class WorkspaceSession {
   }
 
   setProjectHomeViewMode<S extends WorkspaceMetadataState>(state: S, projectId: string, mode: 'overview' | 'runtime'): S {
-    if (!state.projects.some((project) => project.id === projectId)) return state
+    if (isBotHome(projectId) || !state.projects.some((project) => project.id === projectId)) return state
     return { ...state, projectHomeViewModes: { ...state.projectHomeViewModes, [projectId]: mode } } as S
   }
 
@@ -668,6 +688,7 @@ export class WorkspaceSession {
   }
 
   toggleProjectCollapsed<S extends WorkspaceMetadataState>(state: S, projectId: string): S {
+    if (isBotHome(projectId)) return state
     const collapsedProjectIds = new Set(state.sidebarPrefs.collapsedProjectIds)
     if (collapsedProjectIds.has(projectId)) collapsedProjectIds.delete(projectId)
     else collapsedProjectIds.add(projectId)
@@ -721,10 +742,11 @@ export class WorkspaceSession {
     const project =
       state.projects.find((item) => item.id === input.thread.projectId) ??
       state.projects.find((item) => sameProjectPath(item.path, input.projectPath))
-    if (!project) return state
+    if (!project || isBotHome(project.id)) return state
 
     const timestamp = this.now()
     const existing = state.threads.find((thread) => thread.id === input.thread.id)
+    if (existing?.bot || isBotHome(existing?.projectId)) return state
     const title = input.thread.title || input.title
     if (existing) {
       const updatedAt = Math.max(existing.updatedAt, input.thread.updatedAt || timestamp)

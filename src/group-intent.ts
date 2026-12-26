@@ -1,18 +1,19 @@
-import type { ChatModelPick } from './claude-chat-types'
-import { backendDisplayName, modelPickKey, sameModelTarget } from './model-pick'
+import { participantKey, sameParticipant, type GroupParticipant } from './group-members'
+import { backendDisplayName } from './model-pick'
 import { speakerName } from './group-chat'
 
 export type InviteIntent = {
-  targets: ChatModelPick[]
-  unresolved: { name: string; choices: ChatModelPick[] }[]
+  targets: GroupParticipant[]
+  unresolved: { name: string; choices: GroupParticipant[] }[]
   branch?: boolean
   leave?: boolean
 }
 
-function unique(picks: ChatModelPick[]) {
-  return [...new Map(picks.map((p) => [modelPickKey(p), p])).values()]
+function unique(picks: GroupParticipant[]) {
+  return [...new Map(picks.map((p) => [participantKey(p), p])).values()]
 }
-function aliases(p: ChatModelPick) {
+function aliases(p: GroupParticipant) {
+  if (p.bot) return [p.bot.name.toLowerCase()]
   const names = [p.anthropicModel, speakerName(p), backendDisplayName(p.backendId), p.backendId ?? 'claude-code']
   if (p.backendId === 'antigravity') names.push('agy')
   if (p.backendId === 'deepseek-harness') names.push('deepseek', 'dsh')
@@ -109,18 +110,37 @@ export function redirectsDiscussion(text: string) {
   )
 }
 
+// 逐个匹配已知名字，支持中文、空格和标点。较短的同前缀名字不能冒领点名。
+function addresses(input: string, botNames: string[]) {
+  const names: string[] = []
+  let rest = input
+  while (rest.startsWith('@')) {
+    const tail = rest.slice(1)
+    const botName = botNames.find(
+      (name) =>
+        tail.startsWith(name) &&
+        /^(?:$|[,，、:：?!！？。\s]|请|看看|分析|继续|复核|回答|补充|你怎么看)/.test(tail.slice(name.length)),
+    )
+    const name = botName ?? /^([\w.-]+)(?=$|[,，、:：?!！？。\s]|[\u4e00-\u9fff])/.exec(tail)?.[1]
+    if (!name || (!botName && botNames.includes(name))) return
+    names.push(name)
+    rest = tail.slice(name.length).replace(/^[\s,，、]+/, '')
+  }
+  return names.length ? { names, rest } : undefined
+}
+
 // 只解析用户在输入框开头给出的邀请。模型输出、引用、代码与普通叙述不会触发派发。
 // 名称仅用于发现，跨 IPC 使用已配置的完整身份，不能让文本提供命令或会话参数。
 export function groupIntent(
   text: string,
-  catalog: ChatModelPick[],
-  roster: ChatModelPick[],
-  host: ChatModelPick | undefined,
+  catalog: GroupParticipant[],
+  roster: GroupParticipant[],
+  host: GroupParticipant | undefined,
   preferences: Record<string, string> = {},
 ): InviteIntent | undefined {
   const line = text.trim().split('\n')[0].trim().toLowerCase()
   if (!line || /^(?:\/|>|["'“「\x60]|假如|如果|不要|别|不必|不用|无需|请勿|先别)/.test(line)) return
-  const active = unique(roster.filter((p) => !sameModelTarget(host, p)))
+  const active = unique(roster.filter((p) => !sameParticipant(host, p)))
   const result: InviteIntent = { targets: [], unresolved: [] }
   if (
     active.length &&
@@ -128,16 +148,19 @@ export function groupIntent(
   )
     return { ...result, leave: true }
   if (declinedInvitation(text)) return
+  const botNames = [
+    ...new Set(
+      [...catalog, ...active, ...(host ? [host] : [])].flatMap((p) => (p.bot ? [p.bot.name.toLowerCase()] : [])),
+    ),
+  ].sort((a, b) => b.length - a.length)
   if (active.length) {
     const address =
       /^(?:请|让)?(?:你们|大家|各位|所有人)(?:都|一起|再|继续|也|来|接着|重新|可以|帮我|[,，、\s])*(?:聊聊|聊|讨论|交流|看看|看|想想|想|说说|说|评估|评|谈谈|谈|分析|复核|检查|回答|给|补充|提|比较|辩|考虑)/.exec(
         line,
       )
     if (address && !describesEarlierTurn(line.slice(address[0].length))) return { ...result, targets: active }
-    if (
-      /^@(?:all|所有人)(?=$|[，,.:：!?！？\s])/.test(line) &&
-      !describesEarlierTurn(line.replace(/^@(?:all|所有人)/, ''))
-    )
+    const broadcast = /^@(all|所有人)(?=$|[，,.:：!?！？\s])/.exec(line)
+    if (broadcast && !botNames.includes(broadcast[1]) && !describesEarlierTurn(line.slice(broadcast[0].length)))
       return { ...result, targets: active }
     if (
       /^(?:(?:everyone|all of you)[, ]+\s*(?:please\s+)?(?:review|answer|consider|continue|discuss|check|compare|summarize|weigh in|respond|verify|comment|share)\b|(?:discuss|continue) (?:again|together)\b)/.test(
@@ -161,9 +184,9 @@ export function groupIntent(
     /^(?:discuss (?:this )?with|ask|invite|talk to|consult)\s+([@\w.-]+(?:\s*(?:,|and|&)\s*[@\w.-]+)*)/i.exec(
       input,
     )
-  const addr = /^@([\w.-]+)(?=$|[,，、:：?!！？。\s]|[\u4e00-\u9fff])/.exec(input)
+  const addr = addresses(input, botNames)
   const directed =
-    /^([\w.-]+)[，,：:\s]*(?:你怎么看|怎么看|你来|请|展开|反驳|继续|回答|再说|补充|你觉得|你认为|你呢|说说|看看|解释|评估|复核|分析|来谈谈|来聊聊)/.exec(
+    /^([\p{L}\p{N}_.-]+?)[，,：:\s]*(?:你怎么看|怎么看|你来|请|展开|反驳|继续|回答|再说|补充|你觉得|你认为|你呢|说说|看看|解释|评估|复核|分析|来谈谈|来聊聊)/u.exec(
       input,
     )
   const branch =
@@ -173,7 +196,7 @@ export function groupIntent(
     )
   if (cn && describesEarlierTurn(request.slice(cn[0].length))) return
   if (directed && describesEarlierTurn(input.slice(directed[0].length))) return
-  if (addr && describesEarlierTurn(input.slice(addr[0].length))) return
+  if (addr && describesEarlierTurn(addr.rest)) return
   if (branch && describesEarlierTurn(input.slice(branch[0].length))) return
   let names: string[]
   if (branch) {
@@ -184,13 +207,13 @@ export function groupIntent(
       .split(/(?:和|与|跟|、|，|,|及|&|\band\b|\s)+/)
       .filter(Boolean)
       .map((s) => s.replace(/^@/, ''))
-  else if (addr) names = (input.match(/^@[\w.-]+(?:[\s,，、]+@[\w.-]+)*/)?.[0] ?? '').match(/[\w.-]+/g) ?? []
+  else if (addr) names = addr.names
   else if (directed && active.length) names = [directed[1]]
   else return
-  names = names.map((s) => s.replace(/\.+$/, ''))
-  if (!names.length || names.some((s) => !s || !/^[\w.-]+$/.test(s))) return
+  names = names.map((s) => (botNames.includes(s) ? s : s.replace(/\.+$/, '')))
+  if (!names.length || names.some((s) => !s || (!botNames.includes(s) && !/^[\w.-]+$/.test(s)))) return
   const pool = unique([...catalog, ...active]).filter(
-    (p) => !sameModelTarget(p, host) && (!scoped || p.backendId === 'antigravity'),
+    (p) => !sameParticipant(p, host) && (!scoped || p.backendId === 'antigravity'),
   )
   const requested = [...new Set(names)]
   for (const name of requested) {
@@ -199,8 +222,9 @@ export function groupIntent(
     if (!matches.length && host && aliases(host).includes(name) && (!scoped || host.backendId === 'antigravity'))
       continue
     const choices = member.length ? member : matches
-    const exact = choices.find((p) => modelPickKey(p) === preferences[name])
+    const exact = choices.find((p) => participantKey(p) === preferences[name])
     const chosen = choices.length === 1 ? choices[0] : exact
+    if (chosen?.bot && result.branch) return
     if (chosen) result.targets.push(chosen)
     else result.unresolved.push({ name, choices })
   }
@@ -214,4 +238,23 @@ export function groupIntent(
     return
   result.targets = unique(result.targets)
   return result
+}
+
+// 手动勾选后再点名，邀请名单保留，但本次只调明确指定的成员。
+// 未解析的 @ 不得意外扩大为整组派发。空数组仍代表用户选择了“只问主持”。
+export function groupRecipients(body: string, request?: InviteIntent, manual?: GroupParticipant[]) {
+  const addressed = !!manual?.length && /^\s*(?:(?:请|麻烦|帮我|请你|你)\s*)?@/.test(body)
+  const named =
+    !!manual?.length &&
+    !!request &&
+    !request.branch &&
+    (manual.some((p) => p.bot) ||
+      request.targets.some((p) => p.bot) ||
+      request.unresolved.some(({ choices }) => choices.some((p) => p.bot)))
+  const explicit = addressed || named || !manual
+  return {
+    targets: explicit ? (request?.targets ?? []) : manual,
+    unresolved: explicit ? (request?.unresolved ?? []) : [],
+    missing: addressed && !request,
+  }
 }

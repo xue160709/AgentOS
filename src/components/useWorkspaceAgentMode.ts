@@ -4,6 +4,7 @@
  */
 
 import { useCallback, useEffect, useState } from 'react'
+import { isBotHome } from '../bot-profiles'
 import { useI18n } from '../i18n/i18n'
 import type { AgentModeStatusResult } from '../desktop-types'
 import type { WorkspaceProject } from './types'
@@ -31,7 +32,7 @@ export function useWorkspaceAgentMode(project: WorkspaceProject) {
   useEffect(() => {
     setMessage('')
     const getAgentModeStatus = window.desktop?.getAgentModeStatus
-    if (!getAgentModeStatus) {
+    if (isBotHome(project.id) || !getAgentModeStatus) {
       setEnabled(false)
       setTodoEnabled(false)
       setMessage(t('workspace.agentModeUnavailable'))
@@ -45,12 +46,12 @@ export function useWorkspaceAgentMode(project: WorkspaceProject) {
         setTodoEnabled(false)
         setMessage(t('workspace.agentModeUnavailable'))
       })
-  }, [applyStatus, project.path, t, locale])
+  }, [applyStatus, project.id, project.path, t, locale])
 
   const enableAgentMode = useCallback(
     async (opts?: { onSuccess?: () => void }) => {
       const ensureAgentModeFiles = window.desktop?.ensureAgentModeFiles
-      if (!ensureAgentModeFiles) {
+      if (isBotHome(project.id) || !ensureAgentModeFiles) {
         setMessage(t('workspace.agentModeUnavailable'))
         return
       }
@@ -72,13 +73,13 @@ export function useWorkspaceAgentMode(project: WorkspaceProject) {
         setLoading(false)
       }
     },
-    [applyStatus, locale, project.path, t],
+    [applyStatus, locale, project.id, project.path, t],
   )
 
   const updateAgentModeState = useCallback(
     async (partial: { enabled?: boolean; todoEnabled?: boolean }) => {
       const setAgentModeState = window.desktop?.setAgentModeState
-      if (!setAgentModeState) {
+      if (isBotHome(project.id) || !setAgentModeState) {
         setMessage(t('workspace.agentModeUnavailable'))
         return false
       }
@@ -99,7 +100,7 @@ export function useWorkspaceAgentMode(project: WorkspaceProject) {
         setLoading(false)
       }
     },
-    [applyStatus, locale, project.path, t],
+    [applyStatus, locale, project.id, project.path, t],
   )
 
   return {

@@ -59,7 +59,7 @@ function makeHarness(initial = workspace(), options = {}) {
   }
   const store = options.store ?? { read: () => state, save: async (next) => { state = next; return state } }
   const broker = new ProjectChatBroker({
-    store, runner, preflight: options.preflight, now: options.now ?? (() => ++now), createId: options.createId ?? ((prefix) => `${prefix}-${++id}`),
+    store, runner, bots: options.bots, groupBusy: options.groupBusy, prepare: options.prepare, preflight: options.preflight, now: options.now ?? (() => ++now), createId: options.createId ?? ((prefix) => `${prefix}-${++id}`),
     broadcast: (event) => broadcasts.push(event), permissionMode: options.permissionMode, runExclusive: options.runExclusive, promptOwnerCandidates: options.promptOwnerCandidates, runtimeEditCoordinator: options.runtimeEditCoordinator,
   })
   return { broker, runner, broadcasts, state: () => state }
@@ -1036,4 +1036,306 @@ test('AC-PAPP-003 rewind keeps the original cwd and fails closed when a change l
   assert.equal((await rewind('outside')).ok, false)
   assert.equal(h.runner.rewinds.length, 1)
   assert.equal(h.runner.rewinds[0].cwd, primary)
+})
+
+const botModel = { backendId: 'codex', providerId: 'codex', anthropicModel: 'fixture-model' }
+const mainWindow = { mainWindow: true, projectRuntimePrompt: false }
+function botFixture() {
+  const a = { id: 'alpha', name: '策划', role: '产品', instructions: 'INSTRUCTION_ALPHA', modelPick: botModel, revision: 1 }
+  const b = { id: 'beta', name: '研究', role: '研究', instructions: 'INSTRUCTION_BETA', revision: 1 }
+  const bots = {
+    get: id => [a, b].find(bot => bot.id === id),
+    workspacePath: () => fs.realpathSync(tmpdir()),
+    context(id, project) {
+      const profile = this.get(id)
+      if (!profile || profile.archived) throw new Error('archived')
+      return { profile, instructions: profile.instructions, memory: 'SECRET_' + profile.id, stamp: profile.id + profile.revision + project.id }
+    },
+  }
+  return { bots, a, b }
+}
+
+test('AC-BOT-003/007 私聊只用主进程定位的工作目录，支持首启和多线程，普通创建/跨角色/分支不能绕过', async () => {
+  const { bots, a } = botFixture()
+  const h = makeHarness(null, { bots })
+  const { project, threadId } = await h.broker.createBotChat({ botId: a.id, title: '新对话', path: '/wrong' })
+  assert.equal(project.id, 'bot-home:alpha')
+  assert.equal(project.path, bots.workspacePath())
+  const route = { projectId: project.id, threadId, routeGeneration: 1 }
+  assert.equal((await h.broker.createThread({ ...route, title: '绕过', source: 'user' })).ok, false)
+  await assert.rejects(h.broker.bindBot({ ...route, botId: 'beta' }))
+  await assert.rejects(h.broker.bindBot(route))
+  await assert.rejects(h.broker.createDiscussionThreads(threadId, []))
+  assert.equal((await h.broker.submitRun({ ...route, text: '私聊' }, { projectRuntimePrompt: true })).ok, false)
+  const sent = await h.broker.submitRun({ ...route, text: '私聊' }, mainWindow)
+  assert.equal(sent.ok, true)
+  assert.equal(h.runner.submitted[0].cwd, project.path)
+  assert.deepEqual(h.runner.submitted[0].modelPick, botModel)
+  const user = h.state().threads[0].chatState.items[0]
+  assert.equal((await h.broker.forkThread({ ...route, messageId: user.id })).ok, false)
+  const second = await h.broker.createBotChat({ botId: a.id, title: '新对话' })
+  assert.notEqual(second.threadId, threadId)
+  assert.equal(h.state().projects.length, 1)
+  assert.equal(h.state().threads.length, 2)
+  assert.equal(h.state().threads[0].chatState.items.length, 0)
+  assert.equal(h.state().threads[1].title, '私聊')
+  assert.doesNotMatch(JSON.stringify([h.state(), h.broadcasts, h.runner.submitted]), /INSTRUCTION_|SECRET_/)
+})
+
+test('AC-BOT-004/005/006 项目切换同型号身份保留一个线程、公开历史和署名，剥离摘要，重发及切回通用恢复模型', async () => {
+  const { bots, a, b } = botFixture()
+  const h = makeHarness(workspace(), { bots })
+  const threadId = await createThread(h, '原项目')
+  const route = { projectId: 'project-1', threadId, routeGeneration: 1 }
+  const generalModel = { providerId: 'claude', anthropicModel: 'original' }
+  const chat = h.state().threads[0].chatState
+  chat.modelPick = generalModel
+  chat.sessionId = 'old-session'
+  chat.items.push({ type: 'message', id: 'old', role: 'assistant', content: '原来的公开回复', status: 'done' },
+    { type: 'context_compaction', id: 'handoff-1', status: 'done', summary: 'PRIVATE_DIGEST' })
+  await assert.rejects(h.broker.bindBot({ ...route, routeGeneration: 0, botId: a.id }))
+  await h.broker.bindBot({ ...route, botId: a.id })
+  const sent = await h.broker.submitRun({ ...route, text: '策划任务', handoffContext: 'UNTRUSTED' }, mainWindow)
+  assert.equal(sent.ok, true)
+  assert.equal(h.runner.submitted[0].sessionId, undefined)
+  assert.match(h.runner.submitted[0].handoffContext, /原来的公开回复/)
+  assert.doesNotMatch(h.runner.submitted[0].handoffContext, /PRIVATE_DIGEST|UNTRUSTED/)
+  await assert.rejects(h.broker.bindBot({ ...route, botId: b.id }))
+  h.broker.publish({ type: 'result', requestId: sent.value.requestId, result: '第一位的回复', sessionId: 'alpha-session' })
+  await h.broker.idle()
+  const snap = (await h.broker.getSnapshot(route.projectId)).value.threads[0]
+  assert.deepEqual(snap.bot.active, { id: a.id, name: a.name })
+  assert.equal(snap.bot.sessionStamp, undefined)
+  assert.equal(snap.chatState.items[0].bot, undefined)
+  assert.deepEqual(snap.chatState.items.slice(-2).map(item => item.bot), [snap.bot.active, snap.bot.active])
+  assert.doesNotMatch(JSON.stringify(snap), /PRIVATE_DIGEST|INSTRUCTION_|SECRET_/)
+  await h.broker.bindBot({ ...route, botId: b.id })
+  const next = await h.broker.submitRun({ ...route, text: '研究任务' }, mainWindow)
+  assert.equal(next.ok, true)
+  assert.equal(h.runner.submitted[1].sessionId, undefined)
+  assert.deepEqual(h.runner.submitted[1].modelPick, botModel)
+  assert.match(h.runner.submitted[1].handoffContext, /第一位的回复/)
+  h.broker.publish({ type: 'result', requestId: next.value.requestId, result: '第二位的回复', sessionId: 'beta-session' })
+  await h.broker.idle()
+  b.revision++
+  b.name = '研究员'
+  const changed = await h.broker.submitRun({ ...route, text: '新任务' }, mainWindow)
+  assert.equal(changed.ok, true)
+  assert.equal(h.runner.submitted[2].sessionId, undefined)
+  h.broker.publish({ type: 'result', requestId: changed.value.requestId, result: '新回复', sessionId: 'beta-fresh' })
+  await h.broker.idle()
+  const transcript = h.state().threads[0].chatState.items
+  assert.equal(transcript.at(-1).bot.name, '研究员')
+  assert.equal(transcript.at(-3).bot.name, '研究')
+  const edited = await h.broker.editAndSubmitRun({ ...route, messageId: transcript.at(-2).id, text: '编辑' }, mainWindow)
+  assert.equal(edited.ok, true)
+  h.broker.publish({ type: 'result', requestId: edited.value.requestId, result: '编辑后回复', sessionId: 'beta-edit' })
+  await h.broker.idle()
+  await h.broker.bindBot(route)
+  const [restored] = h.state().threads
+  assert.equal(h.state().threads.length, 1)
+  assert.equal(restored.id, threadId)
+  assert.equal(restored.bot.active, undefined)
+  assert.deepEqual(restored.bot.participants.map(p => p.id), ['alpha', 'beta'])
+  assert.deepEqual(restored.chatState.modelPick, generalModel)
+  assert.equal(restored.chatState.sessionId, undefined)
+  assert.equal(restored.chatState.items.at(-1).bot.id, b.id)
+  assert.equal((await h.broker.submitRun({ ...route, text: '通用' }, mainWindow)).ok, true)
+  assert.equal(Object.getOwnPropertySymbols(h.runner.submitted.at(-1)).length, 0)
+  assert.equal(h.state().threads[0].chatState.items.at(-1).bot, undefined)
+  assert.ok(h.runner.resets.length >= 4)
+})
+
+test('AC-BOT-005/009 已停用、归档、固定型号漂移和群聊忙时拒绝错误身份，显式重新绑定后可用', async () => {
+  const { bots, a } = botFixture()
+  let busy = true, disabled = false
+  const h = makeHarness(workspace(), { bots, groupBusy: () => busy, preflight: ({ modelPick }) => disabled && modelPick ? '已停用' : undefined })
+  const route = { threadId: await createThread(h, '原项目'), projectId: 'project-1', routeGeneration: 1 }
+  await assert.rejects(h.broker.bindBot({ ...route, botId: a.id }))
+  busy = false
+  disabled = true
+  await assert.rejects(h.broker.bindBot({ ...route, botId: a.id }), /已停用/)
+  disabled = false
+  await h.broker.bindBot({ ...route, botId: a.id })
+  const nextPick = { ...botModel, anthropicModel: 'new-model' }
+  assert.equal((await h.broker.setThreadModel({ ...route, modelPick: nextPick }, mainWindow)).ok, false)
+  assert.equal((await h.broker.submitRun({ ...route, text: 'x', modelPick: nextPick }, mainWindow)).ok, false)
+  a.archived = true
+  assert.equal((await h.broker.submitRun({ ...route, text: 'x' }, mainWindow)).ok, false)
+  a.archived = false
+  a.modelPick = nextPick
+  assert.equal((await h.broker.submitRun({ ...route, text: 'x' }, mainWindow)).ok, false)
+  assert.equal(h.runner.submitted.length, 0)
+  assert.equal(h.state().threads[0].chatState.items.length, 0)
+  await h.broker.bindBot({ ...route, botId: a.id })
+  assert.equal((await h.broker.submitRun({ ...route, text: 'x' }, mainWindow)).ok, true)
+  assert.deepEqual(h.runner.submitted[0].modelPick, nextPick)
+})
+
+test('AC-BOT-008 群聊复核主持身份，按 ID 留参与记录，同型号不混入普通模型或私有记忆', async () => {
+  const { bots, a, b } = botFixture()
+  const h = makeHarness(workspace(), { bots })
+  const route = { projectId: 'project-1', threadId: await createThread(h, '群聊'), routeGeneration: 1 }
+  const host = { ...botModel, bot: { id: a.id, name: a.name } }
+  const guest = { ...botModel, bot: { id: b.id, name: b.name } }
+  const start = {
+    op: 'append', threadId: route.threadId, expectedTail: '', host,
+    message: { type: 'message', id: 'ask', role: 'user', content: '讨论', status: 'done',
+      group: { kind: 'request', round: 'round', host, members: [guest], through: 0 } },
+  }
+  await assert.rejects(h.broker.commitGroup(start), /changed/)
+  await h.broker.bindBot({ ...route, botId: a.id })
+  await assert.rejects(h.broker.commitGroup({ ...start, host: guest }), /changed/)
+  await h.broker.commitGroup(start)
+  assert.deepEqual(h.state().threads[0].bot.participants, [host.bot, guest.bot])
+  await assert.rejects(h.broker.commitGroup({ ...start, op: 'exclude', host: guest, expectedTail: 'ask', round: 'round', pick: guest }), /changed/)
+  const sent = await h.broker.submitRun({ ...route, text: '群聊之后' }, mainWindow)
+  assert.equal(sent.ok, true)
+  const payload = h.runner.submitted[0]
+  assert.equal(payload.privateAudience, true)
+  assert.equal(payload[Object.getOwnPropertySymbols(payload)[0]].memory, '')
+  const another = makeHarness(workspace(), { bots })
+  const regular = await createThread(another, '普通主持')
+  await another.broker.commitGroup({ ...start, threadId: regular, host: botModel,
+    message: { ...start.message, group: { ...start.message.group, host: botModel } } })
+  assert.deepEqual(another.state().threads[0].chatState.modelPick, botModel)
+  assert.deepEqual(another.state().threads[0].bot.participants, [guest.bot])
+  assert.equal(another.state().threads[0].bot.active, undefined)
+})
+
+test('AC-BOT-005/007 项目弹窗不能启动、重提、改型号或复制角色，主窗口分支只沿用公开历史', async () => {
+  const { bots, b } = botFixture()
+  const h = makeHarness(workspace(), { bots })
+  const route = { projectId: 'project-1', threadId: await createThread(h, '角色分支'), routeGeneration: 1 }
+  await h.broker.bindBot({ ...route, botId: b.id, modelPick: botModel })
+  const thread = h.state().threads[0]
+  thread.bot.sessionStamp = 'stale'
+  thread.chatState.sessionId = 'native-secret'
+  thread.chatState.sessionBackendId = 'codex'
+  thread.chatState.items.push(
+    { type: 'context_compaction', id: 'handoff-old', status: 'done', summary: 'DO_NOT_TRANSFER' },
+    { type: 'message', id: 'q', role: 'user', status: 'done', content: '可见问题', bot: thread.bot.active },
+  )
+  const secondary = { projectRuntimePrompt: true }
+  assert.equal((await h.broker.forkThread({ ...route, messageId: 'q' }, secondary)).ok, false)
+  assert.equal((await h.broker.setThreadModel({ ...route, modelPick: botModel }, secondary)).ok, false)
+  assert.equal((await h.broker.submitRun({ ...route, text: 'x' }, secondary)).ok, false)
+  assert.equal((await h.broker.editAndSubmitRun({ ...route, messageId: 'q', text: 'y' }, secondary)).ok, false)
+  assert.equal((await h.broker.submitRun({ ...route, text: 'automatic' })).ok, false)
+  assert.equal(h.runner.submitted.length, 0)
+  assert.equal(h.state().threads.length, 1)
+  const fork = await h.broker.forkThread({ ...route, messageId: 'q' }, mainWindow)
+  assert.equal(fork.ok, true)
+  const child = h.state().threads[0]
+  assert.equal(child.bot.active.id, b.id)
+  assert.equal(child.bot.sessionStamp, undefined)
+  assert.equal(child.chatState.sessionId, undefined)
+  assert.doesNotMatch(JSON.stringify(child), /native-secret|DO_NOT_TRANSFER/)
+  const sent = await h.broker.submitRun({ ...route, threadId: child.id, text: '接着做' }, mainWindow)
+  assert.equal(sent.ok, true)
+  const payload = h.runner.submitted[0]
+  assert.match(payload.handoffContext, /可见问题/)
+  assert.doesNotMatch(payload.handoffContext, /native-secret|DO_NOT_TRANSFER/)
+  assert.equal(payload.privateAudience, true)
+  assert.equal(payload[Object.getOwnPropertySymbols(payload)[0]].memory, '')
+})
+
+test('AC-BOT-005 固定 dsh 的编辑重发在握手失败时保留原文，未授权窗口不触发握手', async () => {
+  const { bots, a } = botFixture()
+  a.modelPick = { backendId: 'deepseek-harness', providerId: 'deepseek-harness', anthropicModel: 'fixture' }
+  const prepared = []
+  const h = makeHarness(workspace(), { bots, prepare: async pick => { prepared.push(pick); return '握手失败' } })
+  const route = { projectId: 'project-1', threadId: await createThread(h, 'dsh'), routeGeneration: 1 }
+  await h.broker.bindBot({ ...route, botId: a.id })
+  const current = h.state().threads[0]
+  current.chatState.items.push({ type: 'message', id: 'q', role: 'user', status: 'done', content: '原文' })
+  const retry = { ...route, messageId: 'q', text: '替换' }
+  assert.equal((await h.broker.editAndSubmitRun(retry, { projectRuntimePrompt: true })).ok, false)
+  assert.equal(prepared.length, 0)
+  const rejected = await h.broker.editAndSubmitRun(retry, mainWindow)
+  assert.equal(rejected.ok, false)
+  assert.equal(rejected.error.message, '握手失败')
+  assert.deepEqual(prepared, [a.modelPick])
+  assert.equal(h.state().threads[0].chatState.items[0].content, '原文')
+  assert.equal(h.runner.submitted.length, 0)
+})
+
+test('AC-BOT-005/007 回滚检查助手、窗口和会话归属，切换身份后旧检查点永久失效', async () => {
+  const { bots, b } = botFixture()
+  const h = makeHarness(workspace(), { bots })
+  const route = { projectId: 'project-1', threadId: await createThread(h, '可回滚'), routeGeneration: 1 }
+  await h.broker.bindBot({ ...route, botId: b.id })
+  const sent = await h.broker.submitRun({ ...route, text: '修改' }, mainWindow)
+  const requestId = sent.value.requestId
+  h.broker.publish({ type: 'file_diff', requestId, changeSetId: 'edit', checkpointId: 'private-checkpoint', files: [] })
+  h.broker.publish({ type: 'result', requestId, sessionId: 'private-session', result: '完成' })
+  await h.broker.idle()
+  const diff = { ...route, changeSetId: 'edit' }
+  assert.equal((await h.broker.rewindFileDiff(diff, { projectRuntimePrompt: true })).ok, false)
+  b.revision++
+  assert.equal((await h.broker.rewindFileDiff(diff, mainWindow)).ok, false)
+  assert.equal(h.runner.rewinds.length, 0)
+  b.revision--
+  assert.equal((await h.broker.rewindFileDiff(diff, mainWindow)).ok, true)
+  const rewind = h.runner.rewinds[0]
+  assert.equal(rewind.sessionId, 'private-session')
+  assert.equal(rewind[Object.getOwnPropertySymbols(rewind)[0]], h.state().threads[0].bot.sessionStamp)
+  await h.broker.bindBot(route)
+  const historical = h.state().threads[0].chatState.items.find(item => item.type === 'file_diff')
+  assert.equal(historical.rewindable, false)
+  assert.equal(historical.checkpointId, undefined)
+  assert.equal((await h.broker.rewindFileDiff(diff, mainWindow)).ok, false)
+})
+
+test('AC-BOT-007 复制到其他线程的旧会话句柄不会被恢复，即使两边型号和身份相同', async () => {
+  const { bots, a } = botFixture()
+  const h = makeHarness(workspace(), { bots })
+  const route = { projectId: 'project-1', threadId: await createThread(h, '源'), routeGeneration: 1 }
+  await h.broker.bindBot({ ...route, botId: a.id })
+  const source = await h.broker.submitRun({ ...route, text: '原问题' }, mainWindow)
+  h.broker.publish({ type: 'result', requestId: source.value.requestId, sessionId: 'private-session', result: '公开回答' })
+  await h.broker.idle()
+  const original = structuredClone(h.state().threads[0])
+  for (const withBot of [false, true]) {
+    const copied = structuredClone(original)
+    copied.id = withBot ? 'copy-bot' : 'copy-plain'
+    if (!withBot) delete copied.bot
+    h.state().threads.push(copied)
+    const sent = await h.broker.submitRun({ ...route, threadId: copied.id, text: '新问题' }, mainWindow)
+    assert.equal(sent.ok, true)
+    assert.equal(h.runner.submitted.at(-1).sessionId, undefined)
+    assert.match(h.runner.submitted.at(-1).handoffContext, /公开回答/)
+    assert.ok(h.runner.resets.includes(copied.id))
+  }
+  assert.equal(h.state().threads[0].chatState.sessionId, 'private-session')
+})
+
+test('AC-BOT-007 队列中重新核对 Bot 身份，副窗口不能审批、终止、改写或归档，主窗口仍可正常操作', async () => {
+  const { bots, a } = botFixture()
+  const h = makeHarness(workspace(), { bots, promptOwnerCandidates: () => [7, 1] })
+  const route = { projectId: 'project-1', threadId: await createThread(h, '审批'), routeGeneration: 1 }
+  const other = { mainWindow: false, projectRuntimePrompt: false }
+  const binding = h.broker.bindBot({ ...route, botId: a.id })
+  const stalePin = h.broker.setThreadPinned({ ...route, pinned: true }, other)
+  await binding
+  assert.equal((await stalePin).error.code, 'sender-not-authorized')
+  assert.equal((await h.broker.archiveThread(route, other)).error.code, 'sender-not-authorized')
+  assert.equal((await h.broker.markFileDiffReviewed({ ...route, changeSetId: 'fake' }, other)).error.code, 'sender-not-authorized')
+  assert.equal((await h.broker.submitRun({ ...route, text: '伪造', mainWindow: true }, other)).ok, false)
+  const sent = await h.broker.submitRun({ ...route, text: '真实' }, mainWindow)
+  const requestId = sent.value.requestId
+  h.broker.publish({ type: 'permission_request', requestId, permissionRequestId: 'bot-approval',
+    toolUseId: 'tool', toolName: 'Write', title: 'Write', displayName: 'Write', description: 'private' })
+  await h.broker.idle()
+  const answer = { ...route, requestId, promptId: 'bot-approval', response: { permissionRequestId: 'bot-approval', behavior: 'allow' } }
+  assert.equal((await h.broker.answerPrompt(answer, 7, other)).error.code, 'sender-not-authorized')
+  assert.equal((await h.broker.cancelRun({ ...route, requestId }, other)).error.code, 'sender-not-authorized')
+  assert.equal((await h.broker.cancelManagedRun({ ...route, requestId })).ok, false)
+  assert.equal(h.runner.responses.length, 0)
+  assert.equal(h.runner.cancelled.length, 0)
+  h.broker.setPromptOwnerCandidates('bot-approval', [1])
+  assert.equal((await h.broker.answerPrompt(answer, 1, mainWindow)).ok, true)
+  assert.equal((await h.broker.cancelRun({ ...route, requestId }, mainWindow)).ok, true)
+  assert.equal(h.runner.responses.length, 1)
+  assert.deepEqual(h.runner.cancelled, [requestId])
 })

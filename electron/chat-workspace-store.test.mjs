@@ -528,3 +528,258 @@ test('AC-CHAT-005 cold start interrupts orphaned steps without affecting hot rea
     }
   })
 })
+
+const botRef = { id: 'planner', name: '林舟' }
+const previousBot = { id: 'reviewer', name: '旧称' }
+const botHome = { id: 'bot-home:planner', name: '林舟', path: '/private/bots/planner/work', createdAt: 1, updatedAt: 100 }
+
+function botWorkspace() {
+  const chat = createThread('chat', 100)
+  chat.bot = {
+    active: botRef, participants: [previousBot, botRef], sessionStamp: 'private-stamp',
+    previousModelPick: { backendId: 'codex', providerId: 'native', anthropicModel: 'gpt-model' },
+  }
+  chat.chatState = {
+    ...chat.chatState, cwd: '/project', sessionId: 'project-handle', sessionBackendId: 'codex',
+    items: [
+      { ...chat.chatState.items[0], bot: previousBot },
+      { type: 'message', id: 'reply', role: 'assistant', bot: previousBot, content: '以往建议', status: 'done' },
+      { type: 'message', id: 'new', role: 'user', bot: botRef, content: '改进建议', status: 'done' },
+      { type: 'message', id: 'pending', role: 'assistant', bot: botRef, content: '', status: 'streaming' },
+    ],
+  }
+  const direct = createThread('direct', 200)
+  direct.projectId = botHome.id
+  direct.bot = { active: botRef, participants: [botRef], sessionStamp: 'direct-stamp' }
+  Object.assign(direct.chatState, { cwd: botHome.path, sessionId: 'private-handle', sessionBackendId: 'claude-code' })
+  Object.assign(direct.chatState.items[0], { bot: botRef, content: 'independent conversation' })
+  const state = createWorkspaceState({ activeThreadId: chat.id, threads: [chat, direct, createThread('legacy', 90)] })
+  state.projects.push({ ...botHome })
+  return state
+}
+
+test('AC-BOT-003/004/009 restart preserves the sole project thread, authors, private chat and CLI identities', async () => {
+  const { ChatWorkspaceStore } = loadChatWorkspaceStore()
+  const { publicBotWorkspace, validatedWorkspaceMirror } = loadTsModule(resolve(testDir, './workspace-mirror-policy.ts'))
+  await withTempUserData(async dir => {
+    const state = botWorkspace()
+    const expected = structuredClone(state)
+    const [chat, direct] = state.threads
+    chat.bot.active = { ...chat.bot.active, memory: 'unsafe-memory' }
+    chat.bot.previousModelPick.accessToken = 'unsafe-token'
+    chat.chatState.items[0].bot = { ...previousBot, instructions: 'unsafe-instructions' }
+    const store = new ChatWorkspaceStore(dir)
+    await store.save(state)
+    const json = readFileSync(join(dir, 'chat-workspace.json'), 'utf8')
+    assert.doesNotMatch(json, /unsafe-/)
+    const restart = new ChatWorkspaceStore(dir).read()
+    assert.deepEqual(restart.threads.find(t => t.id === 'chat').bot, expected.threads[0].bot)
+    assert.equal(restart.threads.find(t => t.id === 'chat').chatState.items.at(-1).status, 'cancelled')
+    assert.equal(restart.threads.find(t => t.id === 'legacy').bot, undefined)
+    const projection = publicBotWorkspace(restart)
+    assert.doesNotMatch(JSON.stringify(projection), /private-stamp|direct-stamp|private-handle|project-handle/)
+    const checked = validatedWorkspaceMirror(projection, restart)
+    assert.deepEqual(checked.threads.find(t => t.id === 'chat').bot, expected.threads[0].bot)
+    assert.equal(checked.threads.find(t => t.id === 'direct').chatState.sessionId, 'private-handle')
+    const archived = checked.threads.find(t => t.id === 'chat')
+    archived.archivedAt = 300
+    archived.bot = { participants: archived.bot.participants }
+    archived.chatState.sessionId = undefined
+    archived.chatState.sessionBackendId = undefined
+    await store.save(checked)
+    if (hasSqlite()) {
+      const db = join(dir, 'chat-workspace.sqlite')
+      const rollout = execFileSync('sqlite3', [db, "SELECT rollout_path FROM threads WHERE id = 'chat';"], { encoding: 'utf8' }).trim()
+      assert.ok(rollout.startsWith(join(dir, 'chat-sessions')))
+      const text = readFileSync(rollout, 'utf8')
+      assert.doesNotMatch(text, /unsafe-/)
+      assert.deepEqual(JSON.parse(text.split('\n')[0]).payload.bot, archived.bot)
+      await rm(join(dir, 'chat-workspace.json'))
+    }
+    const cold = new ChatWorkspaceStore(dir)
+    const recovered = cold.read()
+    assert.equal(recovered.threads.length, 3)
+    const original = recovered.threads.find(t => t.id === 'chat')
+    assert.equal(original.archivedAt, 300)
+    assert.deepEqual(original.bot, archived.bot)
+    assert.deepEqual(original.chatState.items.map(item => item.bot), [previousBot, previousBot, botRef, botRef])
+    const restoredPrivate = recovered.threads.find(t => t.id === direct.id)
+    assert.deepEqual(restoredPrivate.bot, direct.bot)
+    assert.equal(restoredPrivate.chatState.sessionId, 'private-handle')
+    assert.equal(restoredPrivate.chatState.sessionBackendId, 'claude-code')
+    assert.equal(cold.searchChatHistory(botHome.id, 'independent conversation').items[0]?.threadId, direct.id)
+  })
+})
+
+test('AC-BOT-009 existing SQLite workspaces gain nullable bot metadata without losing legacy sessions', { skip: !hasSqlite() }, async () => {
+  const { ChatWorkspaceStore } = loadChatWorkspaceStore()
+  await withTempUserData(async dir => {
+    const old = createWorkspaceState()
+    old.threads[0].chatState.sessionId = 'ordinary'
+    await new ChatWorkspaceStore(dir).save(old)
+    const db = join(dir, 'chat-workspace.sqlite')
+    execFileSync('sqlite3', [db, 'ALTER TABLE threads DROP COLUMN bot_json;'])
+    await rm(join(dir, 'chat-workspace.json'))
+    const recovered = new ChatWorkspaceStore(dir).read()
+    assert.equal(recovered.threads[0].chatState.sessionId, 'ordinary')
+    assert.equal(recovered.threads[0].bot, undefined)
+    assert.match(execFileSync('sqlite3', [db, 'PRAGMA table_info(threads);'], { encoding: 'utf8' }), /bot_json/)
+  })
+})
+
+test('AC-BOT-007 mirror rejects forged homes, bindings, contributions, session handles and cross-project moves', () => {
+  const { validatedWorkspaceMirror } = loadTsModule(resolve(testDir, './workspace-mirror-policy.ts'))
+  const state = botWorkspace()
+  assert.throws(() => validatedWorkspaceMirror(state, null))
+  for (const mutate of [
+    s => { s.projects[1].path = '/other' },
+    s => { s.projects.push({ ...s.projects[1], path: '/other' }) },
+    s => { s.projects.pop() },
+    s => { s.threads[0].bot.active = previousBot },
+    s => { s.threads[0].bot.participants.pop() },
+    s => { s.threads[0].bot.sessionStamp = 'spoof' },
+    s => { delete s.threads[0].bot },
+    s => { s.threads[0].chatState.items[1].bot.name = '篡改' },
+    s => { s.threads[0].chatState.items[3].content = 'forged' },
+    s => { s.threads[0].chatState.items.pop() },
+    s => { s.threads[0].chatState.sessionId = 'foreign-handle' },
+    s => { s.threads[0].chatState.cwd = '/other' },
+    s => { s.threads[1].projectId = 'project-1' },
+    s => { s.threads[2].projectId = botHome.id },
+    s => { s.threads[2].chatState.sessionId = 'private-handle' },
+    s => { s.threads[2].chatState.sessionId = 'retired-private-handle' },
+    s => { s.threads[2].chatState.items[0].bot = botRef },
+    s => { s.threads[2].bot = { participants: [botRef] } },
+  ]) {
+    const proposed = structuredClone(state)
+    mutate(proposed)
+    assert.throws(() => validatedWorkspaceMirror(proposed, state), String(mutate))
+  }
+  const projection = structuredClone(state)
+  for (const thread of projection.threads.filter(t => t.bot)) {
+    delete thread.bot.sessionStamp
+    delete thread.chatState.sessionId
+    delete thread.chatState.sessionBackendId
+    delete thread.chatState.cwd
+  }
+  projection.activeProjectId = botHome.id
+  projection.activeThreadId = 'direct'
+  const trusted = validatedWorkspaceMirror(projection, state)
+  assert.equal(trusted.activeThreadId, 'direct')
+  assert.equal(trusted.threads[1].chatState.cwd, botHome.path)
+  assert.equal(trusted.threads[0].chatState.sessionId, 'project-handle')
+  assert.equal(trusted.threads[1].bot.sessionStamp, 'direct-stamp')
+})
+
+test('AC-BOT-004/009 broker projection updates identity even on deferred deltas and restores only actual private chats', () => {
+  const { applyProjectChatSnapshot, WorkspaceSession } = loadTsModule(resolve(testDir, '../src/components/workspace-session.ts'))
+  const state = botWorkspace()
+  const session = new WorkspaceSession({ now: () => 400 })
+  state.projects.reverse()
+  state.workspaceRevision = 1
+  const selected = session.selectThread(state, 'direct')
+  assert.equal(session.restore(selected).activeThreadId, 'direct')
+  assert.equal(session.archiveThread(selected, 'direct').activeProjectId, 'project-1')
+  assert.equal(session.restore({ ...selected, activeThreadId: '' }).activeProjectId, 'project-1')
+  const stale = structuredClone(selected)
+  stale.threads.find(t => t.id === 'direct').archivedAt = 400
+  assert.equal(session.restore(stale).activeThreadId, '')
+  const projectThreads = state.threads.filter(t => t.projectId === 'project-1')
+  const updated = applyProjectChatSnapshot(state, {
+    projectId: 'project-1', project: state.projects[1], workspaceRevision: 2,
+    threads: [{ ...projectThreads[0], bot: { participants: [previousBot, botRef] } }, projectThreads[1]],
+  }, { deferTimestampOnlyUpdates: true })
+  assert.notEqual(updated, state)
+  const chat = updated.threads.find(t => t.id === 'chat')
+  assert.deepEqual(chat.bot, { participants: [previousBot, botRef] })
+  assert.deepEqual(chat.chatState.items[1].bot, previousBot)
+})
+
+test('AC-BOT-007/009 a newer renderer cache cannot erase Main identities or install private homes on a fresh workspace', async (t) => {
+  const { loadChatWorkspaceState } = loadTsModule(resolve(testDir, '../src/chat-workspace-persistence.ts'))
+  const saved = []
+  let main = { ...botWorkspace(), workspaceRevision: 5 }
+  let cached = { ...createWorkspaceState(), workspaceRevision: 50 }
+  const oldWindow = Object.getOwnPropertyDescriptor(globalThis, 'window')
+  const oldStorage = Object.getOwnPropertyDescriptor(globalThis, 'localStorage')
+  t.after(() => {
+    if (oldWindow) Object.defineProperty(globalThis, 'window', oldWindow)
+    else delete globalThis.window
+    if (oldStorage) Object.defineProperty(globalThis, 'localStorage', oldStorage)
+    else delete globalThis.localStorage
+  })
+  Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: { getItem: () => JSON.stringify(cached) } })
+  Object.defineProperty(globalThis, 'window', { configurable: true, value: { desktop: {
+    getChatWorkspace: async () => main, saveChatWorkspace: async state => { saved.push(state) },
+  } } })
+  const restored = await loadChatWorkspaceState()
+  assert.equal(restored.threads.find(t => t.id === 'chat').bot.active.id, 'planner')
+  assert.equal(saved.length, 0)
+  main = null
+  cached = botWorkspace()
+  const migrated = await loadChatWorkspaceState()
+  assert.deepEqual(migrated.projects.map(p => p.id), ['project-1'])
+  assert.deepEqual(migrated.threads.map(t => t.id), ['legacy'])
+  assert.ok(saved.length)
+  assert.doesNotMatch(JSON.stringify(saved), /private-stamp|private-handle|bot-home:/)
+})
+
+test('AC-BOT-007/009 rollout metadata cannot resume another identity even with corrupted SQLite bot metadata', { skip: !hasSqlite() }, async () => {
+  const { ChatWorkspaceStore } = loadChatWorkspaceStore()
+  await withTempUserData(async dir => {
+    await new ChatWorkspaceStore(dir).save(botWorkspace())
+    const db = join(dir, 'chat-workspace.sqlite')
+    const sql = statement => execFileSync('sqlite3', [db, statement], { encoding: 'utf8' }).trim()
+    const rollout = sql("SELECT rollout_path FROM threads WHERE id = 'chat';")
+    const original = readFileSync(rollout, 'utf8')
+    assert.doesNotMatch(original, /private-stamp|project-handle/)
+    const events = original.trim().split('\n').map(line => JSON.parse(line))
+    Object.assign(events[1].payload, { cwd: '/other', sessionId: 'other', sessionBackendId: 'claude-code' })
+    await writeFile(rollout, events.map(event => JSON.stringify(event)).join('\n') + '\n')
+    await rm(join(dir, 'chat-workspace.json'))
+    const restored = () => new ChatWorkspaceStore(dir).read().threads.find(t => t.id === 'chat')
+    const chat = restored()
+    assert.equal(chat.chatState.sessionId, 'project-handle')
+    assert.equal(chat.chatState.sessionBackendId, 'codex')
+    assert.equal(chat.chatState.cwd, '/project')
+    sql("UPDATE threads SET bot_json = '{invalid' WHERE id = 'chat';")
+    const invalid = restored()
+    assert.equal(invalid.chatState.sessionId, undefined)
+    assert.equal(invalid.chatState.sessionBackendId, undefined)
+    assert.deepEqual(invalid.chatState.items[0].bot, previousBot)
+  })
+})
+
+test('AC-BOT-007 private work directories cannot be rebound through ordinary projects, tasks or mirrors', () => {
+  const { validatedWorkspaceMirror } = loadTsModule(resolve(testDir, './workspace-mirror-policy.ts'))
+  const { WorkspaceSession } = loadTsModule(resolve(testDir, '../src/components/workspace-session.ts'))
+  const state = botWorkspace()
+  for (const mutate of [
+    s => { s.projects.push({ ...botHome, id: 'duplicate', path: botHome.path + '/.' }) },
+    s => { s.threads[2].chatState.cwd = botHome.path },
+    s => { s.threads[2].chatState.cwd = botHome.path + '/subfolder' },
+  ]) {
+    const proposed = structuredClone(state)
+    mutate(proposed)
+    assert.throws(() => validatedWorkspaceMirror(proposed, state), String(mutate))
+  }
+  const session = new WorkspaceSession({})
+  const attempt = session.ensureTaskRunThread(state, {
+    projectPath: botHome.path, slug: 'task', title: 'task', thread: { id: 'direct', projectId: botHome.id },
+  })
+  assert.equal(attempt, state)
+})
+
+
+test('AC-BOT-007 a Bot only present in a group role still protects the thread from public CLI handles', () => {
+  const { publicBotWorkspace } = loadTsModule(resolve(testDir, './workspace-mirror-policy.ts'))
+  const model = { providerId: 'native', anthropicModel: 'gpt-model' }
+  const state = createWorkspaceState()
+  const chat = state.threads[0].chatState
+  chat.sessionId = 'ordinary-cli'
+  chat.items[0].group = { kind: 'request', round: 'one', host: model, members: [model], through: 0 }
+  assert.equal(publicBotWorkspace(state).threads[0].chatState.sessionId, 'ordinary-cli')
+  chat.items[0].group.members = [{ ...model, bot: botRef }]
+  assert.equal(publicBotWorkspace(state).threads[0].chatState.sessionId, undefined)
+  assert.equal(chat.sessionId, 'ordinary-cli')
+})

@@ -3,6 +3,7 @@
  * Path-related string helpers safe for renderer and main process.
  */
 
+import { isBotHome } from './bot-profiles'
 import type { ChatWorkspaceState, WorkspaceProject } from './components/types'
 
 /** 模板内建的旧版示例项目 id（用于迁移识别）/ Legacy bundled seed project id used for migration heuristics */
@@ -10,6 +11,7 @@ export const LEGACY_SEED_PROJECT_ID = 'project-codex-ui-template'
 
 /** 判断是否仍指向模板仓库路径或旧 seed id / Detect legacy template seed project by id or filesystem path */
 export function isLegacySeedProject(project: Pick<WorkspaceProject, 'id' | 'path'>): boolean {
+  if (isBotHome(project.id)) return false
   if (project.id === LEGACY_SEED_PROJECT_ID) return true
   const normalized = project.path.replace(/\\/g, '/').toLowerCase()
   return normalized.includes('codex-ui-template')
@@ -42,4 +44,15 @@ export function stripRuntimeProjectFields(state: ChatWorkspaceState): ChatWorksp
     ...state,
     projects: state.projects.map(({ pathMissing: _pathMissing, ...project }) => project),
   }
+}
+
+/** Shared check for Main-verified project paths and workspace mirror candidates. */
+export function usesBotHomePath(projects: readonly WorkspaceProject[], value: string): boolean {
+  const key = (path: string) => path.replace(/\\/g, '/').replace(/\/+$/, '')
+  const candidate = key(value)
+  return projects.some(project => {
+    if (!isBotHome(project.id) || !project.path) return false
+    const home = key(project.path)
+    return candidate === home || candidate.startsWith(home + '/')
+  })
 }

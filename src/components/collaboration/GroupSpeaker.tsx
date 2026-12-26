@@ -13,13 +13,14 @@ export function GroupSpeaker({ group }: { group: GroupMessage }) {
       className="group-speaker"
       data-testid="group-speaker"
       data-kind={group.kind}
+      data-bot-id={p.bot?.id}
       data-backend={p.backendId ?? 'claude-code'}
       title={identity(p)}
     >
       <strong>{speakerName(p)}</strong>
       <span>
         {backendDisplayName(p.backendId)}
-        {group.reportedModel ? ' · ' + group.reportedModel : ''}
+        {group.reportedModel ? ' · ' + group.reportedModel : p.bot ? ' · ' + p.anthropicModel : ''}
       </span>
       {host && <span className="group-role">{label(group.kind === 'summary' ? 'summary' : 'host')}</span>}
       <span>

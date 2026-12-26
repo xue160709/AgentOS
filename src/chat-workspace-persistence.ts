@@ -3,6 +3,7 @@
  * Dual-write chat workspace state (localStorage + Electron) with normalization helpers.
  */
 
+import { isBotHome, normalizeBotRef, type BotBinding } from './bot-profiles'
 import { normalizeProjectSpace } from './project-app/contract'
 import { publicGroup } from './group-chat'
 import { normalizeThreadLinks } from './thread-family'
@@ -86,6 +87,29 @@ async function withDeadline<T>(promise: Promise<T>, timeoutMs: number): Promise<
 
 // --- Persistence IO / 持久化读写 ---
 
+export function isBotThread(thread: WorkspaceThread): boolean {
+  return isBotHome(thread.projectId) || !!thread.bot || thread.chatState.items.some(item => {
+    if (item.type !== 'message') return false
+    if (item.bot) return true
+    const g = item.group
+    return !!g && [g.host, ...g.members, g.speaker, ...(g.failed ?? []), ...(g.excluded ?? [])]
+      .some(pick => pick && 'bot' in pick && !!pick.bot)
+  })
+}
+
+/** Bot resume capabilities belong only to the authoritative workspace snapshot. */
+export function publicBotThread(thread: WorkspaceThread): WorkspaceThread {
+  if (!isBotThread(thread)) return thread
+  const { sessionId: _session, sessionBackendId: _backend, ...chatState } = thread.chatState
+  if (!thread.bot) return { ...thread, chatState }
+  const { sessionStamp: _stamp, ...bot } = thread.bot
+  return { ...thread, bot, chatState }
+}
+
+function hasBotData(state: ChatWorkspaceState): boolean {
+  return state.projects.some(project => isBotHome(project.id)) || state.threads.some(isBotThread)
+}
+
 /** 合并 Electron 与本地缓存加载工作区 / Load workspace preferring Electron then local fallback */
 export async function loadChatWorkspaceState(): Promise<ChatWorkspaceState> {
   const fromLocal = loadChatWorkspaceFromLocalStorage()
@@ -97,10 +121,11 @@ export async function loadChatWorkspaceState(): Promise<ChatWorkspaceState> {
         return finalizeChatWorkspaceState(fromLocal?.state ?? createDefaultChatWorkspaceState())
       }
       if (raw != null) {
-        const selected = resolveChatWorkspaceSnapshot([
-          createChatWorkspaceSnapshot(raw, 'desktop-mirror'),
-          fromLocal,
-        ])
+        const desktop = createChatWorkspaceSnapshot(raw, 'desktop-mirror')
+        // A renderer cache can predate a binding change or omit a whole private
+        // project. Only Main can restore these identities and session handles.
+        const selected = hasBotData(desktop.state) || (fromLocal && hasBotData(fromLocal.state))
+          ? desktop : resolveChatWorkspaceSnapshot([desktop, fromLocal])
         const finalized = await finalizeChatWorkspaceState(selected?.state ?? normalizeChatWorkspaceState(raw))
         if (selected === fromLocal && window.desktop.saveChatWorkspace) {
           await withDeadline(window.desktop.saveChatWorkspace(finalized), WORKSPACE_LOAD_DEADLINE_MS)
@@ -110,7 +135,12 @@ export async function loadChatWorkspaceState(): Promise<ChatWorkspaceState> {
       // Main has no durable workspace yet (first launch). It is the only writer
       // for project commands, so seed it now or every `project.create` is
       // refused with `workspace-unavailable`.
-      const finalized = await finalizeChatWorkspaceState(fromLocal?.state ?? createDefaultChatWorkspaceState())
+      const seed = fromLocal?.state ?? createDefaultChatWorkspaceState()
+      const finalized = await finalizeChatWorkspaceState(hasBotData(seed) ? {
+        ...seed,
+        projects: seed.projects.filter(project => !isBotHome(project.id)),
+        threads: seed.threads.filter(thread => !isBotThread(thread)),
+      } : seed)
       if (window.desktop.saveChatWorkspace) {
         await withDeadline(window.desktop.saveChatWorkspace(finalized), WORKSPACE_LOAD_DEADLINE_MS)
       }
@@ -340,10 +370,19 @@ export function normalizeChatWorkspaceState(value: unknown): ChatWorkspaceState 
     })
   }
   const projectIds = new Set(projects.map((project) => project.id))
-  const scopedRuntimeDefinitions = runtimeDefinitions.filter((definition) => definition.owner.kind === 'workspace' || projectIds.has(definition.owner.projectId))
+  const visibleProjectIds = new Set(projects.filter(project => !isBotHome(project.id)).map(project => project.id))
+  const scopedRuntimeDefinitions = runtimeDefinitions.filter((definition) => definition.owner.kind === 'workspace' || visibleProjectIds.has(definition.owner.projectId))
   const threads = normalizeThreadLinks(value.threads.flatMap((thread): WorkspaceThread[] => {
     if (!isRecord(thread) || typeof thread.id !== 'string' || typeof thread.projectId !== 'string') return []
     if (!projectIds.has(thread.projectId)) return []
+    const bot = normalizeStoredBotBinding(thread.bot)
+    const chatState = normalizeStoredChatState(thread.chatState)
+    // Never resume a CLI under an identity that was lost to corrupt metadata.
+    if ((thread.bot != null && !bot) || (isRecord(thread.bot) && thread.bot.active && !bot?.active) ||
+        (isBotHome(thread.projectId) && !bot?.active) || (bot?.active && !bot.sessionStamp)) {
+      delete chatState.sessionId
+      delete chatState.sessionBackendId
+    }
     return [
       {
         id: thread.id,
@@ -360,12 +399,13 @@ export function normalizeChatWorkspaceState(value: unknown): ChatWorkspaceState 
         pinnedAt: toOptionalFiniteNumber(thread.pinnedAt),
         archivedAt: toOptionalFiniteNumber(thread.archivedAt),
         creationSource: normalizeProjectThreadCreationSource(thread.creationSource),
-        chatState: normalizeStoredChatState(thread.chatState),
+        ...(bot && { bot }),
+        chatState,
       },
     ]
   }))
 
-  const sidebarPrefs = normalizeSidebarPrefs(value, projectIds)
+  const sidebarPrefs = normalizeSidebarPrefs(value, visibleProjectIds)
 
   return attachLegacyRuntimeView({
     workspaceRevision: readWorkspaceRevision(value) ?? 0,
@@ -464,7 +504,7 @@ function normalizeWorkspaceTabs(value: unknown, definitions: Map<string, Runtime
       runtimeDefinitionId,
       // Legacy tabs intentionally remain unlinked until Main lazy-backfills
       // them through the Workspace Tab Chat operation.
-      projectId: typeof item.projectId === 'string' && item.projectId.trim() ? item.projectId.trim() : undefined,
+      projectId: typeof item.projectId === 'string' && item.projectId.trim() && !isBotHome(item.projectId.trim()) ? item.projectId.trim() : undefined,
       title: typeof item.title === 'string' && item.title.trim() ? item.title.trim() : 'Runtime',
       createdAt: toFiniteNumber(item.createdAt, Date.now()),
       updatedAt: toFiniteNumber(item.updatedAt, Date.now()),
@@ -476,7 +516,7 @@ function normalizeProjectHomeViewModes(value: unknown): Record<string, 'overview
   if (!isRecord(value)) return {}
   const result: Record<string, 'overview' | 'runtime'> = {}
   for (const [projectId, mode] of Object.entries(value)) {
-    if (projectId.trim() && (mode === 'overview' || mode === 'runtime')) result[projectId] = mode
+    if (projectId.trim() && !isBotHome(projectId) && (mode === 'overview' || mode === 'runtime')) result[projectId] = mode
   }
   return result
 }
@@ -620,7 +660,7 @@ function normalizeStoredTaskItem(value: unknown): ChatTaskItem[] {
   ]
 }
 
-function normalizeStoredModelPick(value: unknown): ChatModelPick | undefined {
+export function normalizeStoredModelPick(value: unknown): ChatModelPick | undefined {
   if (!isRecord(value)) return undefined
   const rawBackendId = typeof value.backendId === 'string' ? value.backendId.trim() : ''
   const providerId = typeof value.providerId === 'string' ? value.providerId.trim() : ''
@@ -629,6 +669,30 @@ function normalizeStoredModelPick(value: unknown): ChatModelPick | undefined {
   return rawBackendId && rawBackendId !== 'claude-code'
     ? { backendId: rawBackendId, providerId, anthropicModel, ...effortField(value.reasoningEffort) }
     : { providerId, anthropicModel, ...effortField(value.reasoningEffort) }
+}
+
+/** The roster and model are stable public references. Never store profile data here. */
+function normalizeStoredBotBinding(value: unknown): BotBinding | undefined {
+  if (!isRecord(value)) return
+  const active = normalizeBotRef(value.active)
+  const participants = new Map<string, BotBinding['participants'][number]>()
+  if (Array.isArray(value.participants)) {
+    for (const candidate of value.participants) {
+      const ref = normalizeBotRef(candidate)
+      if (ref) participants.set(ref.id, ref)
+    }
+  }
+  if (active) participants.set(active.id, active)
+  if (!participants.size) return
+  const previousModelPick = normalizeStoredModelPick(value.previousModelPick)
+  const stamp = value.sessionStamp
+  return {
+    ...(active && { active }),
+    participants: [...participants.values()],
+    ...(previousModelPick && { previousModelPick }),
+    ...(active && typeof stamp === 'string' && stamp.length > 0 && stamp.length <= 128 &&
+      !/[\u0000-\u001f]/.test(stamp) && { sessionStamp: stamp }),
+  }
 }
 
 function normalizeTranscriptItem(value: unknown): ChatState['items'] {
@@ -655,11 +719,13 @@ function normalizeTranscriptItem(value: unknown): ChatState['items'] {
     }]
   }
   if (value.type === 'message' && (value.role === 'user' || value.role === 'assistant')) {
+    const bot = normalizeBotRef(value.bot)
     return [
       {
         type: 'message',
         id: value.id,
         role: value.role,
+        ...(bot && { bot }),
         ...(value.group ? {group:publicGroup(value.group)} : {}),
         blockId: typeof value.blockId === 'string' ? value.blockId : undefined,
         content: typeof value.content === 'string' ? value.content : '',

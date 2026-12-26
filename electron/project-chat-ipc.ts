@@ -1,4 +1,5 @@
 import { effortField, isEffort } from '../src/reasoning-effort'
+import { isBotHome } from '../src/bot-profiles'
 import { projectCliBackends } from './chat-model-projection'
 import { publicModels } from '../src/shared-models'
 /**
@@ -81,7 +82,7 @@ export class RendererCapabilityRegistry {
   }
 
   registerProjectWindow(webContentsId: number, projectId: string, routeGeneration: number): RendererCapability | null {
-    if (!isWebContentsId(webContentsId) || !isNonEmptyString(projectId) || !isGeneration(routeGeneration)) return null
+    if (!isWebContentsId(webContentsId) || !isNonEmptyString(projectId) || isBotHome(projectId.trim()) || !isGeneration(routeGeneration)) return null
     const capability: RendererCapability = { kind: 'project-chat-window', webContentsId, projectId: projectId.trim(), routeGeneration }
     this.capabilities.set(webContentsId, capability)
     return capability
@@ -113,15 +114,15 @@ export type ProjectChatBrokerPort = {
   getSnapshot(projectId: string): Promise<ProjectChatResult<ProjectChatInternalSnapshot>>
   createThread(input: CreateProjectThreadInput): Promise<ProjectChatResult<CreateProjectThreadResult>>
   submitRun(input: SubmitProjectRunInput, context?: ProjectChatRunContext): Promise<ProjectChatResult<SubmitProjectRunResult>>
-  forkThread(input: ForkProjectThreadInput): Promise<ProjectChatResult<CreateProjectThreadResult>>
+  forkThread(input: ForkProjectThreadInput, context?: ProjectChatRunContext): Promise<ProjectChatResult<CreateProjectThreadResult>>
   editAndSubmitRun(input: EditAndSubmitProjectRunInput, context?: ProjectChatRunContext): Promise<ProjectChatResult<SubmitProjectRunResult>>
-  archiveThread(input: ArchiveProjectThreadInput): Promise<ProjectChatResult<void>>
-  setThreadPinned(input: SetProjectThreadPinnedInput): Promise<ProjectChatResult<void>>
-  setThreadModel(input: SetProjectThreadModelInput): Promise<ProjectChatResult<void>>
-  markFileDiffReviewed(input: MarkProjectFileDiffReviewedInput): Promise<ProjectChatResult<void>>
-  rewindFileDiff(input: RewindProjectFileDiffInput): Promise<ProjectChatResult<RewindProjectFileDiffResult>>
-  cancelRun(input: CancelProjectRunInput): Promise<ProjectChatResult<void>>
-  answerPrompt(input: AnswerProjectPromptInput, ownerWebContentsId?: number): Promise<ProjectChatResult<void>>
+  archiveThread(input: ArchiveProjectThreadInput, context?: ProjectChatRunContext): Promise<ProjectChatResult<void>>
+  setThreadPinned(input: SetProjectThreadPinnedInput, context?: ProjectChatRunContext): Promise<ProjectChatResult<void>>
+  setThreadModel(input: SetProjectThreadModelInput, context?: ProjectChatRunContext): Promise<ProjectChatResult<void>>
+  markFileDiffReviewed(input: MarkProjectFileDiffReviewedInput, context?: ProjectChatRunContext): Promise<ProjectChatResult<void>>
+  rewindFileDiff(input: RewindProjectFileDiffInput, context?: ProjectChatRunContext): Promise<ProjectChatResult<RewindProjectFileDiffResult>>
+  cancelRun(input: CancelProjectRunInput, context?: ProjectChatRunContext): Promise<ProjectChatResult<void>>
+  answerPrompt(input: AnswerProjectPromptInput, ownerWebContentsId?: number, context?: ProjectChatRunContext): Promise<ProjectChatResult<void>>
   refreshPromptOwners(projectId?: string): Promise<void>
   onWebContentsUnavailable(webContentsId: number): Promise<void>
   routeGenerationOf(projectId: string): number
@@ -228,7 +229,7 @@ export function createProjectChatCapabilityBroadcaster(
 ): (event: ProjectChatInternalEvent) => void {
   return (event) => {
     for (const capability of capabilities.recipientsFor(event)) {
-      deliver(capability.webContentsId, projectEventForRecipient(event, capability.webContentsId))
+      deliver(capability.webContentsId, projectEventForRecipient(event, capability))
     }
   }
 }
@@ -237,7 +238,11 @@ export function createProjectChatCapabilityBroadcaster(
 export function projectSnapshotForRecipient(
   snapshot: ProjectChatInternalSnapshot,
   recipientWebContentsId: number,
+  mainWindow = false,
 ): ProjectChatSnapshot {
+  const restricted = !mainWindow && snapshot.pendingPrompts.length
+    ? new Set(snapshot.threads.filter(thread => thread.bot?.active).map(thread => thread.id))
+    : undefined
   return {
     projectId: snapshot.projectId,
     project: snapshot.project,
@@ -246,31 +251,37 @@ export function projectSnapshotForRecipient(
     routeGeneration: snapshot.routeGeneration,
     threads: snapshot.threads,
     runs: snapshot.runs,
-    pendingPrompts: snapshot.pendingPrompts.map((prompt) => ({
-      projectId: prompt.projectId,
-      threadId: prompt.threadId,
-      requestId: prompt.requestId,
-      promptId: prompt.promptId,
-      kind: prompt.kind,
-      createdAt: prompt.createdAt,
-      payload: prompt.payload,
-      isOwnedByCaller: prompt.ownerWebContentsId === recipientWebContentsId,
-    })),
+    pendingPrompts: snapshot.pendingPrompts
+      .filter(prompt => !restricted?.has(prompt.threadId) && (mainWindow || !isBotHome(prompt.projectId)))
+      .map((prompt) => ({
+        projectId: prompt.projectId,
+        threadId: prompt.threadId,
+        requestId: prompt.requestId,
+        promptId: prompt.promptId,
+        kind: prompt.kind,
+        createdAt: prompt.createdAt,
+        payload: prompt.payload,
+        isOwnedByCaller: prompt.ownerWebContentsId === recipientWebContentsId,
+      })),
     permissionMode: snapshot.permissionMode,
     unreadExternalTaskCount: snapshot.unreadExternalTaskCount,
     ...(snapshot.runtimeEdit ? { runtimeEdit: snapshot.runtimeEdit } : {}),
   }
 }
 
-function projectEventForRecipient(event: ProjectChatInternalEvent, recipientWebContentsId: number): ProjectChatEvent {
+function projectEventForRecipient(event: ProjectChatInternalEvent, recipient: RendererCapability): ProjectChatEvent {
   return {
     type: 'snapshot',
     projectId: event.projectId,
     sequence: event.sequence,
     routeGeneration: event.routeGeneration,
     workspaceRevision: event.workspaceRevision,
-    snapshot: projectSnapshotForRecipient(event.snapshot, recipientWebContentsId),
+    snapshot: projectSnapshotForRecipient(event.snapshot, recipient.webContentsId, recipient.kind === 'main-window'),
   }
+}
+
+function senderContext(capability: RendererCapability): ProjectChatRunContext {
+  return { mainWindow: capability.kind === 'main-window', projectRuntimePrompt: capability.kind === 'project-chat-window' }
 }
 
 export function createProjectChatIpcRouter(options: ProjectChatIpcRouterOptions): ProjectChatIpcRouter {
@@ -316,7 +327,7 @@ export function createProjectChatIpcRouter(options: ProjectChatIpcRouterOptions)
       const capability = authorize(event, projectId ?? undefined)
       if (!capability.ok) return capability
       if (!projectId) return fail('invalid-argument', 'Project id is required.')
-      return call(async () => projectResultForRecipient(await options.broker.getSnapshot(projectId), capability.value.webContentsId))
+      return call(async () => projectResultForRecipient(await options.broker.getSnapshot(projectId), capability.value))
     },
     async createThread(event: ProjectChatIpcEvent, raw: unknown) {
       const projectId = recordProjectId(raw)
@@ -334,22 +345,22 @@ export function createProjectChatIpcRouter(options: ProjectChatIpcRouterOptions)
       if (!capability.ok) return capability
       const input = submitRunInput(raw)
       if (!input) return fail('invalid-argument', 'Run input is invalid.')
-      return call(() => options.broker.submitRun(input, { projectRuntimePrompt: capability.value.kind === 'project-chat-window' }))
+      return call(() => options.broker.submitRun(input, senderContext(capability.value)))
     },
-    async forkThread(event: ProjectChatIpcEvent, raw: unknown) { return routeCommand(event, raw, forkThreadInput, (input) => options.broker.forkThread(input)) },
-    async editAndSubmitRun(event: ProjectChatIpcEvent, raw: unknown) { return routeCommand(event, raw, editAndSubmitInput, (input, capability) => options.broker.editAndSubmitRun(input, { projectRuntimePrompt: capability.kind === 'project-chat-window' })) },
-    async archiveThread(event: ProjectChatIpcEvent, raw: unknown) { return routeCommand(event, raw, archiveThreadInput, (input) => options.broker.archiveThread(input)) },
-    async setThreadPinned(event: ProjectChatIpcEvent, raw: unknown) { return routeCommand(event, raw, setPinnedInput, (input) => options.broker.setThreadPinned(input)) },
-    async setThreadModel(event: ProjectChatIpcEvent, raw: unknown) { return routeCommand(event, raw, setModelInput, (input) => options.broker.setThreadModel(input)) },
-    async markFileDiffReviewed(event: ProjectChatIpcEvent, raw: unknown) { return routeCommand(event, raw, markDiffReviewedInput, (input) => options.broker.markFileDiffReviewed(input)) },
-    async rewindFileDiff(event: ProjectChatIpcEvent, raw: unknown) { return routeCommand(event, raw, rewindFileDiffInput, (input) => options.broker.rewindFileDiff(input)) },
+    async forkThread(event: ProjectChatIpcEvent, raw: unknown) { return routeCommand(event, raw, forkThreadInput, (input, capability) => options.broker.forkThread(input, senderContext(capability))) },
+    async editAndSubmitRun(event: ProjectChatIpcEvent, raw: unknown) { return routeCommand(event, raw, editAndSubmitInput, (input, capability) => options.broker.editAndSubmitRun(input, senderContext(capability))) },
+    async archiveThread(event: ProjectChatIpcEvent, raw: unknown) { return routeCommand(event, raw, archiveThreadInput, (input, capability) => options.broker.archiveThread(input, senderContext(capability))) },
+    async setThreadPinned(event: ProjectChatIpcEvent, raw: unknown) { return routeCommand(event, raw, setPinnedInput, (input, capability) => options.broker.setThreadPinned(input, senderContext(capability))) },
+    async setThreadModel(event: ProjectChatIpcEvent, raw: unknown) { return routeCommand(event, raw, setModelInput, (input, capability) => options.broker.setThreadModel(input, senderContext(capability))) },
+    async markFileDiffReviewed(event: ProjectChatIpcEvent, raw: unknown) { return routeCommand(event, raw, markDiffReviewedInput, (input, capability) => options.broker.markFileDiffReviewed(input, senderContext(capability))) },
+    async rewindFileDiff(event: ProjectChatIpcEvent, raw: unknown) { return routeCommand(event, raw, rewindFileDiffInput, (input, capability) => options.broker.rewindFileDiff(input, senderContext(capability))) },
     async cancelRun(event: ProjectChatIpcEvent, raw: unknown) {
       const projectId = recordProjectId(raw)
       const capability = authorize(event, projectId ?? undefined)
       if (!capability.ok) return capability
       const input = cancelRunInput(raw)
       if (!input) return fail('invalid-argument', 'Cancel input is invalid.')
-      return call(() => options.broker.cancelRun(input))
+      return call(() => options.broker.cancelRun(input, senderContext(capability.value)))
     },
     async answerPrompt(event: ProjectChatIpcEvent, raw: unknown) {
       const projectId = recordProjectId(raw)
@@ -357,7 +368,7 @@ export function createProjectChatIpcRouter(options: ProjectChatIpcRouterOptions)
       if (!capability.ok) return capability
       const input = answerPromptInput(raw)
       if (!input) return fail('invalid-argument', 'Prompt input is invalid.')
-      return call(() => options.broker.answerPrompt(input, capability.value.webContentsId))
+      return call(() => options.broker.answerPrompt(input, capability.value.webContentsId, senderContext(capability.value)))
     },
     async reportPresenceSelection(event: ProjectChatIpcEvent, raw: unknown) {
       const projectId = recordProjectId(raw)
@@ -978,10 +989,10 @@ function isRecord(raw: unknown): raw is Record<string, unknown> { return typeof 
 function isClaudePermissionMode(raw: unknown): raw is ClaudePermissionMode { return raw === 'plan' || raw === 'auto' || raw === 'default' || raw === 'acceptEdits' || raw === 'bypassPermissions' }
 function projectResultForRecipient(
   result: ProjectChatResult<ProjectChatInternalSnapshot>,
-  recipientWebContentsId: number,
+  recipient: RendererCapability,
 ): ProjectChatResult<ProjectChatSnapshot> {
   return result.ok
-    ? { ok: true, value: projectSnapshotForRecipient(result.value, recipientWebContentsId) }
+    ? { ok: true, value: projectSnapshotForRecipient(result.value, recipient.webContentsId, recipient.kind === 'main-window') }
     : result
 }
 function fail<T = never>(code: Parameters<typeof projectChatError>[0], message: string): ProjectChatResult<T> { return { ok: false, error: projectChatError(code, message) } }

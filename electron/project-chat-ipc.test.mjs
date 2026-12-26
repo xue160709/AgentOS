@@ -242,7 +242,7 @@ test('Project Chat IPC whitelists broker inputs and passes the authorized owner 
   assert.deepEqual(harness.broker.calls[0], ['submit', {
     projectId: 'project-1', threadId: 'thread-1', text: 'hello', attachments: undefined,
     modelPick: { providerId: 'provider', anthropicModel: 'model' }, handoffContext: 'handoff',
-  }, { projectRuntimePrompt: true }])
+  }, { mainWindow: false, projectRuntimePrompt: true }])
 
   const answered = await harness.router.answerPrompt(event(7), {
     projectId: 'project-1', threadId: 'thread-1', requestId: 'request-1', promptId: 'prompt-1', routeGeneration: 3,
@@ -271,10 +271,10 @@ test('IPC derives Runtime prompt authority from the registered sender, never ren
   assert.equal((await harness.router.submitRun(event(7), run)).ok, true)
   assert.equal((await harness.router.editAndSubmitRun(event(7), edit)).ok, true)
   assert.deepEqual(harness.broker.calls.filter(([name]) => name === 'submit').map(([, , context]) => context), [
-    { projectRuntimePrompt: false }, { projectRuntimePrompt: true },
+    { mainWindow: true, projectRuntimePrompt: false }, { mainWindow: false, projectRuntimePrompt: true },
   ])
   assert.deepEqual(harness.broker.calls.filter(([name]) => name === 'edit').map(([, , context]) => context), [
-    { projectRuntimePrompt: false }, { projectRuntimePrompt: true },
+    { mainWindow: true, projectRuntimePrompt: false }, { mainWindow: false, projectRuntimePrompt: true },
   ])
 })
 
@@ -486,11 +486,17 @@ test('path recovery is limited to the fixed project window capability', async ()
 
 test('preload profile is controlled only by the exact Main additionalArgument', () => {
   const main = loadPreloadProfile(['electron', 'app'])
-  assert.deepEqual(main.exposed, ['workspaceMedia', 'sideTerminal', 'desktop', 'claudeChat', 'projectChat', 'agentMemory', 'weixin'])
+  assert.deepEqual(main.exposed, ['workspaceMedia', 'sideTerminal', 'desktop', 'claudeChat', 'projectChat', 'botProfiles', 'agentMemory', 'weixin'])
   const runtime = loadPreloadProfile(['electron', 'app', '--agentos-window-kind=runtime-development'])
   assert.deepEqual(runtime.exposed, ['runtimeChat'])
   const project = loadPreloadProfile(['electron', 'app', '--agentos-window-kind=project-chat'])
   assert.deepEqual(project.exposed, ['projectChat'])
+  const voice = loadPreloadProfile(['electron', 'app', '--agentos-window-kind=voice'])
+  assert.deepEqual(voice.exposed, ['desktop'])
+  assert.equal(typeof voice.adapters.desktop.submitVoiceCommand, 'function')
+  for (const method of ['searchChatHistory', 'getChatWorkspace', 'clearChatWorkspaceData']) {
+    assert.equal(method in voice.adapters.desktop, false, method)
+  }
   assert.equal(project.exports.isProjectChatWindowProfile(['app', '--agentos-window-kind=project-chat?query']), false)
   assert.equal(project.exports.isProjectChatWindowProfile(['app', 'https://renderer.test/?window-kind=project-chat#x']), false)
 })
@@ -765,4 +771,61 @@ test('AC-PAPP-003 project context IPC carries optional thread identity and refus
   const foreign = { projectId: 'project-2', threadId: 'b' }
   assert.equal((await h.router.getAgentContext(event(7), foreign)).error.code, 'sender-not-authorized')
   assert.deepEqual(scopes, [['project-1',undefined],['project-1','thread-a']])
+})
+
+test('AC-BOT-007 private chat cannot be registered as a project window, and the sender owns fork/model authority', async () => {
+  const contexts = []
+  const broker = makeBroker({
+    forkThread: async (_input, context) => { contexts.push(context); return ok({ threadId: 'fork-1', workspaceRevision: 1 }) },
+    setThreadModel: async (_input, context) => { contexts.push(context); return ok(undefined) },
+  })
+  const h = makeHarness({ broker })
+  h.capabilities.registerMainWindow(1)
+  h.capabilities.registerProjectWindow(7, 'project-1', 3)
+  assert.equal(h.capabilities.registerProjectWindow(8, ' bot-home:private ', 1), null)
+  assert.deepEqual(h.capabilities.recipientsFor({ projectId: 'bot-home:private', routeGeneration: 1 }).map(c => c.webContentsId), [1])
+  for (const id of [1, 7]) {
+    const base = { projectId: 'project-1', threadId: 'thread-1', routeGeneration: 3, projectRuntimePrompt: id === 1 }
+    assert.equal((await h.router.forkThread(event(id), { ...base, messageId: 'q' })).ok, true)
+    assert.equal((await h.router.setThreadModel(event(id), { ...base, modelPick: { providerId: 'p', anthropicModel: 'a' } })).ok, true)
+  }
+  assert.deepEqual(contexts.map(c => c.projectRuntimePrompt), [false, false, true, true])
+})
+
+test('AC-BOT-007 项目副窗口收不到 Bot 审批原文，普通审批保持原有可见范围，控制操作只信主进程窗口身份', async () => {
+  const { createProjectChatCapabilityBroadcaster } = loadIpc()
+  const contexts = []
+  const projectId = 'project-1'
+  const prompt = (threadId, description) => ({
+    projectId, threadId, requestId: 'r', promptId: threadId, kind: 'permission', createdAt: 1,
+    ownerWebContentsId: 7, payload: { kind: 'permission', description },
+  })
+  const snapshot = { projectId, project: { id: projectId }, sequence: 1, routeGeneration: 3, workspaceRevision: 5,
+    threads: [{ id: 'role', bot: { active: { id: 'alpha', name: '策划' } } }, { id: 'plain' }],
+    runs: [], pendingPrompts: [prompt('role', 'PRIVATE_APPROVAL'), prompt('plain', 'PUBLIC_APPROVAL')] }
+  const broker = makeBroker({
+    getSnapshot: async () => ok(snapshot),
+    answerPrompt: async (_input, _ownerId, ctx) => { contexts.push(ctx); return ok(undefined) },
+    cancelRun: async (_input, ctx) => { contexts.push(ctx); return ok(undefined) },
+  })
+  const h = makeHarness({ broker })
+  h.capabilities.registerMainWindow(1)
+  h.capabilities.registerProjectWindow(7, projectId, 3)
+  const main = (await h.router.getSnapshot(event(1), projectId)).value
+  const second = (await h.router.getSnapshot(event(7), projectId)).value
+  assert.deepEqual(main.pendingPrompts.map(p => p.threadId), ['role', 'plain'])
+  assert.deepEqual(second.pendingPrompts.map(p => p.threadId), ['plain'])
+  const events = new Map()
+  createProjectChatCapabilityBroadcaster(h.capabilities, (id, item) => events.set(id, item))({
+    type: 'snapshot', projectId, sequence: 1, routeGeneration: 3, workspaceRevision: 5, snapshot,
+  })
+  assert.match(JSON.stringify(events.get(1)), /PRIVATE_APPROVAL/)
+  assert.doesNotMatch(JSON.stringify(events.get(7)), /PRIVATE_APPROVAL/)
+  assert.match(JSON.stringify(events.get(7)), /PUBLIC_APPROVAL/)
+  for (const id of [1, 7]) {
+    const base = { projectId, threadId: 'role', routeGeneration: 3, requestId: 'r', mainWindow: id !== 1 }
+    assert.equal((await h.router.cancelRun(event(id), base)).ok, true)
+    assert.equal((await h.router.answerPrompt(event(id), { ...base, promptId: 'role', response: { permissionRequestId: 'role', behavior: 'allow' } })).ok, true)
+  }
+  assert.deepEqual(contexts.map(ctx => ctx.mainWindow), [true, true, false, false])
 })

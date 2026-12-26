@@ -11,6 +11,8 @@ import {
   type ReactNode,
 } from 'react'
 import type { AgentContextSlashItem, AgentKnowledgeSearchItem, ChatHistorySearchItem, ProjectFileSearchItem } from '../claude-chat-types'
+import { conversationSource } from './bots/navigation'
+import { isBotHome } from '../bot-profiles'
 import { IconInline } from '../icon-inline'
 import { useI18n } from '../i18n/i18n'
 import { projectContent } from '../project-content'
@@ -308,8 +310,8 @@ export function AppSearchModal({
     [activeProject, fileItems, trimmedQuery, t],
   )
   const messageHits = useMemo(
-    () => buildMessageHits({ activeProject, locale, messageItems, projectScope, query: trimmedQuery, recentDays, t }),
-    [activeProject, locale, messageItems, projectScope, recentDays, trimmedQuery, t],
+    () => buildMessageHits({ activeProject, locale, messageItems, threads, projectScope, query: trimmedQuery, recentDays, t }),
+    [activeProject, locale, messageItems, threads, projectScope, recentDays, trimmedQuery, t],
   )
   const knowledgeHits = useMemo(
     () => buildKnowledgeHits({ activeProject, knowledgeItems, locale, projectScope, query: trimmedQuery, t }),
@@ -794,7 +796,7 @@ function buildThreadHits({
     .filter((thread) => (projectScope === 'all' || thread.projectId === activeProject.id) && (includeArchived || !thread.archivedAt))
     .filter((thread) => !recentDays || thread.updatedAt >= Date.now() - recentDays * 86_400_000)
     .flatMap((thread): SearchHit[] => {
-      const threadProject = projects.find((project) => project.id === thread.projectId) ?? activeProject
+      const threadProject = conversationSource(thread,projects,locale)
       const firstPrompt = firstUserPrompt(thread)
       const purpose = threadPurposeLabel(thread, t)
       const titleMatch = scoreText(thread.title, query)
@@ -830,7 +832,7 @@ function buildThreadHits({
         {
           id: `${isTask ? 'task' : 'chat'}:${thread.id}`,
           kind: isTask ? 'task' : 'chat',
-          projectId: activeProject.id,
+          projectId: thread.projectId,
           title: thread.title,
           subtitle: subtitleParts.join(' · '),
           threadId: thread.id,
@@ -848,6 +850,7 @@ function buildMessageHits({
   activeProject,
   locale,
   messageItems,
+  threads,
   projectScope,
   query,
   recentDays,
@@ -856,11 +859,13 @@ function buildMessageHits({
   activeProject: WorkspaceProject
   locale: string
   messageItems: ChatHistorySearchItem[]
+  threads: ThreadMetadata[]
   projectScope: SearchProjectScope
   query: string
   recentDays: number | undefined
   t: (path: string, vars?: Record<string, string | number>) => string
 }): SearchHit[] {
+  const owners = new Map(threads.filter(row=>isBotHome(row.projectId)).map(row=>[row.id, conversationSource(row,[],locale).name]))
   return messageItems
     .filter((item) => projectScope === 'all' || item.projectId === activeProject.id)
     .filter((item) => !recentDays || item.updatedAt >= Date.now() - recentDays * 86_400_000)
@@ -869,13 +874,13 @@ function buildMessageHits({
       const dateLabel = formatRelativeTime(item.updatedAt, locale, t)
       const archived = item.archivedAt ? t('search.archived') : ''
       const snippet = compactText(item.snippet || item.body, 180)
-      const subtitle = [label, archived, dateLabel, snippet].filter(Boolean).join(' · ')
+      const subtitle = [owners.get(item.threadId), label, archived, dateLabel, snippet].filter(Boolean).join(' · ')
       const titleMatch = scoreText(item.threadTitle || item.title, query)
       const subtitleMatch = scoreText(subtitle, query)
       return {
         id: item.id,
         kind: 'message',
-        projectId: activeProject.id,
+        projectId: item.projectId,
         title: item.threadTitle || item.title || t('search.message'),
         subtitle,
         path: item.itemId ? `thread:${item.threadId}#${item.itemId}` : `thread:${item.threadId}`,

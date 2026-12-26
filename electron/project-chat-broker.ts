@@ -1,4 +1,5 @@
 import type {
+  ChatModelPick,
   ClaudeChatEvent,
   ClaudeChatSubmitPayload,
   ClaudeFileRewindResult,
@@ -9,8 +10,16 @@ import { isCurrentDirectory, projectDirectories } from './agent-backends/project
 import { attachmentMetadata } from '../src/chat-preflight'
 import { publicGroup, copiedGroup, groupDelta, type GroupChange } from '../src/group-chat'
 import { familyLink } from '../src/thread-family'
-import { buildHandoffContext } from '../src/chat-handoff'
-import { implicitBackendSwitch, resolveBackendId, sameModelPick, sameModelTarget } from '../src/model-pick'
+import {
+  botHomeId, botRef, isBotHome,
+  type BotBindInput, type BotLocation, type BotNewInput, type BotRef,
+} from '../src/bot-profiles'
+import {
+  availableBot, bindAssistantMessages, botParticipants, botRewindKey, chatIdentity, checkedModelPick,
+  conflictingBotSession, emptyBotWorkspace, ensureBotHome,
+  publicBotBinding, scopedDigest, threadHandoff, withoutSessionSecrets, type BotChatStore,
+} from './bot-chat'
+import { implicitBackendSwitch, normalizeModelPick, resolveBackendId, sameModelPick, sameModelTarget } from '../src/model-pick'
 import {
   projectChatError,
   normalizeProjectChatRelativePath,
@@ -79,11 +88,14 @@ export type ProjectChatManagedRunInput = {
   agentModeSettingsOverride: { enabled: true; todoEnabled: boolean }
 }
 
-/** Main-derived request context; renderer DTOs cannot opt into Runtime prompting. */
-export type ProjectChatRunContext = { projectRuntimePrompt?: boolean }
+/** Determined from the registered sender, never from a renderer DTO. Internal
+ * task callers supply no main-window authority. Runtime prompting is independent. */
+export type ProjectChatRunContext = { projectRuntimePrompt?: boolean; mainWindow?: boolean }
 
 export type ProjectChatBrokerOptions = {
   store: ProjectChatBrokerStore
+  bots?: BotChatStore
+  groupBusy?: (threadId: string) => boolean
   runner: ProjectChatBrokerRunner
   now?: () => number
   createId?: (prefix: string) => string
@@ -136,7 +148,10 @@ export class ProjectChatBroker implements ClaudeChatEventSink {
         if (!state || !thread) return false
         // The CLI may report a changed cwd. Persist the broker's binding, never a child process's redirect.
         const project = state.projects.find(p => p.id === projectId)
-        const boundState = project?.space ? { ...chatState, cwd: thread.chatState.cwd || project.path } : chatState
+        const stamped = bindAssistantMessages(thread, chatState)
+        const boundState = project && (project.space || isBotHome(project.id))
+          ? { ...stamped, cwd: project.space ? thread.chatState.cwd || project.path : project.path }
+          : stamped
         const next = { ...state, threads: state.threads.map((candidate) => candidate.id === thread.id ? { ...candidate, updatedAt, chatState: boundState } : candidate) }
         // Mid-run deltas stage; the run's terminal event commits durably.
         await this.saveMutation(next, { durable: options?.durable !== false })
@@ -196,10 +211,86 @@ export class ProjectChatBroker implements ClaudeChatEventSink {
     })
   }
 
+  createBotChat(input: BotNewInput): Promise<BotLocation> {
+    return this.core.enqueue(async () => {
+      const bots = this.options.bots
+      if (!bots) throw new Error('助手服务不可用。')
+      const profile = availableBot(bots, input.botId)
+      const title = input.title.trim()
+      if (!title) throw new Error('请填写对话标题。')
+      const modelPick = checkedModelPick(profile.modelPick ?? input.modelPick)
+      const issue = modelPick && this.options.preflight?.({ modelPick })
+      if (issue) throw new Error(issue)
+      const state = this.options.store.read() ?? emptyBotWorkspace()
+      const id = botHomeId(profile.id)
+      const now = this.now()
+      const existing = state.projects.find(project => project.id === id)
+      const project = existing
+        ? { ...existing, name: profile.name, updatedAt: now }
+        : { id, name: profile.name, path: bots.workspacePath(profile.id), createdAt: now, updatedAt: now }
+      ensureBotHome(bots, project, profile.id)
+      if (!await projectDirectories(project)) throw new Error(threadFolderMissing)
+      const active = botRef(profile)
+      const thread: WorkspaceThread = {
+        id: this.createId('thread'), projectId: id, title, createdAt: now, updatedAt: now,
+        creationSource: { kind: 'user' }, bot: { active, participants: [active] },
+        chatState: { model: modelPick?.anthropicModel ?? 'Claude Agent', modelPick, cwd: project.path, items: [] },
+      }
+      const projects = existing ? state.projects.map(p => p === existing ? project : p) : [...state.projects, project]
+      const saved = await this.saveMutation({ ...state, projects, threads: [thread, ...state.threads] })
+      this.broadcastSnapshot(saved, id)
+      return { project, threadId: thread.id }
+    })
+  }
+
+  /** The same project thread owns the draft, transcript and model restoration. */
+  bindBot(input: BotBindInput): Promise<void> {
+    return this.core.enqueue(async () => {
+      if (this.commandFence(input)) throw new Error('窗口已过期，请重新打开对话。')
+      const state = this.options.store.read()
+      const project = state?.projects.find(p => p.id === input.projectId)
+      const thread = state?.threads.find(t => t.projectId === input.projectId && t.id === input.threadId)
+      if (!state || !project || !thread || thread.archivedAt || thread.purpose || thread.creationSource?.kind === 'website') {
+        throw new Error('此对话不能切换助手。')
+      }
+      if (this.hasActiveRun(project.id, thread.id) || this.hasCurrentPrompt(project.id, thread.id)
+        || this.options.groupBusy?.(thread.id)) throw new Error('请等待当前回复或讨论结束后再切换助手。')
+      ensureBotHome(this.options.bots, project, input.botId)
+      const profile = input.botId === undefined ? undefined : availableBot(this.options.bots, input.botId)
+      const active = profile && botRef(profile)
+      const current = thread.bot?.active
+      if (!current && !active) return
+      const previousModelPick = current ? thread.bot?.previousModelPick : thread.chatState.modelPick
+      const modelPick = checkedModelPick(profile
+        ? profile.modelPick ?? input.modelPick ?? thread.chatState.modelPick
+        : input.modelPick ?? previousModelPick)
+      const issue = modelPick && this.options.preflight?.({ modelPick })
+      if (issue) throw new Error(issue)
+      if (current?.id === active?.id && current?.name === active?.name && sameModelPick(thread.chatState.modelPick, modelPick)) return
+      // Even two roles sharing an identical CLI/model must not share adapter state.
+      await this.core.resetThread(thread.id)
+      const next: WorkspaceThread = {
+        ...thread,
+        updatedAt: this.now(),
+        bot: {
+          ...(active ? { active, previousModelPick } : {}),
+          participants: botParticipants(thread.bot, [current, active]),
+        },
+        chatState: {
+          ...thread.chatState, model: modelPick?.anthropicModel ?? 'Claude Agent', modelPick,
+          sessionId: undefined, sessionBackendId: undefined, items: withoutSessionSecrets(thread.chatState.items),
+        },
+      }
+      const saved = await this.saveMutation({ ...state, threads: state.threads.map(t => t === thread ? next : t) })
+      this.broadcastSnapshot(saved, project.id)
+    })
+  }
+
   createThread(input: CreateProjectThreadInput): Promise<ProjectChatResult<CreateProjectThreadResult>> {
     return this.core.enqueue(async () => {
       const state = this.options.store.read()
       const project = state?.projects.find((candidate) => candidate.id === input.projectId)
+      if (isBotHome(input.projectId)) return this.fail('invalid-argument', '请从助手入口新建私聊。')
       if (!state || !project) return this.fail('project-not-found', 'Project not found.')
       if (!await projectDirectories(project)) return this.fail('project-path-missing', threadFolderMissing)
       const title = input.title.trim()
@@ -248,6 +339,11 @@ export class ProjectChatBroker implements ClaudeChatEventSink {
         throw new Error('unavailable')
       if (this.hasActiveRun(thread.projectId, thread.id) || this.hasCurrentPrompt(thread.projectId, thread.id))
         throw new Error('busy')
+      if (isBotHome(thread.projectId)) throw new Error('unavailable')
+      const host = change.host as ChatModelPick & { bot?: BotRef }
+      if ((change.op === 'append' || change.op === 'exclude') && host.bot?.id !== thread.bot?.active?.id) {
+        throw new Error('changed')
+      }
       const chat = thread.chatState
       const items = chat.items.slice()
       const last = items[items.length - 1]
@@ -255,7 +351,9 @@ export class ProjectChatBroker implements ClaudeChatEventSink {
       const now = this.now()
       let title = thread.title
       if (change.op === 'append') {
+        const messageHost = change.message.group?.host as (ChatModelPick & { bot?: BotRef }) | undefined
         if (
+          messageHost?.bot?.id !== host.bot?.id ||
           (chat.modelPick && !sameModelPick(chat.modelPick, change.host)) ||
           implicitBackendSwitch(chat, change.host) ||
           this.options.preflight?.({ modelPick: change.host })
@@ -271,7 +369,8 @@ export class ProjectChatBroker implements ClaudeChatEventSink {
           .lastIndexOf(change.round)
         const item = items[i]
         if (item?.type !== 'message' || !item.group) throw new Error('changed')
-        if (change.op === 'exclude' && !sameModelPick(chat.modelPick, change.host)) throw new Error('changed')
+        if (change.op === 'exclude' && (!sameModelPick(chat.modelPick, change.host)
+          || (item.group.host as ChatModelPick & { bot?: BotRef }).bot?.id !== host.bot?.id)) throw new Error('changed')
         const patch =
           change.op === 'end'
             ? {
@@ -284,14 +383,18 @@ export class ProjectChatBroker implements ClaudeChatEventSink {
               : { closed: true }
         items[i] = { ...item, group: { ...item.group, ...patch } }
       }
+      const group = change.op === 'append' && change.message.group
+      const participants = group && botParticipants(thread.bot, [host.bot,
+        ...group.members.map(pick => (pick as ChatModelPick & { bot?: BotRef }).bot)])
       const next = {
         ...thread,
+        ...(participants && participants.length ? { bot: { ...thread.bot, participants } } : {}),
         title,
         updatedAt: now,
         chatState: {
           ...chat,
           ...(!chat.modelPick && change.op === 'append'
-            ? { model: change.host.anthropicModel, modelPick: change.host }
+            ? { model: change.host.anthropicModel, modelPick: normalizeModelPick(change.host) }
             : {}),
           items,
         },
@@ -309,13 +412,13 @@ export class ProjectChatBroker implements ClaudeChatEventSink {
     return this.core.enqueue(async () => {
       const state = this.options.store.read()
       const source = state?.threads.find((t) => t.id === sourceId && !t.archivedAt && !t.purpose)
-      if (!state || !source) throw new Error('unavailable')
+      if (!state || !source || isBotHome(source.projectId)) throw new Error('unavailable')
       const now = this.now()
       const created: WorkspaceThread[] = []
       for (const seed of seeds) {
         const project = state.projects.find((p) => p.id === seed.projectId)
         if (
-          !project ||
+          !project || isBotHome(project.id) ||
           !await projectDirectories(project) ||
           this.options.preflight?.({ modelPick: seed.pick })
         )
@@ -362,10 +465,11 @@ export class ProjectChatBroker implements ClaudeChatEventSink {
     return this.core.enqueue(async () => {
       const state = this.options.store.read()
       const project = state?.projects.find((candidate) => candidate.id === input.projectId)
+      if (isBotHome(input.projectId)) return this.fail('invalid-argument', '请从助手入口新建私聊。')
       if (!state || !project) return this.fail('project-not-found', 'Project not found.')
       const existing = state.threads.find((candidate) => candidate.id === input.threadId)
       if (existing) {
-        if (existing.projectId !== input.projectId || existing.purpose !== 'task-run' || existing.homePluginSlug !== input.homePluginSlug) return this.fail('thread-not-found', 'Thread not found.')
+        if (existing.projectId !== input.projectId || existing.purpose !== 'task-run' || existing.bot?.active || existing.homePluginSlug !== input.homePluginSlug) return this.fail('thread-not-found', 'Thread not found.')
         return { ok: true, value: undefined }
       }
       if (!await projectDirectories(project)) return this.fail('project-path-missing', threadFolderMissing)
@@ -382,8 +486,9 @@ export class ProjectChatBroker implements ClaudeChatEventSink {
       const state = this.options.store.read()
       const project = state?.projects.find((candidate) => candidate.id === input.projectId)
       const thread = state?.threads.find((candidate) => candidate.id === input.threadId && candidate.projectId === input.projectId)
+      if (isBotHome(input.projectId)) return this.fail('invalid-argument', '请从助手入口新建私聊。')
       if (!state || !project) return this.fail('project-not-found', 'Project not found.')
-      if (!thread || thread.archivedAt || thread.purpose !== 'task-run' || thread.homePluginSlug !== input.homePluginSlug) return this.fail('thread-not-found', 'Thread not found.')
+      if (!thread || thread.archivedAt || thread.purpose !== 'task-run' || thread.bot?.active || thread.homePluginSlug !== input.homePluginSlug) return this.fail('thread-not-found', 'Thread not found.')
       const directories = await projectDirectories(project, thread)
       if (!directories) return this.fail('project-path-missing', threadFolderMissing)
       if (!input.text.trim()) return this.fail('invalid-argument', 'Run text is required.')
@@ -413,19 +518,30 @@ export class ProjectChatBroker implements ClaudeChatEventSink {
 
   cancelManagedRun(input: { projectId: string; threadId: string; requestId: string }): Promise<ProjectChatResult<void>> {
     return this.core.enqueue(async () => {
+      if (this.botControlDenied(input, {})) return this.fail('sender-not-authorized', '请在主窗口中操作助手对话。')
       const cancelled = await this.core.cancel({ scopeKind: 'project', scopeId: input.projectId, threadId: input.threadId, requestId: input.requestId, routeGeneration: this.routeGenerationOf(input.projectId) })
       if (!cancelled) return this.fail('request-not-found', 'Run request not found.')
       return { ok: true, value: undefined }
     })
   }
 
+  // The optional CLI handshake stays outside the workspace write queue. The
+  // queued paths still resolve the current identity and validate the pick again.
+  private async prepareRun(input: SubmitProjectRunInput | EditAndSubmitProjectRunInput, context: ProjectChatRunContext) {
+    if (!this.options.prepare) return
+    const thread = this.options.store.read()?.threads.find(t => t.id === input.threadId && t.projectId === input.projectId)
+    if ((thread?.bot?.active || isBotHome(input.projectId)) && context.mainWindow !== true) {
+      return '请在主窗口中使用助手。'
+    }
+    const pick = thread?.bot?.active ? thread.chatState.modelPick ?? input.modelPick : input.modelPick ?? thread?.chatState.modelPick
+    if (pick?.backendId !== 'deepseek-harness') return
+    return this.options.preflight?.({ ...input, modelPick: pick }) ?? await this.options.prepare(pick)
+  }
+
   async submitRun(input: SubmitProjectRunInput, context: ProjectChatRunContext = {}): Promise<ProjectChatResult<SubmitProjectRunResult>> {
     if (this.options.prepare) {
-      const pick = input.modelPick ?? this.options.store.read()?.threads.find(t => t.id === input.threadId && t.projectId === input.projectId)?.chatState.modelPick
-      if (pick?.backendId === 'deepseek-harness') {
-        const issue = this.options.preflight?.({ ...input, modelPick: pick }) ?? await this.options.prepare(pick)
-        if (issue) return this.fail('invalid-argument', issue)
-      }
+      const issue = await this.prepareRun(input, context)
+      if (issue) return this.fail('invalid-argument', issue)
     }
     return this.core.enqueue(async () => {
       const state = this.options.store.read()
@@ -438,6 +554,9 @@ export class ProjectChatBroker implements ClaudeChatEventSink {
       if (!input.text.trim() && !(input.attachments?.length)) return this.fail('invalid-argument', 'Run text is required.')
       if (this.hasActiveRun(input.projectId, input.threadId)) return this.fail('thread-busy', 'Thread already has an active run.')
 
+      const identity = chatIdentity(this.options.bots, project, thread, input.modelPick, context.mainWindow === true)
+      if (typeof identity === 'string') return this.fail('invalid-argument', identity)
+      const { bot, privateAudience } = identity
       if (implicitBackendSwitch(thread.chatState, input.modelPick)) return this.fail('invalid-argument', '请先在原 Claude 线程中确认新的后端和模型。')
       const stored = thread.chatState.modelPick
       const issue = (stored && this.options.preflight?.({ modelPick: stored })) ??
@@ -452,7 +571,7 @@ export class ProjectChatBroker implements ClaudeChatEventSink {
         Boolean(thread.chatState.sessionId) &&
         Boolean(effectiveModelPick) &&
         resolveBackendId(thread.chatState.sessionBackendId) !== resolveBackendId(effectiveModelPick?.backendId)
-      const clearSession = Boolean(directories.offlineDirectoryCount && thread.chatState.sessionId) || backendChanged || (modelChanged && !sameModelTarget(thread.chatState.modelPick, input.modelPick))
+      const clearSession = bot?.reset || conflictingBotSession(state, thread) || Boolean(directories.offlineDirectoryCount && thread.chatState.sessionId) || backendChanged || (modelChanged && !sameModelTarget(thread.chatState.modelPick, input.modelPick))
       if (clearSession) {
         try { await this.core.resetThread(thread.id) } catch { return this.fail('internal-error', 'Unable to reset the thread.') }
       }
@@ -463,23 +582,26 @@ export class ProjectChatBroker implements ClaudeChatEventSink {
       const runnerAttachments = toRunnerAttachments(input.attachments)
       const userMessage = {
         type: 'message' as const, id: this.createId('user'), role: 'user' as const, content: input.text,
+        ...(bot ? { bot: bot.binding.active } : {}),
         status: 'done' as const, createdAt: now, completedAt: now, attachments: runnerAttachments?.map(attachmentMetadata),
       }
       const priorHasUserMessage = thread.chatState.items.some((item) => item.type === 'message' && item.role === 'user')
       const title = !priorHasUserMessage && (thread.title === '新对话' || thread.title === 'New thread') ? derivedThreadTitle(input.text) ?? thread.title : thread.title
+      const historyItems = clearSession && thread.bot ? withoutSessionSecrets(thread.chatState.items) : thread.chatState.items
       const persistedThread = {
         ...thread,
+        ...(bot ? { bot: bot.binding } : {}),
         title,
         updatedAt: now,
         chatState: {
           ...thread.chatState,
           ...(clearSession ? { sessionId: undefined, sessionBackendId: undefined } : {}),
           ...(modelChanged ? { model: input.modelPick!.anthropicModel, modelPick: input.modelPick } : {}),
-          items: [...thread.chatState.items, userMessage],
+          items: [...historyItems, userMessage],
         },
       }
       // 窗口快照隐藏 sessionId。仅主进程能判断恢复，历史候选不能混入正常续聊。
-      const history = buildHandoffContext(thread.chatState.items) ?? input.handoffContext?.trim().slice(-12000)
+      const history = threadHandoff(thread, historyItems, input.handoffContext)
       const effectiveHandoffContext = persistedThread.chatState.sessionId ? undefined : history
       const saved = await this.saveMutation({ ...state, threads: state.threads.map((candidate) => candidate.id === thread.id ? persistedThread : candidate) })
       const run: ProjectChatRunSnapshot = { projectId: input.projectId, threadId: input.threadId, requestId: pendingRequestId, phase: 'submitting', routeGeneration, startedAt: now }
@@ -494,7 +616,8 @@ export class ProjectChatBroker implements ClaudeChatEventSink {
           sessionId: persistedThread.chatState.sessionId,
           ...(persistedThread.chatState.sessionBackendId ? { sessionBackendId: persistedThread.chatState.sessionBackendId } : {}),
           ...directories, projectId: project.id,
-          ...(thread.chatState.items.some(item=>item.type==='message'&&item.group) || familyLink(thread.creationSource).parentThreadId ? {privateAudience:true} : {}),
+          ...bot?.payload, ...scopedDigest(thread, historyItems, identity),
+          ...(privateAudience ? { privateAudience: true } : {}),
           projectRuntimePrompt: !project.space?.home?.enabled && context.projectRuntimePrompt === true, permissionMode,
           ...(thread.purpose === 'home-plugin-card-customization' ? { promptMode: thread.purpose } : {}),
         }, pendingRequestId)
@@ -512,96 +635,187 @@ export class ProjectChatBroker implements ClaudeChatEventSink {
     })
   }
 
-  forkThread(input: ForkProjectThreadInput): Promise<ProjectChatResult<CreateProjectThreadResult>> {
+  forkThread(input: ForkProjectThreadInput, context: ProjectChatRunContext = {}): Promise<ProjectChatResult<CreateProjectThreadResult>> {
     return this.core.enqueue(async () => {
-      const state = this.options.store.read(); const project = state?.projects.find((item) => item.id === input.projectId); const thread = state?.threads.find((item) => item.id === input.threadId && item.projectId === input.projectId)
+      const state = this.options.store.read()
+      const project = state?.projects.find(item => item.id === input.projectId)
+      const thread = state?.threads.find(item => item.id === input.threadId && item.projectId === input.projectId)
       const stale = this.commandFence(input); if (stale) return stale
+      if (isBotHome(input.projectId)) return this.fail('invalid-argument', '请从助手入口新建私聊。')
       if (!state || !project) return this.fail('project-not-found', 'Project not found.')
       if (!thread) return this.fail('thread-not-found', 'Thread not found.')
+      if (thread.bot?.active && context.mainWindow !== true) return this.fail('sender-not-authorized', '请在主窗口中使用助手。')
       const index = thread.chatState.items.findIndex((item) => item.type === 'message' && item.id === input.messageId)
       if (index < 0) return this.fail('invalid-argument', 'Message was not found.')
-      const now = this.now(); const fork: WorkspaceThread = { id: this.createId('thread'), projectId: thread.projectId, title: thread.title, createdAt: now, updatedAt: now, creationSource: thread.purpose || thread.archivedAt ? {kind:'user'} : {kind:'user',parentThreadId:thread.id}, chatState: { ...(project.space ? { cwd: project.path } : {}), model: thread.chatState.model, modelPick: thread.chatState.modelPick, items: forkHistory(thread.chatState.items.slice(0, index + 1)) } }
-      const saved = await this.saveMutation({ ...state, projects: state.projects.map((item) => item.id === thread.projectId ? { ...item, updatedAt: now } : item), threads: [fork, ...state.threads] }); this.broadcastSnapshot(saved, input.projectId)
+      const now = this.now()
+      const history = thread.chatState.items.slice(0, index + 1)
+      const fork: WorkspaceThread = {
+        id: this.createId('thread'), projectId: thread.projectId, title: thread.title, createdAt: now, updatedAt: now,
+        ...(thread.bot ? { bot: publicBotBinding(thread.bot) } : {}),
+        creationSource: thread.purpose || thread.archivedAt ? { kind: 'user' } : { kind: 'user', parentThreadId: thread.id },
+        chatState: {
+          ...(project.space ? { cwd: project.path } : {}),
+          model: thread.chatState.model, modelPick: thread.chatState.modelPick,
+          items: forkHistory(thread.bot ? withoutSessionSecrets(history) : history),
+        },
+      }
+      const saved = await this.saveMutation({
+        ...state,
+        projects: state.projects.map(item => item.id === thread.projectId ? { ...item, updatedAt: now } : item),
+        threads: [fork, ...state.threads],
+      })
+      this.broadcastSnapshot(saved, input.projectId)
       return { ok: true, value: { threadId: fork.id, workspaceRevision: saved.workspaceRevision } }
     })
   }
 
-  editAndSubmitRun(input: EditAndSubmitProjectRunInput, context: ProjectChatRunContext = {}): Promise<ProjectChatResult<SubmitProjectRunResult>> { return this.core.enqueue(async () => {
-    const state = this.options.store.read(); const project = state?.projects.find((item) => item.id === input.projectId); const thread = state?.threads.find((item) => item.id === input.threadId && item.projectId === input.projectId); const stale = this.commandFence(input); if (stale) return stale
-    if (!state || !project) return this.fail('project-not-found', 'Project not found.')
-    if (!thread || thread.archivedAt) return this.fail('thread-not-found', 'Thread not found.')
-    const directories = await projectDirectories(project, thread)
-    if (!directories) return this.fail('project-path-missing', threadFolderMissing)
-    if (this.hasActiveRun(input.projectId, input.threadId) || this.hasCurrentPrompt(input.projectId, input.threadId)) return this.fail('thread-busy', 'Thread already has an active run.')
-    if (implicitBackendSwitch(thread.chatState, input.modelPick)) return this.fail('invalid-argument', '请先在原 Claude 线程中确认新的后端和模型。')
-    const issue = this.options.preflight?.({ modelPick: input.modelPick ?? thread.chatState.modelPick, text: input.text })
-    if (issue) return this.fail('invalid-argument', issue)
-    if (this.options.preflight && input.modelPick && thread.chatState.modelPick && !sameModelPick(input.modelPick, thread.chatState.modelPick)) return this.fail('invalid-argument', '请先确认线程模型。')
-    const index = thread.chatState.items.findIndex((item) => item.type === 'message' && item.role === 'user' && item.id === input.messageId); const text = input.text.trim()
-    if (index < 0 || !text) return this.fail('invalid-argument', 'User message is invalid.')
-    try { await this.core.resetThread(thread.id) } catch { return this.fail('internal-error', 'Unable to reset the thread.') }
-    const now = this.now(); const items = thread.chatState.items.slice(0, index + 1); const message = items[index] as Extract<typeof items[number], { type: 'message' }>; items[index] = { ...message, content: text, status: 'done', completedAt: now }
-    const pick = input.modelPick ?? thread.chatState.modelPick; const edited = { ...thread, updatedAt: now, chatState: { ...thread.chatState, sessionId: undefined, sessionBackendId: undefined, model: pick?.anthropicModel ?? thread.chatState.model, modelPick: pick, items } }; const saved = await this.saveMutation({ ...state, threads: state.threads.map((item) => item.id === thread.id ? edited : item) })
-    const pendingRequestId = this.createId('pending-run'); const routeGeneration = this.routeGenerationOf(input.projectId); const run: ProjectChatRunSnapshot = { projectId: input.projectId, threadId: input.threadId, requestId: pendingRequestId, phase: 'submitting', routeGeneration, startedAt: now }; const permissionMode = this.permissionMode()
-    try {
-      await this.options.onProjectRunStarting?.(project.id, directories.cwd)
-      const editHandoffContext = index > 0 ? buildHandoffContext(thread.chatState.items.slice(0, index)) : undefined
-      const submitted = await this.core.submit(projectRoute(input.projectId, thread.id, routeGeneration, now), { text, attachments: undefined, threadId: thread.id, modelPick: edited.chatState.modelPick, handoffContext: editHandoffContext, sessionId: undefined, ...directories, projectId: project.id, projectRuntimePrompt: !project.space?.home?.enabled && context.projectRuntimePrompt === true, permissionMode }, pendingRequestId); this.registerRuntimeAccepted(input.projectId, submitted.requestId, permissionMode); this.broadcastSnapshot(saved, input.projectId, permissionMode); return { ok: true, value: { requestId: submitted.requestId } }
-    } catch {
-      await this.options.onProjectRunTerminal?.(project.id, directories.cwd)
-      const failed: ProjectChatRunSnapshot = { ...run, phase: 'failed', finishedAt: this.now(), error: projectChatError('sdk-submit-failed', 'Unable to submit the run.') }; const failureSaved = await this.saveMutation(this.appendFailedRun(saved, thread.id, failed)); this.broadcastSnapshot(failureSaved, input.projectId, permissionMode); return this.fail('sdk-submit-failed', 'Unable to submit the run.')
+  async editAndSubmitRun(input: EditAndSubmitProjectRunInput, context: ProjectChatRunContext = {}): Promise<ProjectChatResult<SubmitProjectRunResult>> {
+    if (this.options.prepare) {
+      const issue = await this.prepareRun(input, context)
+      if (issue) return this.fail('invalid-argument', issue)
     }
-  }) }
+    return this.core.enqueue(async () => {
+      const state = this.options.store.read()
+      const project = state?.projects.find(item => item.id === input.projectId)
+      const thread = state?.threads.find(item => item.id === input.threadId && item.projectId === input.projectId)
+      const stale = this.commandFence(input)
+      if (stale) return stale
+      if (!state || !project) return this.fail('project-not-found', 'Project not found.')
+      if (!thread || thread.archivedAt) return this.fail('thread-not-found', 'Thread not found.')
+      const directories = await projectDirectories(project, thread)
+      if (!directories) return this.fail('project-path-missing', threadFolderMissing)
+      if (this.hasActiveRun(input.projectId, input.threadId) || this.hasCurrentPrompt(input.projectId, input.threadId)) return this.fail('thread-busy', 'Thread already has an active run.')
+      const identity = chatIdentity(this.options.bots, project, thread, input.modelPick, context.mainWindow === true)
+      if (typeof identity === 'string') return this.fail('invalid-argument', identity)
+      const { bot, privateAudience } = identity
+      if (implicitBackendSwitch(thread.chatState, input.modelPick)) return this.fail('invalid-argument', '请先在原 Claude 线程中确认新的后端和模型。')
+      const issue = this.options.preflight?.({ modelPick: input.modelPick ?? thread.chatState.modelPick, text: input.text })
+      if (issue) return this.fail('invalid-argument', issue)
+      if (this.options.preflight && input.modelPick && thread.chatState.modelPick && !sameModelPick(input.modelPick, thread.chatState.modelPick)) return this.fail('invalid-argument', '请先确认线程模型。')
+      const index = thread.chatState.items.findIndex((item) => item.type === 'message' && item.role === 'user' && item.id === input.messageId); const text = input.text.trim()
+      if (index < 0 || !text) return this.fail('invalid-argument', 'User message is invalid.')
+      try { await this.core.resetThread(thread.id) } catch { return this.fail('internal-error', 'Unable to reset the thread.') }
+      const now = this.now()
+      const history = thread.chatState.items.slice(0, index + 1)
+      const items = thread.bot ? withoutSessionSecrets(history, !bot?.reset && !privateAudience) : history
+      const message = items[index] as Extract<typeof items[number], { type: 'message' }>
+      items[index] = { ...message, ...(thread.bot ? { bot: bot?.binding.active } : {}), content: text, status: 'done', completedAt: now }
+      const pick = input.modelPick ?? thread.chatState.modelPick
+      const edited = {
+        ...thread, ...(bot ? { bot: bot.binding } : {}), updatedAt: now,
+        chatState: { ...thread.chatState, sessionId: undefined, sessionBackendId: undefined, model: pick?.anthropicModel ?? thread.chatState.model, modelPick: pick, items },
+      }
+      const saved = await this.saveMutation({ ...state, threads: state.threads.map(item => item.id === thread.id ? edited : item) })
+      const pendingRequestId = this.createId('pending-run')
+      const routeGeneration = this.routeGenerationOf(input.projectId)
+      const run: ProjectChatRunSnapshot = {
+        projectId: input.projectId, threadId: input.threadId, requestId: pendingRequestId, phase: 'submitting', routeGeneration, startedAt: now,
+      }
+      const permissionMode = this.permissionMode()
+      try {
+        await this.options.onProjectRunStarting?.(project.id, directories.cwd)
+        const editHandoffContext = index > 0 ? threadHandoff(thread, items.slice(0, index)) : undefined
+        const submitted = await this.core.submit(projectRoute(input.projectId, thread.id, routeGeneration, now), {
+          text, attachments: undefined, threadId: thread.id, modelPick: edited.chatState.modelPick,
+          handoffContext: editHandoffContext, sessionId: undefined, ...directories, projectId: project.id,
+          ...bot?.payload, ...scopedDigest(thread, items.slice(0, index), identity),
+          ...(privateAudience ? { privateAudience: true } : {}),
+          projectRuntimePrompt: !project.space?.home?.enabled && context.projectRuntimePrompt === true, permissionMode,
+        }, pendingRequestId)
+        this.registerRuntimeAccepted(input.projectId, submitted.requestId, permissionMode)
+        this.broadcastSnapshot(saved, input.projectId, permissionMode)
+        return { ok: true, value: { requestId: submitted.requestId } }
+      } catch {
+        await this.options.onProjectRunTerminal?.(project.id, directories.cwd)
+        const failed: ProjectChatRunSnapshot = {
+          ...run, phase: 'failed', finishedAt: this.now(), error: projectChatError('sdk-submit-failed', 'Unable to submit the run.'),
+        }
+        const failureSaved = await this.saveMutation(this.appendFailedRun(saved, thread.id, failed))
+        this.broadcastSnapshot(failureSaved, input.projectId, permissionMode)
+        return this.fail('sdk-submit-failed', 'Unable to submit the run.')
+      }
+    })
+  }
 
-  archiveThread(input: ArchiveProjectThreadInput): Promise<ProjectChatResult<void>> { return this.core.enqueue(async () => {
+  archiveThread(input: ArchiveProjectThreadInput, context: ProjectChatRunContext = {}): Promise<ProjectChatResult<void>> { return this.core.enqueue(async () => {
     const state = this.options.store.read(); const project = state?.projects.find((item) => item.id === input.projectId); const thread = state?.threads.find((item) => item.id === input.threadId && item.projectId === input.projectId); const stale = this.commandFence(input); if (stale) return stale
     if (!state || !project) return this.fail('project-not-found', 'Project not found.')
     if (!thread || thread.archivedAt) return this.fail('thread-not-found', 'Thread not found.')
+    if (this.botControlDenied(input, context, thread)) return this.fail('sender-not-authorized', '请在主窗口中操作助手对话。')
     if (this.hasActiveRun(input.projectId, input.threadId) || this.hasCurrentPrompt(input.projectId, input.threadId)) return this.fail('thread-busy', 'Thread already has an active run.')
     const now = this.now(); const saved = await this.saveMutation({ ...state, threads: state.threads.map((item) => item.id === thread.id ? { ...item, archivedAt: now, updatedAt: now } : item) }); this.broadcastSnapshot(saved, input.projectId); return { ok: true, value: undefined }
   }) }
 
-  setThreadPinned(input: SetProjectThreadPinnedInput): Promise<ProjectChatResult<void>> { return this.core.enqueue(async () => {
+  setThreadPinned(input: SetProjectThreadPinnedInput, context: ProjectChatRunContext = {}): Promise<ProjectChatResult<void>> { return this.core.enqueue(async () => {
     const state = this.options.store.read(); const project = state?.projects.find((item) => item.id === input.projectId); const thread = state?.threads.find((item) => item.id === input.threadId && item.projectId === input.projectId); const stale = this.commandFence(input); if (stale) return stale
     if (!state || !project) return this.fail('project-not-found', 'Project not found.')
     if (!thread) return this.fail('thread-not-found', 'Thread not found.')
+    if (this.botControlDenied(input, context, thread)) return this.fail('sender-not-authorized', '请在主窗口中操作助手对话。')
     if ((thread.pinnedAt !== undefined) === input.pinned) return { ok: true, value: undefined }
     const now = this.now(); const saved = await this.saveMutation({ ...state, threads: state.threads.map((item) => item.id === thread.id ? { ...item, pinnedAt: input.pinned ? now : undefined, updatedAt: now } : item) }); this.broadcastSnapshot(saved, input.projectId); return { ok: true, value: undefined }
   }) }
 
-  setThreadModel(input: SetProjectThreadModelInput): Promise<ProjectChatResult<void>> { return this.core.enqueue(async () => {
+  setThreadModel(input: SetProjectThreadModelInput, context: ProjectChatRunContext = {}): Promise<ProjectChatResult<void>> { return this.core.enqueue(async () => {
     const state = this.options.store.read(); const project = state?.projects.find((item) => item.id === input.projectId); const thread = state?.threads.find((item) => item.id === input.threadId && item.projectId === input.projectId); const stale = this.commandFence(input); if (stale) return stale
     if (!state || !project) return this.fail('project-not-found', 'Project not found.')
     if (!thread || thread.archivedAt) return this.fail('thread-not-found', 'Thread not found.')
     if (this.hasActiveRun(input.projectId, input.threadId) || this.hasCurrentPrompt(input.projectId, input.threadId)) return this.fail('thread-busy', 'Thread already has an active run.')
+    if (thread.bot?.active || isBotHome(project.id)) {
+      if (context.mainWindow !== true) return this.fail('sender-not-authorized', '请在主窗口中使用助手。')
+      if (this.options.groupBusy?.(thread.id)) return this.fail('thread-busy', '请等待讨论结束后再切换模型。')
+      try {
+        ensureBotHome(this.options.bots, project, thread.bot?.active?.id)
+        const profile = availableBot(this.options.bots, thread.bot?.active?.id ?? '')
+        if (profile.modelPick && !sameModelPick(profile.modelPick, input.modelPick)) {
+          return this.fail('invalid-argument', '此助手已固定模型，请在助手管理中修改。')
+        }
+      } catch { return this.fail('invalid-argument', '助手不可用，请检查助手配置。') }
+    }
     const issue = this.options.preflight?.({ modelPick: input.modelPick })
     if (issue) return this.fail('invalid-argument', issue)
     if (sameModelPick(thread.chatState.modelPick, input.modelPick)) return { ok: true, value: undefined }
     const switchModel = !sameModelTarget(thread.chatState.modelPick, input.modelPick)
     if (switchModel) try { await this.core.resetThread(thread.id) } catch { return this.fail('internal-error', 'Unable to reset the thread.') }
-    const now = this.now(); const saved = await this.saveMutation({ ...state, threads: state.threads.map((item) => item.id === thread.id ? { ...item, updatedAt: now, chatState: { ...item.chatState, model: input.modelPick.anthropicModel, modelPick: input.modelPick, ...(switchModel ? {sessionId: undefined, sessionBackendId: undefined} : {}) } } : item) }); this.broadcastSnapshot(saved, input.projectId); return { ok: true, value: undefined }
+    const next: WorkspaceThread = {
+      ...thread, updatedAt: this.now(),
+      ...(switchModel && thread.bot ? { bot: publicBotBinding(thread.bot) } : {}),
+      chatState: {
+        ...thread.chatState, model: input.modelPick.anthropicModel, modelPick: input.modelPick,
+        ...(switchModel ? { sessionId: undefined, sessionBackendId: undefined } : {}),
+        ...(switchModel && thread.bot ? { items: withoutSessionSecrets(thread.chatState.items) } : {}),
+      },
+    }
+    const saved = await this.saveMutation({ ...state, threads: state.threads.map(item => item === thread ? next : item) })
+    this.broadcastSnapshot(saved, input.projectId)
+    return { ok: true, value: undefined }
   }) }
 
-  markFileDiffReviewed(input: MarkProjectFileDiffReviewedInput): Promise<ProjectChatResult<void>> { return this.core.enqueue(async () => {
+  markFileDiffReviewed(input: MarkProjectFileDiffReviewedInput, context: ProjectChatRunContext = {}): Promise<ProjectChatResult<void>> { return this.core.enqueue(async () => {
     const state = this.options.store.read(); const project = state?.projects.find((item) => item.id === input.projectId); const thread = state?.threads.find((item) => item.id === input.threadId && item.projectId === input.projectId); const stale = this.commandFence(input); if (stale) return stale
     if (!state || !project) return this.fail('project-not-found', 'Project not found.')
     if (!thread || thread.archivedAt) return this.fail('thread-not-found', 'Thread not found.')
+    if (this.botControlDenied(input, context, thread)) return this.fail('sender-not-authorized', '请在主窗口中操作助手对话。')
     const index = thread.chatState.items.findIndex((item) => item.type === 'file_diff' && item.changeSetId === input.changeSetId)
     if (index < 0) return this.fail('invalid-argument', 'File diff was not found.')
     const now = this.now(); const items = [...thread.chatState.items]; const diff = items[index] as Extract<typeof items[number], { type: 'file_diff' }>; items[index] = { ...diff, status: 'reviewed', detail: undefined }; const saved = await this.saveMutation({ ...state, threads: state.threads.map((item) => item.id === thread.id ? { ...item, updatedAt: now, chatState: { ...item.chatState, items } } : item) }); this.broadcastSnapshot(saved, input.projectId); return { ok: true, value: undefined }
   }) }
 
-  rewindFileDiff(input: RewindProjectFileDiffInput): Promise<ProjectChatResult<RewindProjectFileDiffResult>> { return this.core.enqueue(async () => {
+  rewindFileDiff(input: RewindProjectFileDiffInput, context: ProjectChatRunContext = {}): Promise<ProjectChatResult<RewindProjectFileDiffResult>> { return this.core.enqueue(async () => {
     const state = this.options.store.read(); const project = state?.projects.find((item) => item.id === input.projectId); const thread = state?.threads.find((item) => item.id === input.threadId && item.projectId === input.projectId); const stale = this.commandFence(input); if (stale) return stale
     if (!state || !project) return this.fail('project-not-found', 'Project not found.')
     if (!thread || thread.archivedAt) return this.fail('thread-not-found', 'Thread not found.')
     const directories = await projectDirectories(project, thread)
     if (!directories) return this.fail('project-path-missing', threadFolderMissing)
     if (this.hasActiveRun(input.projectId, input.threadId) || this.hasCurrentPrompt(input.projectId, input.threadId)) return this.fail('thread-busy', 'Thread already has an active run.')
+    const identity = chatIdentity(this.options.bots, project, thread, thread.chatState.modelPick, context.mainWindow === true)
+    if (typeof identity === 'string') return this.fail('invalid-argument', identity)
+    if (conflictingBotSession(state, thread) || (identity.bot && (identity.bot.reset || !thread.chatState.sessionId))) {
+      return this.fail('invalid-argument', '助手会话已变更，无法回滚该文件。')
+    }
     const diff = thread.chatState.items.find((item) => item.type === 'file_diff' && item.changeSetId === input.changeSetId)
     if (!diff || diff.type !== 'file_diff' || !diff.checkpointId?.trim()) return this.fail('invalid-argument', 'File diff was not found.')
     if (diff.status === 'reverted') return { ok: true, value: { changeSetId: input.changeSetId, status: 'reverted' } }
-    if (project.space) {
+    if (project.space || isBotHome(project.id)) {
       if (!thread.chatState.sessionId || directories.offlineDirectoryCount) {
         return this.fail('invalid-argument', '项目文件夹已更改或断开，无法安全恢复此前的文件。')
       }
@@ -613,7 +827,11 @@ export class ProjectChatBroker implements ClaudeChatEventSink {
     }
     let result: ClaudeFileRewindResult
     try {
-      result = await this.core.rewindFiles({ requestId: diff.requestId, threadId: thread.id, modelPick: thread.chatState.modelPick, changeSetId: diff.changeSetId, checkpointId: diff.checkpointId, cwd: directories.cwd, sessionId: thread.chatState.sessionId })
+      result = await this.core.rewindFiles({
+        requestId: diff.requestId, threadId: thread.id, modelPick: thread.chatState.modelPick,
+        changeSetId: diff.changeSetId, checkpointId: diff.checkpointId, cwd: directories.cwd, sessionId: thread.chatState.sessionId,
+        ...(identity.bot ? { [botRewindKey]: identity.bot.binding.sessionStamp } : {}),
+      })
     } catch { return this.fail('internal-error', 'Unable to rewind file changes.') }
     const status: RewindProjectFileDiffResult['status'] = result.ok ? 'reverted' : 'error'
     const detail = result.ok ? undefined : 'Unable to rewind file changes.'
@@ -622,8 +840,9 @@ export class ProjectChatBroker implements ClaudeChatEventSink {
     return { ok: true, value: { changeSetId: input.changeSetId, status, ...(detail ? { detail } : {}) } }
   }) }
 
-  cancelRun(input: CancelProjectRunInput): Promise<ProjectChatResult<void>> {
+  cancelRun(input: CancelProjectRunInput, context: ProjectChatRunContext = {}): Promise<ProjectChatResult<void>> {
     return this.core.enqueue(async () => {
+      if (this.botControlDenied(input, context)) return this.fail('sender-not-authorized', '请在主窗口中操作助手对话。')
       if (input.routeGeneration !== this.routeGenerationOf(input.projectId)) return this.fail('stale-revision', 'Route generation is stale.', true)
       const cancelled = await this.core.cancel({ scopeKind: 'project', scopeId: input.projectId, threadId: input.threadId, requestId: input.requestId, routeGeneration: input.routeGeneration })
       if (!cancelled) return this.fail('request-not-found', 'Run request not found.')
@@ -631,8 +850,9 @@ export class ProjectChatBroker implements ClaudeChatEventSink {
     })
   }
 
-  answerPrompt(input: AnswerProjectPromptInput, ownerWebContentsId?: number): Promise<ProjectChatResult<void>> {
+  answerPrompt(input: AnswerProjectPromptInput, ownerWebContentsId?: number, context: ProjectChatRunContext = {}): Promise<ProjectChatResult<void>> {
     return this.core.enqueue(async () => {
+      if (this.botControlDenied(input, context)) return this.fail('sender-not-authorized', '请在主窗口中操作助手对话。')
       if (input.response.permissionRequestId !== input.promptId) return this.fail('invalid-argument', 'Prompt response does not match the prompt.')
       const result = await this.core.answerPrompt({ scopeKind: 'project', scopeId: input.projectId, threadId: input.threadId, requestId: input.requestId, promptId: input.promptId, routeGeneration: input.routeGeneration, developmentGeneration: 0, response: input.response, ownerWebContentsId })
       if (result === 'stale') return this.fail('stale-revision', 'Route generation is stale.', true)
@@ -734,7 +954,18 @@ export class ProjectChatBroker implements ClaudeChatEventSink {
   }
 
   private appendFailedRun(state: ChatWorkspaceState, threadId: string, run: ProjectChatRunSnapshot): ChatWorkspaceState {
-    return { ...state, threads: state.threads.map((thread) => thread.id !== threadId ? thread : { ...thread, updatedAt: run.finishedAt ?? run.startedAt, chatState: { ...thread.chatState, items: [...thread.chatState.items, { type: 'message', id: `assistant-${run.requestId}`, role: 'assistant', content: run.error?.message ?? 'Unable to submit the run.', status: 'error', createdAt: run.startedAt, startedAt: run.startedAt, completedAt: run.finishedAt, durationMs: Math.max(0, (run.finishedAt ?? run.startedAt) - run.startedAt) }] } }) }
+    return { ...state, threads: state.threads.map((thread) => thread.id !== threadId ? thread : { ...thread, updatedAt: run.finishedAt ?? run.startedAt, chatState: { ...thread.chatState, items: [...thread.chatState.items, { type: 'message', id: `assistant-${run.requestId}`, role: 'assistant', ...(thread.bot?.active ? { bot: botRef(thread.bot.active) } : {}), content: run.error?.message ?? 'Unable to submit the run.', status: 'error', createdAt: run.startedAt, startedAt: run.startedAt, completedAt: run.finishedAt, durationMs: Math.max(0, (run.finishedAt ?? run.startedAt) - run.startedAt) }] } }) }
+  }
+
+  // Always call inside the write queue. A role may have been switched after
+  // a project window took its snapshot, including while a command was waiting.
+  private botControlDenied(
+    input: { projectId: string; threadId: string }, context: ProjectChatRunContext, resolved?: WorkspaceThread,
+  ): boolean {
+    if (context.mainWindow === true) return false
+    if (isBotHome(input.projectId)) return true
+    const thread = resolved ?? this.workspaceProjection()?.threads.find(t => t.id === input.threadId && t.projectId === input.projectId)
+    return !!thread?.bot?.active
   }
 
   private hasActiveRun(projectId: string, threadId: string): boolean {
@@ -786,6 +1017,7 @@ function projectThreadSnapshot(thread: WorkspaceThread, directoryMissing?: boole
     projectId: thread.projectId,
     ...(directoryMissing === undefined ? {} : { directoryMissing }),
     title: thread.title,
+    ...(thread.bot ? { bot: publicBotBinding(thread.bot) } : {}),
     ...(thread.creationSource?.kind==='user' && (thread.creationSource.parentThreadId||thread.creationSource.originThreadId) ? {link:familyLink(thread.creationSource)} : {}),
     purpose: thread.purpose,
     homePluginSlug: thread.homePluginSlug,
@@ -820,7 +1052,7 @@ function projectStep(item: import('../src/components/types').AgentStep): import(
 export function projectChatTranscriptItem(item: WorkspaceThread['chatState']['items'][number], threadBackendId = 'claude-code'): ProjectChatTranscriptItem {
   switch (item.type) {
     case 'message':
-      return { type: 'message', ...(item.group?{group:publicGroup(item.group)}:{}), id: item.id, role: item.role, content: item.content, status: item.status, createdAt: item.createdAt, startedAt: item.startedAt, completedAt: item.completedAt, durationMs: item.durationMs, attachments: item.attachments?.map((attachment) => ({ id: attachment.id, kind: attachment.kind, name: projectChatBasename(attachment.name) ?? 'Attachment', mimeType: attachment.mimeType, size: attachment.size, preview: attachment.preview, dataUrl: attachment.dataUrl })) }
+      return { type: 'message', ...(item.bot ? { bot: botRef(item.bot) } : {}), ...(item.group?{group:publicGroup(item.group)}:{}), id: item.id, role: item.role, content: item.content, status: item.status, createdAt: item.createdAt, startedAt: item.startedAt, completedAt: item.completedAt, durationMs: item.durationMs, attachments: item.attachments?.map((attachment) => ({ id: attachment.id, kind: attachment.kind, name: projectChatBasename(attachment.name) ?? 'Attachment', mimeType: attachment.mimeType, size: attachment.size, preview: attachment.preview, dataUrl: attachment.dataUrl })) }
     case 'tool':
     case 'commentary':
     case 'thinking':

@@ -255,3 +255,39 @@ test('handler is a no-op write when the command changes nothing', async () => {
   assert.equal(result.ok, true)
   assert.equal(store.read(), before, 'unchanged commands must not bump the revision')
 })
+
+test('AC-BOT-003/007 internal chat homes cannot be edited or counted as ordinary projects', () => {
+  const state = createState()
+  const home = 'bot-home:planner'
+  state.projects.unshift({ id: home, name: '林舟', path: '/bot', createdAt: 1, updatedAt: 1 })
+  const protectedCommands = [
+    { type: 'project.remove', projectId: home },
+    { type: 'project.relocate', projectId: home, path: '/foreign' },
+    { type: 'project.configure', projectId: home, name: 'mine', paths: ['/other'], home: 'create' },
+    { type: 'project.setPinned', projectId: home, pinned: true },
+    { type: 'project.reorder', projectId: 'project-1', targetProjectId: home, position: 'before' },
+  ]
+  for (const command of protectedCommands) {
+    assert.equal(commands.parseWorkspaceCommand(command).ok, false)
+    assert.equal(commands.applyWorkspaceCommand(state, command, context).ok, false)
+  }
+  assert.deepEqual(commands.orderedWorkspaceProjectIds(state.projects, [home, 'project-1']), ['project-1', 'project-2'])
+  const removed = commands.applyWorkspaceCommand(state, { type: 'project.remove', projectId: 'project-1' }, context)
+  assert.equal(removed.state.activeProjectId, 'project-2')
+  assert.equal(commands.applyWorkspaceCommand(removed.state, { type: 'project.remove', projectId: 'project-2' }, context).code, 'project-last-remaining')
+})
+
+test('AC-BOT-007 ordinary project commands cannot alias an existing private work directory', () => {
+  const state = createState()
+  state.projects.push({ id: 'bot-home:planner', name: '林舟', path: '/bot/work', createdAt: 1, updatedAt: 1 })
+  for (const command of [
+    { type: 'project.create', name: 'project', path: '/bot/work/' },
+    { type: 'project.relocate', projectId: 'project-1', path: '/bot/work' },
+    { type: 'project.configure', name: 'project', paths: ['/bot/work'], home: 'default' },
+  ]) {
+    const applied = commands.applyWorkspaceCommand(state, command, command.type === 'project.configure' ? {
+      ...context, preparedSpace: { folders: [{ id: 'folder', path: '/bot/work' }] },
+    } : context)
+    assert.equal(applied.ok, false, command.type)
+  }
+})

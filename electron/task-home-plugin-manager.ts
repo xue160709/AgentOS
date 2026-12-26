@@ -4,8 +4,10 @@
  */
 
 import fs from 'node:fs/promises'
+import { lstatSync, realpathSync } from 'node:fs'
 import path from 'node:path'
 import { randomUUID } from 'node:crypto'
+import { isBotHome } from '../src/bot-profiles'
 import { resolveProjectPath } from './project-path'
 import type { ClaudeChatEvent } from '../src/claude-chat-types'
 import type { ChatWorkspaceState, WorkspaceProject } from '../src/components/types'
@@ -39,6 +41,7 @@ const TASK_ENTRY_FILE = 'extractor.js'
 const TASK_CONFIG_FILE = 'task.json'
 const TASK_RUNTIME_FILE = 'runtime.json'
 const TASK_TITLE_MAX_LENGTH = 64
+const PRIVATE_TASK_MESSAGE = '助手私聊目录不支持项目任务'
 const TASK_THREAD_PURPOSE = 'task-run' as const
 const TASK_INTERVAL_MINUTES: Record<HomePluginTaskSchedule['interval'], number> = {
   off: 0,
@@ -104,6 +107,10 @@ export class TaskHomePluginManager {
   private readonly scheduleTimers = new Map<string, ReturnType<typeof setTimeout>>()
   private readonly activeSessions = new Map<string, TaskRunSession>()
   private readonly requestToTaskKey = new Map<string, string>()
+  // Keep known private locations across a stale refresh or temporary loss of
+  // the workspace. An ordinary project can point to the same on-disk folder.
+  private readonly botHomes = new Set<string>()
+  private refreshVersion = 0
 
   constructor(private readonly deps: TaskManagerDeps) {}
 
@@ -111,18 +118,74 @@ export class TaskHomePluginManager {
     return `${normalizeProjectPath(projectPath)}::${normalizeSlug(slug)}`
   }
 
+  private rememberBotHomes(workspace: ChatWorkspaceState | null) {
+    for (const project of workspace?.projects ?? []) {
+      if (!isBotHome(project.id) || !project.path) continue
+      const root = resolveProjectPath(project.path)
+      if (!root) continue
+      this.botHomes.add(root)
+      const canonical = canonicalTaskPath(root)
+      if (canonical) this.botHomes.add(canonical)
+    }
+  }
+
+  private isPrivatePath(candidate: string): boolean {
+    if (!this.botHomes.size) return false
+    const inside = (location: string) => {
+      for (const home of this.botHomes) {
+        const relative = path.relative(home, location)
+        if (!path.isAbsolute(relative) && relative !== '..' && !relative.startsWith('..' + path.sep)) return true
+      }
+      return false
+    }
+    if (inside(candidate)) return true
+    const canonical = canonicalTaskPath(candidate)
+    return !canonical || inside(canonical)
+  }
+
+  private isPrivateTask(projectPath: string, slug?: string, projectId?: string): boolean {
+    if (isBotHome(projectId) || isBotHome(projectPath.trim())) return true
+    if (!this.botHomes.size) return false
+    const root = resolveProjectPath(projectPath)
+    const plugins = path.join(root, HOME_PLUGIN_ROOT_DIR)
+    if (this.isPrivatePath(root) || this.isPrivatePath(plugins)) return true
+    if (!slug) return false
+    const card = path.join(plugins, slug)
+    if (this.isPrivatePath(card)) return true
+    for (const file of [TASK_MANIFEST_FILE, TASK_CONFIG_FILE, TASK_RUNTIME_FILE, TASK_ENTRY_FILE]) {
+      const candidate = path.join(card, file)
+      try {
+        if (lstatSync(candidate, { throwIfNoEntry: false })?.isSymbolicLink() && this.isPrivatePath(candidate)) return true
+      } catch { return true }
+    }
+    return false
+  }
+
   /** 刷新当前工作区内所有任务卡的调度缓存 / Refresh cached schedule state for the current workspace */
-  async refreshFromWorkspace(workspace = this.deps.getWorkspace()): Promise<void> {
+  async refreshFromWorkspace(snapshot?: ChatWorkspaceState | null): Promise<void> {
+    const version = ++this.refreshVersion
+    const current = this.deps.getWorkspace()
+    const workspace = snapshot === undefined ? current : snapshot
+    this.rememberBotHomes(current)
+    if (snapshot) this.rememberBotHomes(snapshot)
+    for (const [key, session] of this.activeSessions) {
+      const { projectPath, projectId, task } = session.record
+      if (this.isPrivateTask(projectPath, task.slug, projectId)) await this.releaseTask(key)
+      if (version !== this.refreshVersion) return
+    }
     const projectIds = new Set<string>()
     const nextRecords = new Map<string, ManagedTaskRecord>()
     this.records.clear()
 
     for (const project of workspace?.projects ?? []) {
+      if (this.isPrivateTask(project.path, undefined, project.id)) continue
       projectIds.add(project.id)
-      const records = await this.readProjectTasks(project)
+      const records = await this.readProjectTasks(project, version)
+      if (version !== this.refreshVersion) return
       for (const record of records) {
         const key = this.taskKey(record.projectPath, record.task.slug)
         await this.reconcileInterruptedRuntime(record)
+        if (version !== this.refreshVersion) return
         nextRecords.set(key, record)
         this.records.set(key, record)
         this.scheduleRecord(record)
@@ -146,6 +209,10 @@ export class TaskHomePluginManager {
   /** 读取单个任务配置与运行态 / Read a single task config and runtime snapshot */
   async readTask(projectPath: string, slug: string): Promise<HomePluginTaskReadResult> {
     const resolvedProjectPath = resolveProjectPath(projectPath)
+    this.rememberBotHomes(this.deps.getWorkspace())
+    if (this.isPrivateTask(projectPath, slug)) {
+      return { ok: false, rootPath: resolvedProjectPath, slug, message: PRIVATE_TASK_MESSAGE }
+    }
     const key = this.taskKey(resolvedProjectPath, slug)
     const cached = this.records.get(key)
     if (cached) {
@@ -180,13 +247,17 @@ export class TaskHomePluginManager {
   async saveTask(projectPath: string, input: TaskDraftInput): Promise<HomePluginTaskSaveResult> {
     const resolvedProjectPath = resolveProjectPath(projectPath)
     const workspace = this.deps.getWorkspace()
+    this.rememberBotHomes(workspace)
+    const existingSlug = normalizeSlug(input.slug || '')
+    const slug = existingSlug || createTaskSlug(input.title)
+    if (this.isPrivateTask(projectPath, slug)) {
+      return { ok: false, rootPath: resolvedProjectPath, message: PRIVATE_TASK_MESSAGE }
+    }
     const project = workspace?.projects.find((item) => normalizeProjectPath(item.path) === resolvedProjectPath)
     if (!project) {
       return { ok: false, rootPath: resolvedProjectPath, message: '当前项目不在工作区中' }
     }
 
-    const existingSlug = normalizeSlug(input.slug || '')
-    const slug = existingSlug || createTaskSlug(input.title)
     const pluginPath = path.join(resolvedProjectPath, HOME_PLUGIN_ROOT_DIR, slug)
     const manifestPath = path.join(pluginPath, TASK_MANIFEST_FILE)
     const entryPath = path.join(pluginPath, TASK_ENTRY_FILE)
@@ -195,6 +266,9 @@ export class TaskHomePluginManager {
     const now = new Date().toISOString()
 
     const existingRecord = await this.loadRecord(resolvedProjectPath, slug)
+    if (this.isPrivateTask(projectPath, slug, project.id)) {
+      return { ok: false, rootPath: resolvedProjectPath, message: PRIVATE_TASK_MESSAGE }
+    }
     const runtime = normalizeTaskRuntime(
       await readJsonIfExists(runtimePath),
       resolvedProjectPath,
@@ -243,6 +317,9 @@ export class TaskHomePluginManager {
       slug,
     )
 
+    if (this.isPrivateTask(projectPath, slug, project.id)) {
+      return { ok: false, rootPath: resolvedProjectPath, message: PRIVATE_TASK_MESSAGE }
+    }
     await fs.mkdir(pluginPath, { recursive: true })
     await fs.writeFile(entryPath, `${buildTaskExtractorSource(slug)}\n`, 'utf8')
     await writeJson(manifestPath, manifest)
@@ -282,6 +359,10 @@ export class TaskHomePluginManager {
   /** 启动某个任务卡的后台执行 / Start a task-card background run */
   async startTask(projectPath: string, slug: string): Promise<HomePluginTaskRunResult> {
     const resolvedProjectPath = resolveProjectPath(projectPath)
+    this.rememberBotHomes(this.deps.getWorkspace())
+    if (this.isPrivateTask(projectPath, slug)) {
+      return { ok: false, rootPath: resolvedProjectPath, slug, message: PRIVATE_TASK_MESSAGE }
+    }
     const record = await this.ensureRecord(resolvedProjectPath, slug)
     if (!record) {
       return { ok: false, rootPath: resolvedProjectPath, slug, message: '未找到任务卡配置' }
@@ -301,6 +382,10 @@ export class TaskHomePluginManager {
     if (!project) {
       return { ok: false, rootPath: resolvedProjectPath, slug: record.task.slug, message: '当前项目未在工作区中' }
     }
+    this.rememberBotHomes(workspace)
+    if (this.isPrivateTask(record.projectPath, record.task.slug, project.id)) {
+      return { ok: false, rootPath: resolvedProjectPath, slug, message: PRIVATE_TASK_MESSAGE }
+    }
     record.projectId = project.id
 
     const runPort = this.deps.getRunPort()
@@ -315,6 +400,9 @@ export class TaskHomePluginManager {
       return { ok: false, rootPath: resolvedProjectPath, slug: record.task.slug, message: 'Claude runner is not ready' }
     }
 
+    if (this.isPrivateTask(record.projectPath, record.task.slug, project.id)) {
+      return { ok: false, rootPath: resolvedProjectPath, slug, message: PRIVATE_TASK_MESSAGE }
+    }
     const { id: threadId, title: threadTitle } = threadSeed
     record.runtime.threadId = threadId
     record.runtime.threadTitle = threadTitle
@@ -383,6 +471,10 @@ export class TaskHomePluginManager {
   /** 停止某个任务卡的当前运行 / Stop the active run for a task-card */
   async stopTask(projectPath: string, slug: string, expectedThreadId?: string): Promise<HomePluginTaskStopResult> {
     const resolvedProjectPath = resolveProjectPath(projectPath)
+    this.rememberBotHomes(this.deps.getWorkspace())
+    if (this.isPrivateTask(projectPath, slug)) {
+      return { ok: false, rootPath: resolvedProjectPath, slug, message: PRIVATE_TASK_MESSAGE }
+    }
     const key = this.taskKey(resolvedProjectPath, slug)
     const session = this.activeSessions.get(key)
     if (expectedThreadId && session?.threadId !== expectedThreadId) {
@@ -417,11 +509,16 @@ export class TaskHomePluginManager {
 
   /** 删除卡片前清理任务调度与活动运行 / Clear task timers and active runs before deleting a card */
   async prepareDeleteTask(projectPath: string, slug: string): Promise<void> {
+    this.rememberBotHomes(this.deps.getWorkspace())
+    if (this.isPrivateTask(projectPath, slug)) throw new Error(PRIVATE_TASK_MESSAGE)
     const resolvedProjectPath = resolveProjectPath(projectPath)
     const normalizedSlug = normalizeSlug(slug)
     if (!normalizedSlug) return
 
-    const key = this.taskKey(resolvedProjectPath, normalizedSlug)
+    await this.releaseTask(this.taskKey(resolvedProjectPath, normalizedSlug))
+  }
+
+  private async releaseTask(key: string): Promise<void> {
     const timer = this.scheduleTimers.get(key)
     if (timer) {
       clearTimeout(timer)
@@ -432,6 +529,7 @@ export class TaskHomePluginManager {
     if (session) {
       session.cancelled = true
       session.deleted = true
+      session.resolveStarted({ requestId: '' })
       const activeRequestId = session.activeRequestId
       const runPort = this.deps.getRunPort()
       if (activeRequestId && runPort) {
@@ -621,6 +719,9 @@ export class TaskHomePluginManager {
     options: { mode: 'home-plugin-task-run'; todoEnabled: boolean },
   ): Promise<TaskRequestOutcome> {
     const key = session.key
+    if (session.cancelled || this.isPrivateTask(session.record.projectPath, session.record.task.slug, session.record.projectId)) {
+      return { ok: false, requestId: '', status: 'cancelled', message: session.cancelled ? '已终止' : PRIVATE_TASK_MESSAGE }
+    }
     const { requestId } = await runPort.submit({
       projectId: session.record.projectId, threadId: session.threadId, title: session.record.runtime.threadTitle || deriveTaskThreadTitle(session.record.task),
       purpose: TASK_THREAD_PURPOSE, homePluginSlug: session.record.task.slug, text: prompt, promptMode: options.mode,
@@ -686,6 +787,7 @@ export class TaskHomePluginManager {
   }
 
   private async flushRuntime(record: ManagedTaskRecord, threadSeed?: HomePluginTaskEvent['thread']): Promise<void> {
+    if (isBotHome(record.projectId) || this.isPrivatePath(record.runtimePath)) return
     record.runtime.updatedAt = new Date().toISOString()
     await writeJson(record.runtimePath, record.runtime)
     this.emitTaskEvent(record, threadSeed)
@@ -718,6 +820,7 @@ export class TaskHomePluginManager {
       this.scheduleTimers.delete(key)
     }
 
+    if (this.isPrivateTask(record.projectPath, record.task.slug, record.projectId)) return
     if (!record.task.enabled || !record.task.schedule.enabled || record.runtime.status === 'running') {
       const nextRunAt = record.task.enabled && record.task.schedule.enabled && record.runtime.status !== 'running'
         ? computeNextRunAt(record, Date.now())
@@ -782,12 +885,13 @@ export class TaskHomePluginManager {
     return record
   }
 
-  private async readProjectTasks(project: WorkspaceProject): Promise<ManagedTaskRecord[]> {
+  private async readProjectTasks(project: WorkspaceProject, version: number): Promise<ManagedTaskRecord[]> {
     const pluginRootPath = path.join(resolveProjectPath(project.path), HOME_PLUGIN_ROOT_DIR)
-    if (!(await exists(pluginRootPath))) return []
+    if (!(await exists(pluginRootPath)) || version !== this.refreshVersion || this.isPrivatePath(pluginRootPath)) return []
     const entries = await fs.readdir(pluginRootPath, { withFileTypes: true }).catch(() => [])
     const tasks: ManagedTaskRecord[] = []
     for (const entry of entries) {
+      if (version !== this.refreshVersion) return []
       if (!entry.isDirectory()) continue
       const slug = normalizeSlug(entry.name)
       if (!slug) continue
@@ -798,6 +902,7 @@ export class TaskHomePluginManager {
   }
 
   private async loadRecord(projectPath: string, slug: string, knownProjectId?: string): Promise<ManagedTaskRecord | null> {
+    if (this.isPrivateTask(projectPath, slug, knownProjectId)) return null
     const resolvedProjectPath = resolveProjectPath(projectPath)
     const pluginPath = path.join(resolvedProjectPath, HOME_PLUGIN_ROOT_DIR, slug)
     const manifestPath = path.join(pluginPath, TASK_MANIFEST_FILE)
@@ -810,6 +915,8 @@ export class TaskHomePluginManager {
       readJsonIfExists(runtimePath),
     ])
     if (!manifestRaw || !taskRaw || !await exists(entryPath)) return null
+    // The workspace may have changed while the prior scan awaited task JSON.
+    if (this.isPrivateTask(projectPath, slug, knownProjectId)) return null
     await fs.writeFile(entryPath, `${buildTaskExtractorSource(slug)}\n`, 'utf8')
     const manifest = normalizeTaskManifest(manifestRaw, slug)
     const task = normalizeTaskConfig(taskRaw, slug)
@@ -1246,6 +1353,25 @@ function createThreadId(slug: string): string {
 
 function normalizeSlug(value: string): string {
   return value.trim().replace(/[^a-zA-Z0-9_-]+/g, '-').replace(/^-+|-+$/g, '').toLowerCase()
+}
+
+// A task can be new. Resolve the closest existing ancestor so a linked .agents,
+// card or runtime file cannot redirect writes into an internal chat directory.
+function canonicalTaskPath(value: string): string | undefined {
+  let probe = value
+  while (probe) {
+    try {
+      return path.resolve(realpathSync.native(probe), path.relative(probe, value))
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') return
+      try {
+        if (lstatSync(probe, { throwIfNoEntry: false })?.isSymbolicLink()) return
+      } catch { return }
+      const parent = path.dirname(probe)
+      if (parent === probe) return
+      probe = parent
+    }
+  }
 }
 
 function normalizeProjectPath(value: string): string {

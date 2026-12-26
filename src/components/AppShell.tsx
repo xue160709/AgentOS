@@ -79,6 +79,8 @@ import type {
   RuntimeEvent,
 } from './types'
 import type { RecentChat } from '../cli-activity'
+import { BotWorkspace } from './bots/BotWorkspace'
+import { isBotHome } from '../bot-profiles'
 import { MemoryPage } from './memory/MemoryPage'
 import { AppShellSidebar } from './AppShellSidebar'
 import { ProjectSettingsDialog, type ProjectSettingsDraft } from './ProjectSettingsDialog'
@@ -676,6 +678,14 @@ export function AppShell() {
 
   const activeWorkspace = chatWorkspace ? workspaceSession.active(chatWorkspace) : {}
   const activeProject = activeWorkspace.project
+  // Global new-chat shortcuts return to the user's last real project after a private chat.
+  const lastProjectId = useRef<string | undefined>(undefined)
+  if (activeProject && !isBotHome(activeProject.id)) lastProjectId.current = activeProject.id
+  const regularProject = useCallback((id: string | undefined) => {
+    if (id && !isBotHome(id)) return id
+    const rows = chatWorkspaceRef.current?.projects.filter(p => !isBotHome(p.id))
+    return rows?.find(p => p.id === lastProjectId.current)?.id ?? rows?.[0]?.id
+  }, [])
   const projectDefaultModelPick = projectDefault?.id === activeProject?.id ? projectDefault?.pick : undefined
   const activeThread = activeWorkspace.thread
   const activeWorkspaceTab = activeWorkspace.workspaceTab
@@ -689,7 +699,7 @@ export function AppShell() {
   const activeWorkspaceRuntimeDevelopment = activeRuntimeDefinition
     ? runtimeDevelopmentStates[workspaceRuntimeScopeId(activeRuntimeDefinition.id)]
     : undefined
-  const activeProjectRuntimeDevelopment = activeProject
+  const activeProjectRuntimeDevelopment = activeProject && !isBotHome(activeProject.id)
     ? runtimeDevelopmentStates[projectRuntimeScopeId(activeProject.id)]
     : undefined
   const runtimeDetailsTab = chatWorkspace?.workspaceTabs.find((item) => item.id === runtimeDetailsTabId)
@@ -704,8 +714,8 @@ export function AppShell() {
   const wxThreadPick = useThreadChatSelector(activeThread?.id, state => state.modelPick, sameModelPick)
   const wxPick = wxThreadPick ?? projectHomeModelPick
   useEffect(() => {
-    if (activeProject) void window.weixin?.invoke({ type: 'model', pick: wxPick }).catch(() => {})
-  }, [activeProject?.id, wxPick, activeViewId, settingsCategory])
+    if (activeProject && !activeThread?.bot && !isBotHome(activeProject.id)) void window.weixin?.invoke({ type: 'model', pick: wxPick }).catch(() => {})
+  }, [activeProject?.id, activeThread?.bot, wxPick, activeViewId, settingsCategory])
   // A linked app never starts the legacy Runtime, even if an old preview preference remains.
   const projectHomeViewMode = activeProject && !activeProject.space?.home?.enabled
     ? chatWorkspace?.projectHomeViewModes[activeProject.id] ?? 'overview'
@@ -1135,7 +1145,7 @@ export function AppShell() {
 
   const loadProjectDefaultModelPick = useCallback(async (project = activeProject) => {
     const request = ++defaultLoad.current
-    if (!project) {setProjectDefault(undefined); return}
+    if (!project || isBotHome(project.id)) {setProjectDefault(undefined); return}
     const result = await window.desktop?.getAgentModeSettings?.(project.path).catch(() => undefined)
     if (request !== defaultLoad.current || !result?.ok) return
     // 目录变化不能抹掉已选账号。让输入框显示失效状态并等待显式改选。
@@ -1177,7 +1187,7 @@ export function AppShell() {
   }, [activeProject, loadProjectDefaultModelPick])
 
   const projectSkillProjectKey = useMemo(
-    () => chatWorkspace?.projects.map((project) => `${project.id}:${project.path}`).join('\n') ?? '',
+    () => chatWorkspace?.projects.filter(p => !isBotHome(p.id)).map((project) => `${project.id}:${project.path}`).join('\n') ?? '',
     [chatWorkspace?.projects],
   )
 
@@ -1413,6 +1423,7 @@ export function AppShell() {
     }
 
     for (const project of chatWorkspace.projects) {
+      if (isBotHome(project.id)) continue
       const existing = projectSkillStatesRef.current[project.id]
       if (existing?.path === project.path && (existing.loading || existing.loaded)) continue
 
@@ -1582,7 +1593,7 @@ export function AppShell() {
     (projectId?: string, options: CreateWorkspaceThreadOptions = {}) => {
       const activate = options.activate !== false
       if (projectChatEnabled) {
-        const targetProjectId = projectId ?? activeProject?.id
+        const targetProjectId = regularProject(projectId ?? activeProject?.id)
         if (targetProjectId) void createBrokerThread(targetProjectId, options)
         return undefined
       }
@@ -1611,7 +1622,7 @@ export function AppShell() {
       }
       return threadId
     },
-    [activeProject?.id, createBrokerThread, goHome, projectChatEnabled, projectDefaultModelPick, projectHomeDraftModelPicks, setProjectHomeDraftModelPick, updateChatWorkspace, t, workspaceSession],
+    [regularProject, activeProject?.id, createBrokerThread, goHome, projectChatEnabled, projectDefaultModelPick, projectHomeDraftModelPicks, setProjectHomeDraftModelPick, updateChatWorkspace, t, workspaceSession],
   )
 
   useEffect(() => {
@@ -1885,7 +1896,9 @@ export function AppShell() {
   }, [createBrokerThread, createThreadInProject, projectChatEnabled])
 
   const selectProject = useCallback(
-    (projectId: string) => {
+    (requested: string) => {
+      const projectId = regularProject(requested)
+      if (!projectId) return
       chatIntent.current++
       void setActiveLocalAppPreviewVisible(false)
       setSelectedProjectSkill(null)
@@ -1893,7 +1906,7 @@ export function AppShell() {
       updateChatWorkspace((prev) => workspaceSession.selectProject(prev, projectId))
       goHome()
     },
-    [goHome, setActiveLocalAppPreviewVisible, updateChatWorkspace, workspaceSession],
+    [regularProject, goHome, setActiveLocalAppPreviewVisible, updateChatWorkspace, workspaceSession],
   )
 
   const createProjectFromExistingPath = useCallback(
@@ -1921,6 +1934,7 @@ export function AppShell() {
   )
 
   const developProjectApp = useCallback((project: WorkspaceProject, finish = false) => {
+    if (isBotHome(project.id)) return
     if (!project.space?.home?.enabled) {
       setProjectSettings({ project, develop: true })
       return
@@ -3056,7 +3070,8 @@ export function AppShell() {
     </div>
   }
 
-  const pairingDialog = <AgentOSPairingDialog pairing={pendingPairing} projects={chatWorkspace.projects} />
+  const userProjects = chatWorkspace.projects.filter(p => !isBotHome(p.id))
+  const pairingDialog = <AgentOSPairingDialog pairing={pendingPairing} projects={userProjects} />
   const initialProjectComplete = Boolean(initialProjectPath.trim())
   const initialSetupReady = initialProjectComplete && !initialModelBusy
   const initialProjectName = initialProjectPath ? pathBasename(initialProjectPath, t('shell.initProjectFolderTitle')) : ''
@@ -3129,7 +3144,7 @@ export function AppShell() {
   const workbenchDialogs = <>
     {projectSettings && <ProjectSettingsDialog
       {...projectSettings}
-      projects={chatWorkspace.projects}
+      projects={userProjects}
       canDevelop={runtimeDevelopmentEnabled}
       onClose={() => setProjectSettings(undefined)}
       onSave={saveProjectSettings}
@@ -3563,6 +3578,19 @@ export function AppShell() {
         : '#home'
 
   return (
+    <BotWorkspace enabled={projectChatEnabled} workspace={chatWorkspace} chatRef={chatRef} intent={chatIntent}
+      refresh={refreshProjectChatSnapshot} create={projectId => createBrokerThread(projectId, {activate:false})}
+      onSelect={selectThread} isBusy={isThreadBusy}
+      onLocation={({project}) => {
+        const current = chatWorkspaceRef.current
+        if (!current) return
+        const projects = current.projects.some(p => p.id === project.id)
+          ? current.projects.map(p => p.id === project.id ? project : p)
+          : [...current.projects, project]
+        const next = {...current, projects}
+        chatWorkspaceRef.current = next
+        setChatWorkspace(next)
+      }}>
     <MultimodalPage
       className="multimodal-page-root"
       style={{ display: 'contents' }}
@@ -3604,7 +3632,7 @@ export function AppShell() {
             }}
             activeViewId={activeViewId}
             settingsCategory={settingsCategory}
-            projects={chatWorkspace.projects}
+            projects={userProjects}
             projectOrderIds={chatWorkspace.sidebarPrefs.projectOrderIds}
             threads={chatWorkspace.threads}
             threadRunStates={threadRunStates}
@@ -3688,14 +3716,15 @@ export function AppShell() {
             projectChatSnapshots={projectChatSnapshotStore}
             projectChatEnabled={projectChatEnabled}
             threads={chatWorkspace.threads}
-            projects={chatWorkspace.projects}
+            projects={userProjects}
             projectOrderIds={chatWorkspace.sidebarPrefs.projectOrderIds}
             threadRunStates={threadRunStates}
             chatRef={chatRef}
             onStatusChange={setHeaderStatus}
             onPrivateThread={async () => {
               if (!activeProject || !window.agentMemory) throw Error(t('chat.errorGeneric'))
-              const project = activeProject.id
+              const project = regularProject(activeProject.id)
+              if (!project) throw Error(t('chat.errorGeneric'))
               const thread = projectChatEnabled
                 ? await createBrokerThread(project, { activate: false })
                 : createThreadInProject(project, { activate: false })
@@ -3737,7 +3766,7 @@ export function AppShell() {
             sidebarCollapsed={sidebarCollapsed}
             activeProject={activeProject}
             activeThread={activeThread}
-            projects={chatWorkspace.projects}
+            projects={userProjects}
             threads={chatWorkspace.threads}
             projectSkills={projectSkillStates[activeProject.id]?.skills ?? []}
             chatRef={chatRef}
@@ -3755,6 +3784,7 @@ export function AppShell() {
         </div>
       </div>
     </MultimodalPage>
+    </BotWorkspace>
   )
 }
 

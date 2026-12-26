@@ -1,0 +1,271 @@
+import { createHash, randomUUID } from 'node:crypto'
+import {
+  closeSync, constants, fstatSync, fsyncSync, lstatSync, mkdirSync, openSync, readFileSync, readdirSync,
+  realpathSync, renameSync, unlinkSync, writeFileSync,
+} from 'node:fs'
+import path from 'node:path'
+import { z } from 'zod'
+import { botHomeId, isBotHome, type BotMemory, type BotProfile, type BotStoreResult } from '../src/bot-profiles'
+import { CLI_AGENT_BACKEND_IDS } from '../src/claude-chat-types'
+import { effortLevels } from '../src/reasoning-effort'
+import type { ChatWorkspaceState, WorkspaceProject } from '../src/components/types'
+
+const invalid = '请检查助手名称、工作说明和选项。 / Check the Bot name, instructions and settings.'
+const unavailable = '助手不可用，请在管理面板检查。 / Bot unavailable. Check Bot management.'
+const changed = '内容已更新，请重新打开再试。 / Data changed. Reopen and try again.'
+const storageError = '无法安全读取或保存助手资料，请检查本地文件。 / Could not safely read or save Bot data.'
+const maxNotes = 100
+const maxBytes = 2 * 1024 * 1024
+const key = z.string().uuid().refine(value => value === value.toLowerCase())
+const revision = z.number().int().positive().max(Number.MAX_SAFE_INTEGER)
+const identifier = z.string().trim().min(1).max(256).regex(/^[^\x00-\x1f\x7f]+$/)
+const name = z.string().trim().min(1).max(40).regex(/^[^@\x00-\x1f\x7f]+$/)
+const content = (size: number) => z.string().trim().min(1).max(size).regex(/^[^\x00-\x08\x0b\x0c\x0e-\x1f\x7f]+$/)
+// 只保存工具目录里的引用。任何附带的密钥、路径、配置对象或会话句柄都使整次请求失效。
+const model = z.object({
+  backendId: z.enum(CLI_AGENT_BACKEND_IDS).optional(),
+  anthropicModel: identifier,
+  providerId: identifier,
+  reasoningEffort: z.enum(effortLevels).optional(),
+}).strict()
+const draft = z.object({
+  name, role: identifier.max(120), instructions: content(8000), modelPick: model.optional(),
+}).strict()
+const profile = draft.extend({ id: key, revision, archived: z.boolean().optional() })
+const note = z.object({
+  text: content(2000), projectId: identifier.optional(), sourceThreadId: identifier.optional(),
+}).strict()
+const diskNote = note.extend({
+  id: key, updatedAt: z.number().int().nonnegative(), scopeKey: z.string().regex(/^[\da-f]{64}$/).optional(),
+}).refine(value => !!value.projectId === !!value.scopeKey)
+const record = z.object({
+  version: z.literal(1), profile, memories: z.array(diskNote).max(maxNotes),
+}).strict()
+type BotRecord = z.infer<typeof record>
+
+const command = z.discriminatedUnion('kind', [
+  z.object({ kind: z.literal('list') }).strict(),
+  z.object({ kind: z.literal('save'), id: key.optional(), revision: revision.optional(), draft }).strict(),
+  z.object({ kind: z.literal('archive'), id: key, revision, archived: z.boolean() }).strict(),
+  z.object({ kind: z.literal('memories'), id: key }).strict(),
+  note.extend({ kind: z.literal('remember'), allowScopeChange: z.literal(true).optional(), id: key, revision, memoryId: key.optional() }),
+  z.object({ kind: z.literal('forget'), id: key, revision, memoryId: key }).strict(),
+])
+
+function digest(value: unknown) {
+  return createHash('sha256').update(JSON.stringify(value)).digest('hex')
+}
+
+// 项目 ID 可能在重定位后保留；根目录变化或路径离线时不把旧范围自动授予新目录。
+function projectKey(project: WorkspaceProject): string | undefined {
+  if (isBotHome(project.id) || project.pathMissing || !path.isAbsolute(project.path)) return
+  try {
+    return digest([project.id, realpathSync(project.path)])
+  } catch {
+    return
+  }
+}
+
+function local<T>(run: () => T): T {
+  // 文件系统异常含真实路径或文件正文，IPC 只返回可读的固定错误。
+  try { return run() } catch { throw new Error(storageError) }
+}
+
+function checkDirectory(dir: string, create: boolean) {
+  let info = lstatSync(dir, { throwIfNoEntry: false })
+  if (!info && create) {
+    mkdirSync(dir, { mode: 0o700 })
+    info = lstatSync(dir)
+  }
+  if (info && !info.isDirectory()) throw new Error(storageError)
+  return !!info
+}
+
+function publicNotes(entry: BotRecord, workspace: ChatWorkspaceState | null): BotMemory[] {
+  const scopes = new Map<string, string | undefined>()
+  return entry.memories.map(({ scopeKey, ...fields }) => {
+    const id = fields.projectId
+    if (!id) return fields
+    if (!scopes.has(id)) {
+      const project = workspace?.projects.find(p => p.id === id)
+      scopes.set(id, project && projectKey(project))
+    }
+    return scopes.get(id) === scopeKey ? fields : {...fields, scopeUnavailable:true}
+  })
+}
+
+function validateSource(workspace: ChatWorkspaceState | null, id: string, projectId?: string, source?: string) {
+  const project = projectId ? workspace?.projects.find(row => row.id === projectId) : undefined
+  const scopeKey = project && projectKey(project)
+  if (projectId && !scopeKey) throw new Error('项目不可用，请检查记忆范围。 / Project unavailable. Check the scope.')
+  if (source) {
+    const thread = workspace?.threads.find(row => row.id === source)
+    const belongs = thread && (isBotHome(thread.projectId)
+      ? thread.projectId === botHomeId(id)
+      : thread.bot?.active?.id === id || thread.bot?.participants.some(ref => ref.id === id) ||
+        thread.chatState.items.some(item => item.type === 'message' && (item.bot?.id === id ||
+          (item.group?.speaker as { bot?: { id?: string } } | undefined)?.bot?.id === id)))
+    if (!belongs || (projectId && thread.projectId !== projectId)) {
+      throw new Error('请确认这位助手参与过来源对话。 / Check the Bot and source conversation.')
+    }
+  }
+  return scopeKey
+}
+
+/** 只由 Electron 主进程使用。一次操作在一个同步事务内完成读、版本比较和原子替换。 */
+export class BotProfileStore {
+  private readonly root: string
+  constructor(private readonly userData: string) {
+    this.root = path.join(userData, 'bots')
+  }
+
+  private read(id: string): BotRecord | undefined {
+    if (!key.safeParse(id).success) throw new Error(invalid)
+    return local(() => {
+      const dir = path.join(this.root, id)
+      if (!checkDirectory(this.root, false) || !checkDirectory(dir, false)) return
+      const file = path.join(dir, 'agent.json')
+      const stat = lstatSync(file, { throwIfNoEntry: false })
+      if (!stat) return
+      if (!stat.isFile() || stat.nlink !== 1 || stat.size > maxBytes) throw new Error(storageError)
+      const fd = openSync(file, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0))
+      try {
+        const opened = fstatSync(fd)
+        if (stat.ino !== opened.ino || stat.dev !== opened.dev || !opened.isFile()) throw new Error(storageError)
+        const data = record.parse(JSON.parse(readFileSync(fd, 'utf8')))
+        if (data.profile.id !== id || new Set(data.memories.map(item => item.id)).size !== data.memories.length) {
+          throw new Error(storageError)
+        }
+        return data
+      } finally {
+        closeSync(fd)
+      }
+    })
+  }
+
+  private write(data: BotRecord) {
+    local(() => {
+      const json = JSON.stringify(record.parse(data), null, 2)
+      if (Buffer.byteLength(json) > maxBytes) throw new Error(storageError)
+      const dir = path.join(this.root, data.profile.id)
+      checkDirectory(this.root, true)
+      checkDirectory(dir, true)
+      const temp = path.join(dir, '.' + randomUUID() + '.tmp')
+      const fd = openSync(temp, 'wx', 0o600)
+      try {
+        try {
+          writeFileSync(fd, json)
+          fsyncSync(fd)
+        } finally {
+          closeSync(fd)
+        }
+        renameSync(temp, path.join(dir, 'agent.json'))
+      } catch (error) {
+        try { unlinkSync(temp) } catch { /* 保持原始存储错误。 */ }
+        throw error
+      }
+    })
+  }
+
+  list(): BotProfile[] {
+    const names = local(() => checkDirectory(this.root, false) ? readdirSync(this.root) : [])
+    const profiles: BotProfile[] = []
+    for (const id of names) {
+      if (!key.safeParse(id).success) continue
+      // 单个版本不支持或文件损坏时仍允许使用其它助手。按 ID 的读写会明确失败。
+      try {
+        const item = this.get(id)
+        if (item) profiles.push(item)
+      } catch { continue }
+    }
+    return profiles.sort((a, b) => a.name.localeCompare(b.name))
+  }
+
+  get(id: string): BotProfile | undefined {
+    return this.read(id)?.profile
+  }
+
+  workspacePath(id: string): string {
+    const bot = this.get(id)
+    if (!bot || bot.archived) throw new Error(unavailable)
+    return local(() => {
+      const root = path.join(this.userData, 'bot-workspaces')
+      const cwd = path.join(root, id)
+      checkDirectory(root, true)
+      checkDirectory(cwd, true)
+      return cwd
+    })
+  }
+
+  context(id: string, project: WorkspaceProject) {
+    const data = this.read(id)
+    if (!data || data.profile.archived || (isBotHome(project.id) && project.id !== botHomeId(id))) {
+      throw new Error(unavailable)
+    }
+    const bot = data.profile
+    const scope = projectKey(project)
+    const instructions = ['Bot: ' + bot.name, 'Role: ' + bot.role, bot.instructions].join('\n')
+    // 有界注入最近更新的完整记忆，不把范围指纹、来源、聊天正文发给模型。
+    let memory = ''
+    for (const item of data.memories) {
+      if (item.projectId && (item.projectId !== project.id || item.scopeKey !== scope)) continue
+      if (memory.length + item.text.length + 3 > 8000) break
+      memory += '- ' + item.text + '\n'
+    }
+    return {
+      profile: bot, instructions, memory: memory.trim(),
+      stamp: digest([bot, project.id, scope, memory]),
+    }
+  }
+
+  handle(input: unknown, workspace: ChatWorkspaceState | null): BotStoreResult {
+    const parsed = command.safeParse(input)
+    if (!parsed.success) throw new Error(invalid)
+    const cmd = parsed.data
+    if (cmd.kind === 'list') return { profiles: this.list() }
+    const prior = cmd.id ? this.read(cmd.id) : undefined
+    if (cmd.id && !prior) throw new Error(unavailable)
+    if (cmd.kind === 'memories' && prior) return { profiles: this.list(), memories: publicNotes(prior, workspace) }
+    if (cmd.kind === 'memories') throw new Error(unavailable)
+    if (cmd.revision !== prior?.profile.revision) throw new Error(changed)
+    const next = (cmd.revision ?? 0) + 1
+    let updated: BotRecord
+    if (cmd.kind === 'save') {
+      if (prior?.profile.archived) throw new Error(unavailable)
+      const normalized = cmd.draft.name.normalize('NFKC').toLowerCase()
+      if (this.list().some(p => p.id !== cmd.id && p.name.normalize('NFKC').toLowerCase() === normalized)) {
+        throw new Error('已有同名助手，请换个名字。 / Choose a different Bot name.')
+      }
+      const id = cmd.id ?? randomUUID()
+      updated = { version: 1, profile: { ...cmd.draft, id, revision: next }, memories: prior?.memories ?? [] }
+    } else {
+      if (!prior || (cmd.kind !== 'archive' && prior.profile.archived)) throw new Error(unavailable)
+      updated = { ...prior, profile: { ...prior.profile, revision: next } }
+      if (cmd.kind === 'archive') {
+        updated.profile.archived = cmd.archived
+      } else {
+        if (cmd.memoryId && !updated.memories.some(m => m.id === cmd.memoryId)) throw new Error(changed)
+        updated.memories = updated.memories.filter(m => m.id !== cmd.memoryId)
+        if (cmd.kind === 'remember') {
+          if (updated.memories.length >= maxNotes) {
+            throw new Error('已达 100 条记忆，请先清理。 / The 100-note limit has been reached.')
+          }
+          const scopeKey = validateSource(workspace, cmd.id, cmd.projectId, cmd.sourceThreadId)
+          const previous = cmd.memoryId && prior.memories.find(note => note.id === cmd.memoryId)
+          if (previous && previous.projectId === cmd.projectId && previous.scopeKey !== scopeKey && !cmd.allowScopeChange) {
+            throw new Error('项目目录已变更，请重新确认使用范围。 / Project folder changed. Confirm the new scope.')
+          }
+          updated.memories.unshift({
+            id: cmd.memoryId ?? randomUUID(), updatedAt: Date.now(), text: cmd.text,
+            projectId: cmd.projectId, sourceThreadId: cmd.sourceThreadId, scopeKey,
+          })
+        }
+      }
+    }
+    this.write(updated)
+    return {
+      profiles: this.list(), savedId: updated.profile.id,
+      ...(['remember', 'forget'].includes(cmd.kind) ? { memories: publicNotes(updated, workspace) } : {}),
+    }
+  }
+}

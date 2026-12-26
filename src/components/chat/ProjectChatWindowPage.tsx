@@ -42,7 +42,7 @@ const inactiveAgentMode: WorkspaceAgentModeState = {
 
 /** The window owns only view state; all Chat facts are broker snapshots. */
 export function ProjectChatWindowPage({ projectId }: { projectId: string }) {
-  const { t } = useI18n()
+  const { t, locale } = useI18n()
   const [state, setState] = useState<WindowPageState>({ kind: 'loading' })
   const [viewState, setViewState] = useState<ProjectChatWindowViewState>({ ...EMPTY_VIEW_STATE, projectId })
   const [selectedThreadId, setSelectedThreadId] = useState<string | undefined>()
@@ -200,6 +200,9 @@ export function ProjectChatWindowPage({ projectId }: { projectId: string }) {
   const isNewThread = creatingNewThread || !activeThread
   const chatProject = chatWindowProject(project, isNewThread ? undefined : snapshot.threads.find(thread => thread.id === selectedThreadId))
   const runtimeStatus = runtimeEditStatus(t, snapshot.runtimeEdit)
+  const botHint = activeThread?.bot?.active
+    ? (locale === 'en' ? 'Continue this Bot chat in the main window.' : '请在主窗口继续与 Bot 聊天。')
+    : undefined
 
   return (
     <main className="chat-window chat-window--ready" aria-label={t('projectChatWindow.projectAria', { project: project.name })}>
@@ -224,12 +227,13 @@ export function ProjectChatWindowPage({ projectId }: { projectId: string }) {
         </div>
       </header>
       <div className="chat-window__notices" aria-live="polite">
+        {botHint && <p className="chat-window__status" role="status">{botHint}</p>}
         {runtimeStatus ? <p className="chat-window__status" role={runtimeStatus.alert ? 'alert' : 'status'} aria-busy={runtimeStatus.busy}>{runtimeStatus.message}</p> : null}
         {snapshot.unreadExternalTaskCount ? <button data-mm-label={`新任务，${snapshot.unreadExternalTaskCount} 条`} type="button" className="chat-window__unread" aria-label={`新任务，${snapshot.unreadExternalTaskCount} 条`} onClick={openUnreadExternal}>新任务（{snapshot.unreadExternalTaskCount}）</button> : null}
         {status ? <p className="chat-window__status" role="status">{status}</p> : null}
       </div>
       <ChatPage
-        hidden={false} activeProject={chatProject} activeThread={activeThread} projectChatSnapshots={brokerSnapshots} projectChatEnabled agentStatusSnapshot={null}
+        submitBlockedReason={botHint} hidden={false} activeProject={chatProject} activeThread={activeThread} projectChatSnapshots={brokerSnapshots} projectChatEnabled agentStatusSnapshot={null}
         threads={threads} projects={[project]} projectOrderIds={[projectId]} threadRunStates={runStatesFromSnapshot(snapshot)} onStatusChange={setStatus}
         onNewThread={beginNewThread} onForkThread={() => undefined} onCreateProject={() => undefined} onSelectProject={() => undefined} onSelectThread={selectThread}
         onThreadChatStateChange={() => undefined} onThreadPromptSubmit={() => undefined} onThreadRunStateChange={() => undefined} onThreadCompletionStateChange={() => undefined}
@@ -249,7 +253,7 @@ function projectFromSnapshot(snapshot: ProjectChatSnapshot): WorkspaceProject {
 
 function threadFromSnapshot(thread: ProjectChatThreadSnapshot): WorkspaceThread {
   return {
-    id: thread.id, projectId: thread.projectId, title: thread.title, purpose: thread.purpose, homePluginSlug: thread.homePluginSlug,
+    bot: thread.bot, id: thread.id, projectId: thread.projectId, title: thread.title, purpose: thread.purpose, homePluginSlug: thread.homePluginSlug,
     skillCommand: thread.skillCommand, skillTitle: thread.skillTitle, createdAt: thread.createdAt, updatedAt: thread.updatedAt,
     pinnedAt: thread.pinnedAt, archivedAt: thread.archivedAt, creationSource: { kind: 'user' },
     chatState: { model: thread.chatState.model, modelPick: thread.chatState.modelPick, tasks: thread.chatState.tasks, items: thread.chatState.items.map(transcriptItemFromSnapshot) },
