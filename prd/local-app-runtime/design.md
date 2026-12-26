@@ -1,5 +1,9 @@
 # Workspace Runtime 产品设计
 
+## 失败时留在当前任务
+
+项目界面创建前显示项目、写入位置和依赖安装说明。出错后，创建区保留对应的配置、查看任务或重试操作。切换页面时移走旧错误，窗口系统按钮不被遮挡。来自修改窗口的设置返回操作会定位到原窗口，原窗口已关时根据任务状态恢复或提示结果。选择本地网页时，空目录、单个网页和带 package.json 的候选项目给出不同提示，启动前仍需确认信任。
+
 ## Revision 6 Planned：Runtime 卡片与窗口级开发会话
 
 本节是已确认但未实现的 Planned Delta；它不改写下方 Current/as-built。完整跨模块设计见 [`chg-20260818-agent-command-channel@3`](../../changes/active/chg-20260818-agent-command-channel/design.md) 的 Revision 3。

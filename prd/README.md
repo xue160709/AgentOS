@@ -13,18 +13,18 @@ AgentOS 是面向本地项目与长期任务的 Electron 桌面 Agent 工作台�
 | 模块 | 状态 | 产品文档 | 技术文档 |
 | --- | --- | --- | --- |
 | 产品总览 | 已实现，正式验收通过 | `agentos/README.md` | `agentos/technical.md` |
-| 原生项目首页 | 点项目名打开自定义界面，点 ＋ 直接进入聊天。可在独立窗口用 TypeScript 开发，支持本地导入、更新和回退。19 个阅读栏目和写作可按授权联读与共享书桌 | [使用说明](project-app/README.md) · [交互](project-app/design.md) | [技术实现](project-app/technical.md) |
-| 工作区与会话 | 右栏按项目保留网页、文件预览和终端，BTW 跟随对话。左栏管理项目、子对话和最近记录。父子与兄弟对话可以传信，跨项目创建保留来源 | [使用说明](workspace-session/README.md) · [交互](workspace-session/design.md) | [技术实现](workspace-session/technical.md) |
-| 聊天与 Agent 运行时 | 回答支持流式交互组件，普通聊天可补充受限插图。三种窗口共用模型与权限菜单、命令和压缩续聊，可查看执行过程。主窗口可直接邀请模型同页群聊，也可旁聊、跨项目引用或向其他对话求助 | [使用说明](chat-agent-runtime/README.md) · [交互](chat-agent-runtime/design.md) | [技术实现](chat-agent-runtime/technical.md) |
-| 本地文件上下文 | 在当前窗口范围内搜索和引用项目文件，支持发送前预览 | [使用说明](file-context/README.md) · [交互](file-context/design.md) | [技术实现](file-context/technical.md) |
-| 模型与工具 | 设置首页查看总用量与分工具明细，查看四工具连接、登录和可选型号，管理安装、版本选择、启停与下载恢复。Claude Code、Codex 和 DeepSeek Harness 支持兼容的个人模型，Antigravity 沿用自带模型 | [使用说明](model-settings/README.md) · [交互](model-settings/design.md) | [技术实现](model-settings/technical.md) |
-| 持久化 | 已实现，正式验收通过 | `persistence/README.md` | `persistence/technical.md` |
-| Agent Mode | 已实现，正式验收通过 | `agent-mode/README.md` | `agent-mode/technical.md` |
+| 原生项目首页 | 点项目名打开自定义界面，点 ＋ 直接进入聊天。可在独立窗口用 TypeScript 开发，支持本地导入、更新和回退。阅读与写作可按项目分批导入。关联书桌和送出摘录分别确认 | [使用说明](project-app/README.md) · [交互](project-app/design.md) | [技术实现](project-app/technical.md) |
+| 工作区与会话 | 右栏按项目保留网页、文件预览和终端，顺便问问跟随对话。左栏按用途分组，可折叠合集并定位当前项目。父子与兄弟对话可以传信，跨项目创建保留来源 | [使用说明](workspace-session/README.md) · [交互](workspace-session/design.md) | [技术实现](workspace-session/technical.md) |
+| 聊天与 Agent 运行时 | 回答支持流式交互组件，普通聊天可补充受限插图。三种窗口共用模型与权限菜单、命令和压缩续聊，可查看执行过程。主窗口可切换助手、暂存建群表单、确认结束或重新邀请成员。失败消息可复制或恢复到草稿 | [使用说明](chat-agent-runtime/README.md) · [交互](chat-agent-runtime/design.md) | [技术实现](chat-agent-runtime/technical.md) |
+| 本地文件上下文 | 按授权项目查文件名和路径，选中文件后可在文本预览中查正文，支持发送前预览 | [使用说明](file-context/README.md) · [交互](file-context/design.md) | [技术实现](file-context/technical.md) |
+| 模型与工具 | 设置首页先展示工具连接、登录和可选型号，再展示用量明细，管理安装、版本选择、启停与下载恢复。Claude Code、Codex 和 DeepSeek Harness 支持兼容的个人模型，Antigravity 沿用自带模型 | [使用说明](model-settings/README.md) · [交互](model-settings/design.md) | [技术实现](model-settings/technical.md) |
+| 持久化 | 未发草稿按窗口、项目和对话在本机保存。个人笔记、项目和 Bot 记忆分开查询 | [使用说明](persistence/README.md) · [交互](persistence/design.md) | [技术实现](persistence/technical.md) |
+| Agent Mode | 启用前核对文件，关闭时可保留或预览安全撤销 | [使用说明](agent-mode/README.md) · [交互](agent-mode/design.md) | [技术实现](agent-mode/technical.md) |
 | Home Plugin 数据卡片 | 已实现，正式验收通过 | `home-plugin/README.md` | `home-plugin/technical.md` |
 | Task Home Plugin | 已实现，正式验收通过 | `task-home-plugin/README.md` | `task-home-plugin/technical.md` |
 | 桌面外壳、设置与发布 | 已实现，18/21 通过，3 项人工确认 | `desktop-shell-settings-release/README.md` | `desktop-shell-settings-release/technical.md` |
 | OmniUI 多模态融合与语音控制 | 按录音时的界面识别目标，核对模型提议、确认和回执 | [产品说明](multimodal-voice-control/README.md) · [交互](multimodal-voice-control/design.md) | [技术说明](multimodal-voice-control/technical.md) |
-| Workspace Runtime | Revision 2 已实现并通过 Development Check；尚待正式验收；Revision 1 历史正式验收 10/16 通过、6 项待补证据 | `local-app-runtime/README.md` | `local-app-runtime/technical.md` |
+| Workspace Runtime | 创建失败可继续使用项目。修改窗口返回原任务，添加网页时区分单页和受支持的项目目录 | [使用说明](local-app-runtime/README.md) · [交互](local-app-runtime/design.md) | [技术实现](local-app-runtime/technical.md) |
 
 ## 变更记录
 

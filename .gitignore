@@ -53,6 +53,11 @@ package-lock.json
 !/changes/active/chg-20261226-userbank/*.md
 !/changes/active/chg-20261226-userbank/view.html
 !/changes/active/chg-20261226-userbank/screenshots/
+!/changes/archive/
+/changes/archive/*
+!/changes/archive/2026/
+/changes/archive/2026/*
+!/changes/archive/2026/chg-20261226-first-use/
 
 /native/memory/target/
 /.memory-deps/

@@ -1,5 +1,9 @@
 # 原生项目首页的技术实现
 
+## 分批导入与跨项目引用
+
+`src/project-app/collection-import.ts` 和 `CollectionImportView.tsx` 展示逐项依赖、缺失项和已有项。`integrations/intelligent-pages/collection.ts` 保留项目授权与身份复查。书桌所有权随当前关联状态解析。阅读端通过 `SendToWriting.tsx` 确认摘录，`citations.ts` 核对来源与投递，写作端 `CitationTool.tsx` 复用待引用清单并支持回查。
+
 ## 主窗口如何渲染
 
 1. [内容区选择](../../src/components/project-surface.ts)先判断主页、空白对话或历史线程。[项目设置](../../src/components/ProjectSettingsDialog.tsx)保存多目录和应用绑定。`space.folders[0]` 与 `project.path` 对应，`space.home` 独立记录应用根目录、ID 和启用状态。新项目使用初始主目录下的 `.agentos/`，旧 Runtime 占用时用 `.agentos-home/`。

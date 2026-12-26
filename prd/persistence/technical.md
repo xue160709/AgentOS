@@ -1,5 +1,19 @@
 # 持久化技术文档
 
+## 未发输入和查询范围
+
+`electron/composer-draft-store.ts` 将待写入版本在主进程合并，按窗口类别、项目或工作台及对话标识分开存入 `userData/composer-drafts`。主进程确定归属，正常退出时写完待处理内容。旧版单份草稿按上次选择迁移。`src/components/chat/composer-drafts.ts` 按版本处理切换和回执，重新通过当前窗口的读取接口还原项目引用。
+
+`native/memory/src/desktop/search.rs` 按个人或授权项目检索。`electron/bot-profile-store.ts` 只返回当前范围的记忆，容量以 `canAddMemory` 表示，达到上限仍可编辑和删除已有记录。
+
+## 配置、工作目录与历史
+
+`electron/bot-profile-store.ts` 在 Electron userData 的 `bots/<UUID>/agent.json` 保存版本化资料和记忆，通过字段校验、版本检查和原子替换写盘。账号凭据由现有工具配置持有。私聊使用 `bot-workspaces/<UUID>/` 作为执行目录。两处都不保存聊天记录。
+
+`chat-workspace-store.ts`、`workspace-mirror-policy.ts` 与 `src/chat-workspace-persistence.ts` 沿用普通聊天路径保存绑定、参与者及公开署名。旧线程无 Bot 元数据时按普通聊天恢复。主进程校验镜像来源和会话归属，写入排队和落盘期间的读取保持当前内存状态。
+
+每个助手可保存 100 条记忆，单条最多 2,000 字符。每次按更新顺序取完整条目，装入内容最多 8,000 字符。项目范围同时核对 ID 与真实目录指纹。
+
 ## 代码入口
 
 | 路径 | 作用 |

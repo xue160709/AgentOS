@@ -1,5 +1,13 @@
 # 模型设置技术说明
 
+## 选择与提交复核
+
+`src/model-pick.ts` 区分项目默认、全局默认及对话绑定。`ProjectSettingsDialog.tsx` 在确认目录后才落盘，保留原值与显式清空使用不同操作。`electron/chat-model-projection.ts` 过滤不可用选项，`electron/chat-preflight.ts` 提交时复核工具和账号，工具自带登录的状态只影响对应来源。
+
+## 助手复用模型目录
+
+`src/components/bots/editor.ts` 根据已有目录筛选可选项，保留后端、提供方和型号的完整引用。保存资料、绑定、实际发送和群聊调度均复查模型。普通设置与助手资料分开写入，账号和凭据不复制到助手文件。
+
 ## 职责与入口
 
 | 位置 | 职责 |

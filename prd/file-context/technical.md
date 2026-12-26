@@ -1,5 +1,9 @@
 # 本地文件上下文技术文档
 
+## 搜索范围与预览查找
+
+`src/components/app-file-search.ts` 限制并行查询，按项目保留读取结果和失败状态。`electron/project-chat-runtime-services.ts` 从工作区解析有效项目路径，主进程对新旧聊天模式复用同一请求校验。打开结果时按项目和根文件夹定位，`preview-find.ts` 只在已加载的文本预览里定位正文，无跨项目正文索引。
+
 ## 代码入口
 
 | 路径 | 作用 |

@@ -1,18 +1,49 @@
 {
-  "lastPrdSyncCommit": "27851a1fcbd8e8a85b0892d8a5d30db5a17acc5f",
-  "lastPrdSyncAt": "2026-06-24",
+  "lastPrdSyncCommit": "57b1823aee0d32e262c7d778c99763b048234634",
+  "lastPrdSyncAt": "2026-12-26",
+  "changeId": "chg-20261226-first-use",
+  "verifyCommit": null,
+  "implementationSnapshot": "dabb36b73b9b337c4101d4da39922c8d41e8089c682be2945cc3ee8b1108b219",
   "module": "agent-mode",
   "lastChangedFiles": [
+    "electron/agent-mode-files.test.mjs",
+    "electron/agent-mode-files.ts",
     "electron/agent-mode-settings-store.ts",
-    "electron/agent-mode-settings-store.test.mjs",
-    "electron/claude-agent-runner/mcp-probe.ts",
-    "src/desktop-types.ts",
+    "electron/main.ts",
+    "electron/preload.ts",
+    "native/memory/tests/desktop.test.mjs",
+    "scripts/verify-agent-mode.mjs",
+    "scripts/verify-first-use-shell.cjs",
+    "src/components/AgentModeDialog.tsx",
+    "src/components/AgentModeMenu.tsx",
+    "src/components/chat/ProjectChatWindowPage.tsx",
+    "src/components/chat/ProjectHomeSurface.tsx",
+    "src/components/chat/RuntimeDevelopmentWindowPage.tsx",
+    "src/components/useWorkspaceAgentMode.ts",
     "src/desktop-api.ts",
     "src/desktop-seam.ts",
-    "src/components/chat/ProjectHomeSurface.tsx",
-    "src/components/setting/ClaudeAgentSettingsPage.tsx",
-    "electron/main.ts",
-    "prd/agent-mode/acceptance.md"
+    "src/desktop-types.ts",
+    "src/locales/en.json",
+    "src/locales/zh.json",
+    "src/styles/agent-settings.css"
   ],
-  "notes": "全量同步：agent-mode acceptance 已通过；项目 MCP 面板、tool policy、字段级修复提示、分组/风险标注和失败恢复完成正式验收，后续可补 Agent Mode 文件 fixture、全页面 E2E 和真实 MCP live smoke。"
+  "notes": "启用前文件预览与确认、逐项失败反馈、保留或按凭据撤销。 基于工作区快照同步，仅开发自检。",
+  "previousSync": {
+    "lastPrdSyncCommit": "27851a1fcbd8e8a85b0892d8a5d30db5a17acc5f",
+    "lastPrdSyncAt": "2026-06-24",
+    "module": "agent-mode",
+    "lastChangedFiles": [
+      "electron/agent-mode-settings-store.ts",
+      "electron/agent-mode-settings-store.test.mjs",
+      "electron/claude-agent-runner/mcp-probe.ts",
+      "src/desktop-types.ts",
+      "src/desktop-api.ts",
+      "src/desktop-seam.ts",
+      "src/components/chat/ProjectHomeSurface.tsx",
+      "src/components/setting/ClaudeAgentSettingsPage.tsx",
+      "electron/main.ts",
+      "prd/agent-mode/acceptance.md"
+    ],
+    "notes": "全量同步：agent-mode acceptance 已通过；项目 MCP 面板、tool policy、字段级修复提示、分组/风险标注和失败恢复完成正式验收，后续可补 Agent Mode 文件 fixture、全页面 E2E 和真实 MCP live smoke。"
+  }
 }

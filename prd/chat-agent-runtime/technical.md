@@ -1,5 +1,15 @@
 # 聊天与 Agent 运行时技术文档
 
+## 恢复原文和群聊边界
+
+`FailedPromptRecovery.tsx` 只向当前编辑器提交用户确认的恢复方式，发送仍经过统一提交入口。`BotGroupDialog.tsx` 和 `BotWorkspace.tsx` 在当前窗口保存待发讨论，返回时按项目、成员与完整的模型引用重新核对。`electron/collaboration/group-runtime.ts` 及 `group-context.ts` 区分讨论状态与下一轮接收者，重新邀请仍走现有公开上下文和权限检查。
+
+## 持久身份与单次执行
+
+`src/bot-profiles.ts` 定义公开身份、绑定和管理命令。`electron/bot-commands.ts` 处理主窗口命令，`project-chat-broker.ts` 在队列中重新验证身份、路由、所选模型和运行状态。`bot-chat.ts` 根据角色、模型、范围和记忆版本计算会话标记。切换后丢弃旧原生会话、私有摘要和回滚检查点，保留可见历史。`agent-runner.ts` 按本次身份组装指令，沿用后端适配器与权限检查。
+
+`src/group-members.ts` 用 Bot ID 区分同型号的参与者，普通型号沿用原目标键。`electron/collaboration/group-bots.ts` 按轮确认资料版本，每位成员只得到自己的指令。`group-flow.ts` 负责分工、点名、复核和结束。旧的纯模型讨论不依赖 Bot 资料。
+
 ## 同页讨论的调用与记录
 
 `src/group-intent.ts` 只解析用户草稿。界面用已配置的完整身份发送参与名单和本轮点名对象。主进程校验来源、任务类型、当前模型、成员去重和预算。`electron/collaboration/group-flow.ts` 只组织分工、回答与复核。它通过注入的接口读取快照、请求回答和发布消息，不直接导入 CLI 适配器。`group-runtime.ts` 负责线程、取消、用量和顺序，`turn.ts` 通过后端注册表发起独立的受限调用。

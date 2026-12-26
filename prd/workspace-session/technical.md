@@ -1,5 +1,15 @@
 # 工作区与会话技术文档
 
+## 侧栏和搜索别名
+
+`src/components/sidebar-navigation.ts` 用登记过的合集身份归类项目，`AppShellSidebar.tsx` 负责折叠记忆和定位。`AppSearchModal.tsx` 匹配当前项目的用途名称与旧别名，重用原页面动作和旁聊可用性判断。文件、记忆和消息结果仍按各自的数据范围查询。
+
+应用退出时停止最近对话的索引线程，等待退出回调结清在途查询。后到的用量仍写入收据，关闭过程中不再启动索引。
+
+## Bot 与线程导航
+
+`src/components/bots/BotWorkspace.tsx` 协调主窗口资料、切换、对话创建和导航。私聊由主进程分配内部工作区，`BotRail.tsx` 与 `navigation.ts` 按身份分组，项目链接复用原 threadId。`AppShellSidebar.tsx` 和 `AppSearchModal.tsx` 区分项目与私聊来源，`workspace-session.ts` 接收主进程快照并恢复当前选择。内部目录不参与普通项目管理、任务插件和微信通知。
+
 ## 代码入口
 
 | 路径 | 作用 |

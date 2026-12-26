@@ -1,5 +1,9 @@
 # Workspace Runtime 技术文档
 
+## 创建检查与窗口定位
+
+`electron/runtime-creation.ts` 核对创建条件，并辨认旧版已提交的自动创建消息，恢复时避免重复投递。`runtime-development-runtime-bridge.ts` 及 `runtime-development-window-manager.ts` 按工作台和当前操作跟踪占用、来源窗口和对话。失败清理只释放本次请求拥有的资源。`local-app-runtime/inspect.ts` 在检查目录时识别单页并给出重选提示，不增加网页执行能力。
+
 ## Revision 6 Planned：独立执行租约与 RuntimeDevelopmentSession
 
 状态：BUILDABLE / Planned，未实现。完整冻结合同见 [`chg-20260818-agent-command-channel@3`](../../changes/active/chg-20260818-agent-command-channel/technical.md) 的 `Revision 3 Technical Delta`。

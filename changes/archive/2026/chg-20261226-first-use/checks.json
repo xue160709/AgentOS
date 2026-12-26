@@ -1,0 +1,347 @@
+{
+  "date": "2026-12-26",
+  "level": "development-check",
+  "base": "57b1823aee0d32e262c7d778c99763b048234634",
+  "manifestSha256": "dabb36b73b9b337c4101d4da39922c8d41e8089c682be2945cc3ee8b1108b219",
+  "commands": [
+    {
+      "key": "T",
+      "command": "npm run typecheck",
+      "exit": 0,
+      "result": "TypeScript 通过",
+      "stdoutAndStderrSha256": "39c08dfeb3bad766058ad0d8f4fc0d83ca52615de2a95babc74757eab916473f"
+    },
+    {
+      "key": "B",
+      "command": "node node_modules/vite/bin/vite.js build",
+      "exit": 0,
+      "result": "渲染器、主进程、预加载均完成",
+      "stdoutAndStderrSha256": "f08a6eda0dc2b12bd3615db2cc1a7f5b055adeb77ec4f9dac2da065824b7df87"
+    },
+    {
+      "key": "B",
+      "command": "CARGO_NET_OFFLINE=true CARGO_BUILD_JOBS=2 cargo build --locked --offline --workspace --bins --manifest-path native/memory/Cargo.toml --target-dir native/memory/target",
+      "exit": 0,
+      "result": "本地构建 2 个记忆程序，供原生测试和桌面场景使用",
+      "stdoutAndStderrSha256": "d0fd377a8f55304cbe84ae03ad46dca4e5a7661c95bc8168d5ff5cfb2614d60c"
+    },
+    {
+      "key": "E",
+      "command": "node --test --test-concurrency=2 electron/*.test.mjs",
+      "exit": 0,
+      "result": "1097/1097 · Electron 工程回归，含 IPC、组件、进程、存储和窗口测试",
+      "stdoutAndStderrSha256": "5da07a937f3b04d0425531212979cc90d4dd4fb4a539e0e9da13faf3fb404f7a"
+    },
+    {
+      "key": "R",
+      "command": "node --test --test-concurrency=2 integrations/intelligent-pages/collection.test.mjs integrations/intelligent-pages/reader-ui/render.test.mjs integrations/intelligent-pages/reader-ui/ui/components/DeskTools.test.mjs integrations/intelligent-pages/reader-service/columns/desk.test.mjs integrations/intelligent-pages/writing-ui/writing/tests/citation.test.mjs",
+      "exit": 0,
+      "result": "47/47 · 合集、阅读交互、书桌与写作引用",
+      "stdoutAndStderrSha256": "eaf9a4d07e43b20fbdb91e77d61219d17906f0911fa67fbdc43b4d1bb657ca98"
+    },
+    {
+      "key": "N",
+      "command": "node --test native/memory/tests/desktop.test.mjs native/memory/tests/handoff.mjs",
+      "exit": 0,
+      "result": "39/39 · 本机记忆程序与跨工具交接",
+      "stdoutAndStderrSha256": "0e586c4e3a7520a711d8560d02199315295aef630bb050334a1b378e750da6ae"
+    },
+    {
+      "key": "S",
+      "command": "node scripts/verify-first-use-shell.cjs",
+      "exit": 0,
+      "result": "6 次启动，8 组检查。包括桌面联动、模拟故障、旧聊天模式",
+      "stdoutAndStderrSha256": "77fc4798fcd81bb917b950a8b698e10384d8bfce424eff51fe4d93024b949797"
+    },
+    {
+      "key": "J",
+      "command": "node scripts/verify-first-use-journey.cjs",
+      "exit": 0,
+      "result": "3 次冷启动，6 组串联检查，实际主聊和旁聊请求各一次",
+      "stdoutAndStderrSha256": "e4d98acc8f4335dc897963b6746f902a4f14a0eb25883f222d53f1764b6fb48b"
+    },
+    {
+      "key": "D",
+      "command": "node scripts/verify-first-use-drafts.cjs",
+      "exit": 0,
+      "result": "6 次冷启动，16 组跨项目与修改窗口检查",
+      "stdoutAndStderrSha256": "89dd6c18a3ed30359dc765a91e0d46eeb6a02c02c8bb0e7c2e33f0a331617bc7"
+    },
+    {
+      "key": "W",
+      "command": "WORKBENCH_HEADLESS=1 node scripts/verify-workbench-window.cjs",
+      "exit": 0,
+      "result": "25 组，含窄窗、离线网页、修复和设置返回",
+      "stdoutAndStderrSha256": "7ac6094b0d5300d3606abd2b0e61c0b43adeebeb6db919fed4cdb9cf9bc81c20"
+    },
+    {
+      "key": "A",
+      "command": "node scripts/verify-agent-mode.mjs",
+      "exit": 0,
+      "result": "6 组，含中英文预览、取消、撤销与故障恢复",
+      "stdoutAndStderrSha256": "1807418a3ceb828c71034a94a345b782691056f78536912841886bac414b4b43"
+    },
+    {
+      "key": "P",
+      "command": "TMPDIR=/private/tmp node scripts/check-project-settings.mjs",
+      "exit": 0,
+      "result": "中英文 390 × 600 与 920 × 760 的项目表单及合集导入。目录选择和 IPC 为模拟",
+      "stdoutAndStderrSha256": "f2a2c1d75698699a743d575b1c6eb1bb8b32f0341dda993a8ddce04abffb1b48"
+    },
+    {
+      "key": "L",
+      "command": "LINKED_PROJECT_SCREENS=1 node scripts/verify-project-app-linked.cjs",
+      "exit": 0,
+      "result": "五个合成项目。取消、去重、关联、解除、摘录回查及弹窗宽度",
+      "stdoutAndStderrSha256": "d627ffa11cc367ed734c36e109642063c0c734dc74487cdba906acc16cd69ace"
+    },
+    {
+      "key": "H",
+      "command": "node scripts/verify-harness-chat.mjs --screens",
+      "exit": 0,
+      "result": "三种聊天窗口在 375、1000 像素宽分别验证输入、权限和失败消息恢复",
+      "stdoutAndStderrSha256": "56acdc73524bf32ae81f7d45ffb4c2478bb16c6da07c898e27d379cf952f04f9"
+    },
+    {
+      "key": "G",
+      "command": "node scripts/verify-bot-profiles.cjs --first-use",
+      "exit": 0,
+      "result": "3 组，建群和恢复、主持失效、结束及重新邀请",
+      "stdoutAndStderrSha256": "ab21ac20c810af1c0e7d6f3c6c2e60286be8f2504433c152b695948e85fed5dc"
+    },
+    {
+      "key": "G",
+      "command": "node scripts/verify-bot-profiles.cjs",
+      "exit": 0,
+      "result": "15 组 Bot、私聊、多人讨论与重启检查",
+      "stdoutAndStderrSha256": "71041c4d6407d4f34219c07d1ee36fe90ebfb8132b2c829508ffe8b243b9fe57"
+    },
+    {
+      "key": "C",
+      "command": "COLLAB_HEADLESS=1 node_modules/.bin/electron scripts/verify-collaboration-window.cjs --group",
+      "exit": 0,
+      "result": "群聊、同名候选、主持切换、结束与再次邀请",
+      "stdoutAndStderrSha256": "4f035a94b7cadad7dd7e1327964d210e29165dbfe6d92ec9cba92508df0e98e6"
+    },
+    {
+      "key": "C",
+      "command": "COLLAB_HEADLESS=1 node_modules/.bin/electron scripts/verify-collaboration-window.cjs",
+      "exit": 0,
+      "result": "旁聊、带回、主聊并行、转正与协作",
+      "stdoutAndStderrSha256": "52612606187e59861b9caf6bbc893da0f2edccb4374ca91d871ce567b63d7762"
+    },
+    {
+      "key": "U",
+      "command": "node_modules/.bin/electron scripts/verify-voice-window.cjs --memory",
+      "exit": 0,
+      "result": "11 组，含私有范围和容量",
+      "stdoutAndStderrSha256": "a31b7b5cc31eded1fe875283383783781abcf83bec3cc051949be706d829826d"
+    },
+    {
+      "key": "M",
+      "command": "node_modules/.bin/electron scripts/verify-voice-window.cjs --cli-tools",
+      "exit": 0,
+      "result": "7 组，模拟安装、登录、禁用及恢复",
+      "stdoutAndStderrSha256": "6dd0c60af85933b274d828f057ab6a955c5e7980c362ee878326e67a87d40b71"
+    },
+    {
+      "key": "M",
+      "command": "node_modules/.bin/electron scripts/verify-voice-window.cjs --shared-models",
+      "exit": 0,
+      "result": "8 组，模拟账号、型号选择和失效绑定",
+      "stdoutAndStderrSha256": "5b4e02d8e1234a5c5a70c6b0441d924d927b3a320499789acdef7b728ef6c396"
+    },
+    {
+      "key": "O",
+      "command": "node electron/omni-control-audit.mjs",
+      "exit": 0,
+      "result": "100 个 TSX 文件。683 个原生控件、106 个自定义控件均已覆盖",
+      "stdoutAndStderrSha256": "ea6e37bac58d488cb347bde1c7ebb9df6f74efd8a04e5f78933ac1b73d10431f"
+    },
+    {
+      "key": "S",
+      "command": "node scripts/verify-first-use-shell.cjs --navigation",
+      "exit": 0,
+      "result": "另跑 10 次，每次启动时创建 1 个索引线程，退出时仍活动的线程均为 0 个",
+      "runs": [
+        {
+          "run": 1,
+          "exit": 0,
+          "started": 1,
+          "active": 0
+        },
+        {
+          "run": 2,
+          "exit": 0,
+          "started": 1,
+          "active": 0
+        },
+        {
+          "run": 3,
+          "exit": 0,
+          "started": 1,
+          "active": 0
+        },
+        {
+          "run": 4,
+          "exit": 0,
+          "started": 1,
+          "active": 0
+        },
+        {
+          "run": 5,
+          "exit": 0,
+          "started": 1,
+          "active": 0
+        },
+        {
+          "run": 6,
+          "exit": 0,
+          "started": 1,
+          "active": 0
+        },
+        {
+          "run": 7,
+          "exit": 0,
+          "started": 1,
+          "active": 0
+        },
+        {
+          "run": 8,
+          "exit": 0,
+          "started": 1,
+          "active": 0
+        },
+        {
+          "run": 9,
+          "exit": 0,
+          "started": 1,
+          "active": 0
+        },
+        {
+          "run": 10,
+          "exit": 0,
+          "started": 1,
+          "active": 0
+        }
+      ]
+    }
+  ],
+  "observations": [
+    "✓ first UX-19 从空白页选择唯一项目，在 1100 × 720 下发出一条消息，收到一条离线回复",
+    "✓ first UX-19 通过记忆页创建个人笔记，Rust 记忆服务确认仅本机私有",
+    "✓ return UX-19 冷启动后在个人范围搜索并读回同一条私有笔记",
+    "✓ return UX-19 从左栏打开原对话，核对原项目、线程标识、问题和回复",
+    "✓ return UX-20 顺便问问只产生一条旁聊，带回时追加到原稿，未发送到主对话",
+    "✓ reopen UX-20 再次冷启动后原稿和旁聊补充仍在，正式对话历史不变",
+    "✓ chat-write UX-02/14 主窗口从设置回到有引用的原对话",
+    "✓ chat-write UX-02 两个项目、新对话及两条历史对话分别输入，历史与请求均未改变",
+    "✓ chat-restore UX-02 输入后立即正常退出，新进程恢复最后一稿及同名项目文件",
+    "✓ chat-restore UX-02 引用顺序正确，同名文件按项目区分，内容从当前文件重新读取",
+    "✓ chat-restore UX-02 原文件移动后保留文字，移除过期引用并提示重选",
+    "✓ chat-restore UX-02 模拟提交被拒，往返对话仍能恢复原文，未写入历史或调用模型",
+    "✓ chat-restore UX-05 仅本地模拟 Codex 可用，至多一次切换，保留原稿且只发送一次",
+    "✓ chat-recheck UX-02 引用顺序正确，同名文件按项目区分，内容从当前文件重新读取",
+    "✓ chat-recheck UX-02 第三次启动已清空和已发送的草稿不再出现，其他未发草稿仍在",
+    "✓ workbench-write UX-04 /new 在切换前消费，回原对话不恢复已执行的命令",
+    "✓ workbench-write UX-04 修改 A、B 和新对话快速往返，文字各自独立，无模型请求",
+    "✓ workbench-write UX-14 两个修改窗口分别从设置返回，连续点击指向原窗口与对话，网页勾选保留，无重复窗口",
+    "✓ workbench-write UX-04 原生关闭并重开修改窗口，三份未发草稿分别恢复",
+    "✓ workbench-restore UX-04 重启应用后三份修改草稿存在，未进入消息历史",
+    "✓ workbench-restore UX-04 只提交 B，原始窗口和 B 对话各有且仅有一次对应请求",
+    "✓ workbench-recheck UX-04 第三次启动仅已发送的 B 为空，A 与新对话保留，无额外请求",
+    "PASS cold start, configuration round trip, browse with no model",
+    "PASS project rename before/after creation failure, local error and page switch",
+    "PASS file review, cancel, confirm, undo through production preload and main",
+    "PASS find and open files in their owning project",
+    "PASS 20 registered project entries, current project rediscovery, old aliases without execution",
+    "PASS controlled runtime replies: permissions, one retry clears error, busy opens the matching task",
+    "PASS legacy file lookup by project, duplicate directory names, local preview text find",
+    "PASS legacy draft survives a cold start without a new message or conversation",
+    "OK UX-15 folder examples, empty and standalone folders, no untrusted side effects",
+    "OK 21-small-trust clickable at 640x480",
+    "OK reselect, cancel without running",
+    "OK trusted project with missing dependencies installs a local package exactly once, after confirmation",
+    "OK single build and visible first page",
+    "OK 04a-compact-toolbar clickable at 640x480",
+    "OK subframe ignored, main frame retries once, manual page-only recovery",
+    "OK background work, no focus stealing, notice cleared on return",
+    "OK 22-small-recovery clickable at 640x480",
+    "OK last good page remains visible while updating and after failure",
+    "OK cancel repair without sending, reopen in the existing window and keep the draft",
+    "OK 23-small-repair clickable at 720x560",
+    "OK repair thread starts empty and the original unsent draft stays with the new conversation",
+    "OK AI repair confirmation, scoped sender, no raw logs",
+    "OK approved repair from a second chat turn updates the broken fixture and shows the resulting page",
+    "OK edit, end, see updated page",
+    "OK failed edit keeps the page, successful retry clears both the failure and the editing session",
+    "OK close and reopen existing workbench",
+    "OK moved folder: locate, trust and reopen, no duplicate definition",
+    "OK background error and visible manual retry recover",
+    "OK stopped start-only site reopens on tab click",
+    "OK new Electron process, same tabs and page, no extra build or AI request",
+    "OK 20-small-first clickable at 640x480",
+    "OK no model: editor opens tool settings and returns to the same workbench without sending (focus request only)",
+    "OK empty profile: open and return without adding an ordinary project or setting up AI",
+    "PASS Electron preview, expandable diff, visible actions, cancel with zero writes",
+    "PASS Electron partial failure matches disk and offers a safe undo",
+    "PASS Electron enable, stale undo, refresh preview, preserve edits and restore original",
+    "PASS Electron turn off only preserves memory",
+    "PASS Electron General settings uses the same preview and cancel path",
+    "PASS Electron English repeat preview contains no duplicate writes",
+    "✓ UX-07 · disabled project and manual selections or a missing account block fallback, even to the same model",
+    "✓ UX-07 · setup, cancel, add bot, pause, discard, missing guest and double submit",
+    "✓ UX-08 · cancellation, recipient after opening again, one assistant request and isolated reinvitation",
+    "✓ AC-BOT-007 · untrusted renderer and malformed memory ID rejected",
+    "✓ AC-BOT-010 · adding a bot from the empty group dialog preserves the selected destination and draft",
+    "✓ AC-BOT-001/002/006 · configured two CLIs, copied an independent role, rejected duplicate name, saved scoped notes",
+    "✓ AC-BOT-003/005 · empty private chat reused, two histories with independent drafts, no duplicate project row or project memory",
+    "✓ AC-BOT-004/005 · project draft and history retained, related link resolves one thread, busy switch blocked, effective role and session reset checked at CLI",
+    "✓ AC-BOT-006 · explicit memory confirmation, cross-role, cross-project and private memory isolation",
+    "✓ AC-BOT-008 · same-model guests, distinct public speakers, user-directed single turn, stop, no private memory in CLI input",
+    "✓ AC-BOT-001/007/008/009 · cold restart restored profiles, ordinary history, recent/search and group attribution without a second chat store",
+    "✓ AC-BOT-002/010 · narrow English manager and picker reachable, unsaved edits discarded, unavailable tool blocks chat and save",
+    "✓ AC-BOT-006 · scoped note survives restart, editable and removable without deleting source chat",
+    "✓ AC-BOT-009 · archive retains private history, refuses new runs and can be reversed",
+    "✓ AC-BOT-002/005/008 · changed fixed model blocks stale send, applies explicitly, and leaves old group bylines intact",
+    "✓ AC-BOT-004 · move a project-home draft exactly once to the first project thread, without a private copy",
+    "✓ AC-BOT-003/009 · confirm archive for both private chats, return to an ordinary project, then create one usable fresh chat",
+    "✓ AC-BOT-008 · sidebar cancellation has no side effects, one new project discussion runs with a general host and two distinct same-model bots, no private memory",
+    "PASS Memory: selected sidebar, paging, multi-word filtering, no remote Markdown images",
+    "PASS Memory: cancel, recover draft, private create, edit, version history",
+    "PASS Memory: merge and split via private drafts, explicit cross-scope confirmation, no copied links",
+    "PASS Memory: install, disconnect, legacy create/edit through real IPC",
+    "PASS Memory: work excerpt stays private in its project, archive and explicit permanent deletion",
+    "PASS Memory: bounded work handoff, dark and narrow list/reader navigation",
+    "PASS Memory: newly created isolated chat is marked before activation, other threads unchanged",
+    "PASS UX-13: full bot with 50 entries per project disables add, still edits and restores capacity after removal",
+    "PASS UX-13: explicit personal lookup opens the original, bot notes stay in the scoped manager and return to the source",
+    "PASS Memory: no-project entry in English at 360 px",
+    "PASS Memory: rejected foreign renderer and frame",
+    "PASS AC-CLI-001/002/006 historical view, missing tools, cancel, retry, navigate, login and recover",
+    "PASS AC-CD-002 advanced copy selection and return to automatic",
+    "PASS AC-CD-005 optional mirror is clearly named and cancellation preserves the installation",
+    "PASS AC-CLI-003/004/005 scoped update, manual origin, concurrent preferences, network recovery",
+    "PASS AC-AUTH-001/002/003/004 visible health, sign-in verified, unknown and API key, focus recovery",
+    "PASS AC-AUTH-005 choose a discovered native Codex model from the chat menu",
+    "PASS AC-CLI-001/006 four installed tools, narrow window, disabled state persists, no hidden fallback",
+    "PASS AC-KEY-002 explicit cancel, duplicate test, late reply, invalid credential and partial compatibility",
+    "PASS AC-KEY-001/004 edit name and toggle verified models without new requests",
+    "PASS AC-KEY-001 preset, masked key, enabled tools, model subset, active-account retention and reopen",
+    "PASS AC-KEY-003/004 chat picker groups, same-account retention and incompatible switch",
+    "PASS AC-KEY-003 project and Skill preserve identical tool/account/model across same-named choices",
+    "PASS AC-KEY-002/004 add from chat, deletion impact, block missing bindings and explicitly reselect in all three places",
+    "PASS AC-KEY-001/002 empty state, OpenRouter dual protocol and OpenAI Responses-only preset",
+    "PASS AC-KEY-006 a legacy account needs a fresh key to expand to another protocol and cancellation preserves the original",
+    "PASS main · 375px · grouped controls, permissions, @ references, message range, scope, menus, IME, stale reader, local commands, focus, expiry, cancellation, handoff, attachments, direct command, question, denial, stop, late stop, dsh retry, failed selection, image correction, legacy isolation, restore failed prompt",
+    "PASS project · 375px · grouped controls, permissions, @ references, message range, scope, menus, IME, stale reader, local commands, focus, expiry, cancellation, handoff, attachments, direct command, question, denial, stop, late stop, dsh retry, failed selection, image correction, legacy isolation, restore failed prompt",
+    "PASS runtime · 375px · grouped controls, permissions, @ references, message range, scope, menus, IME, stale reader, local commands, focus, expiry, cancellation, handoff, attachments, direct command, question, denial, stop, late stop, dsh retry, failed selection, image correction, legacy isolation, restore failed prompt",
+    "PASS configuration generation and protocol evidence",
+    "PASS terminal labels with and without trace, early stop and partial output",
+    "PASS main · 1000px · grouped controls, permissions, @ references, message range, scope, menus, IME, stale reader, local commands, focus, expiry, cancellation, handoff, attachments, direct command, question, denial, stop, late stop, dsh retry, failed selection, image correction, legacy isolation, restore failed prompt",
+    "PASS project · 1000px · grouped controls, permissions, @ references, message range, scope, menus, IME, stale reader, local commands, focus, expiry, cancellation, handoff, attachments, direct command, question, denial, stop, late stop, dsh retry, failed selection, image correction, legacy isolation, restore failed prompt",
+    "PASS runtime · 1000px · grouped controls, permissions, @ references, message range, scope, menus, IME, stale reader, local commands, focus, expiry, cancellation, handoff, attachments, direct command, question, denial, stop, late stop, dsh retry, failed selection, image correction, legacy isolation, restore failed prompt",
+    "PASS configuration generation and protocol evidence",
+    "PASS terminal labels with and without trace, early stop and partial output"
+  ]
+}

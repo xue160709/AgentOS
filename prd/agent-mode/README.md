@@ -7,8 +7,8 @@ Agent Mode 模块把一个本地项目初始化为 Agent 可以长期协作的�
 ## 当前已实现
 
 - 可按项目路径保存 Agent Mode 启停、TODO 模式、USER/IDENTITY 文案、项目默认模型和 Skill 模型覆盖。
-- 启用时会幂等补齐 `CLAUDE.md`、`AGENT.md`、`SOUL.md`、`MEMORY.md`、`memory/`，TODO 模式开启时补 `TODO.md`。
-- 只更新 AgentOS 管理的标记块，保留用户自定义内容。
+- 启用前预览 `CLAUDE.md`、`AGENTS.md`、`SOUL.md`、`MEMORY.md` 以及每日记忆的目录和文件。按项目设置处理可选的 `TODO.md`。确认后才写入，取消不改文件。
+- 已有自定义内容会保留。关闭时可仅关闭，也可先预览撤销，后续编辑过或归属不明的文件会保留。部分写入失败时按文件说明结果。
 - 运行聊天时会读取 Agent Mode 指令、项目灵魂、记忆、USER/IDENTITY 和 TODO 上下文。
 - 项目首页 Agent 设置模态提供项目、Context、常规、卡片顺序和 Skills 面板。
 - Skills 面板按 `skill.path` 保存模型覆盖。
@@ -17,24 +17,22 @@ Agent Mode 模块把一个本地项目初始化为 Agent 可以长期协作的�
 ## 用户流程
 
 ```text
-1. 用户在项目首页启用 Agent Mode
+1. 进入项目的 Agent 模式，逐项查看目录和文件差异
    ↓
-2. 系统补齐项目指令、记忆和可选 TODO 文件
+2. 取消保持原样，确认开启后写入预览中的变更
    ↓
-3. 用户在设置模态编辑项目文档、Context 和模型覆盖
+3. 后续对话使用这个项目的上下文
    ↓
-4. 后续聊天自动注入项目上下文
+4. 关闭时选择保留文件或先预览可撤销的变更
 ```
 
 ## 还没做什么
 
-- Agent Mode acceptance 已完成正式验收状态同步；后续可补全页面点击式 E2E 截图与真实项目 fixture，提升回归证据可读性。
-- `AGENT.md` 与当前仓库 `AGENTS.md` 事实源口径需要在产品层继续统一解释。
 - MCP 项目开关、tool policy、字段级未解析提示、按 server 分组、工具风险标注、policy 来源和失败恢复文案已完成实现与正式验收；真实外部 MCP server 进程/网络连通可作为后续 live smoke。
 
 ## 关键决策
 
-- Agent Mode 设置保存在 userData，项目文件只承载用户可见指令和记忆。
+- [文件预览与撤销](design.md)使用本机设置中保存的写入凭据。仅设置项目默认模型不需要启用模式或改动项目文件。
 - TODO 模式可以独立启停，关闭时只移除 AgentOS 管理内容。
 - MCP server 定义和总开关在全局 MCP 设置页保存；项目只保存是否启用这些全局 server 以及 tool policy，不混入全局模型 Provider。
 

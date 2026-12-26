@@ -1,30 +1,59 @@
 {
-  "lastPrdSyncCommit": "5d0e543db6f345995ff4737d2a84e99685237980",
-  "lastPrdSyncAt": "2026-12-24",
-  "changeId": "chg-20261224-composer-runtime",
+  "lastPrdSyncCommit": "57b1823aee0d32e262c7d778c99763b048234634",
+  "lastPrdSyncAt": "2026-12-26",
+  "changeId": "chg-20261226-first-use",
+  "verifyCommit": null,
+  "implementationSnapshot": "dabb36b73b9b337c4101d4da39922c8d41e8089c682be2945cc3ee8b1108b219",
   "module": "file-context",
   "lastChangedFiles": [
-    "src/chat-preflight.ts",
-    "src/components/chat/ChatPage.tsx",
-    "src/components/chat/Composer.tsx",
-    "src/components/chat/use-composer-mentions.ts",
-    "src/components/chat/chat-bridge.ts",
-    "src/components/chat/runtime-chat-adapter.ts",
-    "electron/main.ts",
-    "electron/chat-preflight.ts",
-    "scripts/verify-activity-window.cjs"
+    "electron/project-chat-ipc.test.mjs",
+    "electron/project-chat-ipc.ts",
+    "electron/project-chat-runtime-services.ts",
+    "electron/project-content.test.mjs",
+    "electron/project-content.ts",
+    "scripts/verify-first-use-shell.cjs",
+    "src/claude-chat-types.ts",
+    "src/components/AppSearchModal.tsx",
+    "src/components/AppShellWorkspace.tsx",
+    "src/components/ProjectFilePreviewOverlay.tsx",
+    "src/components/app-file-search.ts",
+    "src/components/preview-find.ts",
+    "src/locales/en.json",
+    "src/locales/zh.json",
+    "src/project-chat-contract.ts",
+    "src/project-content.ts",
+    "src/styles/app-search.css",
+    "src/styles/project-files.css"
   ],
-  "notes": "包含未提交代码观察。同步项目内文件搜索、作用域读取、预览和附件限制。 基线为当前 HEAD，具体文件版本见归档记录。",
+  "notes": "按授权项目查文件与路径，分清同名目录，在文本预览中查找正文。 基于工作区快照同步，仅开发自检。",
   "previousSync": {
-    "lastPrdSyncCommit": "27851a1fcbd8e8a85b0892d8a5d30db5a17acc5f",
-    "lastPrdSyncAt": "2026-06-24",
+    "lastPrdSyncCommit": "5d0e543db6f345995ff4737d2a84e99685237980",
+    "lastPrdSyncAt": "2026-12-24",
+    "changeId": "chg-20261224-composer-runtime",
     "module": "file-context",
     "lastChangedFiles": [
-      "src/components/AppSearchModal.tsx",
+      "src/chat-preflight.ts",
+      "src/components/chat/ChatPage.tsx",
+      "src/components/chat/Composer.tsx",
+      "src/components/chat/use-composer-mentions.ts",
+      "src/components/chat/chat-bridge.ts",
+      "src/components/chat/runtime-chat-adapter.ts",
       "electron/main.ts",
-      "electron/chat-workspace-store.ts",
-      "electron/chat-workspace-store.test.mjs"
+      "electron/chat-preflight.ts",
+      "scripts/verify-activity-window.cjs"
     ],
-    "notes": "全量同步：file-context acceptance 已通过；项目文件搜索、预览、附件与图片能力限制完成验收状态同步，后续可补全页面点击式附件 UI 回归。"
+    "notes": "包含未提交代码观察。同步项目内文件搜索、作用域读取、预览和附件限制。 基线为当前 HEAD，具体文件版本见归档记录。",
+    "previousSync": {
+      "lastPrdSyncCommit": "27851a1fcbd8e8a85b0892d8a5d30db5a17acc5f",
+      "lastPrdSyncAt": "2026-06-24",
+      "module": "file-context",
+      "lastChangedFiles": [
+        "src/components/AppSearchModal.tsx",
+        "electron/main.ts",
+        "electron/chat-workspace-store.ts",
+        "electron/chat-workspace-store.test.mjs"
+      ],
+      "notes": "全量同步：file-context acceptance 已通过；项目文件搜索、预览、附件与图片能力限制完成验收状态同步，后续可补全页面点击式附件 UI 回归。"
+    }
   }
 }
