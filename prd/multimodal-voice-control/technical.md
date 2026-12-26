@@ -6,12 +6,20 @@ Core、React、shadcn 三个 `@xue160709/omni-ui-*` 包均锁定 npm 官方 0.3.
 
 ## 从录音到回执
 
-1. `electron/main.ts` 创建独立的 `voice.html` 窗口，用 `showInactive` 唤起。快捷键由 `electron/voice-shortcut.ts` 管理。先注册新按键再保存偏好，保存失败时撤销新注册，旧按键仍可用。
+1. `electron/main.ts` 创建独立的 `voice.html` 窗口，用 `show()` 和 `focus()` 唤起，渲染页聚焦输入框。快捷键由 `electron/voice-shortcut.ts` 管理。先注册新按键再保存偏好，保存失败时撤销新注册，旧按键仍可用。
 2. `electron/speech-recognition.ts` 在第一次异步调用前占用录音会话。主进程给命令窗分配一次性录音编号，等待主窗口登记并在 3 秒内应答后才启动识别。启动、停止、取消和助手事件按窗口及代次校验，只放行首条非空终稿。`electron/speech-window.ts` 在主动隐藏时同步撤销录音，另处理最小化、关闭、主文档重载和 macOS 应用隐藏。可见窗口的迟到隐藏事件不能取消新一轮录音。`native/speech-cli/SpeechCLI.swift` 丢弃已取消的授权回调，转写失败不把中间稿变成最终稿。
 3. `src/voice-main.tsx` 与 `src/voice-state.ts` 管理录音状态、错误、可编辑终稿、请求编号和待决定状态。IPC 调用前就登记请求编号和决定步骤，防止早到的回执被后到的接收确认覆盖。快捷键信息不能结束待处理请求。
 4. `electron/voice-command-gate.ts` 与主进程限制提交、选择和结果的来源，一次只转发一个待处理请求。执行等待 40 秒，候选或确认等待 30 秒，超时释放并通知主窗口取消待处理轮次。超时不代表外部动作已撤销。
 5. 主窗口的 `src/multimodal/AgentOsMultimodal.tsx` 注册业务执行器。`voice-session.ts` 关联原始解析、快照、请求、候选和确认，避免再读其他请求留下的最后一次解析。同一 Provider 在开始时保存 voiceRevision、focusRevision、contextEpoch、项目、对话、页面和标签。输入控件用弱引用比对实际焦点，覆盖后台无焦点事件的切换，不采集输入值。路由到聊天、解析、候选与确认时都要核对适用范围。若无任何事件且焦点在两次核对间已回到原控件，无法还原中间轨迹。
 6. `src/components/chat/ChatPage.tsx` 返回实际投递结果。独立请求不附带当前草稿或附件。搜索参数经 AppShell 到 AppSearchModal，任务卡由 `task-card-bridge.ts` 等待匹配项目的 ProjectHomeSurface 回应，接收端不存在或刷新失败会拒绝操作。
+
+## 命令窗口与快捷操作
+
+- `AgentOsMultimodal.tsx` 按项目 ID、主目录和对话 ID 生成本轮标识。改名仅更新展示文字。主进程的 `electron/voice-window.ts` 校验窗口、顶层文档与 URL，向命令窗口提供项目名、对话名及标识。项目路径留在主进程。主窗口卸载或重新导航后撤销目标。
+- 手动输入保留起始标识，目标改变需要用户主动重新绑定。提交时 `VoiceCommandSession` 独立核对标识，录音另有原始范围校验。模型建议、选择与确认仍经过既有执行流程。
+- Gemini Live 提出命令或助手任务时，`captureLive` 先登记 `voice.intent.hypothesized`，再读取当下的可见对象。这样可以纳入仅由 CSS 悬停显示的控件。批准时仍然对照原始界面版本、焦点、项目、对话和后端，不在批准后重新选定目标。
+- `src/voice-actions.ts` 集中定义可编辑模板，复用 `classifyVoiceAutoRoute` 和拦截规则预览去向。预览不发起模型请求。`src/voice-quick-actions.tsx` 在展开时按当前标识查询技能，主进程的 `listProjectSkillNames` 复用项目技能发现，只返回名称，忽略过期结果。选择条目只写入输入框，后续提交走 `VoiceCommandGate` 和 `VoiceCommandSession`。
+- `src/voice-window-hooks.ts` 使用 ResizeObserver 测量内部内容。普通窗口宽 480，高度限制在 140 至 520 之间，超长内容滚动。主进程根据屏幕工作区调整位置。实时通话使用 480 × 372，收起后为 368 × 72。
 
 ## 解析和授权
 
@@ -34,6 +42,8 @@ Core、React、shadcn 三个 `@xue160709/omni-ui-*` 包均锁定 npm 官方 0.3.
 - Desktop Seam 使用 `src/desktop-seam.ts`、`electron/preload.ts`、`src/desktop-api.ts` 与 `src/desktop-types.ts` 定义 IPC 契约。
 
 ## 本地检查
+
+- 紧凑窗口回归可运行 `node scripts/build-voice-dev-fixture.mjs` 和 `node_modules/.bin/electron scripts/verify-voice-window.cjs --dev-fixture --palette`。覆盖键盘焦点、输入法、目标切换、技能选择、窗口高度和中英文界面。
 
 - `npm run typecheck` 与 `npm run test:electron` 检查类型、录音所有权、窗口状态、凭据和已有功能。原生助手在 macOS 上通过 `npm run build:speech-cli` 单独编译。
 - `npm run audit:voice-command-bdd` 检查原始路由。`npm run audit:voice-phrases -- --write-report` 在 `test-results/voice-reliability/` 生成逐句预期与实际结果。使用固定快照和模拟动作终点，不能证明外部程序已经执行。

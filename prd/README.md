@@ -13,7 +13,7 @@ AgentOS 是面向本地项目与长期任务的 Electron 桌面 Agent 工作台�
 | 模块 | 状态 | 产品文档 | 技术文档 |
 | --- | --- | --- | --- |
 | 产品总览 | 已实现，正式验收通过 | `agentos/README.md` | `agentos/technical.md` |
-| 原生项目首页 | 点项目名打开自定义界面，点 ＋ 直接进入聊天。可在独立窗口用 TypeScript 开发、从本地导入、更新和回退 | [使用说明](project-app/README.md) · [交互](project-app/design.md) | [技术实现](project-app/technical.md) |
+| 原生项目首页 | 点项目名打开自定义界面，点 ＋ 直接进入聊天。可在独立窗口用 TypeScript 开发，支持本地导入、更新和回退。19 个阅读栏目和写作可按授权联读与共享书桌 | [使用说明](project-app/README.md) · [交互](project-app/design.md) | [技术实现](project-app/technical.md) |
 | 工作区与会话 | 右栏按项目保留网页、文件预览和终端，BTW 跟随对话。左栏管理项目、子对话和最近记录。父子与兄弟对话可以传信，跨项目创建保留来源 | [使用说明](workspace-session/README.md) · [交互](workspace-session/design.md) | [技术实现](workspace-session/technical.md) |
 | 聊天与 Agent 运行时 | 回答支持流式交互组件，普通聊天可补充受限插图。三种窗口共用模型与权限菜单、命令和压缩续聊，可查看执行过程。主窗口可直接邀请模型同页群聊，也可旁聊、跨项目引用或向其他对话求助 | [使用说明](chat-agent-runtime/README.md) · [交互](chat-agent-runtime/design.md) | [技术实现](chat-agent-runtime/technical.md) |
 | 本地文件上下文 | 在当前窗口范围内搜索和引用项目文件，支持发送前预览 | [使用说明](file-context/README.md) · [交互](file-context/design.md) | [技术实现](file-context/technical.md) |
@@ -35,7 +35,7 @@ AgentOS 是面向本地项目与长期任务的 Electron 桌面 Agent 工作台�
 - `chg-20260818-agent-command-channel` Revision 2 已完成产品、技术、网站协议、Acceptance 计划和 Terra work orders 冻结；业务实现尚未开始，下一步是串行完成 M0 Main-owned Chat broker 与独立项目 Chat 窗口。
 - `chg-20260825-local-app-tabs-runtime` 已按用户指示关闭并归档；关闭不等于正式验收，已知 GUI/Development Check 缺口保留在归档证据与根 TODO。
 - 根 `TODO.md` 当前以后续正式 Acceptance 与真实 Electron 证据为入口；既有模块的正式验收事实继续以各自 `acceptance.md` 为准。
-- 命令窗口接入 OmniUI SDK 0.3.0。主窗口在录音开始时记下目标范围，提交时核对页面、顺序和焦点，确认时复查对象及配置。见[多模态技术说明](multimodal-voice-control/technical.md)。
+- 命令窗口接入 OmniUI SDK 0.3.0。打开即可输入，默认自动判断，输入 `/` 查找操作和项目技能。键入后切换目标需重新核对。主窗口在录音开始时记下目标范围，提交时核对页面、顺序和焦点，确认时复查对象及配置。见[命令窗口交互](multimodal-voice-control/design.md)和[多模态技术说明](multimodal-voice-control/technical.md)。
 - 2026-12-18 已同步命令窗口的语音和文本处理、对象核对、投递反馈、快捷键、任务卡与模型凭据处理。变更记录见 [索引](../changes/INDEX.md)。
 
 - 2026-07-05 完成 omni-ui 首版和命令窗口混合入口，支持自动、命令和聊天模式。原有场景见 [多模态模块验收清单](multimodal-voice-control/acceptance.md)。

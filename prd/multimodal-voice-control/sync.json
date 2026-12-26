@@ -1,32 +1,69 @@
 {
-  "lastPrdSyncCommit": "1493afcd4bd6bef3fcceabfec6444eaf1605c724",
-  "lastPrdSyncAt": "2026-12-24",
-  "changeId": "chg-20261224-claude-current",
-  "verifyCommit": "ef8ec28398f85cd241083003935cbba9496b5bbe",
+  "lastPrdSyncCommit": "96958410408125334526ce74e6aceaf626aea39c",
+  "lastPrdSyncAt": "2026-12-26",
+  "changeId": "chg-20261226-command-window",
+  "verifyCommit": null,
+  "implementationSnapshot": "13c45ea5477eff888dc86e04559cef9b7ce962da7568a3fc3882329b55097ae5",
   "module": "multimodal-voice-control",
   "lastChangedFiles": [
-    "electron/agent-backends/claude-code/session.ts",
-    "electron/main.ts"
+    "electron/agent-context-home-skill.test.mjs",
+    "electron/agent-context.ts",
+    "electron/live/ipc.ts",
+    "electron/main.ts",
+    "electron/omni-intent-voice.test.mjs",
+    "electron/preload.ts",
+    "electron/voice-window.test.mjs",
+    "electron/voice-window.ts",
+    "scripts/build-voice-dev-fixture.mjs",
+    "scripts/verify-command-palette.cjs",
+    "scripts/verify-live-window.cjs",
+    "scripts/verify-voice-window.cjs",
+    "src/desktop-api.ts",
+    "src/desktop-seam.ts",
+    "src/desktop-types.ts",
+    "src/locales/en.json",
+    "src/locales/zh.json",
+    "src/multimodal/AgentOsMultimodal.tsx",
+    "src/multimodal/coverage-summary.ts",
+    "src/multimodal/voice-session.ts",
+    "src/voice-actions.ts",
+    "src/voice-main.tsx",
+    "src/voice-quick-actions.tsx",
+    "src/voice-state.ts",
+    "src/voice-window-hooks.ts",
+    "src/voice.css"
   ],
-  "notes": "单轮语音意图解析沿用统一启动参数，版本错误只返回固定提示。包含未提交代码观察。主工作区基线和独立验收版本分别记录。",
+  "notes": "命令窗口精简、目标校验和快捷操作。按本次改动的隔离快照同步，主仓库基线不代表实现提交。本轮为开发自检。",
   "previousSync": {
     "lastPrdSyncCommit": "1493afcd4bd6bef3fcceabfec6444eaf1605c724",
     "lastPrdSyncAt": "2026-12-24",
+    "changeId": "chg-20261224-claude-current",
+    "verifyCommit": "ef8ec28398f85cd241083003935cbba9496b5bbe",
     "module": "multimodal-voice-control",
     "lastChangedFiles": [
-      "electron/agent-backends/claude-code/protocol.ts",
       "electron/agent-backends/claude-code/session.ts",
-      "electron/cli-tools/usage.ts",
-      "electron/main.ts",
-      "electron/omni-intent-voice.test.mjs",
-      "electron/omni-manual-readiness-audit.mjs",
-      "electron/preload.ts",
-      "scripts/verify-voice-window.cjs",
-      "src/components/AppShell.tsx",
-      "src/multimodal/coverage-summary.ts"
+      "electron/main.ts"
     ],
-    "changeId": "chg-20261224-cli-tools",
-    "verifyCommit": "d3aeb63c4afb0996e7b6912ac829a79033849576",
-    "notes": "语音意图解析使用无工具、无持久化的本机 Claude Code 单轮会话。包含未提交代码观察。主工作区基线和隔离验收提交分别记录。"
+    "notes": "单轮语音意图解析沿用统一启动参数，版本错误只返回固定提示。包含未提交代码观察。主工作区基线和独立验收版本分别记录。",
+    "previousSync": {
+      "lastPrdSyncCommit": "1493afcd4bd6bef3fcceabfec6444eaf1605c724",
+      "lastPrdSyncAt": "2026-12-24",
+      "module": "multimodal-voice-control",
+      "lastChangedFiles": [
+        "electron/agent-backends/claude-code/protocol.ts",
+        "electron/agent-backends/claude-code/session.ts",
+        "electron/cli-tools/usage.ts",
+        "electron/main.ts",
+        "electron/omni-intent-voice.test.mjs",
+        "electron/omni-manual-readiness-audit.mjs",
+        "electron/preload.ts",
+        "scripts/verify-voice-window.cjs",
+        "src/components/AppShell.tsx",
+        "src/multimodal/coverage-summary.ts"
+      ],
+      "changeId": "chg-20261224-cli-tools",
+      "verifyCommit": "d3aeb63c4afb0996e7b6912ac829a79033849576",
+      "notes": "语音意图解析使用无工具、无持久化的本机 Claude Code 单轮会话。包含未提交代码观察。主工作区基线和隔离验收提交分别记录。"
+    }
   }
 }

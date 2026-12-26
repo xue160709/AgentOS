@@ -10,6 +10,10 @@
 - 2026-07-05 模块验收快照：11 个 prd 模块、124 个验收场景中 115 ✅ / 0 ❌ / 9 ⚠️ / 0 ⬜（`desktop-shell-settings-release` 的真实托盘/macOS 语音权限人工项；`multimodal-voice-control` 的 live Provider、真实语音悬浮窗、helper 异常恢复、真实打开应用与默认浏览器打开人工项）。
 - 本节主线为 **omni-ui 多模态组件融合和语音命令窗口**。第一阶段可靠性修复见 [验收记录](changes/archive/2026/chg-20261217-voice-reliability/verification.md) 和 [540 句口语报告](changes/archive/2026/chg-20261217-voice-reliability/view.html)。这批增量检查与原模块的人工项分开计数。
 
+## UserBank 个人记忆与 MCP
+
+- [ ] 按 AgentOS 设计完整迁入 UserBank 0.4，五表项目库支持跨 CLI 接续。[语义模型](changes/active/chg-20261226-userbank/memory-model.md)已确认为[SQLite 与引擎设计](changes/active/chg-20261226-userbank/memory-engine.md)基础，独立验收通过后才切换旧服务。[方案](changes/active/chg-20261226-userbank/view.html) · [38 项任务](changes/active/chg-20261226-userbank/TODO.md) · [30 项验收](changes/active/chg-20261226-userbank/ExampleMapping.md)
+
 ## 右侧多标签工作区
 
 - [x] 复制文件路径和打开所在目录，独立验收 4/4。[截图](changes/archive/2026/chg-20261225-file-actions/view.html) · [记录](changes/archive/2026/chg-20261225-file-actions/TODO.md)
@@ -25,6 +29,9 @@
 ## 项目应用
 
 - [x] 多文件夹项目与原生自定义首页。点项目名打开应用，点 ＋ 进入聊天。运行日历、日报、写作和三个 Neon 示例已完成开发自检，正式验收延后。[实测](changes/deferred/chg-20261224-project-app/view.html) · [记录](changes/deferred/chg-20261224-project-app/TODO.md)
+- [x] 19 个阅读项目和写作已接通真实资料、证据回查、书桌与发布反馈。开发自检 410 项测试、41 个阅读交互场景通过。正式验收延后。[操作地图](integrations/intelligent-pages/columns.md) · [自检](changes/deferred/chg-20261226-native-columns/TODO.md)
+- [x] 19 个阅读栏目和写作拆为 20 个独立项目。原生入口、只读资料查询、重复导入保护已接入。开发版实测新增 18 项、跳过 2 项、失败 0 项，逐项打开，正式验收延后。[使用说明和限制](integrations/intelligent-pages/README.md#导入真实资料)
+- [x] 运行日历、日报与写作原生页第二轮对齐。日历与日报可按原路径返回，原稿按筛选结果翻期，写作可切换相邻文稿、回查引用并从菜单重试保存。[使用与开发自检](integrations/intelligent-pages/README.md#日历日报与写作联动)
 
 ## 模型与工具
 
@@ -36,6 +43,8 @@
 
 
 - [x] Token 用量复用本地缓存，刷新只解析新增或变化的会话。首次打开分批展示，刷新保留上次结果，修正 Codex 分支继承量。19 项开发自检通过，已核对本机近 7 天记录和 Electron 宽窄布局。[自检记录](electron/cli-activity.test.mjs)
+
+- [x] **命令窗口** 打开即可输入，显示投递目标和去向。支持 `/` 查找操作及项目技能，换对话后保留草稿并暂停提交。开发自检通过。[实测界面](changes/archive/2026/chg-20261226-command-window/view.html) · [自检记录](changes/archive/2026/chg-20261226-command-window/verification.md)
 
 - [~] **Gemini Live** 已接入全局设置和命令窗口。密钥管理、实时通话和项目操作已完成开发自检，待真实 Google 账号和设备实拨。[任务](changes/active/chg-20261224-gemini-live/TODO.md) · [自检记录](changes/active/chg-20261224-gemini-live/verification.md)
 

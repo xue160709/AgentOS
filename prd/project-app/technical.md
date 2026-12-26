@@ -21,8 +21,17 @@
 | [阅读和写作](../../integrations/intelligent-pages/README.md) | 由受信任页面持有。读取活库使用核对过的临时副本。跨项目传送选段须确认，恢复稿排队保存，原文件冲突时须重读或另存。 |
 | [完整 Node](../../electron/project-app/backend.ts) | 单独信任后以系统用户权限启动 `server/index.ts` 对应的进程。应用通过 `server.call` 调用。核对 npm 锁和来源，安装忽略生命周期脚本。版本或依赖变化后复核授权。进程能够访问本项目之外的文件。 |
 
+## 阅读合集的入口和授权
+
+[栏目表](../../src/project-app/collection.ts)与[标准入口](../../src/project-app/collection-entries.mjs)供[项目生成](../../examples/project-apps/prepare-collection.mjs)、[批量导入](../../src/components/CollectionImportView.tsx)和宿主核对共用。[构建脚本](../../scripts/project-app/build.mjs)用项目编译器生成 20 个入口，写入运行库 `lib` 目录中的 `columns.json`。宿主逐字节比对清单与源码，核对入口和脚本的摘要。缺少索引或内容不一致时按普通应用编译。复用脚本不省略版本授权、权限检查或 QuickJS 隔离。
+
+[目录授权](../../electron/project-app/folder-identity.ts)将附加资料目录的物理身份与版本绑定。旧版缺少目录身份时，在首次可信打开建立基准。[合集服务](../../integrations/intelligent-pages/collection.ts)只允许已启用、受信的标准入口参加，核对版本、成员、绑定路径和真实目录。成员变化须重新确认，书桌仍按阅读库身份定位。[记录合并](../../integrations/intelligent-pages/collection-records.ts)逐次核对授权后只复制允许共享的项目记录。外部链接、跨项目选段和草稿继续走各自的权限流程。
+
+[只读查询](../../integrations/intelligent-pages/reader-host/index.ts)按角色使用阅读库、知识库、图谱和可选的独立问题库。受限进程只可读取获准的目录和查询程序，含待合并日志的数据库在临时目录核对并打开副本。来源变更导致版本不一致时不拼接两次结果。阅读与写作权限不向项目脚本提供额外的通用文件访问。跨项目发布反馈由宿主核对关联成员、目标、文章和发布编号，按一次性入口打开目标项目。
+
 ## 调试入口
 
+- [批量导入检查](../../scripts/check-project-settings.mjs)使用模拟选择器。[阅读交互检查](../../scripts/project-app/reader-journeys.cjs)以临时来源加载 19 个栏目。[发布反馈往返](../../scripts/verify-project-app-linked.cjs)接收生产构建目录，使用隔离配置、临时文稿及模拟授权对话框。
 - 本地导入可用[六个项目](../../examples/project-apps/README.md)。[主页检查](../../scripts/check-project-app-home.mjs)覆盖交互、主题、异常与卸载。[打包检查](../../scripts/check-project-app-package.mjs)接收产品 Resources 路径，检查编译器、隔离执行环境、阅读查询器和后端类型。
 - [实机联动脚本](../../scripts/verify-project-app-full.cjs)使用独立资料和测试配置。给脚本指定 `PROJECT_APP_TEST_RESOURCES` 时，用同一 Electron 测试入口从本机离线包加载实际的主进程、预加载、渲染器和编译器。可用[延迟切页检查](../../scripts/verify-project-app-reader-recovery.cjs)重现选日与关闭的竞态。排查编辑丢失时先区分应用记录、书桌偏好、[编辑恢复队列](../../src/project-app/draft-queue.ts)及磁盘原稿。
 - 应用作者需显式处理异步错误。脱离事件或定时器回调链的未处理 Promise 拒绝目前无法由宿主统一捕获。
