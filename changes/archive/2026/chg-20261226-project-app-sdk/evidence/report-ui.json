@@ -1,0 +1,98 @@
+[
+  {
+    "width": 1280,
+    "colorScheme": "light",
+    "buttons": 7,
+    "keyboard": [
+      "Home",
+      "End",
+      "ArrowRight"
+    ],
+    "errors": [],
+    "requests": []
+  },
+  {
+    "width": 1280,
+    "colorScheme": "dark",
+    "buttons": 7,
+    "keyboard": [
+      "Home",
+      "End",
+      "ArrowRight"
+    ],
+    "errors": [],
+    "requests": []
+  },
+  {
+    "width": 768,
+    "colorScheme": "light",
+    "buttons": 7,
+    "keyboard": [
+      "Home",
+      "End",
+      "ArrowRight"
+    ],
+    "errors": [],
+    "requests": []
+  },
+  {
+    "width": 768,
+    "colorScheme": "dark",
+    "buttons": 7,
+    "keyboard": [
+      "Home",
+      "End",
+      "ArrowRight"
+    ],
+    "errors": [],
+    "requests": []
+  },
+  {
+    "width": 390,
+    "colorScheme": "light",
+    "buttons": 7,
+    "keyboard": [
+      "Home",
+      "End",
+      "ArrowRight"
+    ],
+    "errors": [],
+    "requests": []
+  },
+  {
+    "width": 390,
+    "colorScheme": "dark",
+    "buttons": 7,
+    "keyboard": [
+      "Home",
+      "End",
+      "ArrowRight"
+    ],
+    "errors": [],
+    "requests": []
+  },
+  {
+    "width": 320,
+    "colorScheme": "light",
+    "buttons": 7,
+    "keyboard": [
+      "Home",
+      "End",
+      "ArrowRight"
+    ],
+    "errors": [],
+    "requests": []
+  },
+  {
+    "width": 320,
+    "colorScheme": "dark",
+    "buttons": 7,
+    "keyboard": [
+      "Home",
+      "End",
+      "ArrowRight"
+    ],
+    "errors": [],
+    "requests": []
+  }
+]

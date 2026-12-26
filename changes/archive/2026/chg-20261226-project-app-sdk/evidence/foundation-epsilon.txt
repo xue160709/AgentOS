@@ -1,0 +1,6 @@
+Electron foundation: FAIL
+- package.json 缺少 electron-vite。
+- scripts.dev 必须启动 electron-vite dev。
+- 缺少 electron.vite.config.*。
+- main/preload 热重载未启用：dev 缺少 --watch，配置也没有 build.watch。
+- electron/main.ts 未使用 ELECTRON_RENDERER_URL 加载开发态 renderer。

@@ -59,6 +59,7 @@ function makeHarness(initial = workspace(), options = {}) {
   }
   const store = options.store ?? { read: () => state, save: async (next) => { state = next; return state } }
   const broker = new ProjectChatBroker({
+    readProjectDefault: options.readProjectDefault,
     store, runner, bots: options.bots, groupBusy: options.groupBusy, prepare: options.prepare, preflight: options.preflight, now: options.now ?? (() => ++now), createId: options.createId ?? ((prefix) => `${prefix}-${++id}`),
     broadcast: (event) => broadcasts.push(event), permissionMode: options.permissionMode, runExclusive: options.runExclusive, promptOwnerCandidates: options.promptOwnerCandidates, runtimeEditCoordinator: options.runtimeEditCoordinator,
   })
@@ -296,6 +297,52 @@ test('explicit pin remains idempotent when its timestamp is zero', async () => {
   const revision = harness.state().workspaceRevision
   await harness.broker.setThreadPinned({ projectId: 'project-1', threadId: thread.id, pinned: true, routeGeneration: 1 })
   assert.equal(harness.state().workspaceRevision, revision)
+})
+
+test('AC-APP-033 a legacy app command inherits the trusted project model and prepares it before submit', async () => {
+  const pick = { backendId: 'deepseek-harness', providerId: 'deepseek-harness', anthropicModel: 'deepseek-flash' }
+  const paths = [], prepared = []
+  const h = makeHarness(workspace(), {
+    readProjectDefault: root => { paths.push(root); return pick },
+    preflight: ({ modelPick }) => modelPick?.backendId === pick.backendId ? undefined : 'Wrong backend',
+    prepare: async model => { prepared.push(model.backendId) },
+  })
+  const created = await h.broker.createThread({ projectId: 'project-1', source: 'app-command', title: 'Legacy' }, 'project-default')
+  assert.equal(created.ok, true)
+  assert.deepEqual(paths, ['/project'])
+  const thread = h.state().threads.find(t => t.id === created.value.threadId)
+  assert.equal(thread.chatState.model, pick.anthropicModel)
+  assert.equal(thread.chatState.modelPick.backendId, pick.backendId)
+  const submit = await h.broker.submitRun({ projectId: 'project-1', threadId: thread.id, text: 'Once' })
+  assert.equal(submit.ok, true)
+  assert.deepEqual(prepared, [pick.backendId])
+  assert.equal(h.runner.submitted.length, 1)
+  assert.equal(h.runner.submitted[0].modelPick.backendId, pick.backendId)
+})
+
+test('AC-APP-033 an unavailable project default fails before creating a command thread and does not override SDK choices', async () => {
+  const bad = { backendId: 'antigravity', providerId: 'antigravity', anthropicModel: 'disabled' }
+  const selected = { backendId: 'codex', providerId: 'codex', anthropicModel: 'available' }
+  const reads = []
+  const h = makeHarness(workspace(), {
+    readProjectDefault: root => { reads.push(root); return bad },
+    preflight: ({ modelPick }) => modelPick?.backendId === bad.backendId ? 'Model disabled' : undefined,
+  })
+  const cmd = { projectId: 'project-1', source: 'app-command', title: 'Legacy' }
+  const rejected = await h.broker.createThread(cmd, 'project-default')
+  assert.equal(rejected.ok, false)
+  assert.equal(rejected.error.message, 'Model disabled')
+  assert.equal(h.state().threads.length, 0)
+  const sdk = await h.broker.createThread(cmd)
+  assert.equal(sdk.ok, true)
+  assert.equal((await h.broker.submitRun({ projectId: cmd.projectId, threadId: sdk.value.threadId,
+    modelPick: selected, text: 'SDK choice' })).ok, true)
+  assert.equal(h.runner.submitted[0].modelPick.backendId, selected.backendId)
+  await createThread(h, 'Ordinary')
+  assert.deepEqual(reads, ['/project'])
+  const noDefault = makeHarness(workspace(), { readProjectDefault: () => undefined })
+  assert.ok((await noDefault.broker.createThread(cmd, 'project-default')).ok)
+  assert.equal(noDefault.state().threads[0].chatState.modelPick, undefined)
 })
 
 test('broker rejects a second active submit without cancelling and permits another thread', async () => {

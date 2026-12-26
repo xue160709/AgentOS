@@ -1,0 +1,37 @@
+{
+  "proof": {
+    "model": true,
+    "projectDirectory": true,
+    "userPrompt": true,
+    "componentsFirst": true,
+    "chatOnly": true
+  },
+  "initial": {
+    "people": "4",
+    "cost": "60 元",
+    "bars": [
+      "240",
+      "60"
+    ]
+  },
+  "adjusted": {
+    "people": "8",
+    "cost": "30 元",
+    "bars": [
+      "240",
+      "30"
+    ]
+  },
+  "reset": true,
+  "isolated": true,
+  "svg": {
+    "circles": 5,
+    "label": "圆桌",
+    "sandboxGrants": []
+  },
+  "seats": 176,
+  "tabletop": 21042,
+  "origin": "null",
+  "restoredHome": true,
+  "threadCount": 1
+}

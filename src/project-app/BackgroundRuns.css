@@ -1,0 +1,53 @@
+.project-runs-entry {
+  flex: none;
+  display: flex;
+  padding: var(--space-1) 10px;
+  border-top: 1px solid var(--color-token-sidebar-edge-border);
+}
+.project-runs-entry .app-sidebar-footer-settings > span:nth-child(2) {
+  flex: 1 1 auto;
+  display: block;
+  overflow: hidden;
+  line-height: 1.4;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  text-align: start;
+}
+.project-runs-entry strong {
+  font-size: var(--text-xs);
+  font-variant-numeric: tabular-nums;
+}
+.project-runs-dialog {
+  box-sizing: border-box;
+  width: min(460px, calc(100vw - var(--space-8)));
+  max-height: calc(100vh - var(--space-8));
+  padding: var(--space-4);
+  color: var(--color-token-text-primary);
+  background: var(--color-token-menu-background);
+  border: 1px solid var(--color-token-border);
+  border-radius: var(--radius-2xl);
+  box-shadow: var(--shadow-xl);
+  font-size: var(--text-sm);
+  overflow: auto;
+  overflow-wrap: anywhere;
+}
+.project-runs-dialog[open] { display: flex; flex-direction: column; gap: var(--space-3); }
+.project-runs-dialog::backdrop { background: var(--color-token-simple-scrim); }
+.project-runs-dialog :is(header, li, div[role=alert]) {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+.project-runs-dialog :is(h2, ol, p) { margin: 0; }
+.project-runs-dialog h2 { font-size: var(--text-heading-md); font-weight: var(--font-weight-semibold); }
+.project-runs-dialog ol { list-style: none; padding: 0; overflow: auto; }
+.project-runs-dialog li { border-top: 1px solid var(--color-token-border-light); padding-block: var(--space-3); }
+.project-runs-dialog li > div { display: grid; min-width: 0; gap: var(--space-1); }
+.project-runs-dialog li strong { font-weight: var(--font-weight-medium); }
+.project-runs-dialog li span { color: var(--color-token-text-secondary); font-size: var(--text-xs); }
+.project-runs-dialog li button { min-width: 6em; }
+.project-runs-dialog [role=alert] { color: var(--color-token-error-foreground); }
+@media (max-width: 320px) {
+  .project-runs-dialog li { align-items: flex-start; flex-direction: column; gap: var(--space-2); }
+}

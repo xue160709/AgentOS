@@ -1,0 +1,59 @@
+{
+  "acceptance": "AC-APP-033",
+  "packaged": true,
+  "hidden": true,
+  "models": "disabled",
+  "channel": "repository public caller → desktop preload → project broker",
+  "proof": [
+    {
+      "check": "ordinary project draft persisted without sending"
+    },
+    {
+      "check": "legacy workbench built a local static page and attached the native view",
+      "detail": {
+        "heading": "本地网页 · 春季清单",
+        "width": 963,
+        "height": 45,
+        "scheme": "agentos-static:",
+        "readyState": "complete",
+        "bounds": {
+          "x": 300,
+          "y": 40,
+          "width": 979,
+          "height": 800
+        },
+        "screenshot": true
+      }
+    },
+    {
+      "check": "opening Add Project hides the workbench view"
+    },
+    {
+      "check": "cancelling Add Project restores the original workbench tab without rebuilding"
+    },
+    {
+      "check": "selecting the existing app and workbench through the sidebar, no extra build or grant"
+    },
+    {
+      "check": "legacy command channel denied another existing project before submission",
+      "detail": {
+        "events": [
+          "creating",
+          "failed"
+        ],
+        "submitted": false,
+        "opened": false,
+        "projectId": "project-my4iay0r-hcva2n",
+        "source": "app-command",
+        "error": "sender-not-authorized",
+        "commandError": "thread_creation_failed"
+      }
+    },
+    {
+      "check": "same ordinary draft version and text restored, transcript empty and source untouched"
+    },
+    {
+      "check": "importing an app directly from the workbench hides its native preview"
+    }
+  ]
+}

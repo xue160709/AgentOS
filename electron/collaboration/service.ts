@@ -11,7 +11,7 @@ import type {
 } from '../../src/collaboration'
 import type { ChatWorkspaceState, ChatMessageItem } from '../../src/components/types'
 import { sameModelPick } from '../../src/model-pick'
-import { GroupRuntime } from './group-runtime'
+import { GroupRuntime, type AppGroupGrant } from './group-runtime'
 import { branchContext } from './group-context'
 import { parseCommand } from './protocol'
 import { discuss } from './discussion'
@@ -149,6 +149,19 @@ export class Collaboration {
     const operation = this.queue.then(() => this.apply(parseCommand(input)))
     this.queue = operation.catch(() => undefined)
     return operation
+  }
+  /** 只排队校验与首次写入。等待完整讨论不可占着队列，否则窗口无法停止本轮。 */
+  async runAppGroup(input: Extract<CollaborationCommand, { kind: 'group' }>, grant: AppGroupGrant) {
+    const pending = this.queue.then(async () => {
+      const command = parseCommand(input)
+      if (this.closed || command.kind !== 'group') throw new Error('interrupted')
+      grant.check()
+      const run = await this.groups.start(command, grant)
+      if (!run) throw new Error('duplicate')
+      return run
+    })
+    this.queue = pending.catch(() => undefined)
+    await (await pending).done
   }
   private async apply(c: CollaborationCommand) {
     if (this.closed) throw new Error('interrupted')

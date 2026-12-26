@@ -62,7 +62,10 @@ test('Project Chat production composition is Main-only and preserves legacy roll
 
 test('Runtime Chat creation is composed through the Project Chat seam and targets the dedicated window', () => {
   const main = readFileSync(resolve(root, 'electron/main.ts'), 'utf8')
-  assert.match(main, /startProjectRuntimeChat: async \(projectId: string\) => \{[\s\S]{0,900}manager\.open\(projectId\)[\s\S]{0,360}type: 'select-thread', projectId, threadId[\s\S]{0,300}broker\.submitRun\([\s\S]{0,140}\{ projectRuntimePrompt: true \}/)
+  // Project app replies and Runtime creation now share the same window selection path.
+  const select = main.slice(main.indexOf('const selectProjectThread ='), main.indexOf('openWritingChat = selectProjectThread'))
+  assert.match(select, /viewStateStore\.save\(\{ projectId, patch: \{ selectedThreadId: threadId \} \}\)[\s\S]{0,120}manager\.open\(projectId\)[\s\S]{0,360}type: 'select-thread', projectId, threadId/)
+  assert.match(main, /startProjectRuntimeChat: async \(projectId: string\) => \{[\s\S]{0,600}broker\.createThread\([\s\S]{0,250}await selectProjectThread\(projectId, threadId\)[\s\S]{0,120}broker\.submitRun\([\s\S]{0,140}\{ projectRuntimePrompt: true \}/)
 })
 
 test('Runtime development cutover keeps scopes independent and conflicts only at the Main-owned root lease', () => {
@@ -253,10 +256,14 @@ test('Local App chooser opens existing tabs through the authoritative Main commi
   assert.ok(openFlow.indexOf('await workspaceSession.flush()') < openFlow.indexOf('await window.desktop.getChatWorkspace()'))
   assert.ok(openFlow.indexOf('await window.desktop.getChatWorkspace()') < openFlow.indexOf('window.desktop.openWorkspaceTab('))
   assert.ok(openFlow.indexOf('adoptAuthoritativeSnapshot(result.workspace)') < openFlow.indexOf('startLocalApp(result.definition.id'))
-  assert.match(appShell, /await setActiveLocalAppPreviewVisible\(false\)[\s\S]{0,120}setLocalAppChooserOpen\(true\)/)
+  assert.match(appShell, /await hideActiveLocalAppPreview\(\)[\s\S]{0,120}setLocalAppChooserOpen\(true\)/)
   assert.doesNotMatch(appShell, /onChooseNew=\{\(\) => \{ setLocalAppChooserOpen\(false\); void inspectLocalApp\(\) \}\}/)
   const preview = readFileSync(resolve(root, 'src/components/RuntimePreview.tsx'), 'utf8')
   assert.match(preview, /setRuntimePreviewVisible\?\.\(previewId, false\)/)
+  // A stale tab captured by a closing dialog must never re-show its native view.
+  assert.doesNotMatch(appShell, /setRuntimePreviewVisible\?\.\([^,]+, true\)|setActiveLocalAppPreviewVisible\(true\)/)
+  assert.match(preview, /\.project-settings-dialog\[open\]/)
+  assert.match(preview, /\.project-runs-dialog\[open\]/)
   assert.doesNotMatch(preview, /closeRuntimePreview\?\.\(previewId\)/)
   const projectHomeRuntime = readFileSync(resolve(root, 'src/components/chat/ProjectHomeRuntimeView.tsx'), 'utf8')
   assert.doesNotMatch(appShell, /openProjectRuntimeTab/)

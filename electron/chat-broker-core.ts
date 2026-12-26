@@ -98,6 +98,8 @@ export class ChatBrokerCore {
   private readonly adapters = new Map<ChatBrokerScopeKind, { token: symbol; adapter: ChatBrokerFacadeAdapter }>()
   private readonly runs = new Map<string, ChatBrokerRun>()
   private readonly routes = new Map<string, MutableRoute>()
+  // 无工具文本轮次由单独的 textTurn 执行。主窗口与独立窗口沿用同一个运行状态和停止入口。
+  private readonly textTurns = new Map<string, AbortController>()
   private readonly prompts = new Map<string, ChatBrokerPrompt>()
   private readonly promptOwners = new Map<string, number[]>()
   private readonly routeGenerations = new Map<string, number>()
@@ -245,10 +247,50 @@ export class ChatBrokerCore {
     }
   }
 
+  /** Main only. Called inside the workspace queue after saving the visible question. */
+  registerProjectText(route: ChatBrokerRequestRoute, requestId: string, controller: AbortController): void {
+    if (route.scopeKind !== 'project' || this.routes.has(requestId)) throw new Error('invalid-text-route')
+    this.routes.set(requestId, { ...route })
+    this.runs.set(requestId, { ...route, requestId, phase: 'running' })
+    this.textTurns.set(requestId, controller)
+  }
+
+  /** Same fold and durable-write boundary as regular chat, but explicit completion for the owner. */
+  async finishProjectText(event: Extract<ClaudeChatEvent, {type:'result'|'error'|'cancelled'}>) {
+    return this.enqueue(async () => {
+      const turn = this.textTurns.get(event.requestId)
+      if (!turn) throw new Error('invalid-text-route')
+      try {
+        // The stop button and a late model response can be queued in the same tick.
+        await this.foldPublishedEvent(turn.signal.aborted ? {type:'cancelled', requestId:event.requestId} : event)
+        const run = this.runs.get(event.requestId)
+        if (!run || !isTerminal(run.phase)) throw new Error('text-turn-interrupted')
+      } finally {
+        this.textTurns.delete(event.requestId)
+        this.routes.delete(event.requestId)
+        const run = this.runs.get(event.requestId)
+        if (run && !isTerminal(run.phase)) {
+          this.runs.set(event.requestId, {...run, phase: 'failed', finishedAt: this.now()})
+          await this.adapter('project')?.broadcast(run.scopeId)
+        }
+      }
+    })
+  }
+
+  // 只向 Main 提供这一轮的归属，不从“最后一条回答”推断回复对象。
+  projectRun(projectId: string, threadId: string, requestId: string) {
+    const run = this.runs.get(requestId)
+    if (!run || run.scopeKind !== 'project' || run.scopeId !== projectId || run.threadId !== threadId ||
+      run.routeGeneration !== this.routeGenerationOf('project', projectId)) return
+    return { phase: run.phase, finalResult: run.finalResult, messageId: this.routes.get(requestId)?.assistantMessageId }
+  }
+
   async cancel(route: Pick<ChatBrokerRequestRoute, 'scopeKind' | 'scopeId' | 'threadId' | 'routeGeneration'> & { requestId: string }): Promise<boolean> {
     const registered = this.routes.get(route.requestId)
     if (!registered || registered.scopeKind !== route.scopeKind || registered.scopeId !== route.scopeId || registered.threadId !== route.threadId || registered.routeGeneration !== route.routeGeneration) return false
-    await this.options.runner.cancel(route.requestId)
+    const turn = this.textTurns.get(route.requestId)
+    if (turn) turn.abort()
+    else await this.options.runner.cancel(route.requestId)
     return true
   }
 
@@ -379,6 +421,13 @@ export class ChatBrokerCore {
 
     const now = this.now()
     const chatState = foldChatRunEvent(thread.chatState, event, { now, assistantMessageId: route.assistantMessageId, requestStartedAt: run.startedAt })
+    // Text adapters can revise or trim their preview. The final public answer is authoritative.
+    if (event.type === 'result' && this.textTurns.has(event.requestId)) {
+      chatState.sessionId = undefined
+      chatState.items = chatState.items.map(item =>
+        item.type === 'message' && item.role === 'assistant' && item.id === 'assistant-' + event.requestId
+          ? { ...item, content:event.result } : item)
+    }
     if (event.type === 'assistant_delta') route.assistantMessageId = event.messageId
     const terminalEvent = event.type === 'result' || event.type === 'error' || event.type === 'cancelled'
     if (!(await adapter.saveThreadChatState(route.scopeId, route.threadId, chatState, now, { durable: terminalEvent }))) return
@@ -398,7 +447,7 @@ export class ChatBrokerCore {
         this.promptOwners.delete(promptId)
         await adapter.onPromptResolved?.(prompt, event.requestId, promptId)
       }
-      await adapter.onTerminal?.(route, event.requestId, phase)
+      if (!this.textTurns.has(event.requestId)) await adapter.onTerminal?.(route, event.requestId, phase)
     }
     await adapter.broadcast(route.scopeId)
   }

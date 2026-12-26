@@ -3,7 +3,7 @@
  * Exercises the bundled native collection and six example projects. No project Node backend starts.
  */
 import assert from 'node:assert/strict'
-import { readFileSync, statSync, readdirSync, mkdtempSync, realpathSync, rmSync } from 'node:fs'
+import { readFileSync, statSync, readdirSync, mkdtempSync, realpathSync, rmSync, mkdirSync, writeFileSync } from 'node:fs'
 import { spawnSync } from 'node:child_process'
 import { on } from 'node:events'
 import { createHash } from 'node:crypto'
@@ -11,7 +11,9 @@ import { nativeFiles, pages } from '../src/project-app/collection-entries.mjs'
 import { tmpdir } from 'node:os'
 import { seedReader } from '../examples/project-apps/reference-fixtures/index.mjs'
 import { decodeStructured } from '../integrations/intelligent-pages/reader-service/structured-wire.mjs'
-import { resolve, join } from 'node:path'
+import { resolve, join, dirname } from 'node:path'
+import { pathToFileURL } from 'node:url'
+import { runInNewContext } from 'node:vm'
 import { Worker } from 'node:worker_threads'
 import { createRequire } from 'node:module'
 import { projectAppTypes } from '../src/project-app/catalog.ts'
@@ -110,4 +112,90 @@ try {
   assert.equal(stats.counts.report,149)
   assert.equal(latest.version,2)
 } finally { rmSync(tmp,{recursive:true,force:true}) }
+// Use only the packaged builder, not the repository's esbuild or an npm install.
+// The SDK transport is local to the test. No GUI, server process or network is needed.
+async function verifyApi2Package() {
+  const lib = realpathSync(join(runtime, 'lib'))
+  const binary = join(lib, process.platform === 'win32' ? 'esbuild.exe' : 'esbuild')
+  for (const asset of [binary, ...['esbuild.cjs', 'LICENSE-esbuild.md', 'bundle-v2.cjs',
+    'web/sdk.js', 'web/ui.js', 'web/ui.css'].map(name => join(lib, name))]) {
+    assert.equal(realpathSync(asset), asset, 'Expected a packaged file: ' + asset)
+    assert.ok(statSync(asset).isFile() && statSync(asset).size > 0, asset)
+  }
+  const read = file => readFileSync(file, 'utf8')
+  assert.match(read(join(lib, 'web/ui.js')), /\bChatPanel\b/)
+  assert.match(read(join(lib, 'web/ui.css')), /\.app-chat/)
+  const version = spawnSync(binary, ['--version'], { encoding: 'utf8', timeout: 10000 })
+  assert.ifError(version.error)
+  assert.equal(version.status, 0, version.stderr)
+  assert.equal(version.stdout.trim(), createRequire(import.meta.url)(join(lib, 'esbuild.cjs')).version)
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'agentos-packaged-v2-')))
+  async function bundle(name, files) {
+    const source = join(root, name)
+    for (const [key, body] of Object.entries(files)) {
+      const file = join(source, key)
+      mkdirSync(dirname(file), {recursive:true})
+      writeFileSync(file, body)
+    }
+    const client = name === 'client'
+    const out = client ? join(root, 'web') : source
+    if (client) mkdirSync(out)
+    const worker = new Worker(join(lib, 'bundle-v2.cjs'), {
+      workerData: {source, out, client}, execArgv: [],
+      env: { ESBUILD_BINARY_PATH: binary, ...(process.platform === 'win32' ? {SystemRoot: process.env.SystemRoot} : {}) },
+    })
+    try {
+      const messages = on(worker, 'message', {close:['exit'], signal:AbortSignal.timeout(30000)})
+      for await (const [reply] of messages) {
+        assert.equal(reply.ok, true, name + ': ' + reply.message)
+        return out
+      }
+      assert.fail('Packaged builder exited without output for ' + name)
+    } finally { await worker.terminate() }
+  }
+  try {
+    const svg = '<svg xmlns="http://www.w3.org/2000/svg"><circle r="3"/></svg>'
+    const wasm = Buffer.from([0,97,115,109,1,0,0,0])
+    const web = await bundle('client', {
+      'main.ts': 'import "./theme.css";import * as sdk from "@agentos/sdk";import {id} from "./src/id";' +
+        'import wasm from "./empty.wasm";globalThis.demo={sdk,wasm,id};',
+      'src/id.ts': 'export const id: string = "packaged-check"',
+      'theme.css': '.package-check {background-image:url("./icon.svg")}',
+      'icon.svg': svg, 'empty.wasm': wasm,
+    })
+    const html = read(join(web, 'index.html'))
+    for (const tag of ['id="root"', 'src="/main.js"', 'href="/main.css"']) assert.ok(html.includes(tag), tag)
+    const css = read(join(web, 'main.css'))
+    assert.match(css, /\.package-check/)
+    const icon = readdirSync(join(web, 'assets')).find(file => file.endsWith('.svg'))
+    assert.ok(icon && css.includes('assets/' + icon))
+    assert.equal(read(join(web, 'assets', icon)), svg)
+    const calls = []
+    const context = { fetch: async (url, init) => {
+      calls.push([url, init.method, JSON.parse(init.body)])
+      return {ok:true, json:async () => ({ok:true, value:42})}
+    }}
+    runInNewContext(read(join(web, 'main.js')), context, { timeout: 3000 })
+    const {sdk, id, wasm: emitted} = context.demo
+    assert.match(emitted, /^(?:\.\/)?assets\/[\w-]+\.wasm$/)
+    assert.deepEqual(readFileSync(join(web, emitted)), wasm)
+    assert.equal(sdk.reading, undefined)
+    assert.equal(sdk.writing, undefined)
+    assert.equal(await sdk.agent.get(id), 42)
+    assert.deepEqual(calls, [['/sdk', 'POST', {method:'agent.get', args:['packaged-check']}]])
+    console.log('API 2 Web compiled with packaged esbuild', version.stdout.trim(), 'and verified CSS, assets and SDK')
+    for (const [type, extension] of [['module', 'mjs'], ['commonjs', 'cjs']]) {
+      const directory = await bundle(type, {
+        'package.json': JSON.stringify({type}),
+        'index.ts': 'import {double} from "./lib/math";export default (_:string, n:number) => double(n)',
+        'lib/math.ts': 'export const double = (n:number) => 2*n',
+      })
+      const file = join(directory, 'app-handler.' + extension)
+      const module = type === 'module' ? await import(pathToFileURL(file).href) : createRequire(import.meta.url)(file)
+      assert.equal(await module.default('test', 21), 42)
+      console.log('API 2 offline multi-file handler verified:', type)
+    }
+  } finally { rmSync(root,{recursive:true,force:true}) }
+}
+await verifyApi2Package()
 console.log('Packaged client, reader and server types verified. Invalid TypeScript rejected. PASS')

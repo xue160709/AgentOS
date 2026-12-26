@@ -89,6 +89,7 @@ import { FailedPromptRecovery, type RecoveryIntent } from './FailedPromptRecover
 import { ChatRun, type ChatRunTransition } from './chat-run'
 import { writeClipboardText } from './clipboard'
 import { Composer } from './Composer'
+import type { WindowFollowup } from './use-app-window-followup'
 import { ComposerReferenceDialog } from './ComposerReferenceDialog'
 import { quoteFile, referenceMessages, type ReferenceDraft } from './composer-references'
 import { ComposerDrafts, draftKey, restoreReference, type DraftToken } from './composer-drafts'
@@ -349,6 +350,7 @@ type ChatPageProps = {
   onStopProjectSkillRun: (projectId: string, skillPath: string) => void
   /** 独立窗口的可用功能受限，草稿由各自的主进程权限决定。 */
   projectWindow?: boolean
+  appFollowup?: WindowFollowup
 }
 
 // --- Internal helpers / 模块内辅助 ---
@@ -434,6 +436,7 @@ export const ChatPage = forwardRef<ChatPageHandle, ChatPageProps>(function ChatP
     onRunProjectSkill,
     onStopProjectSkillRun,
     projectWindow,
+    appFollowup: windowFollowup,
     chatBridge: injectedChatBridge,
     submitBlockedReason,
   },
@@ -446,6 +449,11 @@ export const ChatPage = forwardRef<ChatPageHandle, ChatPageProps>(function ChatP
   const bots = botWorkspace?.profiles
   const privateChat = isBotHome(activeProject.id)
   const activeBot = activeThread?.bot?.active
+  const appFollowup = projectWindow ? windowFollowup : undefined
+  const appTextOnly = appFollowup?.textOnly
+  const blockAdd = appTextOnly?.notice || appFollowup?.issue
+  const blockAddRef = useRef(blockAdd)
+  blockAddRef.current = blockAdd
   const profile = activeBot && bots?.find(bot => bot.id === activeBot.id)
   // Project scope 的 bridge 就地构造；Runtime 等其它 scope 由上层注入同一个接口。
   // routeGeneration 每次调用时现读，因此 bridge 不需要随快照重建，也不需要 ChatPage 重渲染。
@@ -1258,7 +1266,7 @@ export const ChatPage = forwardRef<ChatPageHandle, ChatPageProps>(function ChatP
   const activeAutocompleteKey = activeComposerTrigger
     ? `${activeComposerTrigger.kind}:${activeComposerTrigger.start}:${activeComposerTrigger.query}`
     : ''
-  const showSuggestions = Boolean(activeComposerTrigger) && activeAutocompleteKey !== dismissedAutocompleteKey
+  const showSuggestions = !blockAdd && Boolean(activeComposerTrigger) && activeAutocompleteKey !== dismissedAutocompleteKey
     && !readingReference && !referenceDraft && !isComposingText && !modelPickerOpen && !permissionModeOpen
   const mentions = useComposerMentions({
     trigger: showSuggestions ? activeComposerTrigger : null,
@@ -2277,7 +2285,17 @@ export const ChatPage = forwardRef<ChatPageHandle, ChatPageProps>(function ChatP
 
   // --- Composer attachments via picker, paste, and drag/drop / 通过选择、粘贴、拖拽添加附件 ---
 
+  // 切换到应用追问时撤下原生引用选择。已有草稿和附件保留，晚到的文件读取不能自动附加。
+  useLayoutEffect(() => {
+    setComposerHint('')
+    if (!blockAdd) return
+    referenceRequest.current++
+    setReadingReference(false)
+    setReferenceDraft(undefined)
+  }, [blockAdd])
+
   const applyComposerAttachmentResult = (result: ClaudeChatAttachmentPickerResult) => {
+    if (blockAddRef.current) return
     if (!result.ok) {
       onStatusChange(result.message)
       return
@@ -2301,6 +2319,7 @@ export const ChatPage = forwardRef<ChatPageHandle, ChatPageProps>(function ChatP
   }
 
   const addComposerAttachments = async () => {
+    if (blockAddRef.current) { setComposerHint(blockAddRef.current); return }
     const origin = drafts.snapshot()
     if (!origin) return
     if (projectChatEnabled) {
@@ -2403,6 +2422,11 @@ export const ChatPage = forwardRef<ChatPageHandle, ChatPageProps>(function ChatP
   }
 
   const handleComposerPaste = (event: ClipboardEvent<HTMLTextAreaElement>) => {
+    if (blockAdd && (event.clipboardData.files.length || Array.from(event.clipboardData.items).some(item => item.kind === 'file'))) {
+      event.preventDefault()
+      setComposerHint(locale === 'en' ? 'No file added. Paste plain text instead.' : '未添加附件，请粘贴纯文字。')
+      return
+    }
     const itemFiles = Array.from(event.clipboardData.items)
       .filter((item) => item.kind === 'file')
       .map((item) => item.getAsFile())
@@ -2414,6 +2438,7 @@ export const ChatPage = forwardRef<ChatPageHandle, ChatPageProps>(function ChatP
   }
 
   const handleComposerDrop = (event: DragEvent<HTMLFormElement>) => {
+    if (blockAdd) { setComposerHint(blockAdd); return }
     const filePaths = Array.from(event.dataTransfer.files)
       .map((file) => getNativeFilePath(file))
       .filter((filePath): filePath is string => Boolean(filePath))
@@ -2535,7 +2560,7 @@ export const ChatPage = forwardRef<ChatPageHandle, ChatPageProps>(function ChatP
   }
 
   const insertComposerSuggestion = async (suggestion: ComposerSuggestion) => {
-    if (!activeComposerTrigger || readingReference || submitting) return
+    if (blockAddRef.current || !activeComposerTrigger || readingReference || submitting) return
     const { start, end } = activeComposerTrigger
     setComposerHint('')
     if (suggestion.kind === 'slash' && suggestion.item.kind === 'built-in') {
@@ -2694,12 +2719,15 @@ export const ChatPage = forwardRef<ChatPageHandle, ChatPageProps>(function ChatP
     }
   }
 
+  const appIssue = appTextOnly?.issue(inputValue, Boolean(pendingAttachments.length || draftMissing)) || appFollowup?.issue
+
   const submitComposer = async () => {
     if (draftLoading || draftError === 'read' || readingReference || referenceDraft || lookupPending) return false
     const action = /^\/btw(?:\s|$)/i.test(inputValueRef.current.trim()) ? 'btw' : composerAction(inputValueRef.current)
-    if (action) return runComposerAction(action, 0, inputValueRef.current.length)
+    if (appIssue) return false
+    if (!appFollowup?.send && action) return runComposerAction(action, 0, inputValueRef.current.length)
     setComposerHint('')
-    if (selectionIssue || pickerLocked) { if (selectionIssue) onStatusChange(selectionIssue); return false }
+    if (pickerLocked || (!appFollowup?.send && selectionIssue)) { if (selectionIssue) onStatusChange(selectionIssue); return false }
     if (submittingRef.current) return false
     submittingRef.current = true
     setSubmitting(true)
@@ -2724,6 +2752,15 @@ export const ChatPage = forwardRef<ChatPageHandle, ChatPageProps>(function ChatP
     const text = inputValueRef.current
     if (homeComposerMode === 'data-card-draft' && !hasMessages && !activeThread) {
       return submitDataCardDraft(text, submittedDraft)
+    }
+    // 仅独立项目窗口的应用追问经此路径。不能把失败、未选成员或携带附件的请求退回普通发送。
+    if (appFollowup?.send) {
+      if (submitBlockedReason || activeDirectoryMissing || pendingAttachmentsRef.current.length || draftMissing || !text.trim() ||
+        !drafts.current(submittedDraft) || !submittedDraft.version) return false
+      return appFollowup.send(text, submittedDraft.version, () => {
+        if (drafts.current(submittedDraft)) scrollToBottom('auto')
+        drafts.accept(submittedDraft)
+      })
     }
     if (groupRef.current && !submitBlockedReason && !botIssue && text.trim()) {
       const origin = activeThreadIdRef.current
@@ -3023,7 +3060,8 @@ export const ChatPage = forwardRef<ChatPageHandle, ChatPageProps>(function ChatP
       }}
     />}
     <Composer
-      fixedBotModel={Boolean(profile?.modelPick)}
+      blockAddReason={blockAdd}
+      fixedBotModel={Boolean(profile?.modelPick || appFollowup?.send)}
       botControls={botEnabled && !activeThread?.purpose && activeThread?.creationSource.kind !== 'website' && homeComposerMode==='normal'
         ? <BotPicker key={activeThread?.id ?? activeProject.id} active={activeBot} changed={changedBotModel} models={modelMenuRows} privateChat={privateChat}
             pick={boundPick ?? (currentRow ? modelPickFromRow(currentRow) : undefined)} locked={pickerLocked || !!submitBlockedReason}
@@ -3037,7 +3075,7 @@ export const ChatPage = forwardRef<ChatPageHandle, ChatPageProps>(function ChatP
           if(!result?.ok){setSubmitError(result?.error.message??t('chat.errorGeneric'));return}
           return brokerScopeIdRef.current===activeProject.id?result.value.threadId:undefined
         }}
-        navigate={onSelectThread} focus={focusDraft}/>:null}
+        navigate={onSelectThread} focus={focusDraft}/>:appFollowup?.controls}
       onInvite={groupEnabled?()=>groupRef.current?.open('invite'):undefined}
       onBranch={groupEnabled&&activeThread?()=>groupRef.current?.open('branch'):undefined}
       inputValue={inputValue}
@@ -3054,8 +3092,8 @@ export const ChatPage = forwardRef<ChatPageHandle, ChatPageProps>(function ChatP
       backend={backend}
       switching={Boolean(pendingBackend)}
       pickerLocked={pickerLocked}
-      permissionManaged={permissionManaged}
-      submitIssue={readingReference ? t('chat.readingReference') : selectionIssue || inputIssue(inputValue, pendingAttachments, currentRow)}
+      permissionManaged={permissionManaged || Boolean(appFollowup?.send)}
+      submitIssue={readingReference ? t('chat.readingReference') : appIssue || (appFollowup?.send ? '' : selectionIssue || inputIssue(inputValue, pendingAttachments, currentRow))}
       hint={composerHint}
       searching={mentions.pending}
       lookupPending={lookupPending}

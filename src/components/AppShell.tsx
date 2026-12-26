@@ -1097,23 +1097,21 @@ export function AppShell() {
     return () => configureProjectHomeRuntime(null)
   }, [projectRuntimeContext])
 
-  const setActiveLocalAppPreviewVisible = useCallback(async (visible: boolean) => {
+  const hideActiveLocalAppPreview = useCallback(async () => {
     const request = ++localAppVisibilitySeqRef.current
     const tab = activeWorkspaceTab
     const definition = activeRuntimeDefinition
     const runtime = definition ? runtimeStates[definition.id] : undefined
     if (!tab || !definition || !runtime) return true
-    if (visible && (runtime.previewStatus === 'failed' || runtime.previewStatus === 'degraded' ||
-        document.querySelector('.local-app-dialog-backdrop, .runtime-details-backdrop, .agentos-pairing-backdrop, .project-settings-dialog'))) return false
     const previewId = `preview-${tab.id}-${runtime.generation}`
     let applied: boolean | undefined
     try {
-      applied = await window.desktop?.setRuntimePreviewVisible?.(previewId, visible)
+      applied = await window.desktop?.setRuntimePreviewVisible?.(previewId, false)
     } catch {
       applied = false
     }
     if (localAppVisibilitySeqRef.current !== request) return false
-    if (applied === false && !visible) {
+    if (applied === false) {
       // A native view may have gone away while a chooser was opening. Close
       // only that Preview session as a fallback; the Runtime consumer remains.
       try { await window.desktop?.closeRuntimePreview?.(previewId) } catch { /* preview already gone */ }
@@ -1122,21 +1120,21 @@ export function AppShell() {
   }, [activeRuntimeDefinition, activeWorkspaceTab, runtimeStates])
 
   useEffect(() => {
-    if (activeViewId !== 'home') void setActiveLocalAppPreviewVisible(false)
-  }, [activeViewId, setActiveLocalAppPreviewVisible])
+    if (activeViewId !== 'home') void hideActiveLocalAppPreview()
+  }, [activeViewId, hideActiveLocalAppPreview])
 
   useEffect(() => {
     if (!pendingPairing && !projectSettings) return
     window.dispatchEvent(new CustomEvent(RUNTIME_PREVIEW_MODAL_EVENT, { detail: { active: true } }))
     // Native WebContentsViews paint above DOM modals and otherwise intercept their clicks.
-    void setActiveLocalAppPreviewVisible(false)
+    void hideActiveLocalAppPreview()
     if (projectRuntimePreviewId) void window.desktop?.setRuntimePreviewVisible?.(projectRuntimePreviewId, false)
     return () => {
+      // Saving can replace the tab with a project without leaving Home. Only
+      // the still-mounted RuntimePreview may restore its own native view.
       window.dispatchEvent(new CustomEvent(RUNTIME_PREVIEW_MODAL_EVENT, { detail: { active: false } }))
-      if (activeViewId === 'home') void setActiveLocalAppPreviewVisible(true)
-      if (projectRuntimePreviewId) void window.desktop?.setRuntimePreviewVisible?.(projectRuntimePreviewId, true)
     }
-  }, [pendingPairing, projectSettings, activeViewId, projectRuntimePreviewId, setActiveLocalAppPreviewVisible])
+  }, [pendingPairing, projectSettings, activeViewId, projectRuntimePreviewId, hideActiveLocalAppPreview])
 
 
   useEffect(() => {
@@ -1145,7 +1143,6 @@ export function AppShell() {
     localAppDialogOpenRef.current = open
     if (open !== wasOpen) window.dispatchEvent(new CustomEvent(RUNTIME_PREVIEW_MODAL_EVENT, { detail: { active: open } }))
     if (wasOpen && !open) {
-      void setActiveLocalAppPreviewVisible(true)
       requestAnimationFrame(() => {
         const focusTabId = localAppFocusTabIdRef.current
         localAppFocusTabIdRef.current = null
@@ -1156,7 +1153,7 @@ export function AppShell() {
         ;(tab ?? (localAppEntryRef.current?.isConnected ? localAppEntryRef.current : null) ?? document.querySelector<HTMLElement>('[data-testid="runtime-new-tab"]'))?.focus()
       })
     }
-  }, [localAppChooserOpen, localAppInspect, runtimeDetailsTab, setActiveLocalAppPreviewVisible])
+  }, [localAppChooserOpen, localAppInspect, runtimeDetailsTab])
 
   const loadProjectDefaultModelPick = useCallback(async (project = activeProject) => {
     const request = ++defaultLoad.current
@@ -1550,13 +1547,13 @@ export function AppShell() {
   const selectThread = useCallback(
     (threadId: string) => {
       chatIntent.current++
-      void setActiveLocalAppPreviewVisible(false)
+      void hideActiveLocalAppPreview()
       setSelectedProjectSkill(null)
       updateThreadCompletionState(threadId, null)
       updateChatWorkspace((prev) => workspaceSession.selectThread(prev, threadId))
       goHome()
     },
-    [goHome, setActiveLocalAppPreviewVisible, updateChatWorkspace, updateThreadCompletionState, workspaceSession],
+    [goHome, hideActiveLocalAppPreview, updateChatWorkspace, updateThreadCompletionState, workspaceSession],
   )
 
   const createBrokerThread = useCallback(
@@ -1907,13 +1904,13 @@ export function AppShell() {
       const projectId = regularProject(requested)
       if (!projectId) return
       chatIntent.current++
-      void setActiveLocalAppPreviewVisible(false)
+      void hideActiveLocalAppPreview()
       setSelectedProjectSkill(null)
       setHomeModeResetKey((value) => value + 1)
       updateChatWorkspace((prev) => workspaceSession.selectProject(prev, projectId))
       goHome()
     },
-    [regularProject, goHome, setActiveLocalAppPreviewVisible, updateChatWorkspace, workspaceSession],
+    [regularProject, goHome, hideActiveLocalAppPreview, updateChatWorkspace, workspaceSession],
   )
 
   const createProjectFromExistingPath = useCallback(
@@ -2039,7 +2036,7 @@ export function AppShell() {
     const action = workbenchOpenAction(runtimeStates[definition.id], definition.trustStatus === 'trusted', runtimeDevelopmentStates[workspaceRuntimeScopeId(definition.id)])
     if (action === 'start') void startLocalApp(definition.id, 'user', tab.id)
     if (action === 'locate' && !runtimeStates[definition.id]) reportWorkbenchFailure(definition.id, 'local-app-trust-required')
-    if (activeWorkspaceTab?.id !== tabId) void setActiveLocalAppPreviewVisible(false)
+    if (activeWorkspaceTab?.id !== tabId) void hideActiveLocalAppPreview()
     setSelectedProjectSkill(null)
     // Workspace selection is view state only. Legacy tab.projectId remains
     // readable for rollback, but the Revision 3 entry never follows it.
@@ -2047,7 +2044,7 @@ export function AppShell() {
       ? { ...prev, activeWorkspaceTabId: tabId, activeLocalAppTabId: tabId, activeThreadId: '' }
       : prev)
     goHome()
-  }, [activeWorkspaceTab?.id, goHome, reportWorkbenchFailure, runtimeDevelopmentStates, runtimeStates, setActiveLocalAppPreviewVisible, startLocalApp, updateChatWorkspace])
+  }, [activeWorkspaceTab?.id, goHome, reportWorkbenchFailure, runtimeDevelopmentStates, runtimeStates, hideActiveLocalAppPreview, startLocalApp, updateChatWorkspace])
 
   const busyDialog = useCallback(async (operation: () => Promise<void>) => {
     if (localAppBusyRef.current) return
@@ -2083,9 +2080,9 @@ export function AppShell() {
     localAppEntryRef.current = event?.currentTarget ?? (document.activeElement instanceof HTMLElement ? document.activeElement : null)
     setLocalAppDialogError('')
     // 首次添加也先展示支持的项目结构，确认选择后才打开系统文件夹选择器。
-    await setActiveLocalAppPreviewVisible(false)
+    await hideActiveLocalAppPreview()
     setLocalAppChooserOpen(true)
-  }, [setActiveLocalAppPreviewVisible])
+  }, [hideActiveLocalAppPreview])
 
   const trustAndCreateLocalApp = useCallback(async (draft: Pick<RuntimeDefinition, 'rootPath' | 'name'>) => {
     await busyDialog(async () => {
@@ -2819,7 +2816,7 @@ export function AppShell() {
 
   const openSettingsCategory = useCallback(
     (category: SettingsCategoryId) => {
-      void setActiveLocalAppPreviewVisible(false)
+      void hideActiveLocalAppPreview()
       flushSync(() => {
         setRecent(undefined)
         setActiveViewId('settings')
@@ -2832,7 +2829,7 @@ export function AppShell() {
         window.location.hash = nextHash
       }
     },
-    [setActiveLocalAppPreviewVisible],
+    [hideActiveLocalAppPreview],
   )
 
   useEffect(() => window.desktop?.onGeminiLiveRequest?.(request => {
@@ -2930,7 +2927,7 @@ export function AppShell() {
         return
       }
       if (entry.kind === 'workspace-tab') {
-        if (activeWorkspaceTab?.id !== entry.tabId) void setActiveLocalAppPreviewVisible(false)
+        if (activeWorkspaceTab?.id !== entry.tabId) void hideActiveLocalAppPreview()
         setActiveViewId('home')
         setSelectedProjectSkill(null)
         updateChatWorkspace((prev) =>
@@ -2941,7 +2938,7 @@ export function AppShell() {
         goHome()
         return
       }
-      void setActiveLocalAppPreviewVisible(false)
+      void hideActiveLocalAppPreview()
       setActiveViewId('home')
       if (entry.kind === 'project-skill') {
         updateChatWorkspace((prev) => workspaceSession.selectProject(prev, entry.projectId))
@@ -2964,7 +2961,7 @@ export function AppShell() {
       goHome,
       navigateAppView,
       openSettingsCategory,
-      setActiveLocalAppPreviewVisible,
+      hideActiveLocalAppPreview,
       updateChatWorkspace,
       updateThreadCompletionState,
       workspaceSession,
@@ -3682,17 +3679,17 @@ export function AppShell() {
           {runtimeFeedback}
           <AppShellSidebar
             onOpenMemory={() => {
-              void setActiveLocalAppPreviewVisible(false)
+              void hideActiveLocalAppPreview()
               navigateAppView('memory')
             }}
             onOpenWeixin={() => {
-              void setActiveLocalAppPreviewVisible(false)
+              void hideActiveLocalAppPreview()
               navigateAppView('weixin')
             }}
             recent={recent}
             onOpenRecent={item => {
               chatIntent.current++
-              void setActiveLocalAppPreviewVisible(false)
+              void hideActiveLocalAppPreview()
               setSelectedProjectSkill(null)
               navigateAppView('home')
               setRecent(item)
@@ -3757,7 +3754,7 @@ export function AppShell() {
           />
           <AppShellWorkspace
             onOpenMemory={() => {
-              void setActiveLocalAppPreviewVisible(false)
+              void hideActiveLocalAppPreview()
               navigateAppView('memory')
             }}
             recent={recent}

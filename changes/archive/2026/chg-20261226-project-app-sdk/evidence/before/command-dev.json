@@ -1,0 +1,79 @@
+{
+  "commit": "02b22eb8f9070f3bc6b1d67ef03a5f5bf5a9b01e",
+  "mode": "dev",
+  "packaged": false,
+  "hidden": true,
+  "execution": "Unmodified repository command caller + actual desktop preload, main, broker, persistence and native transcript. Synthetic ACP process only.",
+  "scope": "A standalone channel instance receives real preload snapshots through the AppShell phase mapping. No replacement of the preload, runtime service or product files.",
+  "modelSelection": "Real setThreadModel after native createThread, before native submitRun",
+  "enabledBackends": [
+    "synthetic ACP only"
+  ],
+  "realModel": false,
+  "externalToolCalls": 0,
+  "sourceHashes": {
+    "command": "71e9e184bafcbd79ef23910000521898de72e4530a462d070dbedcb890d2fbf4",
+    "preload": "64267636f8a1285c1613e7779ccd15b92ae42f389f2915ff8addf3820eea0b0d",
+    "main": "1ba1237489181ce9c2f8f7f1d5e750f0460b8385bcc864fc8fea000a76fc8cbf"
+  },
+  "original": {
+    "explicit": false,
+    "events": [
+      "creating",
+      "failed"
+    ],
+    "phases": [],
+    "opened": false,
+    "threadSet": false,
+    "submitCount": 1,
+    "created": true,
+    "submittedOnCreatedThread": true,
+    "accepted": false,
+    "rejectCode": "invalid-argument",
+    "unselectedDefaultDisabled": true,
+    "commandError": "submit_failed",
+    "final": "failed"
+  },
+  "positive": {
+    "explicit": true,
+    "events": [
+      "creating",
+      "running",
+      "succeeded"
+    ],
+    "phases": [
+      "running",
+      "succeeded"
+    ],
+    "opened": false,
+    "threadSet": true,
+    "submitCount": 1,
+    "created": true,
+    "submittedOnCreatedThread": true,
+    "accepted": true,
+    "returnedSameThread": true,
+    "final": "succeeded",
+    "sameCommand": true
+  },
+  "acp": {
+    "count": 1,
+    "mockModel": true,
+    "syntheticDirectory": true,
+    "promptMatched": true,
+    "noMcpServers": true,
+    "sessionMatched": true
+  },
+  "native": {
+    "source": "app-command",
+    "ordinarySidebarOpened": true,
+    "storedUserMessage": 1,
+    "storedFinalReply": 1,
+    "userTextReadBack": true,
+    "assistantTextReadBack": true,
+    "noSecondSubmission": true
+  },
+  "harnessExit": 0,
+  "rendererErrors": 0,
+  "approvals": 0,
+  "checkedAt": "2026-12-26T14:13:59.121Z"
+}

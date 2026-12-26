@@ -1,0 +1,141 @@
+body { margin: 0; }
+.paper-review {
+  color-scheme: light;
+  --ink: #252725;
+  --soft: #676c70;
+  --line: #dedfdd;
+  --page: #fff;
+  --section: #f5f6f5;
+  --select: #eef6f3;
+  --accent: #11765c;
+  --baseline: #b8c3c0;
+  --warn: #ac4319;
+  min-height: 100vh;
+  color: var(--ink);
+  background: var(--page);
+  font: 14px/1.6 -apple-system, BlinkMacSystemFont, "PingFang SC", system-ui, sans-serif;
+}
+.paper-review[data-theme="dark"] {
+  color-scheme: dark;
+  --ink: #f0f1ef;
+  --soft: #b4b8b5;
+  --line: #424842;
+  --page: #202121;
+  --section: #292c2b;
+  --select: #223b32;
+  --accent: #7ed8b6;
+  --baseline: #6b827d;
+  --warn: #f5b588;
+}
+.paper-review > article {
+  max-width: 1020px;
+  padding: clamp(16px, 4vw, 52px);
+  margin: auto;
+}
+.paper-review > article > header > span, .paper-review :is(.passage, .draft) h2 {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--accent);
+}
+.paper-review > article > header > small { display: inline-block; margin-left: 1em; }
+.paper-review > article > header h1 {
+  margin: 10px 0 24px;
+  font-size: clamp(22px, 3.4vw, 32px);
+  line-height: 1.4;
+  letter-spacing: -.03em;
+  font-weight: 630;
+}
+/* 展示位置随模式变化，同一组件保留草稿和执行状态。 */
+.paper-review .layout {
+  display: grid;
+  align-items: start;
+  column-gap: 26px;
+  grid-template-columns: minmax(0, 1fr);
+  max-width: 770px;
+}
+.paper-review .layout > * { min-width: 0; }
+.paper-review .panel:empty { display: none; }
+.paper-review .layout[data-mode="inline"] .panel { grid-row: 3; }
+@media(min-width: 920px) {
+  .paper-review .layout[data-mode="sidebar"] { max-width: none; grid-template-columns: minmax(0,1fr) minmax(320px,370px); }
+  .paper-review .layout[data-mode="sidebar"] .panel { grid-column: 2; grid-row: 1 / span 4; position: sticky; top: 1em; }
+}
+.paper-review :is(.measure, .actions button, .options select) {
+  font: inherit;
+  color: var(--ink);
+  cursor: pointer;
+  background: transparent;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  padding: 6px 12px;
+}
+.paper-review :is(.measure, .actions button, .options select):disabled { opacity: .55; cursor: default; }
+.paper-review :is(.measure, .actions button, .options select):focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+.paper-review :is(.options, .draft, .custom) .actions button:hover:not(:disabled), .paper-review .measure:hover { background: var(--section); }
+.paper-review :is(.options, .draft, .custom) .actions .primary { background: var(--ink); color: var(--page); border-color: transparent; }
+.paper-review :is(.options, .draft, .custom) .actions .primary:hover:not(:disabled) { background: var(--accent); }
+.paper-review :is(.options, .draft, .custom) .actions .quiet { border-color: transparent; color: var(--accent); }
+.paper-review .options select { max-width: min(230px, 58vw); padding-right: 6px; }
+.paper-review .options option { color: var(--ink); background: var(--page); }
+.paper-review :is(header, figure, .draft, .custom, .passage) small, .paper-review .options label,
+.paper-review .options legend { color: var(--soft); font-size: 13px; }
+.paper-review .layout figure { margin: 0; padding-block: 18px 20px; border-block: 1px solid var(--line); }
+.paper-review figcaption, .paper-review :is(.options, .draft, .custom, .passage) .actions, .paper-review .legend {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 9px 16px;
+}
+.paper-review figcaption { justify-content: space-between; }
+.paper-review .legend { color: var(--soft); font-size: 12px; }
+.paper-review .legend span::before {
+  content: '';
+  display: inline-block;
+  width: 9px;
+  height: 9px;
+  background: var(--baseline);
+  margin-right: 5px;
+  border-radius: 2px;
+}
+.paper-review .legend span + span::before { background: var(--accent); }
+.paper-review .measurements { display: grid; gap: 4px; margin-block: 16px 10px; }
+.paper-review .measure {
+  display: grid;
+  width: 100%;
+  border-color: transparent;
+  grid-template-columns: 7em minmax(0, 1fr) 4em;
+  align-items: center;
+  text-align: left;
+  gap: 12px;
+  padding: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.paper-review .measure[aria-pressed="true"] { background: var(--select); }
+.paper-review .measure[aria-pressed="true"] .measure-label { font-weight: 650; }
+.paper-review .bar { display: grid; grid-template-columns: 1fr 3.8em; align-items: center; column-gap: 8px; }
+.paper-review .bar svg { color: var(--baseline); }
+.paper-review .bar + .bar svg { color: var(--accent); }
+.paper-review .delta { text-align: right; color: var(--accent); font-size: 17px; }
+.paper-review .passage { margin: 22px 0; }
+.paper-review .passage h2, .paper-review .draft h2 { margin: 0 0 5px; }
+.paper-review blockquote { font-size: 17px; margin: 6px 0 14px; }
+.paper-review .passage aside { border-left: 3px solid var(--accent); padding-left: 12px; }
+.paper-review .options { margin: 18px 0; }
+.paper-review .options label { display: inline-flex; align-items: center; gap: 8px; }
+.paper-review .options fieldset { border: 0; padding: 12px 0 0; margin: 12px 0 0; }
+.paper-review .options fieldset label { margin-right: 18px; color: var(--ink); overflow-wrap: anywhere; }
+.paper-review :is(.options, .draft, .custom) .actions select { color: var(--ink); }
+.paper-review .draft, .paper-review .custom {
+  padding: 16px;
+  background: var(--section);
+  border-radius: 10px;
+  margin: 16px 0;
+}
+.paper-review .answer { white-space: pre-wrap; overflow-wrap: anywhere; }
+.paper-review .custom .actions { margin-top: 8px; }
+.paper-review p[role="alert"], .paper-review .draft p[role="status"] { color: var(--warn); }
+@media(max-width: 540px) {
+  .paper-review .measure { grid-template-columns: minmax(0, 1fr) 4em; gap: 5px; }
+  .paper-review .bars { grid-column: 1 / -1; grid-row: 2; }
+  .paper-review > article > header > small { display: block; margin: 3px 0 0; }
+}

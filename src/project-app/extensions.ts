@@ -22,10 +22,10 @@ export type AppTarget = { id: string; name: string }
 export type AppDiscovery = {
   bots: AppTarget[]
   models: AppTarget[]
-  skills: {command: string; description: string}[]
+  skills: { command: string; description: string }[]
   threads: AppTarget[]
   features: string[]
-  unavailable: {name:string; reason:string}[]
+  unavailable: { name: string; reason: string }[]
 }
 export type AppRunInput = {
   key: string
@@ -44,9 +44,25 @@ export type AppRunInput = {
   method?: string
   input?: unknown
 }
-export type AppRunStatus = 'queued' | 'approving' | 'running' | 'waiting' | 'completed' | 'partial' | 'failed' | 'interrupted' | 'cancelled'
+export type AppRunStatus =
+  | 'queued'
+  | 'approving'
+  | 'running'
+  | 'waiting'
+  | 'completed'
+  | 'partial'
+  | 'failed'
+  | 'interrupted'
+  | 'cancelled'
 export type AppPublicLine = { speaker: string; text: string; kind?: string }
+export function maxAppText(kind: AppRunInput['kind']): number {
+  return kind === 'group' ? 6000 : kind === 'server' || kind === 'service' ? 32000 : 8000
+}
+export type AppRunEvent = { sequence: number; at: number; status: AppRunStatus; progress?: string }
 export type AppRun = {
+  events?: AppRunEvent[]
+  needsInput?: boolean
+  followup?: boolean
   rootKey?: string
   id: string
   key: string
@@ -65,7 +81,9 @@ export type AppRun = {
   progress?: string
   error?: string
 }
-export type AppUpdate = Partial<Pick<AppRun,'threadId'|'requestId'|'round'|'text'|'lines'|'progress'|'result'>> & {status?:'running'|'waiting'|'approving'|'partial'}
+export type AppUpdate = Partial<
+  Pick<AppRun, 'threadId' | 'requestId' | 'round' | 'text' | 'lines' | 'progress' | 'result'>
+> & { status?: 'running' | 'waiting' | 'approving' | 'partial' }
 export type AppRunContext = {
   signal: AbortSignal
   check: () => void
@@ -86,12 +104,14 @@ export type AppAgentSDK = {
   capabilities(): Promise<AppDiscovery>
   run(input: AppRunInput): Promise<AppRun>
   get(id: string): Promise<AppRun>
+  events(id: string, after?: number): Promise<AppRunEvent[]>
   list(): Promise<AppRun[]>
   cancel(id: string): Promise<AppRun>
-  retry(id:string, key:string): Promise<AppRun>
-  open(id:string): Promise<{threadId: string}>
-  history(threadId:string): Promise<AppPublicLine[]>
-  followup(id:string, text:string, key:string, targetId?:string): Promise<AppRun>
-  read(id:string, offset?:number, length?:number): Promise<{base64:string; size:number}>
+  retry(id: string, key: string, input?: AppRunInput): Promise<AppRun>
+  open(id: string): Promise<{ threadId: string }>
+  pickThread(): Promise<AppTarget | null>
+  history(threadId: string): Promise<AppPublicLine[]>
+  followup(id: string, text: string, key: string, targetId?: string): Promise<AppRun>
+  read(id: string, offset?: number, length?: number): Promise<{ base64: string; size: number }>
 }
-export type WebBounds = {x:number;y:number;width:number;height:number}
+export type WebBounds = { x: number; y: number; width: number; height: number }

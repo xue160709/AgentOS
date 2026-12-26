@@ -1,0 +1,16 @@
+{
+  "sourceSha256": "33fadb689e193ac0b3e6b1480f97dedc5aead179ee67e666e7dbe44d1d99b507",
+  "packaged": true,
+  "background": true,
+  "verifiedFiles": 12,
+  "dependencies": [
+    "d3-scale@4.0.3",
+    "d3-array@3.2.5"
+  ],
+  "outcomes": [
+    "120 秒 = 60 秒 + 60 秒",
+    "84 秒 = 40 秒 + 44 秒"
+  ],
+  "percent": "30%",
+  "modelCalls": 0
+}

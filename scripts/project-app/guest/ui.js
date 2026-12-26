@@ -10,6 +10,7 @@ const fields = Object.fromEntries(Object.entries({
   ListItem: 'title subtitle selected onClick', Table: 'columns', Modal: 'title onClose',
   Icon: 'name', Notice: 'tone', Empty: '', Loading: '', Markdown: 'text',
   Progress: 'value max label', Calendar: 'month value counts onChange',
+  ChatPanel: 'mode input title runId theme width actions onResult',
   Reader: 'page initialUrl', Writing: 'initialUrl',
 }).map(([type, names]) => [type, names ? names.split(' ') : []]))
 const slots = {
@@ -44,6 +45,10 @@ export function knownType(type) {
 
 function dataValue(key, value) {
   if (value === null || typeof value === 'string' || typeof value === 'boolean' || Number.isFinite(value)) return value
+  // These values are data only. The native projector rechecks the full schema
+  // after the worker's JSON boundary, before rendering the shared chat surface.
+  if (key === 'input' && value && typeof value === 'object' && !Array.isArray(value)) return value
+  if (key === 'actions' && Array.isArray(value) && value.every(item => typeof item === 'string')) return value.slice()
   if (key === 'options' && Array.isArray(value)) return value.map(item => {
     if (typeof item === 'string') return item
     if (typeof item?.value !== 'string' || typeof item.label !== 'string') throw new Error('选项需要 value 和 label')
@@ -77,9 +82,17 @@ export function projectTree(root, allocate) {
       if (value === undefined) continue
       if (name.startsWith('on')) {
         if (typeof value !== 'function') throw new Error(type + '.' + name + ' 需要回调函数')
+        if (name === 'onResult') {
+          // A result click for the old paragraph must not invoke the new callback
+          // during the short interval before the next tree reaches the renderer.
+          const { input, runId } = node.props
+          const target = JSON.stringify([input?.key, runId, input?.subject?.id, input?.subject?.version])
+          if (node.resultTarget !== target) delete node.eventIds[name]
+          node.resultTarget = target
+        }
         const id = node.eventIds[name] ??= allocate()
         props[name] = id
-        if (!node.props.disabled) events.set(id, { change: name === 'onChange', run: value })
+        if (!node.props.disabled) events.set(id, { change: name === 'onChange' || name === 'onResult', run: value })
       } else props[name] = dataValue(name, value)
     }
     const wire = { type, key, props, children: [] }

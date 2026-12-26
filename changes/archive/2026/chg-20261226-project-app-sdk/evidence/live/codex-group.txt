@@ -1,0 +1,1 @@
+{"mode":"--live","cli":"codex","model":"gpt-5.6-luna","localLogin":true,"requests":9,"tokens":94698,"checks":["capabilities","history-and-tools-denied","model","skill","bot","three-to-two","public-summary","named-followup"],"selected":2,"members":["duration","evidence"],"target":"duration","status":"passed"}

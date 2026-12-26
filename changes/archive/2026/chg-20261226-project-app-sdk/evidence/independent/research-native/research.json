@@ -1,0 +1,326 @@
+{
+  "mode": "native",
+  "cli": "synthetic ACP",
+  "model": "offline-paper-review",
+  "hidden": true,
+  "packaged": false,
+  "proof": [
+    {
+      "check": "real example, data points, Node computation and Bot discovery"
+    },
+    {
+      "check": "open the running thread once, collapse, change point and restore the original answer"
+    },
+    {
+      "check": "same-thread follow-up, selection conflict, approval and exact saved annotation"
+    },
+    {
+      "check": "running after navigation, host stop, cancelled on return and saved annotation unchanged"
+    },
+    {
+      "check": "bot text-only controls and retained oversized draft",
+      "detail": {
+        "limit": 8000
+      }
+    },
+    {
+      "check": "five display modes, second-point draft, focus, original window · light",
+      "detail": [
+        {
+          "mode": "direct",
+          "theme": "light",
+          "ink": "rgb(33, 35, 37)",
+          "background": "rgb(255, 255, 255)",
+          "width": 370,
+          "setting": "370px",
+          "viewport": 1440,
+          "scroll": true,
+          "overflow": 0,
+          "labels": [
+            "收起",
+            "采用结果",
+            "打开独立窗口",
+            "发送"
+          ]
+        },
+        {
+          "mode": "sidebar",
+          "theme": "light",
+          "ink": "rgb(33, 35, 37)",
+          "background": "rgb(255, 255, 255)",
+          "width": 370,
+          "setting": "370px",
+          "viewport": 1440,
+          "scroll": true,
+          "overflow": 0,
+          "labels": [
+            "收起",
+            "采用结果",
+            "打开独立窗口",
+            "发送"
+          ]
+        },
+        {
+          "mode": "inline",
+          "theme": "light",
+          "ink": "rgb(33, 35, 37)",
+          "background": "rgb(255, 255, 255)",
+          "width": 370,
+          "setting": "370px",
+          "viewport": 1440,
+          "scroll": true,
+          "overflow": 0,
+          "labels": [
+            "收起",
+            "采用结果",
+            "打开独立窗口",
+            "发送"
+          ]
+        },
+        {
+          "mode": "floating",
+          "theme": "light",
+          "ink": "rgb(33, 35, 37)",
+          "background": "rgb(255, 255, 255)",
+          "width": 370,
+          "setting": "370px",
+          "viewport": 1440,
+          "scroll": true,
+          "overflow": 0,
+          "labels": [
+            "收起",
+            "采用结果",
+            "打开独立窗口",
+            "发送"
+          ]
+        },
+        {
+          "mode": "window",
+          "theme": "light",
+          "ink": "rgb(33, 35, 37)",
+          "background": "rgb(255, 255, 255)",
+          "width": 370,
+          "setting": "370px",
+          "viewport": 1440,
+          "scroll": true,
+          "overflow": 0,
+          "labels": [
+            "收起",
+            "采用结果",
+            "打开独立窗口",
+            "发送"
+          ]
+        }
+      ]
+    },
+    {
+      "check": "five display modes, second-point draft, focus, original window · dark",
+      "detail": [
+        {
+          "mode": "direct",
+          "theme": "dark",
+          "ink": "rgb(236, 238, 241)",
+          "background": "rgb(34, 36, 39)",
+          "width": 370,
+          "setting": "370px",
+          "viewport": 860,
+          "scroll": true,
+          "overflow": 0,
+          "labels": [
+            "收起",
+            "采用结果",
+            "打开独立窗口",
+            "发送"
+          ]
+        },
+        {
+          "mode": "sidebar",
+          "theme": "dark",
+          "ink": "rgb(236, 238, 241)",
+          "background": "rgb(34, 36, 39)",
+          "width": 370,
+          "setting": "370px",
+          "viewport": 860,
+          "scroll": true,
+          "overflow": 0,
+          "labels": [
+            "收起",
+            "采用结果",
+            "打开独立窗口",
+            "发送"
+          ]
+        },
+        {
+          "mode": "inline",
+          "theme": "dark",
+          "ink": "rgb(236, 238, 241)",
+          "background": "rgb(34, 36, 39)",
+          "width": 370,
+          "setting": "370px",
+          "viewport": 860,
+          "scroll": true,
+          "overflow": 0,
+          "labels": [
+            "收起",
+            "采用结果",
+            "打开独立窗口",
+            "发送"
+          ]
+        },
+        {
+          "mode": "floating",
+          "theme": "dark",
+          "ink": "rgb(236, 238, 241)",
+          "background": "rgb(34, 36, 39)",
+          "width": 370,
+          "setting": "370px",
+          "viewport": 860,
+          "scroll": true,
+          "overflow": 0,
+          "labels": [
+            "收起",
+            "采用结果",
+            "打开独立窗口",
+            "发送"
+          ]
+        },
+        {
+          "mode": "window",
+          "theme": "dark",
+          "ink": "rgb(236, 238, 241)",
+          "background": "rgb(34, 36, 39)",
+          "width": 370,
+          "setting": "370px",
+          "viewport": 860,
+          "scroll": true,
+          "overflow": 0,
+          "labels": [
+            "收起",
+            "采用结果",
+            "打开独立窗口",
+            "发送"
+          ]
+        }
+      ]
+    },
+    {
+      "check": "transfer without re-inference, ordinary chat attachment entry, opt in to reply to app"
+    },
+    {
+      "check": "group text-only controls and retained oversized draft",
+      "detail": {
+        "limit": 6000
+      }
+    },
+    {
+      "check": "same group from sidebar to window, one named guest, no second moderator round"
+    },
+    {
+      "check": "headless group renders only the public summary, one approval, one round, no write or new request on refresh"
+    }
+  ],
+  "calls": [
+    {
+      "kind": "check",
+      "role": 0,
+      "textOnly": true,
+      "context": false
+    },
+    {
+      "kind": "follow",
+      "role": 0,
+      "textOnly": true,
+      "context": true
+    },
+    {
+      "kind": "slow",
+      "role": 0,
+      "textOnly": true,
+      "context": false
+    },
+    {
+      "kind": "slow",
+      "role": 0,
+      "textOnly": true,
+      "context": false
+    },
+    {
+      "kind": "check",
+      "role": -1,
+      "textOnly": true,
+      "context": false
+    },
+    {
+      "kind": "follow",
+      "role": -1,
+      "textOnly": true,
+      "context": true
+    },
+    {
+      "kind": "select",
+      "role": -1,
+      "textOnly": true,
+      "context": false
+    },
+    {
+      "kind": "plan",
+      "role": -1,
+      "textOnly": true,
+      "context": false
+    },
+    {
+      "kind": "guest",
+      "role": 1,
+      "textOnly": true,
+      "context": false
+    },
+    {
+      "kind": "guest",
+      "role": 0,
+      "textOnly": true,
+      "context": false
+    },
+    {
+      "kind": "summary",
+      "role": -1,
+      "textOnly": true,
+      "context": true
+    },
+    {
+      "kind": "named",
+      "role": 0,
+      "textOnly": true,
+      "context": true
+    },
+    {
+      "kind": "select",
+      "role": -1,
+      "textOnly": true,
+      "context": false
+    },
+    {
+      "kind": "plan",
+      "role": -1,
+      "textOnly": true,
+      "context": false
+    },
+    {
+      "kind": "guest",
+      "role": 1,
+      "textOnly": true,
+      "context": false
+    },
+    {
+      "kind": "guest",
+      "role": 0,
+      "textOnly": true,
+      "context": false
+    },
+    {
+      "kind": "summary",
+      "role": -1,
+      "textOnly": true,
+      "context": true
+    }
+  ]
+}

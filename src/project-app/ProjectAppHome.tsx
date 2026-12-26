@@ -4,6 +4,7 @@ import { useI18n, type AppLocale } from '../i18n/i18n'
 import { PROJECT_APP_METHODS, type AppCommand, type AppCapability, type AppResponse } from './contract'
 import { renderProject, type ProjectRender } from './NativeTree'
 import { draftQueue, pendingRecovery, privateSaveKey } from './draft-queue'
+import { watchWebLayout } from './web-layout'
 import './ProjectAppHome.css'
 
 type Props = {
@@ -35,7 +36,8 @@ type InitialView =
   | { state: 'loading' | 'stopped' }
   | { state: 'failed'; message: string }
 type Mounted = { state: 'native'; ready: boolean; mounted: () => void; failed: (reason: string) => void } & ProjectRender
-type View = InitialView | Mounted
+type WebView = { state: 'web'; session: string; layout: (bounds: import('./extensions').WebBounds | null) => void }
+type View = InitialView | Mounted | WebView
 type HomeProps = Props & {
   locale: AppLocale
   resume: boolean
@@ -50,6 +52,23 @@ class NativeBoundary extends Component<{ view: Mounted }, { failed: boolean }> {
   componentDidCatch(error: unknown) { this.props.view.failed(String(error).slice(0, 500)) }
   componentDidMount() { if (!this.state.failed) this.props.view.mounted() }
   render() { return this.state.failed ? null : this.props.view.content }
+}
+
+function WebSurface({ view, label }: { view: WebView; label: string }) {
+  const host = useRef<HTMLDivElement>(null)
+  const [ready, setReady] = useState(false)
+  useLayoutEffect(() => {
+    if (!host.current) return
+    const unsubscribe = window.desktop?.onProjectAppNotice?.(notice => {
+      if (notice.webReady === view.session) setReady(true)
+    })
+    const stop = watchWebLayout(host.current, view.layout)
+    return () => { unsubscribe?.(); stop() }
+  }, [view])
+  return <div ref={host} className="project-app-home__web" data-testid="project-app-web"
+    data-state={ready ? 'ready' : 'loading'} aria-busy={!ready}>
+    {!ready && <div className="project-app-home__status" role="status">{label}</div>}
+  </div>
 }
 
 function ProjectSurface({ project, locale, resume, initial, onRetry, onDevelop, onSettings, onWarning, entryUrl, onPeer }: HomeProps) {
@@ -151,7 +170,7 @@ function ProjectSurface({ project, locale, resume, initial, onRetry, onDevelop, 
         try {
           if (data.ack < delivered || data.ack > sequence) throw new Error(strings.rejected)
           const next = renderProject(data.tree, data.ack, {
-            permissions, dispatch, request, entryUrl: initialEntry, openPeer,
+            permissions, dispatch, request, entryUrl: initialEntry, openPeer, locale,
           })
           delivered = data.ack
           setView({ state: 'native', ...next, ready, mounted, failed: fail })
@@ -188,6 +207,16 @@ function ProjectSurface({ project, locale, resume, initial, onRetry, onDevelop, 
       session = mount.session
       permissions = mount.manifest.permissions
       if (mount.warning) onWarning(mount.warning)
+      if (mount.manifest.api === 2 && mount.manifest.mode === 'web') {
+        // Only main owns the isolated web page and can commit its first render.
+        setView({ state: 'web', session, layout: bounds => {
+          if (!live) return
+          void invoke({ op: 'web', session: mount.session, bounds }).then(response => {
+            if (!response.ok && live) fail(response.message)
+          })
+        } })
+        return
+      }
       try {
         // The worker program is part of the host. User TSX is separate input to
         // QuickJS and cannot run as JavaScript in the worker or the UI process.
@@ -222,6 +251,7 @@ function ProjectSurface({ project, locale, resume, initial, onRetry, onDevelop, 
       </div>
     </div>
   }
+  if (view.state === 'web') return <WebSurface view={view} label={strings.loading} />
   const loading = <div className="project-app-home__status" role="status">{strings.loading}</div>
   if (view.state !== 'native') return loading
   return <>

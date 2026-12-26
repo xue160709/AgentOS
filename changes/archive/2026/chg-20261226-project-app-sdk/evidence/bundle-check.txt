@@ -1,0 +1,5 @@
+$WORKSPACE/test-results/project-app-sdk/c65fcf1460/verification.bundle is okay
+The bundle contains this ref:
+c65fcf146010511bd70513a95b485b898c8eb4b3 HEAD
+The bundle records a complete history.
+The bundle uses this hash algorithm: sha1

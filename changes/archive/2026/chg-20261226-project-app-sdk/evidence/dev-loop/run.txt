@@ -1,0 +1,24 @@
+2026-12-26T14:19:36.983Z empty
+2026-12-26T14:19:37.999Z Snapshot 01-create
+2026-12-26T14:19:38.197Z Project created 用时对比实验
+2026-12-26T14:19:40.296Z Snapshot 02-template
+2026-12-26T14:19:40.297Z scaffold
+2026-12-26T14:19:40.856Z Snapshot 1-request
+2026-12-26T14:19:41.581Z request 1
+2026-12-26T14:22:16.481Z Snapshot 1-worker
+2026-12-26T14:22:16.483Z answer 1
+2026-12-26T14:22:16.484Z injected missing stylesheet in synthetic trial only
+2026-12-26T14:22:18.051Z Dialog 允许此版本的项目应用运行？ true
+2026-12-26T14:22:18.052Z Dialog 信任此版本的完整 Node.js 代码？ true
+2026-12-26T14:22:19.249Z Snapshot 03-build-error
+2026-12-26T14:22:19.250Z actual build error
+2026-12-26T14:22:20.528Z Snapshot 2-request
+2026-12-26T14:22:20.815Z request 2
+2026-12-26T14:22:31.092Z Snapshot 2-worker
+2026-12-26T14:22:31.093Z answer 2
+2026-12-26T14:22:32.641Z Dialog 允许此版本的项目应用运行？ true
+2026-12-26T14:22:32.642Z Dialog 信任此版本的完整 Node.js 代码？ true
+2026-12-26T14:22:34.006Z Snapshot 04-chart-120
+2026-12-26T14:22:34.536Z Snapshot 04-chart-84
+2026-12-26T14:22:34.537Z visible chart
+2026-12-26T14:22:34.547Z PASS

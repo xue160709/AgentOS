@@ -1,0 +1,32 @@
+{
+  "mode": "web",
+  "cli": "synthetic ACP",
+  "model": "offline-paper-review",
+  "hidden": true,
+  "packaged": false,
+  "proof": [
+    {
+      "check": "Independently authored D3 selectors, ESM calculation and project bot discovery"
+    },
+    {
+      "check": "two text-only turns in one thread, published only after explicit preview and saved once to baseline"
+    }
+  ],
+  "calls": [
+    {
+      "kind": "check",
+      "role": 0,
+      "textOnly": true,
+      "context": false
+    },
+    {
+      "kind": "follow",
+      "role": 0,
+      "textOnly": true,
+      "context": true
+    }
+  ],
+  "storageRequests": [
+    "paper-time-note-baseline"
+  ]
+}

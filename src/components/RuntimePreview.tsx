@@ -69,9 +69,13 @@ export function RuntimePreview({ host, runtime, active, testId = 'runtime-previe
     const previewId = previewIdRef.current
     if (!element || !previewId || !window.desktop?.setRuntimePreviewBounds || !window.desktop.setRuntimePreviewVisible) return
     let resizeActive = false
-    const hasModal = () => Boolean(document.querySelector('.agentos-pairing-backdrop, .local-app-dialog-backdrop, .runtime-details-backdrop'))
+    const hasModal = () => Boolean(document.querySelector('.agentos-pairing-backdrop, .local-app-dialog-backdrop, .runtime-details-backdrop, .project-settings-dialog[open], .project-runs-dialog[open]'))
     let modalActive = hasModal()
-    const sync = () => { void window.desktop?.setRuntimePreviewBounds?.(previewId, runtimePreviewBoundsFromRect(element.getBoundingClientRect())); if (!resizeActive) void window.desktop?.setRuntimePreviewVisible?.(previewId, active && !failed && !modalActive && !hasModal()) }
+    const sync = () => {
+      if (!element.isConnected || previewIdRef.current !== previewId) return
+      void window.desktop?.setRuntimePreviewBounds?.(previewId, runtimePreviewBoundsFromRect(element.getBoundingClientRect()))
+      if (!resizeActive) void window.desktop?.setRuntimePreviewVisible?.(previewId, active && !failed && !modalActive && !hasModal())
+    }
     let resumeFrame: number | null = null
     const onResizeActive = (event: Event) => {
       const resizing = (event as RuntimePreviewResizeEvent).detail?.active === true

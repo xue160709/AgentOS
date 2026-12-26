@@ -285,3 +285,30 @@
 .workbench-repair p[role="alert"] { color: var(--color-token-danger-foreground); }
 .workbench-repair summary { cursor: pointer; padding: 4px 0; }
 .workbench-repair-actions { display: flex; gap: 8px; margin-left: auto; flex-wrap: wrap; }
+
+.chat-window__reply {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  min-width: 0;
+  padding: 4px 6px 8px;
+  color: var(--color-token-text-secondary);
+  font-size: var(--text-xs);
+  overflow-wrap: anywhere;
+}
+.chat-window__reply > label { display: inline-flex; align-items: center; gap: 8px; max-width: 100%; }
+.chat-window__reply > strong { font-weight: 550; color: var(--color-token-text-primary); }
+.chat-window__reply select {
+  min-width: 0;
+  max-width: min(220px, 48vw);
+  height: 28px;
+  border: 1px solid var(--color-token-border-default);
+  border-radius: var(--radius-md);
+  color: var(--color-token-text-primary);
+  background: var(--color-token-main-surface-primary);
+  font: inherit;
+  text-overflow: ellipsis;
+}
+.chat-window__reply select:focus-visible { outline: 2px solid var(--color-token-focus-border); outline-offset: 2px; }
+.chat-window__reply [role="status"] { color: var(--color-token-warning-foreground); }

@@ -1,6 +1,7 @@
 import { buildSync } from 'esbuild'
 import { createHash } from 'node:crypto'
 import { Worker } from 'node:worker_threads'
+import { createRequire } from 'node:module'
 import { nativeFiles, pages } from '../../src/project-app/collection-entries.mjs'
 import { copyFileSync, cpSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
@@ -50,6 +51,31 @@ async function compileColumns(root, dir) {
   writeFileSync(join(dir, 'lib', 'columns.json'), JSON.stringify(Object.fromEntries(entries)))
 }
 
+// The esbuild Node API is version-coupled to the native executable. Ship both
+// outside asar to keep the compiler usable without a global esbuild install.
+function packageWebBuilder(root, dir) {
+  const hostRequire = createRequire(resolve(root, 'package.json'))
+  const lib = join(dir, 'lib')
+  const web = join(lib, 'web')
+  const binary = process.platform === 'win32' ? 'esbuild.exe' : 'esbuild'
+  const source = '@esbuild/' + process.platform + '-' + process.arch + '/' + (process.platform === 'win32' ? 'esbuild.exe' : 'bin/esbuild')
+  mkdirSync(web, { recursive: true })
+  copyFileSync(hostRequire.resolve(source), join(lib, binary))
+  copyFileSync(hostRequire.resolve('esbuild'), join(lib, 'esbuild.cjs'))
+  copyFileSync(resolve(root, 'node_modules/esbuild/LICENSE.md'), join(lib, 'LICENSE-esbuild.md'))
+  copyFileSync(resolve(root, 'scripts/project-app/bundle-v2.cjs'), join(lib, 'bundle-v2.cjs'))
+  const result = buildSync({
+    absWorkingDir: root, entryPoints: ['scripts/project-app/web/sdk.js', 'scripts/project-app/web/ui.jsx'],
+    outdir: web, bundle: true, jsx: 'automatic', minify: true, format: 'esm', platform: 'browser',
+    target: 'chrome124', external: ['react', 'react/*', '@agentos/sdk'], metafile: true,
+  })
+  // CSS is its own output in esbuild. Give the host module an explicit edge so
+  // an unrelated app does not inherit the panel styles or need to import them.
+  const ui = join(web, 'ui.js')
+  writeFileSync(ui, 'import "./ui.css";\n' + readFileSync(ui, 'utf8'))
+  return ['scripts/project-app/bundle-v2.cjs', ...Object.keys(result.metafile.inputs)]
+}
+
 /** Everything needed for offline TSX development ships alongside the main process.
  * Only host source in this fixed build graph can define new privileged components.
  */
@@ -66,6 +92,7 @@ export function buildProjectAppRuntime(root) {
       const dir = join(output.dir, 'project-app')
       mkdirSync(join(dir, 'lib'), { recursive: true })
       const inputs = [
+        ...packageWebBuilder(root, dir),
         ...bundle(root, dir, 'guest', 'scripts/project-app/guest/index.js'),
         ...bundle(root, dir, 'worker', 'scripts/project-app/isolate/worker.js'),
       ]

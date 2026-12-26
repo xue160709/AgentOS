@@ -52,7 +52,7 @@ async function readSkill(file: string, fallback: string): Promise<Skill | undefi
   }
 }
 
-async function projectSkills(root: string): Promise<Skill[]> {
+export async function projectSkills(root: string): Promise<Skill[]> {
   const skills = new Map<string, Skill>()
   for (const dir of ['.claude', '.agents']) {
     const base = path.join(root, dir, 'skills')
@@ -70,6 +70,18 @@ async function projectSkills(root: string): Promise<Skill[]> {
     }
   }
   return [...skills.values()].sort((a, b) => a.command.localeCompare(b.command))
+}
+
+export function expandAppSkill(body: string, text: string, locale: AppUiLocale) {
+  // Substitute once. App-supplied values must never become new placeholders.
+  const args = splitCommandArguments(text)
+  let size = body.length
+  return body.replace(/\$ARGUMENTS|\$([1-9]\d*)\b/g, (placeholder, index) => {
+    const value = index ? args[Number(index) - 1] ?? placeholder : text
+    size += value.length - placeholder.length
+    if (size > MAX_SKILL_BYTES) throw new TaskError(locale === 'en' ? 'Expanded skill is too long.' : '技能参数展开后过长。')
+    return value
+  })
 }
 
 /** One object per project app session. Task IDs are never chat thread IDs. */
@@ -99,18 +111,6 @@ export class ProjectAppTasks {
     const pick = resolveEffectiveModelPick(settings(), defaultPick(), backends())
     if (!pick) throw new TaskError(this.tr('请先在宿主选择可用的项目模型。', 'Choose an available project model first.'))
     return pick
-  }
-
-  private expandSkill(body: string, text: string) {
-    // Substitute once. App-supplied values must never become new placeholders.
-    const args = splitCommandArguments(text)
-    let size = body.length
-    return body.replace(/\$ARGUMENTS|\$([1-9]\d*)\b/g, (placeholder, index) => {
-      const value = index ? args[Number(index) - 1] ?? placeholder : text
-      size += value.length - placeholder.length
-      if (size > MAX_SKILL_BYTES) throw new TaskError(this.tr('技能参数展开后过长。', 'Expanded skill is too long.'))
-      return value
-    })
   }
 
   async call(method: string, args: unknown[]): Promise<unknown> {
@@ -157,7 +157,7 @@ export class ProjectAppTasks {
       if (command && !selected) throw new TaskError(this.tr('此项目未提供该技能。', 'This project does not provide that skill.'))
       // Confirm the exact snapshot passed to the CLI. Never re-read skill files after consent.
       const prompt = [
-        ...(selected ? [this.tr('项目技能', 'Project skill') + ' /' + selected.command, this.expandSkill(selected.body, text.trim())] : []),
+        ...(selected ? [this.tr('项目技能', 'Project skill') + ' /' + selected.command, expandAppSkill(selected.body, text.trim(), this.options.locale)] : []),
         this.tr('任务内容', 'Task'), text.trim(),
       ].join('\n\n')
       const detail = [

@@ -42,6 +42,7 @@ type PopoverBox = {
 
 type ComposerProps = {
   draftNotice?: React.ReactNode
+  blockAddReason?: string
   groupControls?: React.ReactNode
   botControls?: React.ReactNode
   fixedBotModel?: boolean
@@ -131,7 +132,7 @@ export function Composer({
   noTools, switchOptions, permissionForRow, backendOptionLabel,
   onBackendChange,
   backendOptions, onConfigure, submitting, submitError, onReload,
-  botControls,fixedBotModel,groupControls,onInvite,onBranch,draftNotice,
+  botControls,fixedBotModel,groupControls,onInvite,onBranch,draftNotice,blockAddReason,
   inputValue,
   isRunning,
   disabled = false,
@@ -246,7 +247,7 @@ export function Composer({
   ]
     .filter(Boolean)
     .join(' ')
-  const isDragActive = dragDepth > 0 && !isRunning
+  const isDragActive = dragDepth > 0 && !isRunning && !blockAddReason
   const formClassName = `chat-composer${isDragActive ? ' is-drag-active' : ''}`
   const chatInputSemanticRef = useSemanticNodeRef<HTMLTextAreaElement>(
     {
@@ -299,12 +300,17 @@ export function Composer({
         id="chat-form"
         onSubmit={onFormSubmit}
         onDragEnter={(event) => {
-          if (isRunning || !hasFileDrag(event)) return
+          if (blockAddReason || isRunning || !hasFileDrag(event)) return
           event.preventDefault()
           event.stopPropagation()
           setDragDepth((depth) => depth + 1)
         }}
         onDragOver={(event) => {
+          if (blockAddReason && hasFileDrag(event)) {
+            event.preventDefault()
+            event.dataTransfer.dropEffect = 'none'
+            return
+          }
           if (isRunning || !hasFileDrag(event)) return
           event.preventDefault()
           event.dataTransfer.dropEffect = 'copy'
@@ -316,7 +322,7 @@ export function Composer({
           setDragDepth((depth) => Math.max(0, depth - 1))
         }}
         onDrop={(event) => {
-          if (isRunning || !hasFileDrag(event)) return
+          if ((isRunning && !blockAddReason) || !hasFileDrag(event)) return
           event.preventDefault()
           event.stopPropagation()
           setDragDepth(0)
@@ -343,9 +349,10 @@ export function Composer({
           className="chat-input"
           id="chat-input"
           rows={1}
-          placeholder={t('chat.composerPlaceholder')}
+          placeholder={blockAddReason ? t('chat.appFollowupPlaceholder') : t('chat.composerPlaceholder')}
           autoComplete="off"
-          aria-autocomplete="list"
+          aria-description={blockAddReason}
+          aria-autocomplete={blockAddReason ? undefined : "list"}
           aria-controls={composerAutocompleteOpen ? 'composer-options' : undefined}
           aria-activedescendant={composerAutocompleteOpen && composerSuggestions.length ? 'composer-option-' + composerSuggestionIndex : undefined}
           spellCheck={false}
@@ -446,8 +453,11 @@ export function Composer({
         {draftNotice}
         <div className="composer-footer">
           <div className="composer-actions">
-            <ComposerAddMenu onInvite={onInvite} onBranch={onBranch} disabled={isRunning || disabled || submitting}
-              images={activeModelSupportsImages} onAttach={onAddComposerAttachments} onLookup={startLookup} />
+            {blockAddReason
+              ? <button type="button" className="composer-icon-button composer-add" disabled
+                  data-mm-label={t('chat.addContext')} title={blockAddReason} aria-label={blockAddReason}><IconInline name="plus" /></button>
+              : <ComposerAddMenu onInvite={onInvite} onBranch={onBranch} disabled={isRunning || disabled || submitting}
+                  images={activeModelSupportsImages} onAttach={onAddComposerAttachments} onLookup={startLookup} />}
             {botControls}
             <div className="composer-model-picker" ref={modelPickerRef}>
               <button

@@ -39,6 +39,7 @@ export const PROJECT_CHAT_INVOKE_CHANNELS = {
   pickAttachments: 'project-chat:pick-attachments',
   readProjectAttachments: 'project-chat:read-project-attachments',
   getThreadStatus: 'project-chat:get-thread-status',
+  appFollowup: 'project-chat:app-followup',
 } as const satisfies Record<ProjectChatInvokeCapability, string>
 
 export const PROJECT_CHAT_EVENT_CHANNELS = {

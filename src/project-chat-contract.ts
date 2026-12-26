@@ -411,7 +411,24 @@ export type ProjectChatThreadStatus = {
   updatedAt?: number
 }
 
+/** 仅原生项目窗口可查当前应用授权的追问对象，不暴露通用 Agent 调用或 Bot 私有配置。 */
+export type ProjectAppWindowScope = { projectId: string; threadId: string; routeGeneration: number }
+export type ProjectAppWindowRequest = ProjectAppWindowScope & (
+  | { op: 'inspect' }
+  | { op: 'send'; runId: string; key: string; text: string; targetId?: string }
+)
+export type ProjectAppWindowTarget = {
+  runId: string
+  receiptKey?: string
+  appName?: string
+  kind: 'bot' | 'chat' | 'group'
+  members: { id: string; name: string }[]
+  busy: boolean
+  failed?: boolean
+}
+
 export type ProjectChatAPI = {
+  appFollowup?(input: ProjectAppWindowRequest): Promise<ProjectChatResult<ProjectAppWindowTarget | null>>
   getSnapshot(projectId: string): Promise<ProjectChatResult<ProjectChatSnapshot>>
   createThread(input: CreateProjectThreadInput): Promise<ProjectChatResult<CreateProjectThreadResult>>
   submitRun(input: SubmitProjectRunInput): Promise<ProjectChatResult<SubmitProjectRunResult>>

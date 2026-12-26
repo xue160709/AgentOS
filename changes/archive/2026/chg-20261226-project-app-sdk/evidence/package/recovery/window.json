@@ -1,0 +1,11 @@
+{
+  "background": true,
+  "dialogs": [
+    {
+      "prompt": "允许此版本的项目应用运行？",
+      "allow": true
+    }
+  ],
+  "errors": [],
+  "ok": true
+}

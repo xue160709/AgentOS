@@ -1,10 +1,10 @@
 import { randomUUID } from 'node:crypto'
-import { cpSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
+import { cpSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import type { WorkspaceProject } from '../../src/components/types'
 import type { CompiledApp, SourceSnapshot } from './source'
 import { validPageFolderGrants, type PageFolderGrants } from './folder-identity'
-import { canonicalDirectory, digest, snapshotApp } from './source'
+import { canonicalDirectory, digest, snapshotApp, writeSnapshot } from './source'
 
 export type AppState = { linkedRoot?: string; origins?: Record<string, string>; active?: string; previous?: string; staged?: string; paused?: boolean; grants?: string[]; pageFolderGrants?: PageFolderGrants }
 export function appBinding(project: WorkspaceProject) {
@@ -48,13 +48,13 @@ export class AppReleases {
     const target = this.location(snapshot.revision)
     if (!existsSync(target)) {
       const temp = path.join(this.root, 'releases', 'building-' + randomUUID())
-      mkdirSync(temp, { recursive: true, mode: 0o700 })
-      for (const [file, text] of Object.entries(snapshot.files)) {
-        const dest = path.join(temp, file)
-        mkdirSync(path.dirname(dest), { recursive: true })
-        writeFileSync(dest, text, { flag: 'wx' })
+      try {
+        writeSnapshot(snapshot, temp)
+        renameSync(temp, target)
+      } finally {
+        // 失败版本不可被下次启动误当成完整快照。
+        rmSync(temp, {recursive:true,force:true})
       }
-      renameSync(temp, target)
     }
     this.get(snapshot.revision, snapshot.manifest.id)
   }

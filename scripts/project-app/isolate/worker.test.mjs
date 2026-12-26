@@ -195,3 +195,34 @@ test('production TSX renders, calls the SDK and handles a click inside QuickJS',
   assert.equal(clicked.ack, 1)
   assert.deepEqual(clicked.tree[0].children[0].children, ['1'])
 })
+
+test('production QuickJS projects a ChatPanel and receives only the adopted string', limit, async t => {
+  const guest = await bundle('../guest/index.js')
+  const { post, read } = run(t, guest + `
+    ;globalThis.startProjectApp({ 'client/App': function(require, module, exports) {
+      const { ChatPanel, Page } = require('@agentos/ui')
+      const { createElement, useState } = require('react')
+      exports.default = () => {
+        const [title, setTitle] = useState('待核查')
+        return createElement(Page, {title}, createElement(ChatPanel, {
+          mode:'inline', actions:['use','open'],
+          input:{kind:'model',key:'check',text:'核查数字',subject:{id:'paragraph',version:'v1'}},
+          onResult:text=>setTitle(text),
+        }))
+      }
+    } })
+  `)
+  const first = await read()
+  assert.equal(first.failed, undefined)
+  const panel = first.tree[0].children[0]
+  assert.equal(panel.type, 'ChatPanel')
+  assert.deepEqual(panel.props.input.subject, {id:'paragraph',version:'v1'})
+  assert.deepEqual(panel.props.actions, ['use','open'])
+  assert.ok(Number.isSafeInteger(panel.props.onResult))
+  post({ event: panel.props.onResult, seq: 1, value: { text:'拒绝对象' } })
+  assert.equal((await read()).tree[0].props.title, '待核查')
+  post({ event: panel.props.onResult, seq: 2, value: '降幅为 32%。' })
+  const click = await read()
+  assert.equal(click.ack, 2)
+  assert.equal(click.tree[0].props.title, '降幅为 32%。')
+})

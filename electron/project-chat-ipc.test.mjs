@@ -136,7 +136,7 @@ function makeBroker(overrides = {}) {
   return broker
 }
 
-function makeHarness({ broker: suppliedBroker, capabilities: suppliedCapabilities, permissionService: suppliedPermissionService, scopedRead, presence, collaborator } = {}) {
+function makeHarness({ broker: suppliedBroker, capabilities: suppliedCapabilities, permissionService: suppliedPermissionService, scopedRead, presence, collaborator, appFollowup } = {}) {
   const { RendererCapabilityRegistry, ProjectChatPermissionService, createProjectChatIpcRouter } = loadIpc()
   const capabilities = suppliedCapabilities ?? new RendererCapabilityRegistry()
   const broker = suppliedBroker ?? makeBroker()
@@ -145,7 +145,7 @@ function makeHarness({ broker: suppliedBroker, capabilities: suppliedCapabilitie
     readChatPermissionModeState: () => ({ kind: 'missing' }),
     save: (partial) => { saved.push(partial); return { closeToTray: false, openAtLogin: false, eyeComfortMode: false, ...partial } },
   })
-  const router = createProjectChatIpcRouter({ broker, capabilities, rendererEntries: ['http://renderer.test/index.html'], permissionService, scopedRead, presence, collaborator })
+  const router = createProjectChatIpcRouter({ broker, capabilities, rendererEntries: ['http://renderer.test/index.html'], permissionService, scopedRead, presence, collaborator, appFollowup })
   return { router, capabilities, broker, saved }
 }
 
@@ -246,6 +246,19 @@ test('A Runtime development capability is denied by every Project Chat invoke ch
     assert.equal(result.error.code, 'sender-not-authorized')
   }
   assert.equal(harness.broker.calls.length, 0)
+})
+
+test('AC-APP-033 scoped commands request the project default from Main, never the supplied model or directory', async () => {
+  const h = makeHarness()
+  h.capabilities.registerProjectWindow(7, 'project-1', 3)
+  const calls = []
+  h.broker.createThread = async (input, initial) => { calls.push({input, initial}); return ok({threadId:'one', workspaceRevision:1}) }
+  const data = {projectId:'project-1', title:'Run', source:'app-command'}
+  const injected = {root:'/other', modelPick:{backendId:'unexpected'}, initial:'project-default'}
+  assert.equal((await h.router.createThread(event(7), {...data, ...injected})).ok, true)
+  assert.equal((await h.router.createThread(event(7), {...data, ...injected, source:'user'})).ok, true)
+  assert.equal((await h.router.createThread(event(7), {...data, projectId:'project-2'})).ok, false)
+  assert.deepEqual(calls, [{input:data, initial:'project-default'}, {input:{...data, source:'user'}, initial:undefined}])
 })
 
 test('Project Chat IPC whitelists broker inputs and passes the authorized owner id', async () => {
@@ -478,7 +491,7 @@ test('Website Binding management is available only to the registered main window
 test('Project Chat channels and preload adapter remain exhaustive and centralized', () => {
   const { PROJECT_CHAT_EVENT_CHANNELS, PROJECT_CHAT_INVOKE_CHANNELS } = loadTsModule(resolve(testDir, '../src/project-chat-ipc-seam.ts'))
   assert.deepEqual(Object.keys(PROJECT_CHAT_INVOKE_CHANNELS), [
-    'getSnapshot', 'createThread', 'submitRun', 'forkThread', 'editAndSubmitRun', 'archiveThread', 'setThreadPinned', 'setThreadModel', 'markFileDiffReviewed', 'rewindFileDiff', 'cancelRun', 'answerPrompt', 'reportPresenceSelection', 'openProjectWindow', 'startProjectRuntimeChat', 'openWorkspaceTabProjectChat', 'openProjectPreview', 'openProjectPathRecovery', 'composerDraft', 'getWindowViewState', 'saveWindowViewState', 'markExternalTasksSeen', 'listWebsiteBindings', 'revokeWebsiteBinding', 'respondToWebsitePairing', 'initializePermissionMode', 'setPermissionMode', 'getModelCatalog', 'getAgentContext', 'searchProjectFiles', 'pickAttachments', 'readProjectAttachments', 'getThreadStatus',
+    'getSnapshot', 'createThread', 'submitRun', 'forkThread', 'editAndSubmitRun', 'archiveThread', 'setThreadPinned', 'setThreadModel', 'markFileDiffReviewed', 'rewindFileDiff', 'cancelRun', 'answerPrompt', 'reportPresenceSelection', 'openProjectWindow', 'startProjectRuntimeChat', 'openWorkspaceTabProjectChat', 'openProjectPreview', 'openProjectPathRecovery', 'composerDraft', 'getWindowViewState', 'saveWindowViewState', 'markExternalTasksSeen', 'listWebsiteBindings', 'revokeWebsiteBinding', 'respondToWebsitePairing', 'initializePermissionMode', 'setPermissionMode', 'getModelCatalog', 'getAgentContext', 'searchProjectFiles', 'pickAttachments', 'readProjectAttachments', 'getThreadStatus', 'appFollowup',
   ])
   assert.deepEqual(Object.keys(PROJECT_CHAT_EVENT_CHANNELS), ['onEvent'])
   const preload = readFileSync(resolve(testDir, './preload.ts'), 'utf8')
@@ -894,4 +907,386 @@ test('UX-02 draft access is scoped to the host frame and project capability, ind
   assert.deepEqual(await router.composerDraft(event(7), payload), ok(null))
   assert.deepEqual(await router.composerDraft(event(1), payload), ok(null))
   assert.deepEqual(calls, [['project-chat-window','project-1',payload.request], ['main-window','project-1',payload.request]])
+})
+
+const appScope = { projectId: 'project-1', threadId: 'paper', routeGeneration: 3 }
+const inspectApp = { ...appScope, op: 'inspect' }
+const appQuestion = { ...appScope, op: 'send', runId: 'run1', key: 'window-v1', text: 'Which experiment?', targetId: 'bot1' }
+const groupInfo = { runId: 'run1', kind: 'group', busy: false, members: [{ id: 'bot1', name: 'Ada' }] }
+
+test('AC-APP-027 only the registered project window receives the follow-up adapter and a public projection', async () => {
+  const project = loadPreloadProfile(['electron', 'app', '--agentos-window-kind=project-chat'])
+  await project.adapters.projectChat.appFollowup(inspectApp)
+  assert.deepEqual(project.calls.at(-1), ['project-chat:app-followup', inspectApp])
+  assert.equal(loadPreloadProfile(['electron']).adapters.projectChat.appFollowup, undefined)
+  const requests = []
+  const { router, capabilities } = makeHarness({ appFollowup: async input => {
+    requests.push(input)
+    return { ...groupInfo, credential: 'private', members: [{ ...groupInfo.members[0], instructions: 'private' }] }
+  } })
+  capabilities.registerMainWindow(1)
+  capabilities.registerProjectWindow(7, 'project-1', 3)
+  capabilities.registerProjectWindow(8, 'project-1', 2)
+  for (const [sender,input] of [
+    [event(99), inspectApp], [event(1), inspectApp], [event(8), inspectApp],
+    [event(7, 'http://renderer.test/other.html'), inspectApp],
+    [event(7, undefined, true), appQuestion],
+    [event(7), { ...appQuestion, projectId: 'project-2' }],
+    [event(7), { ...appQuestion, routeGeneration: 2 }],
+  ]) {
+    const result = await router.appFollowup(sender, input)
+    assert.equal(result.error.code, 'sender-not-authorized')
+  }
+  for (const bad of [{...inspectApp, text:'x'}, {...appQuestion, tools:true}, {...appQuestion, key:''},
+    {...appQuestion, threadId:''}, {...appQuestion, text:' '}, {...appQuestion, text:'x'.repeat(32001)},
+    {...appQuestion, runId:1}, {...appQuestion, targetId:['bot1']}, {...appQuestion, op:'run'}]) {
+    assert.equal((await router.appFollowup(event(7), bad)).error.code, 'invalid-argument')
+  }
+  assert.deepEqual(requests, [])
+  assert.deepEqual(await router.handlers['project-chat:app-followup'](event(7), inspectApp), ok(groupInfo))
+  assert.deepEqual(requests, [inspectApp])
+})
+
+test('AC-APP-027 names exactly one current member and never broadens an invalid request to a normal send', async () => {
+  const calls = []
+  let current = groupInfo
+  const { router, capabilities, broker } = makeHarness({ appFollowup: async input => {
+    if (input.op === 'inspect') return current
+    calls.push(input)
+    return { ...current, runId:'run2', busy:true }
+  } })
+  capabilities.registerProjectWindow(7, 'project-1', 3)
+  const {targetId, ...untargeted} = appQuestion
+  for (const denied of [untargeted, {...appQuestion, targetId:'absent'}, {...appQuestion, runId:'stale'}]) {
+    assert.equal((await router.appFollowup(event(7), denied)).ok, false)
+  }
+  current = null
+  assert.deepEqual(await router.appFollowup(event(7), inspectApp), ok(null))
+  assert.equal((await router.appFollowup(event(7), appQuestion)).ok, false)
+  current = { ...groupInfo, busy:true }
+  assert.equal((await router.appFollowup(event(7), appQuestion)).error.code, 'thread-busy')
+  assert.deepEqual(calls, [])
+  current = groupInfo
+  assert.deepEqual(await router.appFollowup(event(7), appQuestion), ok({...groupInfo, runId:'run2', busy:true}))
+  for (const kind of ['bot','chat']) {
+    current = { ...groupInfo, kind, members:[] }
+    assert.equal((await router.appFollowup(event(7), appQuestion)).ok, false)
+    assert.equal((await router.appFollowup(event(7), untargeted)).ok, true)
+  }
+  assert.deepEqual(calls, [appQuestion, untargeted, untargeted])
+  assert.deepEqual(broker.calls, [])
+})
+
+test('AC-APP-014/024 simultaneous clicks and invalidated scopes cannot publish a second follow-up', async () => {
+  const sent = []
+  let release
+  const barrier = new Promise(done => { release = done })
+  const { router, capabilities } = makeHarness({ appFollowup: async input => {
+    if (input.op === 'send') sent.push(input)
+    await barrier
+    return groupInfo
+  } })
+  capabilities.registerProjectWindow(7, 'project-1', 3)
+  const first = router.appFollowup(event(7), appQuestion)
+  const second = router.appFollowup(event(7), { ...appQuestion, key: 'other-key' })
+  release()
+  const answers = await Promise.all([first,second])
+  assert.equal(answers.filter(result => result.ok).length, 1)
+  assert.deepEqual(sent, [appQuestion])
+  const stale = router.appFollowup(event(7), appQuestion)
+  capabilities.unregister(7)
+  assert.equal((await stale).ok, false)
+  assert.deepEqual(sent, [appQuestion])
+})
+
+function appWindowSession(forward, drafts = new Map()) {
+  const { AppWindowSession } = loadTsModule(resolve(testDir, '../src/components/chat/app-window-session.ts'))
+  return new AppWindowSession(appScope, forward, drafts)
+}
+
+test('AC-APP-019/027 restoring or switching an app view never sends until a current member is explicitly picked', async () => {
+  const calls = []
+  let latest = groupInfo
+  const window = appWindowSession(async input => {
+    if (input.op === 'inspect') return ok(latest)
+    calls.push(input)
+    return ok(latest = { ...groupInfo, busy:true, runId:'run2' })
+  })
+  const close = window.watch(() => {})
+  try {
+    const accepted = []
+    await window.refresh()
+    for (const target of [undefined, 'unknown']) {
+      assert.equal(await window.send('Q', 'v1', () => {}, target), false)
+    }
+    assert.deepEqual(calls, [])
+    const click = () => window.send('Q', 'v1', () => accepted.push('v1'), 'bot1')
+    assert.deepEqual(await Promise.all([click(), click()]), [true, false])
+    assert.equal(calls.length, 1)
+    assert.deepEqual(calls[0], {...appQuestion, text:'Q', key:'window:run1:v1'})
+    assert.deepEqual(accepted, [])
+    latest = {...latest, busy:false}
+    await window.refresh()
+    await window.refresh()
+    assert.deepEqual(accepted, ['v1'])
+    assert.equal(calls.length, 1)
+  } finally { close() }
+})
+
+test('AC-APP-015/024 a Bot reply preserves the exact draft on refusal, interrupted runs and lost grants', async () => {
+  const bot = { runId:'run1', kind:'bot', members:[], busy:false }
+  let latest = bot
+  let reject = true
+  const calls = []
+  const window = appWindowSession(async input => {
+    if (input.op === 'inspect') return ok(latest)
+    calls.push(input)
+    if (reject) throw new Error('private')
+    return ok(latest = { ...bot, runId:'run2', busy:true })
+  })
+  const close = window.watch(() => {})
+  try {
+    const accepted = []
+    await window.refresh()
+    const click = () => window.send('Q', 'v1', () => accepted.push('v1'))
+    assert.equal(await click(), false)
+    assert.equal(window.state().kind, 'failed')
+    assert.doesNotMatch(JSON.stringify(window.state()), /private/)
+    reject = false
+    await window.refresh()
+    assert.equal(await click(), true)
+    assert.equal(calls[0].key, calls[1].key)
+    assert.equal('targetId' in calls[1], false)
+    latest = { ...latest, busy:false, failed:true }
+    await window.refresh()
+    assert.deepEqual(accepted, [])
+    latest = null
+    await window.refresh()
+    assert.equal(window.state().kind, 'failed')
+    assert.equal(await click(), false)
+    assert.equal(calls.length, 2)
+  } finally { close() }
+})
+
+test('AC-APP-014/019 a detached window drops late metadata, returning to a pending draft reconciles once', async () => {
+  let release
+  const pending = new Map()
+  const delayed = appWindowSession(() => new Promise(resolve => {release = resolve}), pending)
+  const seen = []
+  const close = delayed.watch(() => seen.push(delayed.state()))
+  close()
+  release(ok(groupInfo))
+  await new Promise(resolve => setImmediate(resolve))
+  assert.deepEqual(seen, [])
+  const next = {...groupInfo, runId:'run2', busy:true}
+  const first = appWindowSession(async input => ok(input.op === 'inspect' ? groupInfo : next), pending)
+  const stop = first.watch(() => {})
+  await first.refresh()
+  let cleared = 0
+  await first.send('Q', 'v1', () => cleared++, 'bot1')
+  stop()
+  const reopened = appWindowSession(async () => ok({...next, busy:false}), pending)
+  const done = reopened.watch(() => {})
+  try {
+    await reopened.refresh()
+    await reopened.refresh()
+    assert.equal(cleared, 1)
+    assert.equal(pending.size, 0)
+  } finally { done() }
+})
+
+test('AC-APP-027/032 the window shows an explicit recipient and app disclosure, with no automatic group pick', () => {
+  const source = require('esbuild').buildSync({
+    entryPoints: [resolve(testDir, '../src/components/chat/use-app-window-followup.tsx')],
+    bundle:true, platform:'node', external:['react'], format:'cjs', write:false, jsx:'automatic',
+  }).outputFiles[0].text
+  const module = {exports:{}}
+  Function('module','exports','require', source)(module,module.exports,require)
+  const { createElement } = require('react')
+  const { renderToStaticMarkup } = require('react-dom/server')
+  const render = (target, selected = '', en = false) => renderToStaticMarkup(createElement(
+    module.exports.WindowReplyTarget, {target:{...target, appName:'Research'}, selected, select:() => {}, en}))
+  const group = render(groupInfo)
+  assert.match(group, /点名追问/)
+  assert.match(group, /<option value="" disabled="" selected="">选择一位成员/)
+  assert.doesNotMatch(group, /value="bot1" selected/)
+  assert.match(group, /回复会返回「Research」/)
+  assert.match(group, /仅支持文字.*6000.*新建对话/)
+  assert.match(render(groupInfo, 'bot1', true), /value="bot1" selected="">Ada/)
+  assert.match(render({...groupInfo, kind:'bot'}), /追问 Ada/)
+  const chat = {...groupInfo, kind:'chat', members:[]}
+  assert.match(render(chat), /value="" selected="">仅当前聊天/)
+  assert.doesNotMatch(render(chat), /回复会返回|仅支持文字|project-app-reply-rules/)
+  assert.match(render(chat, 'app'), /仅支持文字.*8000.*仅当前聊天/)
+  assert.match(render({...groupInfo, kind:'bot'}), /仅支持文字.*8000.*新建对话/)
+  assert.match(render(chat,'app',true), /Replies go back to Research/)
+  const { windowRecipient } = module.exports
+  assert.equal(windowRecipient(groupInfo, groupInfo, 'bot1'), 'bot1')
+  assert.equal(windowRecipient({...groupInfo, runId:'run2'}, groupInfo, 'bot1'), '')
+  assert.equal(windowRecipient({...groupInfo, members:[{id:'other',name:'Ada'}]}, groupInfo, 'bot1'), '')
+  assert.equal(windowRecipient({...chat, runId:'run2', failed:true}, chat, 'app'), 'app')
+  assert.equal(windowRecipient({...chat, appName:'new'}, chat, 'app'), '')
+})
+
+test('AC-APP-015/027/032 scope-specific text limits preserve the draft and reject untrimmed excess before dispatch', async () => {
+  const {maxAppText} = loadTsModule(resolve(testDir, '../src/project-app/extensions.ts'))
+  for (const kind of ['bot', 'chat', 'group']) {
+    const max = maxAppText(kind)
+    const selected = kind === 'group' ? 'bot1' : undefined
+    const target = {...groupInfo, kind}
+    const sent = []
+    const {router,capabilities} = makeHarness({ appFollowup: async input => {
+      if (input.op === 'send') sent.push(input)
+      return target
+    }})
+    capabilities.registerProjectWindow(7, appScope.projectId, appScope.routeGeneration)
+    const attempts = []
+    const session = appWindowSession(async input => {
+      if (input.op === 'send') attempts.push(input)
+      return router.appFollowup(event(7),input)
+    })
+    const stop = session.watch(() => {})
+    try {
+      await session.refresh()
+      const text = '文'.repeat(max)
+      let accepted = 0
+      for (const tooLong of [text+'文',text+' ']) {
+        assert.equal(await session.send(tooLong,'draft-v',() => accepted++,selected), false)
+        const rejected = await router.appFollowup(event(7),{...appQuestion,text:tooLong,targetId:selected})
+        assert.equal(rejected.error.code,'invalid-argument')
+      }
+      assert.deepEqual(attempts, [])
+      assert.deepEqual(sent, [])
+      assert.equal(accepted, 0)
+      assert.equal(await session.send(text,'draft-v',() => accepted++,selected),true)
+      assert.equal(accepted,1)
+      assert.equal(sent.length,1)
+      assert.equal(sent[0].text, text)
+    } finally { stop() }
+  }
+})
+
+test('AC-APP-032 file actions are only available to native chat; managed follow-ups explain their limit before input', () => {
+  const {windowTextPolicy} = loadTsModule(resolve(testDir,'../src/components/chat/app-window-session.ts'))
+  assert.equal(windowTextPolicy(undefined, false), undefined)
+  for (const kind of ['bot','chat','group']) {
+    const limit = kind === 'group' ? 6000 : 8000
+    const policy = windowTextPolicy(kind,false)
+    const english = windowTextPolicy(kind,true)
+    assert.match(policy.notice, new RegExp('仅支持文字.*' + limit))
+    assert.match(policy.notice, kind === 'chat' ? /仅当前聊天/ : /新建对话/)
+    assert.match(english.notice, /Text only/)
+    assert.match(english.notice, kind === 'chat' ? /This chat only/ : /New conversation/)
+    assert.equal(policy.issue('文'.repeat(limit),false),'')
+    assert.match(policy.issue('文'.repeat(limit+1),false), new RegExp('超过.*'+limit+'.*草稿'))
+    assert.match(english.issue('x'.repeat(limit+2),false),/draft/)
+    assert.match(policy.issue('Hello',true),/移除.*附件/)
+  }
+})
+
+test('AC-APP-014/019 a missing send acknowledgement reconciles only its window receipt, without resending or clearing edits', async () => {
+  const pending = new Map()
+  let latest = groupInfo
+  const attempts = []
+  let accepted = 0
+  const forward = async input => {
+    if (input.op === 'inspect') return ok(latest)
+    attempts.push(input)
+    latest = {...groupInfo, runId:'run2', busy:true, receiptKey:input.key}
+    throw new Error('simulated lost reply')
+  }
+  const first = appWindowSession(forward, pending)
+  const close = first.watch(() => {})
+  await first.refresh()
+  assert.equal(await first.send('Question','v1',()=> accepted++,'bot1'), false)
+  close()
+  assert.equal(accepted, 0)
+  assert.equal(pending.size, 1)
+  const reopened = appWindowSession(forward, pending)
+  const stop = reopened.watch(() => {})
+  try {
+    await reopened.refresh()
+    assert.equal(accepted, 0)
+    assert.equal(await reopened.send('Question','v1',()=> accepted++,'bot1'), false)
+    latest = {...latest, busy:false}
+    await reopened.refresh()
+    await reopened.refresh()
+    assert.equal(accepted, 1)
+    assert.equal(pending.size, 0)
+    assert.equal(attempts.length, 1)
+    // A stale restored copy of exactly that version cannot trigger a second delivery.
+    await reopened.send('Question','v1',()=> {},'bot1')
+    assert.equal(attempts.length, 1)
+  } finally {stop()}
+})
+
+test('AC-APP-014 failed or interrupted acknowledgement keeps a retry key until there is a terminal receipt', async () => {
+  let latest = { ...groupInfo, kind:'bot', members:[] }
+  const keys = []
+  const window = appWindowSession(async input => {
+    if (input.op === 'inspect') return ok(latest)
+    keys.push(input.key)
+    if (keys.length === 1) throw new Error('lost')
+    latest = { ...latest, runId:'run3', failed:true, receiptKey:input.key }
+    return ok(latest)
+  })
+  const stop = window.watch(() => {})
+  try {
+    await window.refresh()
+    let accepted = 0
+    const click = () => window.send('draft','v1',()=> accepted++)
+    await click()
+    latest = {...latest,runId:'run2',receiptKey:'window:unrelated:action'}
+    await window.refresh()
+    assert.equal(accepted, 0)
+    await click()
+    assert.deepEqual(keys,['window:run1:v1','window:run1:v1'])
+    assert.equal(accepted, 0)
+    await click()
+    assert.equal(keys[2],'window:run3:v1')
+    assert.equal(accepted, 0)
+  } finally {stop()}
+})
+
+test('AC-APP-032 the native Composer retains its attachment menu while app text-only mode blocks files and excess input', async () => {
+  const omni = await import('@xue160709/omni-ui-react')
+  const { outputFiles } = await require('esbuild').build({
+    stdin:{ contents: `
+      export { Composer } from '../src/components/chat/Composer'
+      export { windowTextPolicy } from '../src/components/chat/app-window-session'
+      export { I18nProvider } from '../src/i18n/i18n'
+    `, resolveDir:testDir },
+    platform:'node', packages:'external', format:'cjs', bundle:true, write:false, jsx:'automatic',
+    define: { 'import.meta.env': '{}' }, loader:{'.css':'empty'}, logOverride:{'duplicate-object-key':'silent'},
+  })
+  const mod = {exports:{}}
+  Function('module','exports','require','window','localStorage',outputFiles[0].text)(
+    mod,mod.exports,id => id === '@xue160709/omni-ui-react' ? omni : require(id), {},{getItem:()=> null})
+  const { Composer, windowTextPolicy, I18nProvider } = mod.exports
+  const { createElement } = require('react')
+  const { renderToStaticMarkup } = require('react-dom/server')
+  const render = (mode, text) => {
+    const policy = windowTextPolicy(mode,false)
+    return renderToStaticMarkup(createElement(I18nProvider,null,createElement(omni.MultimodalProvider,null,
+      createElement(Composer,{
+        backend:'claude-code', inputValue:text, pendingAttachments:[], switchOptions:[], permissionModeRows:[],
+        blockAddReason:policy?.notice, submitIssue:policy?.issue(text,false), composerSuggestions:[],
+      }))))
+  }
+  const native = render(undefined, 'Test')
+  assert.match(native, /class="composer-attach"/)
+  assert.doesNotMatch(native,/class="composer-icon-button composer-add"[^>]*disabled/)
+  const group = render('group','x'.repeat(6001))
+  assert.match(group,/class="composer-icon-button composer-add"[^>]*disabled/)
+  assert.doesNotMatch(group,/class="composer-attach"/)
+  assert.match(group, /aria-description="仅支持文字.*6000.*新建对话/)
+  assert.match(group, /placeholder="输入追问内容"/)
+  assert.doesNotMatch(group, /placeholder="[^"]*(?:引用文件|使用命令)/)
+  assert.match(native, /placeholder="[^"]*引用文件[^"]*使用命令"/)
+  assert.match(group, /id="btn-send"[^>]*disabled/)
+  assert.match(group, /超过 6000 字，已保留草稿/)
+  assert.match(group, /x{6001}<\/textarea>/)
+  const bot = render('bot','x'.repeat(8000))
+  assert.doesNotMatch(bot,/id="btn-send"[^>]*disabled/)
+  assert.match(bot, /aria-description="仅支持文字.*8000.*新建对话/)
 })

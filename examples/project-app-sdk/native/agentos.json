@@ -1,0 +1,8 @@
+{
+  "id": "sample.paper-review.native",
+  "name": "论文核查 · 原生",
+  "version": "1.0.0",
+  "api": 2,
+  "mode": "native",
+  "permissions": ["node", "agent", "group"]
+}

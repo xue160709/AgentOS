@@ -1,0 +1,41 @@
+{
+  "packaged": true,
+  "proof": [
+    {
+      "check": "private browser session, CSS, SVG, WASM bytes and initial SDK calls"
+    },
+    {
+      "check": "desktop",
+      "bounds": {
+        "x": 300,
+        "y": 0,
+        "width": 979,
+        "height": 840
+      }
+    },
+    {
+      "check": "narrow",
+      "bounds": {
+        "x": 300,
+        "y": 0,
+        "width": 595,
+        "height": 745
+      }
+    },
+    {
+      "check": "Node result, settings occlusion and state retention"
+    },
+    {
+      "check": "unmount and remount with fresh browser partition and retained project data"
+    },
+    {
+      "check": "invalid manifest and build failure preserve the active release"
+    },
+    {
+      "check": "empty first render rolls back without losing the note"
+    },
+    {
+      "check": "explicit rollback retains storage and local source, final view closed"
+    }
+  ]
+}

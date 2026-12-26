@@ -219,7 +219,7 @@ test('SDK resolves replies by id and hides the trusted native page methods', asy
       </>
     }`)
   const [services] = await app.tree()
-  assert.deepEqual(services.children, ['database files project server storage tasks'])
+  assert.deepEqual(services.children, ['agent database files project server storage tasks'])
   const a = await app.request('files.readText')
   const b = await app.request('storage.get')
   assert.notEqual(a.id, b.id)
@@ -385,4 +385,68 @@ test('async effects, layout state, transitions and cleanup use the mounted React
   const final = await app.wait(m => m.tree?.length === 1 && m.tree[0].children[0] === 'idle')
   assert.equal(final.ack, 1)
   assert.deepEqual((await app.request('storage.set')).args, ['cleaned', id])
+})
+
+test('ChatPanel roundtrips a typed request and explicit result only, with separate agent permission', async t => {
+  const app = application(t, `
+    import {useState} from 'react'
+    import {ChatPanel, Page} from '@agentos/ui'
+    export default function App() {
+      const [title, setTitle] = useState('new')
+      return <Page title={title}><ChatPanel mode="inline" title="核查" width={380} theme="dark" actions={['open','use']}
+        input={{kind:'bot',key:'check',text:'Verify',subject:{id:'row-1',version:'v1'}}} onResult={setTitle} /></Page>
+    }`)
+  const tree = await app.tree()
+  const render = loadProjector()
+  const calls = []
+  const session = { permissions: ['agent'], locale: 'en', dispatch: (event, value) => app.deliver({event, value, seq:1}),
+    request: async (...args) => { calls.push(args); return [] } }
+  assert.throws(() => render(tree, 0, {...session, permissions: []}))
+  const panel = render(tree, 0, session).content.props.children
+  assert.deepEqual(panel.props.input.subject, {id:'row-1',version:'v1'})
+  assert.deepEqual(panel.props.actions, ['open','use'])
+  assert.equal(panel.props.locale,'en')
+  assert.equal(panel.props.mode, 'inline')
+  assert.equal(panel.props.width, 380)
+  assert.equal(panel.props.theme, 'dark')
+  assert.equal(calls.length, 0)
+  await panel.props.agent.list()
+  assert.deepEqual(calls, [['agent.list', []]])
+  await panel.props.agent.retry('failed','attempt',panel.props.input)
+  await panel.props.agent.retry('followup','attempt2')
+  assert.deepEqual(calls.slice(1), [
+    ['agent.retry',['failed','attempt',panel.props.input]], ['agent.retry',['followup','attempt2']],
+  ])
+  panel.props.onResult('only the selected reply')
+  assert.equal((await app.tree(1))[0].props.title, 'only the selected reply')
+  const wire = tree[0].children[0]
+  for (const patch of [{style:'position:fixed'}, {mode:'unknown'}, {width:-30}, {actions:['desktop']},
+    {onResult:'1'}, {input:{...wire.props.input, subject:{id:'x'}}}, {input:{...wire.props.input,projectId:'other'}},
+    {input:{...wire.props.input,tools:'yes'}}, {input:{...wire.props.input,candidates:[{}]}}]) {
+    assert.throws(() => render([{...wire, props:{...wire.props, ...patch}}], 0, session))
+  }
+  assert.throws(() => render([{ ...wire, children:['bad'] }], 0, session))
+})
+
+test('a queued result cannot be applied to a newly selected item in the QuickJS guest', async t => {
+  const app = application(t, `
+    import {useState} from 'react'
+    import {ChatPanel, Button, Page} from '@agentos/ui'
+    export default function App() {
+      const [title, setTitle] = useState('unchanged')
+      const [id, setId] = useState('one')
+      return <Page title={title}>
+        <ChatPanel mode="inline" input={{kind:'model', key:'check', text:'Verify', subject:{id,version:'v1'}}}
+          onResult={text=>setTitle(id + ':' + text)}/>
+        <Button onClick={()=>setId('two')}>Next</Button>
+      </Page>
+    }`)
+  const [panel, button] = (await app.tree())[0].children
+  app.deliver({event:button.props.onClick,seq:1})
+  const current = (await app.tree(1))[0].children[0]
+  assert.notEqual(current.props.onResult,panel.props.onResult)
+  app.deliver({event:panel.props.onResult,value:'late result',seq:2})
+  assert.equal((await app.tree(2))[0].props.title,'unchanged')
+  app.deliver({event:current.props.onResult,value:'current result',seq:3})
+  assert.equal((await app.tree(3))[0].props.title,'two:current result')
 })

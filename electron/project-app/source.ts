@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto'
 import {
-  closeSync, constants, existsSync, fstatSync, lstatSync, mkdirSync, openSync, readFileSync, readdirSync, realpathSync,
+  closeSync, constants, existsSync, fstatSync, lstatSync, mkdirSync, openSync, readSync, readdirSync, realpathSync,
   renameSync, rmSync, statSync, writeFileSync,
 } from 'node:fs'
 import path from 'node:path'
@@ -8,10 +8,11 @@ import { Worker } from 'node:worker_threads'
 import type { WorkspaceProject } from '../../src/components/types'
 import { nativeFiles } from '../../src/project-app/collection-entries.mjs'
 import { COLLECTION_ITEMS, collectionAppId, collectionLibraries, collectionPermissions } from '../../src/project-app/collection'
-import { APP_CAPABILITIES, type AppManifest, type ConfigureProject, type ProjectSpace } from '../../src/project-app/contract'
+import type { AppManifest, ConfigureProject, ProjectSpace } from '../../src/project-app/contract'
+import { checkManifest, validSourceName } from './source-manifest'
 import { builderGuide, projectAppTypes, starterApp } from '../../src/project-app/catalog'
 
-export type SourceSnapshot = { files: Record<string, string>; manifest: AppManifest; revision: string }
+export type SourceSnapshot = { files: Record<string, string>; binary?: Record<string, string>; manifest: AppManifest; revision: string }
 export type CompiledApp = { script: string; server?: string }
 export const digest = (data: unknown) => createHash('sha256').update(JSON.stringify(data)).digest('hex')
 
@@ -26,63 +27,153 @@ export function folderAvailable(folder: string) {
   try { return canonicalDirectory(folder) === folder } catch { return false }
 }
 
-function checkManifest(text: string): AppManifest {
-  const value = JSON.parse(text)
-  const valid = (s: unknown, re: RegExp) => typeof s === 'string' && re.test(s)
-  if (!value || !valid(value.id, /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,79}$/) ||
-      !valid(value.name, /^[^\x00-\x1f\u202a-\u202e\u2066-\u2069]{1,100}$/) || !value.name.trim() ||
-      !valid(value.version, /^\d{1,6}\.\d{1,6}\.\d{1,6}(?:-[\w.-]{1,30})?$/) ||
-      value.api !== 1 || !Array.isArray(value.permissions) || new Set(value.permissions).size !== value.permissions.length ||
-      !value.permissions.every((permission: unknown) => (APP_CAPABILITIES as readonly unknown[]).includes(permission))) {
-    throw new Error('agentos.json 不兼容，请检查 id、name、version、api: 1 和 permissions')
-  }
-  const { id, name, version, permissions } = value
-  return { id, name, version, permissions, api: 1 }
-}
+const MiB = 1024 * 1024
+const ignoredDirectories = new Set(['node_modules', '.venv', 'venv', '__pycache__', '.cache', '.pytest_cache', '.mypy_cache'])
+const asset = /\.(?:png|jpe?g|gif|webp|ico|avif|woff2?|ttf|otf|wasm)$/i
+const script = /\.(?:[jt]sx?|[cm]js|[cm]ts|json)$/
+const config = /^(?:tsconfig(?:\..+)?|jsconfig|npm-shrinkwrap|package(?:-lock)?)\.json$/i
 
-function readSourceFile(file: string) {
+function readBytes(file: string, limit: number) {
   const fd = openSync(file, constants.O_RDONLY | (constants.O_NOFOLLOW || 0) | (constants.O_NONBLOCK || 0))
   try {
     const stat = fstatSync(fd)
-    if (!stat.isFile() || stat.nlink !== 1 || stat.size > 2 * 1024 * 1024) throw new Error('只支持不大于 2 MB 的独立普通文件')
-    return readFileSync(fd, 'utf8')
+    if (!stat.isFile() || stat.nlink !== 1 || stat.size > limit) {
+      throw new Error('只支持不大于 ' + limit / MiB + ' MB 的独立普通文件：' + path.basename(file))
+    }
+    // 即使源文件被同步程序替换或持续追加，也不能无限读取或把两个版本混成同一次授权。
+    const bytes = Buffer.allocUnsafe(stat.size)
+    let offset = 0
+    while (offset < bytes.length) {
+      const n = readSync(fd, bytes, offset, bytes.length - offset, offset)
+      if (!n) throw new Error('读取期间源码已变化，请重试')
+      offset += n
+    }
+    const after = lstatSync(file)
+    if (!after.isFile() || after.nlink !== 1 || stat.dev !== after.dev || stat.ino !== after.ino ||
+      stat.size !== after.size || stat.ctimeMs !== after.ctimeMs || realpathSync.native(file) !== file) {
+      throw new Error('源码被替换或通过链接引用，请检查后重试')
+    }
+    return bytes
   } finally { closeSync(fd) }
+}
+
+function validV2File(key: string, name: string, manifest: AppManifest) {
+  if (!validSourceName(name)) return false
+  if (key.startsWith('client/') && manifest.mode === 'native') return /^[\w.-]+\.tsx?$/.test(name)
+  if (config.test(name)) return /^(?:client|server)\/package(?:-lock)?\.json$/.test(key)
+  if (key.startsWith('services/')) return /\.(?:py|txt|json|csv|md)$/.test(name)
+  return script.test(name) || asset.test(name) || /\.(?:css|svg|txt|csv|md)$/.test(name)
+}
+
+/** 发布和安装都从已校验的内存快照还原，绝不递归复制开发者的依赖目录或环境。 */
+export function writeSnapshot(snapshot: SourceSnapshot, directory: string) {
+  if (!path.isAbsolute(directory)) throw new Error('快照目录应为绝对路径')
+  const ensure = (dir: string) => {
+    if (folderAvailable(dir)) return
+    if (lstatSync(dir, { throwIfNoEntry: false }) || path.dirname(dir) === dir) throw new Error('快照目标目录不能包含链接')
+    ensure(path.dirname(dir))
+    mkdirSync(dir, { mode: 0o700 })
+  }
+  ensure(directory)
+  const write = (key: string, body: string | Buffer) => {
+    const parts = key.split('/')
+    if (key !== 'agentos.json' && (!['client','server','services'].includes(parts[0]) || parts.length < 2 ||
+      !parts.every(name => snapshot.manifest.api === 1
+        ? name !== '.' && name !== '..' && /^[\w.-]+$/.test(name)
+        : validSourceName(name)))) throw new Error('无效的快照路径')
+    const file = path.join(directory, ...parts)
+    ensure(path.dirname(file))
+    writeFileSync(file, body, { mode: 0o600, flag: 'wx' })
+  }
+  for (const [key, body] of Object.entries(snapshot.files)) write(key, body)
+  for (const [key, body] of Object.entries(snapshot.binary ?? {})) write(key, Buffer.from(body, 'base64'))
 }
 
 export function snapshotApp(root: string, expected?: string): SourceSnapshot {
   if (!folderAvailable(root)) throw new Error('应用源码目录不可用，请在项目设置中重新指定')
   const files: Record<string, string> = {}
-  let bytes = 0
+  const binary: Record<string, string> = {}
+  const manifestFile = path.join(root, 'agentos.json')
+  if (realpathSync.native(manifestFile) !== manifestFile) throw new Error('应用源码不可通过链接引用')
+  const manifestBytes = readBytes(manifestFile, 2 * MiB)
+  files['agentos.json'] = manifestBytes.toString('utf8')
+  const manifest = checkManifest(files['agentos.json'])
+  if (expected && manifest.id !== expected) throw new Error('应用标识已改变，请重新导入并检查权限')
+  const v2 = manifest.api === 2
+  if (v2 && !Buffer.from(files['agentos.json']).equals(manifestBytes)) throw new Error('agentos.json 需要 UTF-8 编码')
+  let bytes = manifestBytes.length, count = 1, folders = 0
   const add = (name: string) => {
     const file = path.join(root, name)
     if (realpathSync.native(file) !== file) throw new Error('应用源码不可通过链接引用')
-    const body = readSourceFile(file)
-    bytes += Buffer.byteLength(body)
-    if (bytes > 4 * 1024 * 1024 || Object.keys(files).length >= 120) throw new Error('项目应用超过 120 个文件或 4 MB')
-    files[name] = body
+    const isBinary = v2 && asset.test(name)
+    const data = readBytes(file, isBinary ? 16 * MiB : v2 && name.endsWith('/package-lock.json') ? 8 * MiB : 2 * MiB)
+    bytes += data.length
+    count++
+    if (v2 ? bytes > 32 * MiB || count > 2048 : bytes > 4 * MiB || count > 120) {
+      throw new Error(v2 ? '项目应用超过 2048 个文件或 32 MB' : '项目应用超过 120 个文件或 4 MB')
+    }
+    if (isBinary) binary[name] = data.toString('base64')
+    else {
+      const body = data.toString('utf8')
+      if (v2 && (!Buffer.from(body).equals(data) || body.includes('\0'))) throw new Error('请使用 UTF-8 文本：' + name)
+      files[name] = body
+    }
   }
-  add('agentos.json')
-  const manifest = checkManifest(files['agentos.json'])
-  if (expected && manifest.id !== expected) throw new Error('应用标识已改变，请重新导入并检查权限')
   const walk = (dir: string) => {
-    if (!folderAvailable(path.join(root, dir)) || dir.split('/').length > 8) throw new Error('应用源码目录或层级无效')
+    if (!folderAvailable(path.join(root, dir)) || dir.split('/').length > (v2 ? 16 : 8) ||
+      (v2 && ++folders > 1024)) throw new Error('应用源码目录或层级无效')
     const entries = readdirSync(path.join(root, dir), { withFileTypes: true })
-    if (entries.length > 200) throw new Error('应用目录文件过多')
+    if (entries.length > (v2 ? 2048 : 200)) throw new Error('应用目录文件过多')
+    const names = new Set<string>()
     for (const entry of entries.sort((a, b) => a.name.localeCompare(b.name, 'en'))) {
-      if (entry.name === '.DS_Store' || entry.name === 'node_modules') continue
       const key = dir + '/' + entry.name
-      if (entry.isDirectory() && dir !== 'server' && /^[\w-]+$/.test(entry.name)) walk(key)
-      else if (entry.isFile() && (dir === 'server' ? /^(?:index\.ts|package(?:-lock)?\.json)$/ : /^[\w.-]+\.tsx?$/).test(entry.name)) add(key)
+      if (entry.name === '.DS_Store' || entry.name === 'node_modules') continue
+      if (!v2) {
+        if (entry.isDirectory() && dir !== 'server' && /^[\w-]+$/.test(entry.name)) walk(key)
+        else if (entry.isFile() && (dir === 'server' ? /^(?:index\.ts|package(?:-lock)?\.json)$/ : /^[\w.-]+\.tsx?$/).test(entry.name)) add(key)
+        else throw new Error('应用源码不支持该文件或链接 ' + key)
+        continue
+      }
+      const name = entry.name.normalize('NFC').toLowerCase()
+      if (entry.isDirectory() && ignoredDirectories.has(name)) continue
+      if (names.has(name)) throw new Error('应用内有大小写或编码冲突的路径 ' + key)
+      names.add(name)
+      if (dir === 'services' && (!entry.isDirectory() || !manifest.services?.some(s => s.id === entry.name))) {
+        throw new Error('应用包含未声明的服务 ' + key)
+      }
+      if (entry.isDirectory() && validSourceName(entry.name)) walk(key)
+      else if (entry.isFile() && validV2File(key, entry.name, manifest)) add(key)
       else throw new Error('应用源码不支持该文件或链接 ' + key)
     }
   }
   walk('client')
-  if (!files['client/App.tsx']) throw new Error('缺少前端入口 client/App.tsx')
-  if (existsSync(path.join(root, 'server'))) walk('server')
-  if (manifest.permissions.includes('node') !== !!files['server/index.ts'] ||
-      (!files['server/index.ts'] && files['server/package.json'])) throw new Error('Node 权限必须与 server/index.ts 同时声明')
-  if (!!files['server/package.json'] !== !!files['server/package-lock.json']) throw new Error('后端必须同时提供依赖清单与锁文件')
-  return { files, manifest, revision: digest(files) }
+  if (manifest.mode === 'web') {
+    const entries = ['client/main.ts', 'client/main.tsx'].filter(name => name in files)
+    if (entries.length !== 1 || !files[entries[0]].trim()) throw new Error('仅保留一个前端入口 client/main.ts 或 client/main.tsx')
+  } else if (!files['client/App.tsx']) throw new Error('缺少前端入口 client/App.tsx')
+  const beforeServer = count
+  if (pathExistsNoFollow(path.join(root, 'server'))) walk('server')
+  const hasServer = !!files['server/index.ts']?.trim()
+  if (manifest.permissions.includes('node') !== hasServer || (!hasServer && count > beforeServer)) {
+    throw new Error('Node 权限必须与 server/index.ts 同时声明')
+  }
+  for (const dir of ['client', 'server']) {
+    const pkg = files[dir + '/package.json'], lock = files[dir + '/package-lock.json']
+    if ((pkg !== undefined || lock !== undefined) && (!pkg?.trim() || !lock?.trim())) {
+      throw new Error((dir === 'client' ? '前端' : '后端') + '必须同时提供依赖清单与锁文件')
+    }
+  }
+  if (v2 && pathExistsNoFollow(path.join(root, 'services'))) walk('services')
+  for (const service of manifest.services ?? []) {
+    if (service.kind !== 'python') continue
+    const base = 'services/' + service.id + '/'
+    if (!files[base + service.entry]?.trim() || (service.requirements && !(base + service.requirements in files))) {
+      throw new Error('请检查 Python 入口及依赖文件 ' + service.id)
+    }
+  }
+  // 不给历史快照增加空字段，预编译阅读栏目和以前保存的授权继续使用原摘要。
+  if (!Object.keys(binary).length) return { files, manifest, revision: digest(files) }
+  return { files, binary, manifest, revision: digest([files, binary]) }
 }
 
 function createTemplate(primary: string, title: string) {
@@ -265,7 +356,7 @@ export function prepareProjectSpace(command: ConfigureProject, old?: WorkspacePr
 export function bundledApps(runtime: string) {
   const apps = new Map<string, CompiledApp>()
   try {
-    const entries = JSON.parse(readSourceFile(path.join(runtime, 'lib', 'columns.json')))
+    const entries = JSON.parse(readBytes(path.join(runtime, 'lib', 'columns.json'), 2 * MiB).toString('utf8'))
     for (const { slug } of COLLECTION_ITEMS) {
       const row = entries?.[slug]
       const files = nativeFiles(slug)

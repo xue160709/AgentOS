@@ -1,0 +1,4 @@
+
+> agentos@0.1.17 typecheck
+> tsc
+

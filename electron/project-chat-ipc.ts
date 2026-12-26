@@ -1,5 +1,6 @@
 import { effortField, isEffort } from '../src/reasoning-effort'
 import { isBotHome } from '../src/bot-profiles'
+import { maxAppText } from '../src/project-app/extensions'
 import { parseDraftRequest, type DraftRequest, type DraftResult } from '../src/composer-draft'
 import { projectCliBackends } from './chat-model-projection'
 import { publicModels } from '../src/shared-models'
@@ -38,6 +39,8 @@ import {
   type ProjectChatFileSearchItem,
   type ProjectChatModelCatalog,
   type ProjectChatThreadStatus,
+  type ProjectAppWindowRequest,
+  type ProjectAppWindowTarget,
   type ProjectChatResult,
   type ProjectChatSnapshot,
   type ProjectChatWindowViewState,
@@ -113,7 +116,7 @@ export class RendererCapabilityRegistry {
 
 export type ProjectChatBrokerPort = {
   getSnapshot(projectId: string): Promise<ProjectChatResult<ProjectChatInternalSnapshot>>
-  createThread(input: CreateProjectThreadInput): Promise<ProjectChatResult<CreateProjectThreadResult>>
+  createThread(input: CreateProjectThreadInput, initialModel?: 'project-default'): Promise<ProjectChatResult<CreateProjectThreadResult>>
   submitRun(input: SubmitProjectRunInput, context?: ProjectChatRunContext): Promise<ProjectChatResult<SubmitProjectRunResult>>
   forkThread(input: ForkProjectThreadInput, context?: ProjectChatRunContext): Promise<ProjectChatResult<CreateProjectThreadResult>>
   editAndSubmitRun(input: EditAndSubmitProjectRunInput, context?: ProjectChatRunContext): Promise<ProjectChatResult<SubmitProjectRunResult>>
@@ -187,9 +190,11 @@ export type ProjectChatIpcRouterOptions = {
   collaborator?: ProjectChatWindowCollaborator
   scopedRead?: ProjectChatScopedReadCollaborator
   presence?: ProjectChatPresenceCollaborator
+  appFollowup?(input: ProjectAppWindowRequest): Promise<ProjectAppWindowTarget | null>
 }
 
 export type ProjectChatIpcRouter = {
+  appFollowup(event: ProjectChatIpcEvent, input: unknown): Promise<ProjectChatResult<ProjectAppWindowTarget | null>>
   getSnapshot(event: ProjectChatIpcEvent, projectId: unknown): Promise<ProjectChatResult<ProjectChatSnapshot>>
   createThread(event: ProjectChatIpcEvent, input: unknown): Promise<ProjectChatResult<CreateProjectThreadResult>>
   submitRun(event: ProjectChatIpcEvent, input: unknown): Promise<ProjectChatResult<SubmitProjectRunResult>>
@@ -324,7 +329,43 @@ export function createProjectChatIpcRouter(options: ProjectChatIpcRouterOptions)
     return call(() => operation(input, capability.value))
   }
 
+  // 一个线程同时只能有一次待确认的追问。已受理请求的幂等性由宿主运行记录负责。
+  const submitting = new Set<string>()
   const router = {
+    async appFollowup(event: ProjectChatIpcEvent, raw: unknown): Promise<ProjectChatResult<ProjectAppWindowTarget | null>> {
+      return routeCommand<ProjectAppWindowTarget | null, ProjectAppWindowRequest>(event, raw, appWindowInput, async (input, capability) => {
+        if (capability.kind !== 'project-chat-window') return fail('sender-not-authorized', 'A project chat window is required.')
+        const { projectId, threadId, routeGeneration } = input
+        const forward = options.appFollowup
+        if (!forward) return input.op === 'inspect' ? { ok: true, value: null } : unimplemented()
+        const stillHere = () => {
+          const current = authorize(event, projectId)
+          return current.ok && current.value === capability
+        }
+        const identity = JSON.stringify([projectId, threadId, routeGeneration])
+        if (input.op === 'send') {
+          if (submitting.has(identity)) return fail('thread-busy', 'A follow-up is already pending.')
+          submitting.add(identity)
+        }
+        try {
+          // 点名对象必须来自当前轮，不能按用户输入的名字或旧窗口保留的名单投递。
+          const target = appWindowTarget(await forward({ op: 'inspect', projectId, threadId, routeGeneration }))
+          if (!stillHere()) return fail('sender-not-authorized', 'The project window has changed.')
+          if (input.op === 'inspect') return { ok: true, value: target }
+          if (!target || target.runId !== input.runId) return fail('stale-revision', 'The application run has changed.')
+          if (target.busy) return fail('thread-busy', 'The previous reply is still in progress.')
+          if (input.text.length > maxAppText(target.kind)) return fail('invalid-argument', 'The follow-up exceeds the text limit.')
+          if (target.kind === 'group' ? !target.members.some(member => member.id === input.targetId) : input.targetId !== undefined) {
+            return fail('invalid-argument', 'The requested participant is unavailable.')
+          }
+          const next = appWindowTarget(await forward({ ...input, text: input.text.trim() }))
+          if (!stillHere()) return fail('sender-not-authorized', 'The project window has changed.')
+          return next ? { ok: true, value: next } : fail('sdk-submit-failed', 'Follow-up was not accepted.')
+        } finally {
+          if (input.op === 'send') submitting.delete(identity)
+        }
+      })
+    },
     async getSnapshot(event: ProjectChatIpcEvent, rawProjectId: unknown) {
       const projectId = validString(rawProjectId)
       const capability = authorize(event, projectId ?? undefined)
@@ -340,7 +381,7 @@ export function createProjectChatIpcRouter(options: ProjectChatIpcRouterOptions)
       if (isRecord(raw) && raw.source === 'website') return fail('sender-not-authorized', 'Sender is not authorized.')
       const input = createThreadInput(raw)
       if (!input) return fail('invalid-argument', 'Thread input is invalid.')
-      return call(() => options.broker.createThread(input))
+      return call(() => options.broker.createThread(input, input.source === 'app-command' ? 'project-default' : undefined))
     },
     async submitRun(event: ProjectChatIpcEvent, raw: unknown) {
       const projectId = recordProjectId(raw)
@@ -572,6 +613,7 @@ export function createProjectChatIpcRouter(options: ProjectChatIpcRouterOptions)
     [PROJECT_CHAT_INVOKE_CHANNELS.searchProjectFiles]: (event, payload) => router.searchProjectFiles(event, payload),
     [PROJECT_CHAT_INVOKE_CHANNELS.pickAttachments]: (event, payload) => router.pickAttachments(event, payload),
     [PROJECT_CHAT_INVOKE_CHANNELS.readProjectAttachments]: (event, payload) => router.readProjectAttachments(event, payload),
+    [PROJECT_CHAT_INVOKE_CHANNELS.appFollowup]: (event, payload) => router.appFollowup(event, payload),
     [PROJECT_CHAT_INVOKE_CHANNELS.getThreadStatus]: (event, payload) => router.getThreadStatus(event, payload),
   }
   return { ...router, handlers }
@@ -635,6 +677,36 @@ function commandBase(raw: unknown): { projectId: string; threadId: string; route
   const threadId = validString(raw.threadId)
   return projectId && threadId && isGeneration(raw.routeGeneration) ? { projectId, threadId, routeGeneration: raw.routeGeneration } : null
 }
+function appWindowId(value: unknown): value is string {
+  return isNonEmptyString(value) && value.length <= 160 && value === value.trim() && !/[\x00-\x1f\x7f]/.test(value)
+}
+function appWindowInput(raw: unknown): ProjectAppWindowRequest | null {
+  const scope = commandBase(raw)
+  if (!scope || !isRecord(raw) || !appWindowId(raw.projectId) || !appWindowId(raw.threadId)) return null
+  const valid = ['projectId', 'threadId', 'routeGeneration', 'op']
+  if (raw.op === 'inspect') return Object.keys(raw).every(key => valid.includes(key)) ? { ...scope, op: 'inspect' } : null
+  if (raw.op !== 'send' || !appWindowId(raw.runId) || !appWindowId(raw.key) ||
+    !isNonEmptyString(raw.text) || raw.text.length > 32000 || raw.text.includes('\0') ||
+    (raw.targetId !== undefined && !appWindowId(raw.targetId))) return null
+  valid.push('runId', 'key', 'text', 'targetId')
+  if (!Object.keys(raw).every(key => valid.includes(key))) return null
+  return { ...scope, op: 'send', runId: raw.runId, key: raw.key, text: raw.text,
+    ...(raw.targetId !== undefined ? { targetId: raw.targetId } : {}) }
+}
+function appWindowTarget(raw: ProjectAppWindowTarget | null): ProjectAppWindowTarget | null {
+  if (raw === null) return null
+  if (!appWindowId(raw.runId) || !['bot', 'chat', 'group'].includes(raw.kind) || typeof raw.busy !== 'boolean' ||
+      !Array.isArray(raw.members) || raw.members.length > 12 ||
+      raw.members.some(member => !appWindowId(member.id) || !appWindowId(member.name)) ||
+      new Set(raw.members.map(member => member.id)).size !== raw.members.length) {
+    throw new Error('Invalid application follow-up information.')
+  }
+  return { runId: raw.runId, kind: raw.kind, busy: raw.busy, ...(raw.failed === true ? {failed: true} : {}),
+    ...(appWindowId(raw.appName) ? {appName:raw.appName} : {}),
+    ...(appWindowId(raw.receiptKey) && raw.receiptKey.startsWith('window:') ? {receiptKey:raw.receiptKey} : {}),
+    members: raw.members.map(({id, name}) => ({id, name})) }
+}
+
 function forkThreadInput(raw: unknown): ForkProjectThreadInput | null { const base = commandBase(raw); const messageId = isRecord(raw) ? validString(raw.messageId) : null; return base && messageId ? { ...base, messageId } : null }
 function editAndSubmitInput(raw: unknown): EditAndSubmitProjectRunInput | null {
   const base = commandBase(raw); const messageId = isRecord(raw) ? validString(raw.messageId) : null

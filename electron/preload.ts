@@ -833,6 +833,7 @@ if (isRuntimeDevelopmentWindowProfile()) {
   // Runtime 开发窗口只能访问 capability-scoped Runtime Chat；不暴露 desktop、Project 或 Node/path API。
   contextBridge.exposeInMainWorld('runtimeChat', runtimeChatAdapter)
 } else if (isProjectChatWindowProfile()) {
+  projectChatAdapter.appFollowup = input => ipcRenderer.invoke(PROJECT_CHAT_INVOKE_CHANNELS.appFollowup, input)
   contextBridge.exposeInMainWorld('projectChat', projectChatAdapter)
 } else if (process.argv.includes('--agentos-window-kind=voice')) {
   // A command window has no direct access to conversation history, Bot memory or CLI sessions.

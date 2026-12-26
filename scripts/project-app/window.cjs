@@ -19,6 +19,24 @@ const profile = join(base, 'profile')
 const home = join(base, 'home')
 const output = resolve(process.env.PROJECT_APP_EVIDENCE || join(base, 'evidence'))
 const realAI = process.argv.includes('--neon')
+// Opt in before importing the production entry. The test facade keeps real
+// BrowserWindows, preload and IPC but never presents them on the user's desktop.
+const background = process.env.PROJECT_APP_TEST_BACKGROUND === '1'
+if (background) {
+  require('node:module').register(pathToFileURL(join(__dirname, 'linked/loader.mjs')))
+  app.setActivationPolicy?.('prohibited')
+  app.dock?.hide()
+  app.commandLine.appendSwitch('disable-background-timer-throttling')
+  app.commandLine.appendSwitch('disable-renderer-backgrounding')
+  app.commandLine.appendSwitch('disable-backgrounding-occluded-windows')
+  app.on('browser-window-created', (_, win) => {
+    const unexpected = () => { win.hide(); console.error('Background test presented a window'); app.exit(92) }
+    if (win.isVisible()) return unexpected()
+    win.setFocusable(false)
+    win.setSkipTaskbar(true)
+    win.on('show', unexpected)
+  })
+}
 // For an offline --dir build, use its unmodified ASAR, preload, templates and
 // extraResources. Electron still runs the test entry to isolate the OS dialogs
 // and profile. This does not exercise macOS signing or the installer.
@@ -51,6 +69,7 @@ for (const key of ['CODEX_HOME','CLAUDE_CONFIG_DIR','DSH_HOME','VITE_DEV_SERVER_
 const schemes = [
   { scheme: 'agentos-static', privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: false, stream: true } },
   { scheme: 'agentos', privileges: { standard: true, secure: true } },
+  { scheme: 'agentos-app', privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true, stream: true } },
 ]
 protocol.registerSchemesAsPrivileged(schemes)
 protocol.registerSchemesAsPrivileged = s => assert.deepEqual(s, schemes)
@@ -125,7 +144,25 @@ const fill = async (selector, value, run = js) => {
 }
 const snap = async (name, w = main) => {
   await pause(300)
-  const screenshot = await w.webContents.capturePage()
+  const wc = w.webContents
+  let screenshot
+  try {
+    screenshot = await wc.capturePage()
+  } catch (error) {
+    if (!background || !String(error).includes('display surface not available') ||
+        !wc.getURL().startsWith('agentos-app://') || wc.debugger.isAttached()) throw error
+    // A newly swapped, hidden WebContentsView may not yet have a surface.
+    // Emulate visibility inside Chromium only. Never show or activate a window.
+    wc.debugger.attach('1.3')
+    try {
+      await wc.debugger.sendCommand('Emulation.setFocusEmulationEnabled', { enabled: true })
+      await pause(350)
+      screenshot = await wc.capturePage()
+    } finally {
+      if (!wc.isDestroyed()) wc.debugger.detach()
+    }
+  }
+  assert.ok(!screenshot.isEmpty(), 'Empty capture: ' + name)
   fs.writeFileSync(join(output, name + '.png'), screenshot.toPNG())
   fs.writeFileSync(join(output, name + '-preview.png'), screenshot.resize({ width: 980 }).toPNG())
   step('Snapshot',name)
@@ -192,7 +229,7 @@ const run = async (before, checks) => {
     assert.equal(decisions.length, 0, 'An expected prompt did not appear')
     assert.equal(dirs.length, 0)
     assert.deepEqual(errors, [])
-    write(join(output,'window.json'), { profile, dialogs, errors, ok: true })
+    write(join(output,'window.json'), { profile, background, dialogs, errors, ok: true })
     step('PASS')
     app.exit(0)
   } catch (error) {
@@ -205,7 +242,7 @@ const run = async (before, checks) => {
         await snap('failure')
       } catch (e) { console.error(e.message) }
     }
-    write(join(output,'window.json'), { profile, dialogs, errors, ok:false, error:String(error) })
+    write(join(output,'window.json'), { profile, background, dialogs, errors, ok:false, error:String(error) })
     app.exit(1)
   }
 }

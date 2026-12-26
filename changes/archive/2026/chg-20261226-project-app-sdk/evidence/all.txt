@@ -1,0 +1,2685 @@
+✔ AC-BACKEND-001 & AC-BACKEND-002: CLI settings persist independently and recover from corrupt JSON (5.344125ms)
+✔ AC-SAVE-001: failed CLI reads do not cache editable defaults and can be retried (2.588625ms)
+✔ AC-BACKEND-003: availability test reports missing custom path cleanly (1.154667ms)
+✔ AC-BACKEND-004 & AC-BACKEND-006: model catalog aggregates enabled CLI backends and preserves backendId (2.060209ms)
+✔ AC-BACKEND-005 & AC-BACKEND-013 & AC-BACKEND-016: disabled backend blocks without fallback, cross-backend invalidates sessionId, images guarded (153.640875ms)
+✔ AC-BACKEND-007: parallel threads on different backends run independently and cancel only target thread (78.019917ms)
+✔ AC-BACKEND-011 & AC-BACKEND-012: Runtime mutation fence covers CLI tools and permission policy maps all 5 modes (30.8535ms)
+✔ AC-BACKEND-015 & AC-BACKEND-017: unsupported rewind returns explicit error; CLI status reports healthy without Claude key (1.400375ms)
+✔ AC-CLI-006/007 a disabled Claude blocks legacy and managed work, leaves an independent Codex available (36.810459ms)
+✔ codex /compact rotates only after a valid summary and hands it off once (5.406459ms)
+✔ antigravity /compact rotates only after a valid summary and hands it off once (0.312084ms)
+✔ deepseek-harness /compact rotates only after a valid summary and hands it off once (0.321333ms)
+✔ native compact uses adapter declaration and bypasses skill expansion (0.755292ms)
+✔ empty history, invalid summary and attachments cannot silently replace a session (2.672584ms)
+✔ cancelling compact rejects late output and keeps the old CLI binding (0.485833ms)
+✔ latest host summary survives handoff limits, keeps recent work and excludes older messages (0.29675ms)
+✔ AC-CMP-02 smart uses verified capabilities, never widens a custom account or Runtime (1.697958ms)
+✔ AC-CMP-04 review and plan use a read-only turn, preserving the selected permission for later runs (0.999917ms)
+✔ AC-CMP-02 plan blocks tool mutations in Claude hooks even outside a Runtime scope (0.606959ms)
+✔ AC-PAPP-003 attached scopes are injected only for a broker-bound workspace and suspended sessions are never revived (10.485459ms)
+✔ AC-PAPP-002/006 only the scoped app developer gets the native TypeScript guide and API, never additional folders (3.377791ms)
+✔ AC-PAPP-004 a developer cannot launch in a source root redirected after the scope was chosen (1.79575ms)
+✔ AC-GC-003 keep native /compact independent from discussion data, include it for a handoff summary (0.381333ms)
+✔ AC-W05: host handoff at prompt and final result, muted / group / review requests contribute nothing (1.820833ms)
+✔ AC-BOT-005/006/007: broker → runner → adapter uses the bound model and instructions without leaking to payload, handoff, or another role (136.520167ms)
+✔ AC-BOT-005: a local Codex stdio fixture receives the actual selected model and authorized memory (629.171916ms)
+✔ AC-BOT-007: status, submit and rewind protect live, retired and restored Bot sessions, leaving ordinary sessions usable (0.9075ms)
+✔ AC-APP-003 a restored app editor session gets the new host guide once, regardless of files left by its author (9.318375ms)
+✔ AC-BACKEND-008 & AC-BACKEND-010: CodexBackendAdapter streams deltas, thinking, tools, diff, and bidirectional approval (511.147834ms)
+✔ AC-BACKEND-008 & AC-BACKEND-010: AntigravityBackendAdapter handles ACP session/update and session/request_permission (5473.875791ms)
+✔ AC-BACKEND-018: StdioJsonRpcClient cleans up child processes on crash and app quit (115.005959ms)
+✔ AC-HARNESS-003/010/016 dsh admission, wait, resume, attachments and one-shot approval (520.41275ms)
+✔ AC-HARNESS-010/014 agy selects exact once or cancels even with permanent options first (537.539791ms)
+✔ AC-HARNESS-015/016 Codex maps question IDs and only grants explicitly requested turn permissions (602.607209ms)
+✔ AC-HARNESS-010/013/018/019 Codex retries expired resume once, retains partial output and ignores late completion (905.512916ms)
+✔ AC-HARNESS-001/018 CLI version alone is insufficient, handshake exit does not crash host (558.468833ms)
+✔ AC-HARNESS-017 stop writes the pending refusal before EOF on all three transports (906.242166ms)
+✔ AC-HARNESS-015 unknown Codex requests fail closed (312.573708ms)
+✔ AC-HARNESS-015 unsupported secret questions end without waiting for a response (430.640416ms)
+✔ AC-HARNESS-004/011 startup checks reject invalid profiles and oversized attachments without admission (24.085583ms)
+✔ AC-CMP-02 Codex resets the reviewer and sandbox on start, resume and each turn (1473.436417ms)
+✔ AC-CMP-02 Antigravity restores the requested approval mode before a resumed prompt (695.681334ms)
+✔ AC-CMP-02 legacy ACP uses advertised modes and never keeps a restored Auto when asking (530.887042ms)
+✔ AC-CMP-02 DSH requests human approval for unsupported auto and refuses plan mutations (1142.019167ms)
+✔ AC-PAPP-003 Codex explicitly forwards attached roots only for workspace-write turns, preserving read-only and Runtime fences (917.9855ms)
+✔ AC-PAPP-003 agy acp repeats --add-dir for independent paths, and does not extend a development workspace (552.886334ms)
+✔ Agent command channel binds the project and stays on the current view by default (147.368416ms)
+✔ Agent command channel opens the created thread only when requested (67.815917ms)
+✔ Revision 1 command channel runtime delegates creation and submit to the broker API (9.179041ms)
+✔ Agent command channel rejects empty prompts before creating a thread (11.759ms)
+✔ Agent command channel keeps the created thread and reports submit failure (8.992ms)
+✔ Agent command channel normalizes runtime submit exceptions (12.256834ms)
+✔ Agent command channel does not let a late running event overwrite a terminal event (32.33625ms)
+✔ external projects discover and expand the bundled data-card skill (219.146709ms)
+✔ discoverAgentContext ignores .agent, .cursor, and AGENT.md while reading .agents and AGENTS.md (187.456ms)
+▲ [WARNING] Duplicate key "loaded" in object literal [duplicate-object-key]
+
+
+
+
+
+
+
+
+
+
+
+▲ [WARNING] Duplicate key "loaded" in object literal [duplicate-object-key]
+
+
+
+
+
+
+
+
+
+
+
+✔ preview labels cover every dynamic file state, preservation reason and failure in both languages (3.815958ms)
+✔ preview creates nothing, cancel revokes the token, confirmation applies exactly the preview once (172.5355ms)
+✔ only generated lines cross IPC, restart preserves ownership, undo restores original bytes and protects edits (99.876209ms)
+✔ turn off only keeps memory, repeated activation is idempotent and cannot revoke a previous activation (66.216208ms)
+✔ stale previews, changed roots, unknown projects and injected renderer paths cannot write (95.397542ms)
+✔ links are never followed and a replacement with identical bytes is left alone (156.435125ms)
+✔ partial write failure reports actual completed and pending paths, retry keeps ownership (88.810875ms)
+✔ pre-existing TODO, manual memory index and legacy daily notes are never claimed (52.824709ms)
+✔ settings failure stays recoverable without claiming activation; unrelated saves do not inject ownership (257.159459ms)
+✔ an edited directory alias before undo never removes files outside the project (56.277167ms)
+✔ legacy mode without a receipt cannot delete even apparently generated files (7.899375ms)
+✔ a stale, superseded, or expired token cannot apply any writes (6.591333ms)
+✔ a damaged append receipt never turns a user-owned file into a removal (59.236792ms)
+✔ agent mode settings keep MCP definitions global and project switches local (406.673042ms)
+✔ agent mode settings persist global web search settings (242.481542ms)
+✔ agent mode settings cache MCP probe snapshots only for matching global configs (225.815792ms)
+✔ AC-SAVE-003: a scoped catalog reads only the current project default and observes reset (82.452625ms)
+✔ a voice approval cannot switch a changed MCP config, target or project at the write boundary (144.284375ms)
+✔ a guarded MCP write merges the latest unrelated project switches without storing approval metadata (91.445458ms)
+✔ deep-link parser normalizes canonical origins and rejects malformed authority/query vectors (184.355209ms)
+✔ pair and task envelopes enforce identity, body, clock, strings, and forbidden-field vectors (44.518541ms)
+✔ receipt builders preserve only frozen protocol fields and deep link queue is bounded/deduplicated (19.985708ms)
+✔ local app origins allow only explicit loopback HTTP hosts (29.910417ms)
+✔ external task is durable before submit, accepted is idempotent, and website fields cannot alter broker authority (286.982166ms)
+✔ external task notifies acceptance once without window focus state (70.976833ms)
+✔ SDK failure retains the already-created thread and records a terminal rejected receipt (114.221458ms)
+✔ execution receipts follow accepted, persist final text, replay without executing again (80.773666ms)
+✔ terminal state emitted during submit is recovered from broker snapshot and cancellation fails (90.696917ms)
+✔ waiting phases are delivered and an interrupted accepted run gets a terminal receipt on replay (169.20475ms)
+✔ terminal delivery retries automatically after transient outage and dispose cancels retry timers (323.372917ms)
+✔ progress never exports accumulated assistant text and missing final answer does not fall back to it (88.987875ms)
+✔ reopening the same pairing restores its prompt, refreshes its envelope and never duplicates the queue (197.209625ms)
+✔ expired queue entries cannot trap later pairing requests and reopening restores the FIFO head (46.650792ms)
+✔ Preview captures only valid AgentOS links through the shared parser/queue and never navigates or opens them (451.882625ms)
+✔ Destroyed or replaced Preview generations cannot capture AgentOS links (239.335042ms)
+✔ Main binds the Preview seam to the existing AgentOS parser/queue without adding a Preview bridge (1.499125ms)
+✔ ticket client uses a fixed endpoint and fail-closed transport policy (253.270167ms)
+✔ ticket client rejects redirect, auth failure, non-json, oversized and transport failures (114.19625ms)
+✔ controlled loopback HTTPS fixture enforces independent first-response and total-body deadlines (1127.127208ms)
+✔ controlled loopback HTTPS fixture rejects status, redirect, content-type and oversized bodies without changing endpoint (191.025833ms)
+✔ navigation history pushes distinct entries, deduplicates repeats, and steps back/forward (89.980375ms)
+✔ navigation history skips deleted or archived targets when stepping back/forward (14.856125ms)
+✔ navigation history enforces max length cap (28.801417ms)
+✔ local directory build without an update feed stays idle and makes no update request (4.584291ms)
+✔ configured release still checks for updates while development stays offline (7.503625ms)
+✔ AC-SAVE-001/014: saveNow persists immediately and transitions saving -> saved -> idle (64.752375ms)
+✔ AC-SAVE-005: scheduleSave debounces rapid typing into a single save of the latest value (78.232625ms)
+✔ AC-SAVE-005/006: flush and dispose flush pending debounced edits immediately without waiting (21.915708ms)
+✔ AC-SAVE-007 & DI-SAVE-02: serialized coalescing queue merges in-flight edits and marks stale responses isLatest=false (21.284375ms)
+✔ AC-SAVE-009 & DI-SAVE-03: snapshot binds target projectPath so project switch flush writes to original project (1.505166ms)
+✔ AC-SAVE-010/011 & DI-SAVE-04: validate blocks invalid intermediate states and resumes when valid (87.054084ms)
+✔ AC-SAVE-016 & DI-SAVE-06: text/form failure preserves retry capability and retry succeeds (1.101542ms)
+✔ AC-SAVE-017 & Q-002: discrete switch failure runs rollback and hides retry button (0.109333ms)
+✔ Q-003: in-flight failure with newer queued snapshot automatically continues saving latest snapshot (21.99025ms)
+✔ AC-SAVE-001..015 & DI-SAVE-01/03/04/05: all 10 settings surfaces wire shared useAutoSave and SaveStatusIndicator (3.543834ms)
+✔ Model-switching & cross-window sync regressions are fixed across renderer and Electron IPC (4.051625ms)
+✔ AC-SAVE-008/009: unmount with an active write drains the final project snapshot (2.003542ms)
+✔ AC-SAVE-007/008/015: newer input supersedes queued work and stale success or failure (1.292458ms)
+✔ AC-SAVE-017: repeated failure rolls back to the last confirmed value (0.129084ms)
+✔ AC-SAVE-010: empty and duplicate manual MCP names never remove an existing deny policy (15.59725ms)
+✔ AC-SAVE-009: project document patches leave untouched files intact and validate before writing (52.704834ms)
+✔ AC-SAVE-016: StrictMode effect replay still publishes failure and supports retry (64.488791ms)
+✔ invalid binding, renderer-supplied instructions, paths and secrets never enter the broker (17.905459ms)
+✔ fixed models must pass actual preflight before save; filesystem failures are redacted (0.298625ms)
+✔ only main document may dispatch Bot IPC, including list and memories (0.375459ms)
+✔ a project conversation remains a single related link after switching away, and multiple private drafts stay independent (0.172833ms)
+✔ private paths, parent and linked descendants are never project sources, including before creation (9.689666ms)
+✔ legacy submit, status and rewind cannot reuse an active or restored Bot session from another thread (3.066208ms)
+✔ search uses the real owner for private chats, not the selected project or an internal path (10.32825ms)
+✔ copy carries only editable fields, requires a distinct name and leaves the original untouched (1.550583ms)
+✔ CLI list narrows available models without substituting another account for a stale binding (0.723917ms)
+✔ memory scope excludes private working folders, never defaults a lost project to global (0.361ms)
+✔ chat suggestions default to their project and never offer another project for a private source (0.557958ms)
+✔ a relocated project cannot recover a paused note without approval for the current directory (0.18725ms)
+✔ AC-BOT-001/009: stable identity, fixed CLI, atomic file and isolated working directory survive restart (80.244917ms)
+✔ AC-BOT-002/007: revision, strict input, model and credential checks preserve previous values (19.641417ms)
+✔ AC-BOT-006: private, global and project memory are distinct, editable and forgettable (77.7255ms)
+✔ UX-13: the chosen bot and project determine management results, including source links and write replies (39.029458ms)
+✔ UX-13: add capacity belongs to the bot and scoped views disclose only a boolean (1013.471792ms)
+✔ AC-BOT-007: invalid files and symlinks fail closed; unrelated Bots remain accessible (24.519833ms)
+✔ AC-BOT-006/007: bounded context never includes over-budget or foreign notes and memory writes are versioned (71.280333ms)
+✔ AC-BOT-007: a substituted project root and a copied profile file cannot redirect a Bot (50.996625ms)
+✔ oversized attachment thumbnails are shrunk once and the rest of the workspace is untouched (136.023ms)
+✔ already-small thumbnails and non-image attachments are left alone (42.507ms)
+✔ an undecodable image is left as-is rather than losing the preview (13.737667ms)
+✔ model example remains usable across every streamed suffix (5.641583ms)
+✔ Markdown and example fences remain separate from active UI (0.4925ms)
+✔ unknown instructions, invalid values and resource limits fail closed (1.293916ms)
+✔ legacy HTML remains inert and fallback requires an explicit gap and complete block (0.7095ms)
+✔ Chat Run interface folds session start, streamed text, and result completion (207.693125ms)
+✔ Chat Run interface materializes result-only replies and clears a missing session (110.234583ms)
+✔ Chat Run interface marks cancellation without discarding partial text (50.710083ms)
+✔ Chat Run interface ignores unsafe orphan events without thread ownership (45.58775ms)
+✔ Chat Run interface owns thinking, tool, activity, task, and prompt lifecycle (62.712083ms)
+✔ Chat Run interface persists context compaction boundary items (47.530167ms)
+✔ Chat Run interface merges file diffs and records rewind status (75.842125ms)
+✔ Chat Run interface blocks a second submission on the same thread (49.68625ms)
+✔ Chat Run submit interface owns optimistic user row and transport acknowledgement (56.684834ms)
+✔ Chat Run submit interface materializes submit failures and clears missing sessions (48.614708ms)
+✔ Chat Run interface absorbs terminal-before-submit-acknowledgement races (101.786125ms)
+✔ runner rewind restores a durable session only when no in-memory session exists (1273.292209ms)
+✔ AC-CHAT-004 late subagent events cannot attach to another thread or reopen an acknowledged cancellation (178.11325ms)
+✔ AC-CHAT-001/002 keep commentary in place, retain output and never reopen finished steps (5.463708ms)
+✔ AC-CHAT-003/004/005 concurrent subagents, same call id, cancellation, late events and history (7.305958ms)
+✔ AC-CHAT-002 redact structured, quoted, partial and nested auth material, and mark truncation (4.470959ms)
+✔ AC-CHAT-001/003 Codex reconciles per item, late child output, summary and foreign threads (2.399ms)
+✔ AC-CHAT-003 DeepSeek supports a second turn on the same child, without replaying snapshots (1.365417ms)
+✔ AC-CHAT-004 permission feedback updates its sole tool owner, never manufactures a parent call (0.228125ms)
+✔ AC-CHAT-004 coalescing separates parent, sibling and block IDs and flushes before terminal (0.305292ms)
+✔ AC-CHAT-003/004/005 agy reads only fresh verified children, preserves progress and final reply (89.147042ms)
+✔ AC-CHAT-001/002 Codex turn-only records include thought, tools and final answer; replay is idempotent (0.594416ms)
+✔ AC-CHAT-003 late summaries never replace an actual reply; terminal failure stays frozen (0.381084ms)
+✔ AC-CHAT-003 DeepSeek terminal lastAssistantMessage may contain the only complete child reply (0.274167ms)
+✔ unlabelled text stays on its own side of tools and child reasoning after reload (0.497834ms)
+✔ workspace coordinator is FIFO, waits for pending work, and releases errors unchanged (47.77675ms)
+✔ Chat Workspace Store normalizes legacy source and round-trips creation source (1004.279208ms)
+✔ Chat Workspace Store restores creation_source_json without JSON and normalizes null or invalid SQLite values (2205.886208ms)
+✔ Chat Workspace Store prefers newer JSON snapshot when SQLite index is stale (794.741708ms)
+✔ Chat Workspace Store uses workspace revision before savedAt when both snapshots have revisions (827.505292ms)
+✔ Chat Workspace Store readback preserves neutral Workspace Tab create, open, close, and rename (1995.149584ms)
+✔ Chat Workspace Store preserves project Runtime owner while removing a project-owned Workspace Tab reference (1322.0535ms)
+✔ Chat Workspace Store keeps an explicit serve override and rejects an unknown one (1124.491458ms)
+✔ Chat Workspace Store does not resurrect stale SQLite rows after an empty workspace save (1370.984625ms)
+✔ Chat Workspace Store history search index remains substitutable for chat search (1023.033ms)
+✔ Chat Workspace Store round-trips a local-app-only snapshot through JSON and SQLite metadata (515.449041ms)
+✔ Chat Workspace Store falls back to JSON when SQLite save fails (817.122709ms)
+✔ Chat Workspace Store falls back to SQLite when JSON atomic replace fails (585.110667ms)
+✔ Chat Workspace Store rejects only when both snapshot media fail (376.048125ms)
+✔ shared rollout reader preserves the valid prefix of an ordinary Project Thread (671.6885ms)
+✔ streaming stages in memory, survives reads, and flushes the newest delta (843.5085ms)
+✔ a staged write is retired by its deadline, and an explicit save supersedes it (640.944542ms)
+✔ AC-CHAT-005 cold start interrupts orphaned steps without affecting hot reads or completed siblings (327.283916ms)
+✔ AC-BOT-003/004/009 restart preserves the sole project thread, authors, private chat and CLI identities (842.471083ms)
+✔ AC-BOT-009 existing SQLite workspaces gain nullable bot metadata without losing legacy sessions (462.39875ms)
+✔ AC-BOT-007 mirror rejects forged homes, bindings, contributions, session handles and cross-project moves (140.600083ms)
+✔ AC-BOT-004/009 broker projection updates identity even on deferred deltas and restores only actual private chats (70.508334ms)
+✔ AC-BOT-007/009 a newer renderer cache cannot erase Main identities or install private homes on a fresh workspace (265.9995ms)
+✔ AC-BOT-007/009 rollout metadata cannot resume another identity even with corrupted SQLite bot metadata (636.807416ms)
+✔ AC-BOT-007 private work directories cannot be rebound through ordinary projects, tasks or mirrors (429.015417ms)
+✔ AC-BOT-007 a Bot only present in a group role still protects the thread from public CLI handles (501.414375ms)
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+✔ AC-CLI-007 Claude missing custom path never launches or resolves credentials (1.106875ms)
+✔ AC-CLI-007 Claude disabled never launches or resolves credentials (0.532667ms)
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+✔ AC-CMP-02 Claude retries only an explicit Auto rejection before the user frame (999.344666ms)
+✔ MCP status follows a live Claude turn, drops stale success on read failure, and clears on close (397.226292ms)
+✔ MCP runtime options convert project settings into Claude CLI query options (364.140917ms)
+✔ MCP runtime resolves stdio command from release-safe executable PATH (111.198708ms)
+✔ MCP tool names are formatted for permission and transcript display (33.728209ms)
+✔ MCP runtime options merge servers, policies, aliases, and signatures (612.83925ms)
+✔ web search request normalization accepts Claude-style snake case fields (223.702458ms)
+✔ web search results are deduped and filtered by domain rules (175.370625ms)
+✔ web search provider status prefers Brave when configured and otherwise falls back (81.241042ms)
+✔ web search provider executes through fetch and returns normalized results (216.948708ms)
+✔ DuckDuckGo provider decodes HTML search results directly (75.618292ms)
+✔ DuckDuckGo provider returns an empty result instead of a tool error when HTML search fails (73.564291ms)
+✔ web search provider executes Tavily through POST and returns normalized results (51.767083ms)
+✔ web search provider falls back through Brave API key pool (32.601833ms)
+✔ web search provider maps HTTP quota errors and does not leak credentials (77.596709ms)
+✔ web search provider aggregates API key pool failures without leaking credentials (105.971625ms)
+✔ web search provider test resolves environment references before probing (63.752667ms)
+✔ web search provider test reports key pool fallback metadata (73.093084ms)
+✔ web search provider test reports unresolved environment references without fetching (64.870666ms)
+✔ web search runtime leaves native WebSearch untouched (44.760125ms)
+✔ web search runtime aliases WebSearch to AgentOS provider when enabled (62.907625ms)
+✔ web search runtime tool errors include recovery hints (70.73025ms)
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+✔ new installations start with one empty provider instead of the entire preset catalog (121.31975ms)
+✔ legacy preset-catalog pollution is removed while the configured provider is preserved (36.243958ms)
+✔ connection tests send the visible primary model before tier fallbacks (41.255917ms)
+✔ AC-VOICE-009: public snapshots never return credentials, editing preserves by id and clearing is explicit (25.04775ms)
+✔ AC-VOICE-009: test connection reuses only the bound endpoint, never echoes provider errors (15.862958ms)
+✔ multiplexer isolates observers (112.933375ms)
+✔ Claude CLI router surfaces local slash command output as assistant text (279.805458ms)
+✔ Claude CLI router surfaces context compaction as a transcript boundary event (178.6575ms)
+✔ Claude reconciles thinking snapshots per block and never publishes incomplete JSON input (124.995333ms)
+✔ Claude mixed snapshots keep block order and skip previously streamed text (56.742875ms)
+✔ inclusive and exclusive caches, missing counts, monotonic totals (3.198417ms)
+✔ UX-19 application exit stops the recent index once, refuses late reads and preserves late usage (19.541459ms)
+✔ AC-REC-1/2 four real layouts, only main conversations in Recent, one child with output and tools inside each parent (206.63825ms)
+✔ AC-REC-1 linked, archived and dedicated-window conversations cannot surface as external records (207.684292ms)
+✔ AC-REC-3 totals match per-tool sums, cache restart and duplicate receipt replay; Claude receipt includes child (228.056792ms)
+✔ AC-REC-3 first resumed cumulative counter is not current consumption, per-turn deltas and unknown values stay separate (0.465625ms)
+
+✔ AC-REC-4 invalid requests, traversal and symlinks are denied; a broken file or source does not hide other tools (124.541375ms)
+✔ AC-REC-2 agy preserves the confirmed subagent message when a later step only announces delivery (0.649167ms)
+✔ AC-REC-3 native fork skips inherited tokens, including counter reset and ambiguous ancestry (0.315166ms)
+✔ AC-REC-3 valid partial details do not become complete totals or zero (0.160459ms)
+✔ AC-REC-4 recent-only, expanded index and idle restart all resolve the same root with one child (408.845667ms)
+✔ AC-REC-3 Codex database fallback keeps the parent total when only child token events remain (254.971917ms)
+✔ usage cache restores before discovery, reuses unchanged logs and replaces changed sessions (503.797666ms)
+✔ usage index refresh skips unchanged SQLite indexes and notices a changed database (303.860833ms)
+✔ corrupt cache rebuilds and a new session is counted once on concurrent refresh (445.198125ms)
+✔ legacy byte and millisecond cache upgrades without parsing unchanged transcripts (359.8465ms)
+✔ first scan shows a deduplicated subtotal before the last file and keeps the final total on refresh (196.835291ms)
+✔ paginated Codex counters exclude parent history on both paths and retain a same-thread continuation (23.8725ms)
+✔ older paginated user threads cache only their own usage and skip repeat header reads (1225.773542ms)
+✔ embedded parent metadata cannot replace the child baseline or turn boundary (48.510166ms)
+✔ AC-CLI-005 only scoped commands can cross IPC, and failed processes never publish stderr or keys (18.708875ms)
+✔ AC-CLI-003 daily cache expires after 24 hours, refresh is explicit, missing tools do not fetch (21.9445ms)
+✔ AC-CLI-002 all four install and enable only on verified success, without clobbering other rows (10.541459ms)
+✔ AC-CLI-004 update waits for every user, keeps old task running and deduplicates commands (7.48275ms)
+✔ AC-CLI-004 cancelled wait releases lock and does not swallow progress of another tool (4.980916ms)
+✔ AC-CLI-001/004 replacement of the same executable path after inspection invalidates update consent (1.658708ms)
+✔ AC-CLI-001 path change while inspecting cannot restore stale availability (26.57675ms)
+✔ AC-CLI-005 verify platform, version, vendor, redirect, and digest before install (267.278834ms)
+✔ AC-CLI-002/004 verified download, bad digest, changed release, failed settings and retry retain the old installation (1504.043375ms)
+✔ AC-CLI-004 native updates preserve the vendor entry, including rollback for both file and symlink (2112.452625ms)
+✔ AC-CLI-001/003 multiple copies, custom path priority, npm package identity and private Node selection (57.783167ms)
+✔ AC-CD-001/002 four tools: real paths, broken copies, required Claude flag and explicit selection (1981.821917ms)
+✔ AC-CD-003 original Bun installation is verified and updated in place; arbitrary shim cannot authorize writes (481.717ms)
+✔ AC-CD-004/005 pinned mirror requires consent after network failure and cannot replace another installation (14.680583ms)
+✔ AC-CD-005 no mirror on integrity failures, no insecure redirects or injected sources (1.812083ms)
+✔ AC-CD-001 prefer a working stable CLI over a preview bundled with another application (0.389417ms)
+✔ AC-AUTH-001/002 account responses stay distinct from failed or unsupported status commands (1.714708ms)
+✔ AC-AUTH-002/004 login exit is insufficient, independent of version server or handshake status (3.429459ms)
+✔ AC-AUTH-003 stale account result cannot overwrite a new executable (1.50275ms)
+✔ UX-06 initial login inspection never starts a chat or exposes stale status across paths (1.046625ms)
+✔ AC-AUTH-005 visible cached and live Codex models reach the public menu without writing the catalogue (225.346041ms)
+✔ AC-CLI-007 no Claude runtime dependency, platform package or unpack rule (6.143333ms)
+✔ AC-CLI-001/006 legacy settings migrate and missing paths or all-off block every model (859.469333ms)
+✔ AC-CCR-001/002 use one protocol for chat and probe and never send a prompt before a successful handshake (868.341667ms)
+✔ AC-CCR-001 context usage comes from the CLI, with no application-side token estimate (62.858375ms)
+✔ AC-02 private turns cannot reuse a thread, workspace, approval or transcript and are metered once (14.256541ms)
+✔ AC-01/02 scoped follow-up, selection, no native history, atomic promotion, stale cancellation (24.173709ms)
+✔ AC-03 L1 exactly once across restart, no AI, scoped recipients and durable reply (31.944792ms)
+✔ AC-04 help is a single authorized request and return with isolated local context (78.721292ms)
+✔ AC-05 independent plans, targeted revision and evidence-based finish (69.111959ms)
+✔ AC-06 bounded stop: repeat at 5 (19.673ms)
+✔ AC-06 bounded stop: repeat at 6 (31.606334ms)
+✔ AC-06 bounded stop: limit at 4 (15.684ms)
+✔ AC-06 bounded stop: format at 4 (20.880542ms)
+✔ AC-06 bounded stop: format at 1 (3.377416ms)
+✔ AC-06 bounded stop: human at 4 (17.027666ms)
+✔ AC-06 bounded stop: budget at 1 (13.412416ms)
+✔ AC-06 bounded stop: unknown at 1 (4.767333ms)
+✔ AC-06 unauthorized targets, bad input, concurrent run, cancellation, restart and late output (17.377458ms)
+✔ AC-06 archived peer stops subsequent dispatch (3.757041ms)
+✔ AC-02/07 all four native histories stay hidden through rescans and restart, with one charge including subagents (334.413875ms)
+✔ AC-01/02 a denied tool event aborts only the temporary turn and still bills reported usage (1.328208ms)
+✔ AC-03/04/05 newly created team members keep assigned models, scopes, effort, independent briefs and unread notifications (13.157458ms)
+✔ AC-06 interrupted run cannot overwrite subsequent deliveries on a reopened workspace (5.641125ms)
+✔ AC-06 changed model blocks the next call and malformed moderator output remains readable (5.927875ms)
+✔ AC-02 Codex disables inherited MCP entries without forwarding secrets and verifies all status pages before sending user input (5.058416ms)
+✔ AC-03/06 failed inbox writes cannot deliver ghost messages, start models, or consume retry IDs (5.402541ms)
+✔ AC-06 malformed local records are not replayed or overwritten (2.404416ms)
+✔ AC-05 three independent participants receive separate assignments and one evidence review (32.005208ms)
+
+
+
+✔ UX-02/04 immediate quit flushes the last edit, ordered file ids and the new slot in each scope (21.941875ms)
+✔ UX-02/04 delayed receipt clears only the matching version even after switching or editing back to identical text (9.217667ms)
+✔ UX-02/04 IPC accepts only local text and scoped reference ids, never file bodies, roots or owner overrides (0.587334ms)
+✔ UX-04 late reads, late receipts, rapid A/B/new switches, and clearing only the submitted draft (0.76825ms)
+✔ UX-02 restores ordered refs through the scoped reader, never stale file contents, keeps text on denied and moved files (3.899667ms)
+✔ UX-02 restored chat quotes cannot absorb later messages or cross a restricted window (0.517458ms)
+
+
+✔ UX-04 explicit new-chat selection survives restart, later history selection replaces it in each window (22.505583ms)
+✔ UX-02 a receipt during revalidation cannot resurrect an accepted draft or a stale attachment (0.751667ms)
+✔ UX-02 a missing file cannot shift a different attachment into the clipboard slot on a second switch (0.16525ms)
+✔ UX-04 migrate the legacy single draft before changing selection, never overwrite a newer draft after an interrupted migration (1.949791ms)
+✔ Desktop seam exposes only named adapters to the renderer (8.594208ms)
+✔ Desktop interface does not leak generic IPC primitives (0.962042ms)
+✔ Project Chat production composition is Main-only and preserves legacy rollback handlers (3.599166ms)
+✔ Runtime Chat creation is composed through the Project Chat seam and targets the dedicated window (1.5815ms)
+✔ Runtime development cutover keeps scopes independent and conflicts only at the Main-owned root lease (0.520875ms)
+✔ Main uses one workspace coordinator and locks the Runtime trust commit before fresh read/save (421.544125ms)
+✔ runtime scoped services remain authority-free while Main composes them (4.244416ms)
+✔ Desktop seam contract drives preload forwarding and main registration (139.471875ms)
+✔ Static build keeps last-good Preview alive and cancellation uses the build seam (8.912959ms)
+✔ Local App Tab close is Main-authoritative and releases side effects only after readback (1.101ms)
+✔ Local App chooser opens existing tabs through the authoritative Main commit before Runtime attach (2.620125ms)
+✔ Local App creation keeps durable commit before runtime start in Main (0.825583ms)
+✔ Local App relocation gates the Main revision after renderer flush and returns authoritative workspace (0.544292ms)
+✔ Main Preview creation returns before native loading and revalidates from the in-memory authority (2.157125ms)
+✔ Web search settings expose provider test seam and UI status hooks (0.620709ms)
+✔ Global MCP settings distinguish auto-test busy state from saving copy (5.872917ms)
+✔ Project MCP settings separate testing from saving and ignore stale async results (3.990792ms)
+✔ receipt store makes payload idempotency durable and enforces the state machine (245.678917ms)
+✔ receipt store recovers in-flight records, preserves non-terminal capacity, evicts terminal records, and backs up corruption (75.6305ms)
+✔ UX-05 new chats use a usable project default before the global model, never the previous thread (3.383167ms)
+✔ UX-05 an unavailable selection has explicit one-click alternatives with the account and model intact (0.5055ms)
+✔ UX-05 an explicit global model wins over the first advertised model, and a project overrides it (0.502834ms)
+✔ UX-05 saving, reopening and clearing a model with Agent mode disabled never writes project files (16.603625ms)
+✔ UX-05 changing the primary folder keeps its preference unless the user explicitly selects global (12.417083ms)
+✔ UX-05 first creation and an unread folder distinguish keep from an explicit global default (0.17275ms)
+✔ UX-06 uninstalled, disabled, signed-out, disconnected and connected tools expose the right next step (0.74175ms)
+✔ UX-06 a native login issue does not disable an independent compatible personal account or select it automatically (0.35475ms)
+✔ UX-06 submission rechecks a stale native choice and leaves separately authorized accounts usable (0.457208ms)
+✔ the real rail renders chat first, then project navigation, recent chats, resources and tools (154.216625ms)
+✔ the search dialog only offers the side-chat destination for an eligible conversation (16.171125ms)
+✔ side chat explains its context and offers an explicit draft append only after a reply (5.004208ms)
+✔ a single project stays visible, a matching title or unregistered ID does not join the collection (1.858541ms)
+✔ the collection folds together, retaining the current project and exact manual order on reveal (0.218833ms)
+✔ interface actions follow the current project and a resumable edit, never imply a saving session can resume (0.382458ms)
+✔ both the friendly name and legacy slash command find the same side chat without bypassing eligibility (2.287875ms)
+✔ navigation aliases are exact and available only in the current context and global search (0.450708ms)
+✔ AC-LIVE-01: replace, remove and read sealed keys without raw fallback, including Linux (5.049ms)
+✔ AC-LIVE-02: no key, locked vault or dictation already running never dial (1.298458ms)
+✔ AC-LIVE-02: reject subframes, foreign documents, hidden panels and role swaps (3.325375ms)
+✔ AC-LIVE-03: fixed WSS endpoint with header auth, no redirects and no key in URL or setup (17.106167ms)
+✔ AC-LIVE-03: local WebSocket exchanges real text and binary frames and closes cleanly (73.021125ms)
+✔ AC-LIVE-03: 44.1/48 kHz device input produces 40 ms little-endian frames, no partial replay across mute (67.8415ms)
+✔ AC-LIVE-03/04: setup gating, mute, old socket events and old control IDs cannot cross calls (2.308ms)
+✔ AC-LIVE-04: fail closed on auth, rate, server, protocol, expiry and transport errors; no raw response (4.371125ms)
+✔ AC-LIVE-04: setup timeout, broken heartbeat and backpressure release the session (3.025833ms)
+✔ AC-LIVE-05: only the latest exchange, never attachments, old replies, tool logs or hidden thoughts (0.511834ms)
+✔ AC-LIVE-05/06: unapproved text, expired actions, duplicate decisions and changed projects (1.329792ms)
+✔ AC-LIVE-06: notify once for the approved question, not another conversation or an old answer (1.04175ms)
+✔ AC-LIVE-06: hang-up withdraws late confirmation without cancelling a submitted task or a different command (120.954833ms)
+✔ AC-GT-001/2 only explicit invites or direct addresses dispatch; ambiguity stays visible (30.931708ms)
+✔ AC-GT-008 order families, orphan, cycle, cross-project and detached roots once (0.790125ms)
+✔ AC-GT-003 public context bounded, attributed and redacted (3.483459ms)
+✔ AC-GT-001/2/3/5 host, concurrent answers, directed rebuttal and attribution survive restart and resume (113.452166ms)
+✔ AC-GT-004 interrupt supersedes pending output even if backend ignores cancellation (82.48075ms)
+✔ AC-GT-004 bounded stop format (22.340458ms)
+✔ AC-GT-004 bounded stop failed (17.993583ms)
+✔ AC-GT-004 bounded stop budget (16.953916ms)
+✔ AC-GT-004 bounded stop unknown (15.968666ms)
+✔ AC-GT-004 bounded stop repeat (21.627708ms)
+✔ AC-GT-004 bounded stop stopped (12.411458ms)
+✔ AC-GT-004 bounded stop changed (20.925125ms)
+✔ AC-GT-004 bounded stop restart (13.945375ms)
+✔ AC-GT-006/7/8 child, siblings, reply, cross-project, fork, promote, detach, archive & restore (33.297416ms)
+✔ AC-GT-008 unknown models, nonmembers, malformed and unauthorized payloads cannot dispatch (1.914583ms)
+✔ AC-GT-002 guest takes over as moderator, original roles and precise removal survive restart (40.011ms)
+✔ AC-GT-003/4 do not share a stopped prompt or private IDs in later native turns and branches (102.706459ms)
+✔ AC-GT-003 preserve the original question and recent turns in a long discussion within the shared limit (27.236666ms)
+✔ AC-GT-004 only a requested guest is retried following partial failure, no duplicate usage or automatic recall (27.326041ms)
+✔ AC-GT-001/002 mentioning a prior answer or cancelling a request never authorizes another round (1.9125ms)
+✔ AC-GT-008 restore breaks cyclic parent and origin navigation while retaining valid descendants and history (35.821917ms)
+✔ AC-GT-008 legacy mirror retains ordinary updates but cannot create, replace or silently remove discussion records (23.961292ms)
+✔ AC-GT-001 final participation decision is separate from discussion limits, including later lines (4.892042ms)
+✔ AC-GC-001 one shared goal and room for every voice, even in a long mixed transcript (38.984417ms)
+✔ AC-GC-002/3 /compact is private, pending discussion reaches the host once, and old transcripts stay usable (24.278083ms)
+✔ AC-GC-003 main handoff preserves the private digest and bounded attributed updates, including after retry (25.483ms)
+✔ AC-GC-002 an abandoned round is still readable but not replayed after restart (8.749333ms)
+✔ AC-GC-001 complete rounds get smaller on follow-up and before native resume (28.527791ms)
+✔ AC-GC-002/3 ordinary host context survives a model switch without forwarding file metadata to guests (25.804792ms)
+✔ AC-GC-002 redact complete credential values before taking excerpts or branching (17.169ms)
+✔ AC-GC-001 keep the original main task as well as constraints before and after the first invitation (143.521042ms)
+✔ AC-GC-001/2 direct questions in a child do not evict the parent task at the 18-message boundary (21.880042ms)
+✔ UX-08 结束后保留位置，重新邀请只共享确认的新议题，重启和点名也不会带回私聊 (56.775916ms)
+✔ UX-08 分支副本不显示群聊结束，原名单不包括移除的成员 (0.277875ms)
+✔ UX-08 新讨论中断后，后续点名仍隔离上一次群聊和仅向主持发送的内容 (26.381917ms)
+✔ AC-BOT-008 同一模型的主持和嘉宾按稳定 ID 点名，普通模型别名不唤醒 Bot (1.715125ms)
+✔ AC-BOT-008 受限群聊按 Bot 署名，重启保留历史，点名只调用一位，公开内容不带角色配置或记忆 (36.937833ms)
+✔ AC-BOT-008 主进程按可信资料拒绝冒名、降级、越权点名及私聊协作 (11.4525ms)
+✔ AC-BOT-008 运行中停止、资料变更或切换同型号主持后，迟到的 Bot 回答不落盘 (25.830375ms)
+✔ AC-BOT-008 Bot 改名后保留历史作者，移除只影响对应 ID (24.638875ms)
+✔ AC-BOT-008 适配器边界只收到本次 Bot 的职责、纯型号和受限工具权限 (20.17125ms)
+✔ AC-BOT-008 首次写盘期间忙碌，失败后解锁，邀请候选只带公开身份且过滤归档 (8.032083ms)
+✔ AC-BOT-008 保存 request 时读取真实工作区，不回滚群聊尾标或误停讨论 (1540.757458ms)
+✔ AC-BOT-008 保存 plan 时读取真实工作区，不回滚群聊尾标或误停讨论 (1098.488209ms)
+✔ AC-BOT-008 刷新流式记录或连续写盘也不回滚，写盘失败后可读取已提交快照 (472.637333ms)
+✔ Preview navigation is limited to the current loopback origin (1.1525ms)
+✔ Preview manager creates a sandboxed view and rejects external windows/navigation (1.651209ms)
+✔ Static Preview registers its partition handler before load and pins the opaque host (1.606667ms)
+✔ Preview manager reuses the same tab session and closes it by tab without touching Runtime (1.087791ms)
+✔ Preview navigation moves only when browser history allows it (2.253333ms)
+✔ Preview reload reports loading then ready and clears degraded state (0.274583ms)
+✔ Preview returns to ready after an in-page navigation that never finishes a load (10.473958ms)
+✔ Preview bounds conversion clamps invalid viewport coordinates (3.212333ms)
+✔ Preview callbacks from an old generation cannot overwrite a replacement (9.329042ms)
+✔ Preview reload rejection from a replaced session cannot mark the active session failed (6.135875ms)
+✔ Closing a tab while create is loading leaves no delayed Preview session (27.331458ms)
+✔ Preview can publish loading immediately and reports readiness asynchronously (1.272792ms)
+✔ Preview load timeout becomes a recoverable failed state (6.3455ms)
+✔ Next Turbopack config conflict retries through the scoped webpack compatibility switch (2.109541ms)
+✔ Project Runtime root is derived from the project and rejects a canonical symlink escape (1.82775ms)
+✔ Local App runtime accepts only loopback readiness URLs and filters env (1.482375ms)
+✔ Local App inspect validates package and lock/node_modules facts without running code (55.078709ms)
+✔ UX-15 inspection distinguishes a standalone page without opening it or preparing dependencies (8.917333ms)
+✔ Runtime supervisor starts with dynamic port, emits scoped events, and stops idempotently (7.605625ms)
+✔ Runtime supervisor fails bounded readiness without treating a live process as running (31.988875ms)
+✔ Early bridge/child exit keeps process-exited at start phase and never signals an exited PID (4.388959ms)
+✔ IPC disconnect only cleans the bridge-owned npm subtree and leaves an external same-directory process alive (1235.3785ms)
+✔ development takeover terminates only the process holding this project Next lock (851.7565ms)
+✔ Normal stop, stopAll, and repeated stop release the bridge-owned subtree (388.675583ms)
+✔ Runtime manager restart preserves every consumer and the root lease until the last release (11.495583ms)
+✔ Runtime manager definition root change stops old process and starts with new cwd (5.141042ms)
+✔ Runtime preparation digest persists across supervisor instances and reruns ci after lock change (16.4305ms)
+✔ Runtime conservatively runs npm ci when lock digest record is missing despite node_modules (5.493584ms)
+✔ Runtime manager lends a live same-root Runtime instead of spawning a second one (7.023667ms)
+✔ Runtime stop invalidates the generation before a later start (5.271ms)
+✔ Development to static transition stops the old supervisor before replacing the runtime map (53.345291ms)
+✔ Static to development transition revokes the active preview without deleting the artifact (34.324208ms)
+✔ static restart paints last-good first and then marks it stale when source fingerprint changed (53.922542ms)
+✔ Controlled fixture runs through npm run dev, dynamic readiness, and bounded stop cleanup (996.167125ms)
+✔ Controlled fixture fail mode reports a stable stderr error and exits non-zero (76.020583ms)
+✔ Controlled fixture slow mode stays alive without listening and exits cleanly on SIGTERM (191.53075ms)
+✔ Controlled fixture default page exposes bridge and Preview security controls without external resources (0.422292ms)
+✔ Running-process crash uses bounded recovery without changing generation (5.846667ms)
+✔ Runtime manager shares one same-root instance between a Workspace Tab and the project Runtime (8.285584ms)
+✔ Runtime manager keeps a shared root alive until the last borrowed consumer releases (18.204625ms)
+✔ Runtime manager borrows a live same-root Runtime without ever spawning one (8.291042ms)
+✔ failure reason names a busy port and skips stack fragments (0.442417ms)
+✔ MCP selected roots, global off, rename and recreation never transfer stale permissions (28.165792ms)
+✔ MCP credentials stay out of settings, renderer and cache, including legacy migration (25.475083ms)
+✔ MCP test snapshots use a non-reversible configuration digest and a changed config invalidates it (4.349084ms)
+✔ MCP import is a local allowlist preview, never imports identity, trust, scope or policy (1.754625ms)
+✔ MCP current connection follows the active turn and never inherits a previous green light (0.82475ms)
+✔ MCP availability and manual test history stay independent across scope and model changes (0.68975ms)
+✔ MCP a matching cached test cannot disguise live failures, no support, or different config (0.854791ms)
+✔ MCP stale writes, changed launch arguments, dropped grants and disallowed projects stay isolated (10.333583ms)
+✔ MCP an unavailable vault never erases legacy config or blocks unrelated project reads (2.09425ms)
+✔ MCP long public hostnames keep their template while signed paths and query strings are protected (1.066333ms)
+✔ MCP a changed source drops extra project grants and implicit credential transfers but keeps denials (11.140458ms)
+✔ MCP a hidden server keeps its off switch when visible tools change, stale project writes fail closed (11.063583ms)
+✔ MCP conflicting legacy services migrate once with distinct IDs, scopes, secrets and policies (5.111ms)
+✔ MCP incompatible old names pause without locking unrelated saves or applying a modified old record (7.360166ms)
+✔ MCP fixed examples show human-readable fields and keep arbitrary links out (15.044917ms)
+✔ MCP signing into a new account drops extra project grants and preserves stops while renewing the same account does not (22.698375ms)
+✔ MCP a malformed older URL cannot block migration or appear in plain settings (1.881542ms)
+✔ MCP http negotiates, lists all pages and closes (238.092458ms)
+✔ MCP sse negotiates, lists all pages and closes (43.481375ms)
+✔ MCP stdio test and chat use same cwd, paginated list and real tool (220.0085ms)
+✔ MCP no raw error echo, 401, cancellation and timeout are distinct (134.939917ms)
+✔ MCP OAuth dynamic client, state, PKCE, refresh and user cancellation (93.98775ms)
+✔ MCP echoed resolved environment credentials and signed-URL parameters stay out of probe and host response (38.318125ms)
+✔ MCP service follows the explicit challenge, checks callback state, renews on 401 and blocks stale grants (107.026625ms)
+✔ model picker excludes providers that have no configured credential (67.240833ms)
+✔ model picker includes models from configured providers (12.607ms)
+✔ settings editor exposes the primary model used by runtime and connection tests (0.402125ms)
+✔ AC-HARNESS-006/007 legacy Claude and same-name CLI picks keep separate bindings (15.025625ms)
+✔ local model provider preset ids are unique (0.397709ms)
+✔ preset catalog normalization rewrites duplicate ids before rendering (88.424584ms)
+✔ settings page does not fetch remote provider presets by default (0.240542ms)
+✔ AC-OMNI-003: only the allowed view of the current bridge turn leaves the renderer (0.954583ms)
+✔ AC-OMNI-004: only exposed pairs and typed user parameters are accepted (0.929375ms)
+✔ AC-OMNI-005: a named pointer must be unambiguous after spoken-word normalization (284.783334ms)
+✔ AC-OMNI-006: candidate sets are bounded and atomic (0.785ms)
+✔ AC-OMNI-002/005: a loading home panel can update without redirecting a named task card (32.281958ms)
+✔ AC-OMNI-008: pending, uncertain and failed execution never look successful (0.504416ms)
+✔ AC-OMNI3-006: only visible confirmation fields are allowed, and the actual bound target is verified privately (152.520959ms)
+✔ Omni intent resolver runs Claude CLI in side-effect-free mode (2.878917ms)
+✔ system.openApp uses argument-vector open without shell interpolation (0.691583ms)
+✔ system open commands keep safe local fallbacks and SDK-resolved open-ended actions (1.675625ms)
+✔ AgentOS consumes one published OmniUI SDK and only its public Bridge entry (57.154583ms)
+✔ AgentOS voice and text commands cover visible pages and shell modules (8.223125ms)
+✔ settings.describe executes model and control summaries from the interaction snapshot (675.930167ms)
+✔ AgentOS configured Omni rules resolve settings summary and coverage questions (83.332042ms)
+✔ AgentOS Omni answer audit resolves questions into voice-window messages (811.649333ms)
+✔ High-value AgentOS controls register explicit Omni semantics with i18n labels (8.357958ms)
+✔ Settings, search, transcript, and utility controls expose explicit Omni-safe labels (3.6675ms)
+✔ All TSX native controls expose Omni semantics or semantic refs (651.880292ms)
+✔ All TSX custom interactive controls expose Omni semantics or semantic props (523.640292ms)
+✔ Omni coverage summary matches the TSX control audits (346.006667ms)
+✔ Remaining Omni manual-only scenarios keep acceptance and source readiness evidence (6.634542ms)
+✔ Voice command window has isolated route, shortcut, and request/result IPC (2.523583ms)
+✔ Voice command auto route separates commands, Agent tasks, and answers (13.388792ms)
+✔ Voice command window state handles final edits and recoverable speech failures (13.96225ms)
+✔ Speech recognition routes events to the active consumer window only (1.103083ms)
+✔ AC-OMNI3-003: the SDK ignores a late blur, late focus and old page events without losing the next generation (3.038375ms)
+✔ D4 authorization is checked before installation and checked again before code runs (39.930333ms)
+✔ D4 rejects unmatched, unpinned, linked, and superseded manifests before invoking npm (260.637167ms)
+✔ D4 real npm ci loads a locked dependency without network or install scripts on first start and restart (2432.613042ms)
+✔ IPC isolates instance data, concurrent calls and environment; rejects oversized inputs and results (129.374291ms)
+✔ invalid releases fail before ready; a later crash rejects callers and only notifies the host once (297.694917ms)
+✔ revocation aborts an unresponsive startup before the backend handle is returned (161.727041ms)
+✔ revocation releases pending requests and terminates the entire supervised group (101.42ms)
+✔ checks approval again after launch even without an explicit cancellation signal (297.051042ms)
+✔ AC-APP-021 only active jobs appear, newer notices win and a disposed sidebar never requests more (32.526458ms)
+✔ AC-APP-021 stop only the selected job once, retain failed rows, and recheck after cancellation (73.058084ms)
+✔ AC-APP-021 closing a dialog restores focus, including when the last build ends (11.685875ms)
+✔ AC-APP-021 distinguish same-project requests by public selection before stopping (6.344334ms)
+✔ AC-APP-002/003 records a redacted diagnostic and successful rebuild, preserving a hand-authored file (8.259583ms)
+✔ AC-APP-006 dependency preview distinguishes added, updated and removed packages and Python lock changes (1.253916ms)
+✔ Web builds assets and CSS, injects only public SDK groups, and propagates host errors (175.578208ms)
+✔ Web build resolves only restored code/assets and fails closed on stale authorization (206.140625ms)
+✔ Builds CJS/ESM handlers from multiple files; background returns metadata for large JSON, foreground keeps 1 MiB (1856.455083ms)
+✔ Real npm locks do not mix, default-denied scripts, installed cache is independent of runtime edits (5273.30275ms)
+✔ Approval for lifecycle scripts is explicit, and cancellation cannot publish a partial install (1113.661166ms)
+✔ Web @agentos/ui bundles the host component and styles using the app’s pinned React (1562.384041ms)
+✔ Incomplete cache receipts are rebuilt, and invalid backend locks abort before running client scripts (1465.055416ms)
+✔ An interrupted download identifies the locked package and can be retried without a cache hit (1465.117125ms)
+✔ AC-APP-002/003 the catalog explains both formats and hands build and high-risk actions to the host (1.134833ms)
+✔ AC-APP-003 new templates ship the host API, existing hand edits are neither overwritten nor used for compilation (11.74475ms)
+✔ AC-APP-020 all SDK declarations, five presentation modes, the headless guide and the old starter compile together (2884.566708ms)
+▲ [WARNING] Duplicate key "loaded" in object literal [duplicate-object-key]
+
+
+
+
+
+
+
+
+
+
+
+▲ [WARNING] Duplicate key "loaded" in object literal [duplicate-object-key]
+
+
+
+
+
+
+
+
+
+
+
+✔ AC-APP-001 only exposes capability labels and app-authorized project threads (24.265583ms)
+✔ AC-APP-012 model and local skill use approved text snapshots in the tool-free adapter (23.688292ms)
+✔ AC-APP-015/017 Bot public answer stays in one real thread, opening it never resubmits (45.018709ms)
+✔ AC-APP-013 history and tools require independent grants and never expose hidden content (44.395208ms)
+✔ AC-APP-018 one-shot result transfer is confirmed once and does not issue another model call (20.810375ms)
+✔ AC-APP-023/024 archived, foreign, private, invalid and changed targets fail closed (77.48875ms)
+✔ AC-APP-021 app cancellation also terminates its broker projection (19.94975ms)
+✔ native cancellation targets only the corresponding text-only request (7.311458ms)
+✔ tool-enabled chat sends via broker only after explicit approval and observes exactly its own reply (136.494917ms)
+✔ host picker discloses only the chosen ordinary chat, never its history or private targets (26.440083ms)
+✔ host picker cancellation, forged result, stale title and changed project do not make titles discoverable (10.3015ms)
+✔ native choice pagination uses inert numbered actions and always defaults to cancel (1.305541ms)
+✔ transferring a non-default model result preserves the model on the native chat and follow-up (13.82875ms)
+✔ history filters hidden compaction receipts, local paths and control-plane records (3.921833ms)
+✔ only approved discussion speech is visible for an SDK group bound to a host Bot (8.1555ms)
+✔ an empty group cannot be opened as an ordinary chat before its first public message (12.084416ms)
+✔ a queued native stop takes precedence over a later queued text completion (5.139709ms)
+✔ approved native chat observes permission waits and stops the exact run without exposing inputs (131.90575ms)
+✔ revisions while approving and late replies from archived Bot profiles fail closed (8.249125ms)
+✔ structured final answers replace preliminary text and native diagnostics remain private (5.735208ms)
+✔ AC-APP-001/013 real registry + real broker: no unapproved title, host picker allowed, follow-up returned on same thread (12.316375ms)
+✔ AC-APP-018/022 registry transfer/restart with explicit model and native opening failure retains exactly one seed (13.208792ms)
+✔ AC-APP-015/021 Bot followup uses Bot identity, enables native cancellation and survives registry restart (37.211666ms)
+✔ COLLECTION_ITEMS defines the exact 20 ordered reading/writing collection projects (2.360125ms)
+✔ imports all 20 collection projects cleanly without mutating any source directory (51.009125ms)
+✔ UX-16 imports 19, fills only HCI and then imports nothing, with all sources unchanged (181.765125ms)
+✔ UX-16 checks each dependency, including both ontology folders, and skips duplicates first (0.353417ms)
+✔ normalizes a symlinked collectionRoot parent while accepting reversed writing permissions (11.507959ms)
+✔ parseWorkspaceCommand strictly validates collectionRoot and leaves ordinary configure intact (8.194166ms)
+✔ prepareProjectSpace rejects privilege escalation, forged manifests, and path mismatches (27.084ms)
+✔ prepareProjectSpace rejects symlink escapes on slug dir, .agentos dir, source files, and external aliases (12.387125ms)
+✔ applyWorkspaceCommand atomically rejects duplicate imports and name/path/appId conflicts without altering existing projects (7.937125ms)
+✔ folder IDs distinguish equal names and only return ordinary visible UTF-8 data (71.29575ms)
+✔ file edits require confirmation, preserve concurrent changes and do not recreate deleted files (70.098208ms)
+✔ file edits reject parent substitution, expired grants, and two writes against the same original (16.607416ms)
+✔ storage is atomic across sessions, bounded, JSON only and reopens without losing concurrent keys (248.802458ms)
+✔ read-only SQLite accepts a single SELECT and rejects filesystem functions, database side effects and oversize results (175.827959ms)
+✔ SQLite cell updates need exact original, explicit consent, a complete backup and no side effects (548.549833ms)
+✔ SQLite rejects triggers, virtual targets, aliases shadowing rowid, cascading keys and changed values (117.771667ms)
+✔ SQLite exclusive locks fail cleanly and are never bypassed using stale snapshots (633.467208ms)
+✔ WAL reads and backups include committed rows that have not yet been checkpointed (163.481792ms)
+✔ storage and backup paths refuse redirection or corrupt data without replacing it (90.829291ms)
+✔ revoke before commit rolls back a prepared SQLite update and releases the lock (138.773708ms)
+✔ a broad folder grant cannot reach host grants or directly attached application sources (28.827959ms)
+✔ SQLite rejects a named external-file virtual table before a SELECT or update can run (59.828875ms)
+✔ row and byte caps reject partial results, long queries terminate and the same database can be reopened (4090.157958ms)
+✔ AC-APP-025 · real broker and group engine publish only this round, autonomous selection, public outputs and combined usage (39.660792ms)
+✔ AC-APP-026 · decline and preflight failures send nothing; invalid selections never become a group (13.101917ms)
+✔ AC-APP-026 · stale member after consent or host selection blocks dispatch (2.314541ms)
+✔ AC-APP-027 · named followup keeps the thread, skips selection and moderator, does not return past or share private lines (23.158417ms)
+✔ AC-APP-028 · partial reply survives a failed guest; selection counts towards budget (18.299875ms)
+✔ AC-APP-028 · stop during selection or an active turn cancels only that round (49.322958ms)
+✔ AC-APP-026/027 · excluding a guest while consent is pending invalidates a same-tail approval (20.103875ms)
+✔ AC-APP-028 · host selection and end-of-turn limits stop before starting more work (25.816791ms)
+✔ AC-APP-027/028 · same-thread concurrency cannot steal the active round or block native stop (32.216292ms)
+✔ AC-PAPP-009 private page preferences never share guest storage, even after reopen (1763.722333ms)
+✔ AC-PAPP-003 canonical folders, old Runtime, offline folder and detach keep sources and folder IDs intact (10.811542ms)
+✔ AC-PAPP-004/006 reject linked source, unsupported versions, missing locks and changed cached releases (17.871708ms)
+✔ AC-PAPP-004 shared source has independent grants and storage, stale sessions and forged calls are denied (782.268375ms)
+✔ AC-PAPP-004 stop survives a restart, revoke forces fresh approval, denial keeps the app off (1710.929917ms)
+✔ AC-PAPP-005 importing the same application ID from a new location authorizes the selected release (2000.034333ms)
+✔ AC-PAPP-005 a broken relocation preserves the old version and discloses its actual source (1499.588417ms)
+✔ AC-PAPP-006 real worker rejects incompatible TypeScript, imports, native HTML, custom colors and unsupported manifests before trust (4124.292584ms)
+✔ AC-PAPP-006 accepts application history fields without exposing browser history (561.304625ms)
+✔ AC-PAPP-005 approval races cannot publish edited bytes or a superseded development session (1405.723458ms)
+✔ AC-PAPP-002 returning to a project while its worker compiles does not cancel the development save (1308.843542ms)
+✔ AC-PAPP-002 a background build failure is shown once on the correct home, even if the first mount was interrupted (1231.6955ms)
+✔ AC-PAPP-003/004 a folder change keeps the pending version but requires new authority before it can run (1907.686833ms)
+✔ AC-PAPP-005 retry reads repaired source after the very first Node boot failed (2022.372084ms)
+✔ AC-PAPP-002/005 only ready commits a release, render failure recovers, rollback preserves data and unpublished source (3717.601ms)
+✔ AC-PAPP-004/005 trusted Node is never started before approval, backs up before upgrade and falls back after boot failure (4994.658459ms)
+✔ AC-COL-02 an approved reading grant is tied to its actual data directory across restarts (2171.800917ms)
+✔ AC-COL-02 active writing sessions and pending confirmations never follow a replacement (812.157625ms)
+✔ AC-COL-02 existing trusted releases acquire one baseline without another authorization dialog (1657.979584ms)
+✔ AC-COL-02 offline extras preserve a verified identity, but never enroll a new disk silently (546.362583ms)
+✔ AC-COL-02 first approval with an offline root allows healthy roots only until reconfirmed (560.792ms)
+✔ AC-COL-02 stopping preserves directory consent, revocation and reauthorization clear it (413.273ms)
+✔ AC-COL-02 publishing checks the confirmed data roots, rollback keeps each version’s consent (876.094625ms)
+✔ AC-COL-02 malformed directory grants are not mistaken for an old release (577.349708ms)
+✔ AC-COL-02 ordinary SDK projects keep their existing path-based release behavior (459.072834ms)
+✔ AC-COL-01 all shipped projects reuse the exact checked script and still require consent (1770.980083ms)
+✔ AC-COL-01 edits, extra sources and permission changes still pass through the regular compiler (2046.917125ms)
+✔ AC-APP-006/024 api:2 detects replacement of the same primary path before consent and in background (2.51725ms)
+✔ AC-APP-006/024 api:2 detects replacement of the same extra path before consent and in background (0.940583ms)
+✔ AC-APP-006/024 api:2 detects replacement of the same source path before consent and in background (1.300708ms)
+✔ AC-APP-006 api:2 uses the actual cached release origin and keeps version grants independent (3.842125ms)
+✔ AC-APP-024 known api:2 material or app sources can be offline, replacement requires a new grant (4.824625ms)
+✔ AC-APP-024 a root first observed offline is not automatically enrolled on connection (0.698125ms)
+✔ AC-APP-024 unavailable primary and linked replacements cannot be used as offline materials (4.610416ms)
+✔ AC-APP-024 api:2 cannot reuse missing, legacy or revoked proofs, even with no extra folders (2.500084ms)
+✔ AC-APP-033 api:1 keeps ordinary path grants and legacy reading collection enrollment (0.84825ms)
+✔ AC-PAPP-010 switching projects preserves newest private draft, then releases old session (1.042875ms)
+✔ AC-PAPP-010 failed draft cannot prevent a later save or clearing a draft after saving the article (0.176791ms)
+✔ AC-PAPP-009 only private snapshots are drained, never file writes, publication or guest storage (0.121334ms)
+✔ AC-PAPP-009 keep the latest selected day and independent metric before reopening a project (0.171917ms)
+✔ AC-APP-014 duplicate submission, public cursor, cancellation wins over late reply (7.788ms)
+✔ AC-APP-017/018 concurrent open creates one thread, followup stays with original bot, no resubmission (12.001042ms)
+✔ AC-APP-022/023 only public results survive reopening and abandoned tasks become interrupted (12.70775ms)
+✔ AC-APP-013/024 deny missing permissions, unowned runs and unrecognized group threads (3.19825ms)
+✔ AC-APP-014 failure and explicit retry use distinct ids and stable business key (6.93275ms)
+✔ AC-APP-013 requested thread is not discoverable before consent or after refusal (3.126041ms)
+✔ AC-APP-018 keeps the chosen model and the newly created thread if the window needs another try (2.6595ms)
+✔ AC-APP-014/017 approval events survive a fast turn, reconnect and bounded cursor reads (1.405333ms)
+✔ AC-APP-023 interrupted roots require an explicit identical input, no input is persisted (3.307125ms)
+✔ AC-APP-015/017/023 a lost receipt does not repeat the turn and resuming a followup never replays the root (9.066875ms)
+✔ AC-APP-013/014 no caller-only subject fields, bounded entries and progress do not duplicate previous files (165.125ms)
+✔ Unknown service, invalid method, missing binary and unpinned requirements fail before execution (60.823209ms)
+✔ Do not connect to or kill the occupant of a declared managed port (118.26175ms)
+✔ Refuse redirects from loopback; preserve the external service after stopping (21.137ms)
+✔ Run a real CLI on stdin with an allowlisted environment; do not print sensitive stderr (218.147917ms)
+✔ Python uses a per-service virtual environment and reuses its complete installation (370.828125ms)
+✔ Use all explicitly locked wheels in an isolated Python environment (4297.681166ms)
+✔ Managed server responds only after healthy; stop it on dispose and recover on retry (957.026083ms)
+✔ Cancelling or revoking a running CLI stops later work (2868.486375ms)
+✔ Large results are chunked, scoped to one app, expire, and stop being readable after revocation (31102.545583ms)
+✔ A different process responding between the port check and startup receives no business content (317.801709ms)
+✔ Diagnose missing imports on a real Python subprocess without disclosing stderr or sources (274.260333ms)
+✔ A managed Python HTTP service also identifies missing imports without returning file paths (376.8085ms)
+✔ Pip diagnostics only name declared packages, classify common failures and bound log retention (0.839583ms)
+✔ project home, empty + thread, history and restart use the selected navigation target (1.546792ms)
+✔ a broker refresh preserves the app binding and a zero-message thread is selectable (0.373625ms)
+✔ a disconnected app remains selectable for repair instead of displaying a different project (0.090334ms)
+✔ the shell retains an old chat cwd through redacted snapshots and checks it independently of the primary (0.845291ms)
+✔ a stale disk check cannot overwrite a reconnect or a different conversation (3.342875ms)
+✔ the scoped window uses the selected chat flag and keeps primary checks for a new chat (0.716916ms)
+✔ switching primary preserves app source, existing thread cwd and restores the default home on request (1.321291ms)
+✔ the settings form distinguishes creation, development, local import and recovery (13.036584ms)
+✔ api:1 preserves historical source digests, limits and the original permissions only (24.148042ms)
+✔ api:2 native retains the original client entry and may bind SDK + multi-file backend (19.25175ms)
+✔ AC-APP-004/005 web snapshots preserve binary bytes; cache, models and user data are separate (32.897708ms)
+✔ AC-APP-004 multiple service sources are included, manifests use canonical paths (14.300667ms)
+✔ AC-APP-006 api:2 requires explicit, consistent entry point, mode and paired manifests (29.920208ms)
+✔ AC-APP-007/008 only exact HTTPS origins are accepted (7.9985ms)
+✔ AC-APP-029/030 invalid executable paths, services, host names and ports are rejected (17.008917ms)
+✔ AC-APP-004/005 rejects build configs, links, invalid text and oversized files (15.508209ms)
+✔ writeSnapshot rejects escaped paths, existing files and linked parent directories (4.438833ms)
+✔ AC-APP-004 api:2 permits larger projects with explicit file and folder limits (35.267875ms)
+✔ AC-APP-005 a failed cache write never publishes an incomplete version (6.368875ms)
+✔ api:1 limits server snapshots to the historical entry and package files (2.830458ms)
+▲ [WARNING] Duplicate key "loaded" in object literal [duplicate-object-key]
+
+
+
+
+
+
+
+
+
+
+
+▲ [WARNING] Duplicate key "loaded" in object literal [duplicate-object-key]
+
+
+
+
+
+
+
+
+
+
+
+✔ task catalog is projected from enabled tools and local skills only (40.821583ms)
+✔ confirmed text uses the reviewed skill snapshot, no ordinary thread, tools, or inherited cwd (9.850708ms)
+✔ rejects unknown operations, bad prompts, unapproved calls, invalidated models and preflight failures (5.705291ms)
+✔ only one confirmation is pending and a late approval cannot outlive a page (2.68175ms)
+✔ task previews, cancellation, errors and retries are isolated by session (7.121458ms)
+✔ tool attempts fail closed in the host text-only turn and disposal during preflight prevents dispatch (8.589833ms)
+✔ history and reply lengths are bounded, final tasks cannot be cancelled into other states (5.976667ms)
+✔ explicit skill arguments support quoting, literal dollar signs and bounded expansion (24.45025ms)
+✔ AC-APP-021/022 native: page lifetime does not own work; shell can stop while away (897.053084ms)
+✔ AC-APP-021/022 web: page lifetime does not own work; shell can stop while away (204.48525ms)
+✔ AC-APP-006/007 v2 decline permissions before any build or app hooks (1.492459ms)
+✔ AC-APP-008 web callbacks only accept allowed methods after ready, dispose on revoke (50.058459ms)
+✔ AC-APP-005/010/031 server multi-module, large result reference and recovery after build error (383.782708ms)
+✔ AC-APP-017/024 only the active version can follow up, before and after candidate readiness (113.244875ms)
+✔ AC-APP-006/024 replacing a source directory cannot reuse its approved runtime or results (125.596292ms)
+✔ AC-APP-006/007 decline extra permissions and reject source edits while waiting (6.436792ms)
+✔ AC-APP-001/029 an approved native service chain works via the same Web SDK and leaves the external API alive (579.592125ms)
+✔ AC-APP-002/005 only development builds write a receipt for the first usable frame or its failure (191.466125ms)
+✔ AC-APP-021 background tasks show only public selection labels alongside their project (58.76325ms)
+✔ AC-APP-021/022/031 short calls and public progress stay responsive during a background export over 1 MiB (31508.861375ms)
+ℹ {"durationMs":31249,"shortCallMs":1,"bytes":1048579,"statusAtShortReply":"running"}
+✔ Web page uses an isolated session and cannot open external windows, navigate, download or request device access (7.480625ms)
+✔ Web assets pin the private host, MIME, CSP and the release directory (34.189333ms)
+✔ mount and SDK wait for first render AND host acceptance, then stay bound to this page (7.16725ms)
+✔ private and malformed SDK calls stop before host dispatch (6.577708ms)
+✔ SDK limits concurrent calls, body size and replay when the parent window closes (16.714625ms)
+✔ overlay hides, resize clips at content edge and unmount releases active requests (2.87125ms)
+✔ disposal before readiness wakes pending requests and ignores late events (3.755958ms)
+✔ uncaught script errors stop a partial first render before the ready callback and SDK dispatch (7.752458ms)
+✔ a rejected candidate and a crashed renderer both close once and never commit late (6.397833ms)
+✔ renderer clips the viewport, hides for shell overlays and resumes without a new mount (1.794375ms)
+✔ AC-APP-027 the independent window names one approved current group member only (2.967ms)
+✔ AC-APP-017/024 stale route, project change, busy broker, revoked app and stale run do not resubmit (0.51725ms)
+✔ AC-APP-017/027 only window receipts are projected and long drafts never submit (0.991666ms)
+✔ data card thread is durable and submits with its card customization mode (3.167541ms)
+✔ external unread cursor rebuilds from durable website receivedAt and rebroadcasts without a save (0.639333ms)
+✔ broker serializes concurrent mutations and advances durable revisions (0.76825ms)
+✔ broker external scheduler takes the shared lock before its first read in both cross-writer orders (8.440083ms)
+✔ broker projects the minimal project summary without exposing its path (0.590333ms)
+✔ broker projects durable threads through one redacted snapshot projector for reads and broadcasts (0.896833ms)
+✔ broker owns fork, archive, pin, model, review, and edit-resubmit mutations (2.744417ms)
+✔ broker resolves prompt owners through presence candidates and failsover without durable writes (3.025542ms)
+✔ broker rewinds only from durable diff state and folds exactly one safe result (1.704584ms)
+✔ explicit pin remains idempotent when its timestamp is zero (0.435584ms)
+✔ AC-APP-033 a legacy app command inherits the trusted project model and prepares it before submit (0.767916ms)
+✔ AC-APP-033 an unavailable project default fails before creating a command thread and does not override SDK choices (0.796542ms)
+✔ broker rejects a second active submit without cancelling and permits another thread (0.498958ms)
+✔ broker routes only registered requests, fences terminal events, and counts unknown requests (0.959917ms)
+✔ broker keeps a visible failed thread, does not restore live runs, and preserves prompt state when answering fails (1.057458ms)
+✔ broker persists website source and submits only durable runner authority fields (0.634667ms)
+✔ broker fences old generations while allowing a same-thread replacement run (0.66375ms)
+✔ stale-generation prompts do not keep edit, archive, or model mutations busy (0.637417ms)
+✔ thread mutations enforce durable ownership, allow archived forks, and fence stale routes (0.602417ms)
+✔ edit reset is atomic and submit failure retains only the edited transcript plus a visible failure (0.327417ms)
+✔ model reset and explicit submit reset are atomic while same model is a true no-op (0.433416ms)
+✔ submit derives titles only for an untouched default thread (0.770208ms)
+✔ concurrent thread mutations retain both updates and missing diff review is a no-op (0.317708ms)
+✔ broker queues snapshots behind saves, uses collision-resistant default ids, and rejects missing paths (0.772875ms)
+✔ broker maps accepted and terminal runs into the RuntimeEditCoordinator snapshot (16.631792ms)
+✔ broker supplies the authoritative projectId alongside the project-root cwd (0.183ms)
+✔ broker emits the Runtime prompt flag only from Main-derived run context (0.925417ms)
+✔ ephemeral runtime-edit rebroadcast fresh-reads without saving or advancing workspace revision (15.749333ms)
+✔ mid-run deltas stage in memory and only the terminal event commits durably (1.359666ms)
+✔ a store without the staging seam keeps saving durably on every event (0.240916ms)
+✔ broker preserves SDK final answer separately from accumulated assistant streaming content (0.292666ms)
+✔ skill execution creates a durable managed thread, submits and can be cancelled (0.298375ms)
+✔ switching backend via setThreadModel injects prior transcript handoffContext on next submit and stops once new session starts (3.302333ms)
+✔ AC-HARNESS-005/006 stale catalog cannot move a disabled binding or overwrite its history (0.812208ms)
+✔ AC-HARNESS-013 handoff budget includes the truncation notice (100.356542ms)
+✔ AC-HARNESS-006 historical Claude session without a pick requires explicit backend change (0.406166ms)
+✔ AC-CLI-006 managed work is rejected before writing the prompt if the original tool is missing (0.353541ms)
+✔ AC-REC-6 project model snapshot, effort-only change and default reset do not discard CLI session (0.669166ms)
+✔ AC-PAPP-003 project-window snapshots disclose only per-conversation directory availability (32.464292ms)
+✔ AC-PAPP-003 existing conversations keep cwd, new conversations use the primary folder and ignore client paths (5.651375ms)
+✔ AC-PAPP-003 a detached conversation fails closed on submit, edited replay and rewind, without changing history (3.9845ms)
+✔ AC-PAPP-003 offline or redirected folders never expand the CLI grant or resume a stale session (5.354875ms)
+✔ AC-PAPP-002/003 only an idle project can drop its CLI cache, and app projects never start website development in chat (2.851875ms)
+✔ AC-PAPP-003 rewind keeps the original cwd and fails closed when a change leaves the attached folders (7.074833ms)
+✔ AC-BOT-003/007 私聊只用主进程定位的工作目录，支持首启和多线程，普通创建/跨角色/分支不能绕过 (4.655542ms)
+✔ AC-BOT-004/005/006 项目切换同型号身份保留一个线程、公开历史和署名，剥离摘要，重发及切回通用恢复模型 (2.964208ms)
+✔ AC-BOT-005/009 已停用、归档、固定型号漂移和群聊忙时拒绝错误身份，显式重新绑定后可用 (1.166084ms)
+✔ AC-BOT-008 群聊复核主持身份，按 ID 留参与记录，同型号不混入普通模型或私有记忆 (3.134791ms)
+✔ AC-BOT-005/007 项目弹窗不能启动、重提、改型号或复制角色，主窗口分支只沿用公开历史 (1.309125ms)
+✔ AC-BOT-005 固定 dsh 的编辑重发在握手失败时保留原文，未授权窗口不触发握手 (0.674542ms)
+✔ AC-BOT-005/007 回滚检查助手、窗口和会话归属，切换身份后旧检查点永久失效 (1.317709ms)
+✔ AC-BOT-007 复制到其他线程的旧会话句柄不会被恢复，即使两边型号和身份相同 (1.389583ms)
+✔ AC-BOT-007 队列中重新核对 Bot 身份，副窗口不能审批、终止、改写或归档，主窗口仍可正常操作 (0.937042ms)
+✔ production flag defaults on, supports an explicit rollback, and handler map registers once (50.695458ms)
+✔ composition rolls back handlers and preserves ordered window cleanup (14.348709ms)
+✔ project chat error helper preserves the frozen error result contract (65.906167ms)
+✔ Runtime development contract narrows creation source and preserves shared thread base exports (0.544584ms)
+✔ Project Chat contract exposes the Runtime creation command and select-thread client event (0.137083ms)
+✔ pure project chat reducer preserves transcript folding and terminal fences (55.072417ms)
+✔ runner publishes each normalized event once and absorbs sink failures (466.799209ms)
+✔ legacy and broker file search share project lookup, partial results and a path-free response (292.197417ms)
+✔ openProjectPreview is a fixed-project capability with zero collaborator calls for invalid senders (91.981875ms)
+✔ Workspace Tab Chat is main-window-only and forwards only its opaque tab id (99.260541ms)
+✔ Runtime Chat creation is main-window-only and forwards only a validated project id (93.921ms)
+✔ Project Chat IPC rejects unknown, subframe, wrong document, wrong project, and stale capability generation (75.01ms)
+✔ A Preview sender is denied by every project-chat invoke channel (93.29375ms)
+✔ A Runtime development capability is denied by every Project Chat invoke channel (90.1025ms)
+✔ AC-APP-033 scoped commands request the project default from Main, never the supplied model or directory (68.249625ms)
+✔ Project Chat IPC whitelists broker inputs and passes the authorized owner id (58.259416ms)
+✔ IPC derives Runtime prompt authority from the registered sender, never renderer input (67.247625ms)
+✔ Project Chat IPC binds presence and rewind to the authorized capability and frozen DTOs (79.49375ms)
+✔ Project Chat permission initialization persists once, normalizes invalid state, and broadcasts without a workspace mutation (215.620167ms)
+✔ Project Chat permission updates route identical snapshots only to eligible capabilities (142.378916ms)
+✔ Project Chat ownership projection is recipient-specific and never serializes owner identities (56.246792ms)
+✔ unimplemented collaborators and thrown broker operations resolve to redacted errors (151.017666ms)
+✔ Website Binding management is available only to the registered main window (92.908042ms)
+✔ Project Chat channels and preload adapter remain exhaustive and centralized (6.929792ms)
+✔ external unread cursor is project-scoped, validated, and does not persist workspace state (80.401459ms)
+✔ path recovery is limited to the fixed project window capability (72.329834ms)
+✔ preload profile is controlled only by the exact Main additionalArgument (307.5285ms)
+✔ scoped read capabilities authorize every method and project windows retain their fixed project (90.892125ms)
+✔ thread mutation router prioritizes wrong-project authorization over malformed fields (71.09775ms)
+✔ each thread mutation rejects every invalid renderer capability before calling the broker (2054.331125ms)
+✔ thread mutation router drops forged durable thread fields and forwards only frozen DTOs (40.482667ms)
+✔ scoped collaborator outputs are field-projected and do not leak credentials or paths (47.775084ms)
+✔ attachment submit remeasures actual content and rejects invalid content before the broker (166.006125ms)
+✔ scoped project paths and thread status are rejected when collaborator output escapes its scope (67.42ms)
+✔ attachment readers normalize only safe relative paths and filter collaborator selections (66.385625ms)
+✔ folder-qualified mentions expose only a label and id, and forward only a valid source id (53.131292ms)
+✔ UX-11: file search reports incomplete folder coverage without paths or cross-project access (78.550375ms)
+✔ real scoped runtime services remain router-projected and map service failures to redacted errors (79.273084ms)
+✔ AC-SAVE-003: catalog uses the authorized project and only projects model pick fields (58.704958ms)
+✔ AC-PAPP-003 project context IPC carries optional thread identity and refuses raw directories or foreign windows (116.995292ms)
+✔ AC-BOT-007 private chat cannot be registered as a project window, and the sender owns fork/model authority (55.118ms)
+✔ AC-BOT-007 项目副窗口收不到 Bot 审批原文，普通审批保持原有可见范围，控制操作只信主进程窗口身份 (123.890625ms)
+✔ UX-02 draft access is scoped to the host frame and project capability, independent of the web page (66.451834ms)
+✔ AC-APP-027 only the registered project window receives the follow-up adapter and a public projection (192.775583ms)
+✔ AC-APP-027 names exactly one current member and never broadens an invalid request to a normal send (218.28375ms)
+✔ AC-APP-014/024 simultaneous clicks and invalidated scopes cannot publish a second follow-up (97.348917ms)
+✔ AC-APP-019/027 restoring or switching an app view never sends until a current member is explicitly picked (18.346125ms)
+✔ AC-APP-015/024 a Bot reply preserves the exact draft on refusal, interrupted runs and lost grants (6.757791ms)
+✔ AC-APP-014/019 a detached window drops late metadata, returning to a pending draft reconciles once (25.872042ms)
+✔ AC-APP-027/032 the window shows an explicit recipient and app disclosure, with no automatic group pick (77.862292ms)
+✔ AC-APP-015/027/032 scope-specific text limits preserve the draft and reject untrimmed excess before dispatch (291.5445ms)
+✔ AC-APP-032 file actions are only available to native chat; managed follow-ups explain their limit before input (9.717ms)
+✔ AC-APP-014/019 a missing send acknowledgement reconciles only its window receipt, without resending or clearing edits (18.907959ms)
+✔ AC-APP-014 failed or interrupted acknowledgement keeps a retry key until there is a terminal receipt (11.308583ms)
+✔ AC-APP-032 the native Composer retains its attachment menu while app text-only mode blocks files and excess input (94.657791ms)
+✔ pairing projects no nonce or credential, creates only after accepted response, and posts receipt (106.695125ms)
+✔ pairing reject and conflict write no binding (34.157208ms)
+✔ pairing rechecks expiry and leaves no binding (33.462917ms)
+✔ pairing treats same project as idempotent and other project as conflict (65.3065ms)
+✔ pairing storage failure rejects without a receipt credential (26.136042ms)
+✔ pairing rechecks expiry at accept and receipt failure still clears the prompt (46.662333ms)
+✔ pairing cancelAll is idempotent and rejects pending pairing without a binding (17.969667ms)
+✔ pairing FIFO advances exactly one queued envelope after the first rejection (26.316208ms)
+✔ pairing renderer source exposes only the fixed dialog controls and no secret fields (2.407542ms)
+✔ website binding settings uses public projection and a confirmed accessible revoke dialog (0.248625ms)
+✔ presence defaults hidden and selection is capability-bound (90.793625ms)
+✔ presence ranks focused exact thread, current project windows, then main windows stably (30.682542ms)
+✔ UX-14 editor selection survives the same activation but never moves to a different window or generation (18.718375ms)
+✔ Runtime prompt owner is only the visible exact scope and both-generation window (16.612083ms)
+✔ renderer snapshot controller discards duplicates and stale generations, and detects gaps (343.852666ms)
+✔ main Chat routes broker mode through Project Chat APIs and stops renderer workspace saves (1.146208ms)
+✔ main sidebar routes thread and workspace mutations to Main-owned intents (1.056ms)
+✔ Project window reuses the snapshot Chat surface while persisting only local selected thread and draft (0.799959ms)
+✔ Runtime development window uses only the Runtime Chat profile and keeps query identity non-authoritative (0.561625ms)
+✔ Runtime development window reuses the main-window Chat surface instead of hand-rolling one (1.170208ms)
+✔ Runtime rollback gates every allowlisted development entry while preserving ordinary Project Chat (1.669417ms)
+✔ uninitialized Project Runtime is Main-derived and lease-gated before window creation or controlled submit (2.816292ms)
+✔ destructive Runtime ownership changes are busy-fenced, stop before mutation, and invalidate old routes (0.784833ms)
+✔ global search marks Runtime history and opens it through the Main thread resolver (3.634792ms)
+✔ Project Chat enables broker-owned rewind without exposing durable checkpoints (0.498084ms)
+✔ AC-PAPP-003 a late skill or agent catalog cannot replace the selected conversation or reopen on cleanup (29.333334ms)
+✔ AC-PAPP-003 main window status follows the pinned folder and drops a mismatched native command list (3.991541ms)
+✔ runner adapter delegates exactly and reset only calls newThread (297.5655ms)
+✔ scoped services fresh-read durable state and never return settings/status secrets (87.100583ms)
+✔ project and runtime catalogs reflect added and removed models and exclude providers without credentials (69.278583ms)
+✔ attachment reads canonicalize candidates before reader and turn escapes into generic skips (64.852416ms)
+✔ folder-qualified search, preview, tree and attachments use the same current project binding (179.289625ms)
+✔ removed folders cannot complete in-flight searches or reference reads (55.008917ms)
+✔ Runtime scoped services fresh-resolve Project cwd versus Workspace root and fence cross-scope threads (46.676666ms)
+✔ AC-SAVE-003: scoped catalogs refresh project defaults without changing global or workspace defaults (62.23625ms)
+✔ AC-PAPP-006: editing an app exposes the host builder only, without ancestor or global skill discovery (49.439833ms)
+✔ AC-PAPP-003 real slash and @agent suggestions follow the thread rather than a switched primary folder (329.724042ms)
+✔ AC-PAPP-003 late catalog and native status replies are dropped after revocation or a thread move (61.417ms)
+✔ Project Chat view state round-trips isolated merged patches and draft boundaries (185.054291ms)
+✔ Project Chat view state recovers corrupt files and normalizes bounds to visible defaults (47.313083ms)
+✔ Project Chat view state serializes concurrent project writes without losing either project (24.022958ms)
+✔ Project Chat view state keeps the last durable cache on write failure and permits retry (19.1175ms)
+✔ Project Chat window manager reuses same project windows and registers a fixed secure capability before load (435.960917ms)
+✔ Project Chat window cleanup and debounce flush are idempotent without cancelling any run (119.754958ms)
+✔ Closing an already destroyed project window flushes pending state and releases the captured ID once (17.790292ms)
+✔ Project Chat window load failure destroys the failed window and cleans once without lifecycle timeouts (118.742292ms)
+✔ Project Chat window capability registration failure destroys the untracked window once (7.918833ms)
+✔ Project window forwards capability and leaves ordered cleanup to composition (83.566958ms)
+✔ M0-05F keeps Project Chat renderer entry separated from the Main composition flag (0.814042ms)
+✔ UX-11: scoped file search separates same paths, skips Bot homes and keeps available projects on failure (352.053542ms)
+✔ UX-11/12: entering B’s directory pins its project, attached folder and exact subtree until cleared (285.66175ms)
+✔ UX-11/12: a directory filters fuzzy siblings and inconsistent folder IDs even if search returns them (113.709375ms)
+✔ UX-11: abort discards late hits and stops scheduling projects, partial errors never include private text (28.743375ms)
+✔ UX-12: find in an open text preview is literal, case-insensitive and keeps source offsets (3.909833ms)
+✔ Project Content interface routes list, preview, and search through one adapter (2.960125ms)
+✔ Project Content interface returns null when the desktop adapter is unavailable (3.391166ms)
+✔ Project Content search normalizes adapter failures (7.864333ms)
+✔ configured project searches use the scoped bridge and never retry with raw renderer paths (6.26675ms)
+✔ Project Content search session only delivers the latest result (9.100291ms)
+✔ Project Content interface filters change events and balances watch lifecycle (19.102208ms)
+✔ Project Content interface releases a watcher that resolves after disposal (7.047166ms)
+✔ Project Content desktop implementation owns tree, preview, search, and path rules (89.464292ms)
+✔ Project Content desktop implementation emits watched file changes (623.769708ms)
+✔ relocate an offline secondary and promote it without changing source or moving other chats (3.860417ms)
+✔ relocating both roots follows identity, including sessions without a previous explicit cwd (1.967542ms)
+✔ remove and add does not give the new folder the old identity or rewrite detached history (1.169375ms)
+✔ a legacy project can explicitly relocate its only folder before IDs are persisted (1.52175ms)
+✔ first-time app creation canonicalizes both explicit and implicit legacy cwd without reusing the old CLI session (9.783166ms)
+✔ a retained legacy alias follows its verified index after promotion while a removed alias remains disconnected (7.744708ms)
+✔ a fresh workspace store reads relocated identity and chat state from disk (209.385834ms)
+✔ reject malformed, duplicated, cross-project and conflicting folder claims before binding (3.638834ms)
+✔ placement feedback catches new root package.json, index.html, and src signals (30.931125ms)
+✔ placement feedback ignores pre-existing root signals and clears once .agentos appears (3.197667ms)
+✔ Project Runtime development stays on the project surface and sends only projectId plus mountId (0.803375ms)
+✔ project Runtime prompt injects the canonical absolute .agentos root (4.488875ms)
+✔ project Runtime prompt is absent without a projectId or when the project path is invalid (1.961417ms)
+✔ Runtime creation copy requires a Next.js data-visualization workbench from project content (6.156125ms)
+✔ Claude runner appends the project Runtime prompt only for an eligible Runtime-scoped request (0.887959ms)
+✔ AC-REC-6 only offer native efforts, preserving omission, off and model identity independently (1.674583ms)
+✔ AC-REC-6 preflight and menus share declared model limits including an explicitly empty list (0.992959ms)
+✔ a server bundle is stale only when source is newer than what built it (15.023625ms)
+✔ a stale server bundle is rebuilt in place and served again (C-RSM-502) (30.859292ms)
+✔ a failed server update restores the previous bundle and does not retry the same source (DI-RSM-503) (35.70875ms)
+✔ stopping during a server update restores the previous bundle (DI-RSM-503) (28.891208ms)
+✔ a stale static artifact is rebuilt automatically instead of only flagged (C-RSM-502) (42.352875ms)
+✔ refresh starts through the serve ladder when nothing is viewable, and force-rebuilds when it is (C-RSM-501) (20.774208ms)
+✔ build, update and new-workbench entries never hardcode static mode (0.67375ms)
+✔ a static project that stops exporting pages is served as a server after its rebuild (③→②) (17.912333ms)
+✔ an outdated server bundle is rebuilt before it is served, not pulled away after (C-RSM-503) (61.602208ms)
+✔ a failed rebuild before start serves the previous bundle and is not repeated on the next start (68.335541ms)
+✔ WB-02/03 a build with no page or fallback stops waiting and the next user retry really rebuilds (19.746083ms)
+✔ WB-02 start-only projects use their actual script, even after reopening (8.278667ms)
+✔ WB-02 prepare missing dependencies for a trusted build once, lockfile=true (31.397667ms)
+✔ WB-02 prepare missing dependencies for a trusted build once, lockfile=false (24.995959ms)
+✔ WB-03 stalled initial build reaches recovery and can be retried (55.031916ms)
+✔ WB-02 a first static preview reuses an existing installation without replacing it (12.301292ms)
+✔ WB-02 a single open that goes from build to server prepares dependencies once (4.183625ms)
+✔ WB-06 a stalled server update restores the last good page and does not retry in a loop (54.397875ms)
+
+✔ UX-01 a rejected creation prompt is retryable and never claims a new model or an accepted message (807.291417ms)
+✔ AC-CMP-03 project and Runtime submit the selected excerpt once and persist display metadata only (703.95975ms)
+✔ Runtime facade registers only the development coordinator and rejects submit after exit (848.373959ms)
+✔ delayed Runner is owned before exit and settles exactly once after accepted mutation terminal (356.907667ms)
+✔ Runner rejection clears submitting authority and never saves a failed partial run (357.672875ms)
+✔ accepted registration failure cancels the orphan Runner and preserves the generation fence (342.389208ms)
+✔ reenter rebases an owned waiting prompt to the new development generation (243.2585ms)
+✔ Project and Runtime facades share one core while keeping durable collections partitioned (235.6335ms)
+✔ Runtime scope authority rejects cross-scope threads, stale generations, and invalid roots (225.697416ms)
+✔ accepted route freezes both generations and late or terminal events cannot cross the fence (232.288ms)
+✔ Runtime file diff keeps only reliable files inside runtimeRoot (223.479625ms)
+✔ removed Runtime remains readable and archivable but cannot create or submit (294.519625ms)
+✔ disposing one facade only unregisters that facade and never disposes the shared runner (509.502333ms)
+✔ Runner mutation fence rejects traversal and symlink escapes without treating Bash as OS sandboxed (40.050083ms)
+✔ AC-HARNESS-005/009/012 Runtime reports effective permission, preserves binding and ignores stale history (233.40375ms)
+✔ AC-HARNESS-006 Runtime legacy Claude history cannot be reassigned by submit (282.483125ms)
+✔ AC-REC-6 Runtime changes only reasoning effort, resumes the original session and keeps the setting in the snapshot (288.651292ms)
+✔ AC-PAPP-002 application development is pinned to the host binding and isolated from ordinary and legacy threads (217.464333ms)
+✔ AC-PAPP-002 an app flag cannot widen a legacy or workspace development root (341.357166ms)
+✔ AC-PAPP-002 project model follows the primary folder while developer reads stay inside the pinned application (40.940625ms)
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+✔ Runtime model catalog accepts empty optional model slots and strips credentials (289.357292ms)
+✔ Runtime capability rejects Preview, unknown, project/main windows, subframes, and wrong documents (182.976583ms)
+✔ Runtime router ignores query identity and injects only the registered capability authority (156.240292ms)
+✔ Runtime DTO whitelist rejects renderer root, scope, generation, route, and durable thread spoofing (146.157584ms)
+✔ stale Runtime capability is rejected before any collaborator or broker call (138.39025ms)
+✔ scoped reads receive capability scope and project only safe fields (114.921375ms)
+✔ Runtime broadcaster delivers only the exact scope and both generations (105.671541ms)
+✔ Runtime window state and presence derive scope from capability and reject scope spoofing (87.978584ms)
+✔ AC-REC-6 Runtime catalog exposes the configured model efforts and accepts only supported parameter names (77.353291ms)
+✔ UX-04 a draft uses only the registered runtime, never the document query, preview, or another app (79.178666ms)
+
+
+
+✔ multiple live rounds never build; active Run survives close and double exit is idempotent (74.275208ms)
+✔ UX-14 returning to a running edit keeps its generation, pending question and original task (28.835833ms)
+✔ submitting authority linearizes exit with accepted in both same-tick orders (35.498292ms)
+✔ submit rejection removes pending authority and lets exit settle without saving (20.479375ms)
+✔ generation change rejects accepted binding and pending rollback does not leak authority (23.2755ms)
+✔ no source change closes without build; duplicate terminal and lease release remain harmless (19.668833ms)
+✔ waiting prompt blocks exit until resolved and remains visible as needs_attention (18.738208ms)
+✔ waiting prompt reenter transfers the active Run to the new development generation (18.723667ms)
+✔ failed-with-mutation blocks save while failed-without-mutation preserves another successful change (31.762958ms)
+✔ changing fingerprint reaches the 30s total timeout and explicit retry creates one new attempt (13.332208ms)
+✔ reenter during save invalidates the old operation and late completion cannot close the new session (16.477042ms)
+✔ build failure keeps attention and a manual retry is generation-fenced (21.792541ms)
+✔ WB-06 completed workbench retry clears only the failed editing session (33.365541ms)
+✔ app quit fence cancels pending save authority and never starts settle/build (15.988708ms)
+✔ destructive lifecycle guard stays busy until the development session is fully closed (10.955416ms)
+✔ intent rejection logs only a fixed code and never copies path, command, stack, token, or user text (16.505833ms)
+✔ AC-PAPP-002 closed project app waits for edits, releases on build failure and reopens from current source (12.822208ms)
+✔ AC-PAPP-002 cancelled application generation never publishes a partial CLI edit or holds the workspace busy (36.36925ms)
+✔ AC-PAPP-002 a parallel success cannot publish interrupted edits, a subsequent repair can (36.757958ms)
+✔ AC-PAPP-002 closing a missing application source cannot block reconnection (17.073625ms)
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+✔ static-only open acquires a development root lease without spawning or guessing a command (510.017ms)
+✔ live-capable static open runs only the declared dev service under a session consumer (258.105375ms)
+✔ save revalidates the full coordinator fence immediately before atomic commit (238.783ms)
+✔ stale save guard cannot publish or close a newer generation (263.864375ms)
+✔ build failure reports preview_update_failed input while preserving manager-owned last-good (198.788625ms)
+✔ duplicate close releases a static-only root lease once (187.668833ms)
+✔ development-only close releases only the session consumer so a Tab consumer may remain (203.658ms)
+✔ uninitialized Project holds a canonical prospective lease before the session becomes live and releases it once (134.147083ms)
+✔ controlled-creation abort and quit cleanup are idempotent, while an old authority cannot release the renewed holder (162.810708ms)
+✔ UX-01 a missing root during window reentry releases the retry reservation and allows another attempt (184.790708ms)
+✔ UX-01 a delayed root lookup failure cannot release a replacement reservation (184.085709ms)
+✔ Workspace-first conflict rejects prospective Project open before coordinator/session or process work (147.07075ms)
+✔ Project-first prospective lease makes Workspace activation return conflict without spawning (110.47825ms)
+✔ Definition binding atomically replaces the prospective token and lets the manager adopt the new lease (119.005291ms)
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+✔ prospective Project root canonicalizes a symlinked parent realpath before appending .agentos (147.061333ms)
+✔ late close from an old generation cannot release the reopened generation lease (153.755875ms)
+✔ thrown errors are reduced to fixed redacted log codes without path, command, token, or user content (221.911042ms)
+✔ a server-bundle session closes by restarting the viewer through the serve ladder (119.605208ms)
+✔ a dev-only session close and a late close never restart the viewer (272.913875ms)
+✔ a save whose build produces no page serves the bundle instead of failing (136.802792ms)
+✔ WB-03 opening repair preserves the working artifact even when a dev script exists (163.706875ms)
+✔ WB-03 failed server does not run again just to ask for help, but a changed project is reopened (263.113084ms)
+✔ AC-PAPP-002 shared project context chooses only the app publisher, even when a legacy definition exists (342.73375ms)
+✔ AC-PAPP-002 an invalidated development lease cannot publish after waiting for authorization (140.348625ms)
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+✔ AC-PAPP-002 real source changes settle once and an interrupted publication can be repaired in the next window (402.477125ms)
+✔ Runtime scope codec keeps Project and Workspace identity independent from paths (111.0335ms)
+✔ Runtime thread sidecar round-trips Project, uninitialized Project, and Workspace scopes (496.671625ms)
+✔ Runtime thread writes reject owner mismatch, website source, duplicate ids, and stale revisions (252.587709ms)
+✔ Runtime thread search returns explicit Runtime scope metadata and filters ordinary lists structurally (704.170125ms)
+✔ ordinary workspace saves do not delete Runtime SQLite rows, sidecar, or reclassify app-command threads (609.198875ms)
+✔ newer sidecar revision wins and a later ordinary save leaves it readable (452.864708ms)
+
+✔ Runtime thread save succeeds with either medium and rejects when both media fail (147.241541ms)
+
+✔ failed Runtime revision cannot overwrite the rollout referenced by the last committed SQLite revision (230.248416ms)
+✔ successful Runtime revision switches SQLite atomically and removes the superseded rollout (337.798334ms)
+
+
+✔ Runtime SQLite rows with an unknown owner kind are rejected during recovery (283.506334ms)
+✔ AC-PAPP-002 development app identity survives SQLite upgrades, fallback and reloading (342.359667ms)
+✔ Runtime view state round-trips independently and rejects cross-scope selected threads (168.077709ms)
+✔ Runtime view state drops stale selections and clamps off-screen bounds (60.38275ms)
+✔ Runtime view state atomically replaces corrupt files with an empty collection (72.137ms)
+✔ AC-PAPP-002 drafts and selected threads stay in their original application across replacement and restart (69.525625ms)
+✔ WB-04 simultaneous open and repair use one window and send the brief only to the active capability (157.228042ms)
+✔ same scope focuses one window while different scopes stay independent (39.704875ms)
+✔ UX-14 settings return focuses the exact editor without reloading, reviving a finished session or selecting another workspace (22.628417ms)
+✔ UX-14 closing with a running task restores one view for the saved selection, never re-entering or duplicating the task (37.857917ms)
+✔ UX-14 a completed task or a newer settings request during load cannot steal focus or revive the old task (43.115041ms)
+
+
+
+
+
+✔ native close synchronously requests one exit, then flushes, destroys and cleanup never emits another exit (12.02975ms)
+✔ load failure releases capability, presence/window reference and never creates an exit intent (17.401791ms)
+✔ cleanup releases capability when native window is already destroyed (16.73025ms)
+✔ AC-PAPP-002 renderer close without a cancellable native event must end its editor exactly once (49.350042ms)
+✔ UX-01 closing a project creation window without a native close still sends just one exit (10.517ms)
+✔ UX-01 failed view-state flush destroys only the matching creation window (18.559667ms)
+✔ close during load fences the late activation callback by window identity and generation (21.190083ms)
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+✔ AC-PAPP-002 closing the developer after a manual edit publishes without any Agent run or diff event (350.595ms)
+
+
+
+
+
+
+
+
+
+✔ UX-01 preflight keeps the project editable and allocates nothing without a model or write permission (574.339167ms)
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+✔ UX-01 rejected submission immediately releases only its owner, then double retry starts one real broker run (772.816125ms)
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+✔ UX-01 upgrade reopens the accepted legacy creation prompt in either language without sending again (232.157333ms)
+
+
+
+
+
+
+
+✔ UX-01 a title, partial or later quote, archived chat or different runtime does not capture a new creation (341.473208ms)
+
+
+
+
+
+
+
+
+
+
+
+✔ UX-01 closing in activation or failing to load does not retain a hidden session (203.215334ms)
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+✔ UX-01 an independent project task stays protected when started before controlled submission (76.421958ms)
+✔ read/search/explain and plan runs never acquire a lease or emit Runtime work (126.512792ms)
+✔ the three explicit write tools acquire before execution and release on failure without mutation (44.676291ms)
+✔ Bash-like text is irrelevant; only a successful project diff becomes a mutation and settles once (13.186584ms)
+✔ file-diff evidence ignores Bash text and rejects structured diffs outside the project root (41.767125ms)
+✔ all potential runs must be terminal before settle starts (26.469125ms)
+✔ a new potential run fences an old settle result and only the latest generation settles (19.406542ms)
+✔ a build operation is generation-fenced when a later potential run arrives (13.744583ms)
+✔ failed/cancelled after a mutation disables auto-build, while manual stop fences automatic settle until explicit recovery (35.560708ms)
+✔ a changing fingerprint times out after thirty seconds without a build intent (16.084459ms)
+✔ Runtime edit bridge switches a static workbench to a clean dev runtime and scopes it to the edit lease (432.68675ms)
+✔ Runtime edit bridge runs exactly the fixed static build at settle and never guesses for development-only or static-only live preview (269.681292ms)
+✔ a new potential writer fences an in-flight Runtime build without selecting a build command (105.139834ms)
+✔ batches log bursts and applies a maximum of 160 lines per runtime (1.456583ms)
+✔ bounds the pending queue during an extreme log flood (3.990208ms)
+✔ drops stale generations and isolates logs by runtime identity (1.082833ms)
+✔ commits a status event immediately after queued logs in arrival order (0.346834ms)
+✔ dispose cancels delayed work and ignores events after unmount (0.263292ms)
+✔ main-window development snapshots fence late route and development generations (0.1785ms)
+✔ development action and copy come only from the Main snapshot (0.318583ms)
+✔ preview readiness flips on running even when readyUrl arrived earlier (0.137042ms)
+✔ an older snapshot of the same runtime instance is stale (0.092791ms)
+✔ RuntimePreview re-creates the Preview when readiness flips, not only when the URL changes (0.607542ms)
+✔ build failure copy only claims a previous version when one exists (0.133542ms)
+✔ workbench state separates viewing, updating and failures without mechanism vocabulary (0.724542ms)
+✔ workbench keeps the failure reason, treats ③→② as preparing, and does not inherit across generations (0.095416ms)
+✔ a failed start stopped right after still reads as open-failed through events (0.38ms)
+✔ WB-02 explicit open resumes only stopped or unfinished work, never a live edit or an untrusted root (20.71875ms)
+✔ WB-01/04 keep only applicable controls while opening, editing, or recovering (18.967584ms)
+✔ WB-03 preview health is independent from process state and directory faults win over AI repair (0.11875ms)
+✔ WB-05 background completion is scoped to a tab, cleared on return, error and close (17.674583ms)
+✔ WB-06 an old failure cannot mask a newer healthy snapshot or survive the next successful status (0.08275ms)
+✔ WB-03 AI repair takes bounded evidence from the failing project, never raw logs, tokens or instructions (9.804875ms)
+✔ runtime preview layout IPC is narrow, main-window-only, and forwarded by preload (2.165833ms)
+✔ runtime preview resize suspends the native view until the drag completes (0.785458ms)
+✔ runtime preview layout size normalization bounds native view dimensions (1.588458ms)
+✔ runtime preview layouts persist independently per project and reset to fill width (10.648333ms)
+✔ corrupt runtime preview layout storage is backed up and recovers with defaults (1.45ms)
+✔ acquire -> active -> atomic development/build transition -> release is fenced and idempotent (3.154041ms)
+✔ same root different Definition conflicts without invoking process callbacks or changing owner (2.152916ms)
+✔ new generation renews the same owner and stale generation/lease cannot release it (0.175042ms)
+✔ prospective Project lease atomically rebinds to the first Definition and fences the old token (0.155ms)
+✔ rebind conflict keeps both owners and never drops the prospective source lock (0.119542ms)
+✔ transition failure keeps an explicit stop_failed development lease and last owner (0.129667ms)
+✔ stop failure retains the lease; a fenced retry can release it exactly once (0.110333ms)
+✔ development lease does not require a process and still excludes build/development by another Definition (0.249083ms)
+✔ bounded teardown publishes stopping before process completion and releases only after it settles (0.178833ms)
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+✔ AC-KEY-003: shared and native picks round trip without merging accounts, tools or capabilities (3.546042ms)
+✔ AC-KEY-001/004: adding a personal account, removing a default or hiding a model never assigns another paid default (0.220667ms)
+✔ AC-KEY-006: legacy migration, address binding, encrypted persistence and fail closed recovery (4.785167ms)
+✔ AC-KEY-006: adding a protocol requires a fresh key even on the original preset domain (9.572875ms)
+✔ AC-KEY-006: legacy endpoint aliases cannot redirect a credential with an implicit base URL (1.977416ms)
+✔ AC-KEY-002: per-model protocol checks reject invalid response bodies and never echo keys (1.038959ms)
+✔ AC-KEY-004: changing tools retains the same account and model only, never the first similarly named option (0.165375ms)
+✔ AC-KEY-002/007: cancel aborts outstanding probes, skips queued ones, and a late reply cannot mark anything valid (0.994ms)
+✔ AC-KEY-006: rotating a key keeps the account ID, binds it to the new address, and never permits insecure fallback (2.719708ms)
+✔ AC-KEY-003: scoped catalogs share the verified selection and never return hidden models, keys or private service addresses (9.690333ms)
+✔ AC-KEY-003/005: file detection is transient, and personal tool status neither probes nor reports a CLI default account (133.906625ms)
+
+✔ AC-KEY-007: concurrent relays reject crossed tokens, wrong models, injected headers, redirects and raw server errors (60.53275ms)
+✔ AC-KEY-007: closing an active relay cancels the associated upstream request (9.330416ms)
+✔ AC-KEY-007: CLI launch arguments and DSH patch exclude upstream credentials and temporary resources close on throw (2.899333ms)
+✔ static declaration accepts only the fixed build command and safe relative paths (0.6465ms)
+✔ a malformed newly declared static block cannot fall back to the legacy dev spawn (7.499208ms)
+✔ same-root static last-good previews remain independent while realtime/build execution is leased (33.515667ms)
+✔ static protocol resolution is GET/HEAD only and rejects traversal, cross-host and symlink escape (6.696ms)
+✔ static restore imports out without spawning and successful build uses npm run build only (24.460084ms)
+✔ trusted first static import automatically builds once and opens the committed artifact (8.016167ms)
+✔ automatic first static build failure stays build_failed and never starts development mode (2.808334ms)
+✔ failed or cancelled builds retain the last-good artifact and ignore late events (8.971208ms)
+✔ cancelling after the child exits during validation restores last-good or build-required (9.174875ms)
+✔ cancelling during fingerprint or commit cannot leave a building snapshot (17.42875ms)
+✔ cancelling a stale build restores stale state and its last-good preview (10.615958ms)
+✔ pointer commit remains success when cancellation arrives after the atomic rename (12.5815ms)
+✔ atomic last-good pointer is unchanged when the development transaction fence rejects commit (8.861833ms)
+✔ commit keeps only the pointed artifact on disk and loadLastGood reclaims orphans (15.194ms)
+✔ pruning re-reads the pointer so a stale caller cannot delete the live artifact (9.108958ms)
+✔ serve plan detection follows the frozen order and never invents a path (7.211958ms)
+✔ detected output roots stay inside the Runtime and a user override outranks detection (3.545583ms)
+✔ an existing output directory is served without spawning, building or leasing the root (5.343292ms)
+✔ a buildable directory builds once, adopts the produced output and never guesses another command (8.137167ms)
+✔ a build that produces no openable page falls back to the dev service instead of failing (11.235834ms)
+✔ an existing server bundle is started as production without rebuilding (3.335042ms)
+✔ a build with no static output prefers the production server over the dev server (3.662917ms)
+✔ an editing session still forces the dev server and a static artifact still wins over a server bundle (4.399292ms)
+✔ the style entry only orders imports, and every imported area file exists (1.532667ms)
+✔ every area stylesheet is either imported by the entry or by exactly one component (175.211167ms)
+✔ a route-lazy stylesheet never styles a class that the first-paint sheet also styles (13.4805ms)
+✔ route-lazy stylesheets stay behind their own lazy import boundary (11.003416ms)
+✔ TaskHome depends on a narrow run port rather than a concrete runner (0.870708ms)
+✔ Skills task session routing: legacy (57.386084ms)
+✔ Skills task session routing: independent (52.972917ms)
+✔ Skills task session routing: shared (60.457791ms)
+✔ Skills task session routing: stop (39.172958ms)
+✔ Skills task cancels once when stopped while submitting (8.971458ms)
+✔ Skills task cancels once when stopped while publishing (8.981208ms)
+✔ AC-BOT-007/009 task refresh skips private homes, nested projects and same-root aliases before scanning or scheduling (41.711459ms)
+✔ AC-BOT-007 private task calls cannot load, save, run or modify a cached task via an alias or nested path (41.239584ms)
+✔ AC-BOT-007 refresh retires an active task before late runner events can write into a newly protected directory (24.540708ms)
+✔ AC-BOT-007 an older in-flight scan cannot publish or rewrite a card after its directory becomes private (22.585166ms)
+✔ workspace adoption strips chat content into the store and hydration restores the durable shape (95.309167ms)
+✔ hydration falls back to an empty chat state for threads the store never saw (54.397416ms)
+✔ only subscribers of a changed thread are woken, and a scope replace reclaims dropped threads (27.467625ms)
+✔ a broker projection writes chat content to the store and keeps it out of the shell metadata (138.946709ms)
+✔ running deltas that only move timestamps keep the shell state object identical (108.937292ms)
+✔ every statically referenced locale key exists in both catalogs (17.31575ms)
+✔ runtime development copy lives in the namespace the renderer reads (0.242166ms)
+✔ AC-VOICE-002: error followed by idle remains visible until retry (2.93225ms)
+✔ AC-VOICE-003: no stale final or partial submission, ignore a late result after completion (0.177875ms)
+✔ AC-VOICE-003: shortcut messages neither complete requests nor replace results and decisions (0.078875ms)
+✔ AC-VOICE-004: row actions bind only their target and current commands bind the initial page (0.515708ms)
+✔ AC-VOICE-006: never coerce malformed Boolean parameters to enabled (0.100625ms)
+✔ AC-VOICE-001: concurrent owners, cancellation acknowledgement and late speech (68.368625ms)
+✔ AC-VOICE-001: cancelled cold start never starts capture (33.341625ms)
+✔ AC-OMNI-009: only a live request can query once, hiding cancels the query but not a started write (8.749792ms)
+
+
+
+
+✔ AC-VOICE-003: one request, one pending decision, bounded wait, no replay or late receipts (41.947292ms)
+✔ AC-VOICE-002: exited or malformed helper releases ownership and cannot write on restart (19.939584ms)
+✔ AC-VOICE-010: do not release a working shortcut on collision or preference write failure (12.147875ms)
+✔ AC-VOICE-011: original BDD and colloquial replay keep gaps separate from successes (484.561125ms)
+✔ AC-OMNI3-002/004: capture waits for the main provider, consumes only one final in its own window (15.147458ms)
+✔ AC-OMNI3-004: cancelling the provider handshake or hiding a completed transcript revokes its source (23.685916ms)
+✔ AC-OMNI3-002/004: a partial, duplicate final, or cancelled generation cannot replace the edited transcript (0.409458ms)
+✔ AC-OMNI3-005/007: a receipt or approval from an earlier step cannot complete another step of the same request (6.649833ms)
+✔ AC-OMNI3-004: a main document reload cancels a pending command without touching normal dictation (22.353167ms)
+✔ AC-OMNI3-007: only a main timeout can expire an unanswered decision (0.071917ms)
+✔ AC-OMNI3-004: clearing an idle command transcript cannot cancel subsequent composer dictation (33.089ms)
+✔ an occlusion or late hide event cannot cancel a visible window, but actual context loss revokes its generation (3.682542ms)
+✔ only the workspace publishes labels, only the command panel can query or resize (3.770792ms)
+✔ a larger panel fits the visible work area without drifting on repeated resizes (0.6465ms)
+✔ slash actions are searchable templates, never dispatchers (0.310208ms)
+✔ preview follows actual auto routing without claiming an action has succeeded (22.136042ms)
+✔ a Live proposal includes already visible hover controls but never accepts later target changes (59.55725ms)
+✔ binding store encrypts credential, projects no ciphertext, preserves unique active origin and tombstones revocation (128.401667ms)
+✔ binding store never falls back to plaintext and recovers corrupt data atomically (64.078125ms)
+✔ both entry points share QR, PIN resumes login, credentials stay in main, logout removes them (42.384833ms)
+✔ restore cursor and reply once to the owner using the active model and context token (23.896542ms)
+✔ ignore group, other user, bot echo, missing context and replay (0.843584ms)
+✔ session expiration removes credentials and offers a new QR (13.467ms)
+✔ logout discards late model output and prevents reply (32.615375ms)
+✔ reject login redirect to unrelated domain (11.698625ms)
+✔ only use saved owner context for explicit pushes, preserve unicode and keep pushes out of model (29.710916ms)
+✔ no context blocks file picker and outbound text (0.728791ms)
+✔ image, GIF, video, office, archive and audio round trip through Tencent CDN format (171.286291ms)
+✔ voice transcript, quote, typing indicator and received attachment URL boundary (24.105375ms)
+✔ notifications are opt-in, deduplicated and summarized once; single choice cannot approve tools (26.227708ms)
+✔ a resolved or expired question cannot be answered from WeChat (23.486041ms)
+✔ Bot homes, project Bots and Bot groups never enter WeChat tasks, questions or daily totals (12.967417ms)
+✔ switching a project chat to a Bot revokes both delivered choices and queued questions (22.153125ms)
+✔ screenshot cancellation, upload size cap and send failure are visible without a false success (34.279208ms)
+✔ dynamic WeChat labels resolve in Chinese and English (5.556333ms)
+✔ Windows main window uses hidden titlebar overlay chrome (27.748292ms)
+✔ non-Windows platforms keep platform-specific chrome unchanged (4.996166ms)
+✔ workspace header is not a global drag region (0.307583ms)
+✔ sidebar chrome keeps stable drag regions without swallowing interactive controls (1.62325ms)
+✔ collapsed project titlebar drag strip leaves the window navigation clickable (1.770209ms)
+✔ sidebar menu excludes the entire popup from the native drag region, including the last workbench close action (2.230542ms)
+✔ UX-15 zh explains the folder before picking and keeps trust exclusive to supported projects (9.911916ms)
+✔ UX-14 zh keeps a distinct return control with and without a project sidebar (3.273833ms)
+✔ UX-15 en explains the folder before picking and keeps trust exclusive to supported projects (2.496375ms)
+✔ UX-14 en keeps a distinct return control with and without a project sidebar (4.218333ms)
+✔ adoptAuthoritativeWorkspace keeps the current selection by default (0.55625ms)
+✔ adoptAuthoritativeWorkspace falls back when the selection disappeared (0.265792ms)
+✔ adoptAuthoritativeWorkspace keeps the project home instead of Main stale Workspace Tab (0.089833ms)
+✔ adoptAuthoritativeWorkspace takes Main selection when the command owns it (0.114917ms)
+✔ submit sends the current revision and adopts the returned workspace (0.314292ms)
+✔ workspace-conflict triggers exactly one fresh-read retry (4.961916ms)
+✔ a second conflict is reported and never loops (0.49ms)
+✔ non-conflict failures surface once and do not retry (0.372791ms)
+✔ submissions are serialized so two clicks cannot share a stale revision (6.419ms)
+✔ queued preference toggles collapse into one command (1.838792ms)
+✔ flushPreferences sends the pending patch without waiting for the timer (0.625209ms)
+✔ dispose cancels the debounce without sending (7.078458ms)
+✔ isProjectThreadBusy reads snapshot facts for every thread purpose (0.734917ms)
+✔ archive uses the target project generation and refuses a busy thread (0.814333ms)
+✔ pin sends an explicit boolean and is not blocked by a busy thread (0.490458ms)
+✔ stale-revision retries once against a fresh snapshot (0.1625ms)
+✔ a failing archive is reported and returns false (0.24ms)
+✔ parseWorkspaceCommand rejects snapshot payloads and unknown keys (2.60225ms)
+✔ parseWorkspaceCommand accepts and normalizes valid commands (1.073709ms)
+✔ project.create adds a Main-generated project and selects it (1.315917ms)
+✔ project.remove drops the project, its threads and project-owned runtimes (0.332958ms)
+✔ project.remove refuses the last project and an unknown project (0.095583ms)
+✔ project.relocate clears pathMissing and keeps other projects untouched (0.135125ms)
+✔ project.setPinned is an explicit target value and is idempotent (0.11375ms)
+✔ project.reorder moves a project before or after another (0.099292ms)
+✔ preferences.set applies a partial patch and keeps untouched fields (0.09175ms)
+✔ preferences.set drops ids for projects that no longer exist (0.11625ms)
+✔ handler bumps revision and returns the readback-verified workspace (0.179667ms)
+✔ handler rejects a stale expectedRevision without writing (1.021583ms)
+✔ handler reports a failed readback instead of claiming success (0.691833ms)
+✔ handler is a no-op write when the command changes nothing (0.433833ms)
+✔ AC-BOT-003/007 internal chat homes cannot be edited or counted as ordinary projects (0.687167ms)
+✔ AC-BOT-007 ordinary project commands cannot alias an existing private work directory (0.419958ms)
+
+
+✔ Workspace Session interface owns active selection and thread lifecycle invariants (213.900583ms)
+✔ Project Chat snapshot controller accepts only contiguous current-generation snapshots (138.97175ms)
+✔ selecting a Workspace Tab clears the previous thread and survives active restore (77.8245ms)
+✔ selecting a linked Workspace Tab synchronizes its valid Project without making it durable authority (61.633ms)
+✔ Workspace Session restore owns active project and latest visible thread fallback (67.059375ms)
+✔ Workspace Session restore preserves an explicit project-home selection (124.804375ms)
+✔ Workspace Session load restores adapter snapshots before exposing them (70.963208ms)
+✔ Workspace Session interface keeps project removal, ordering, and relocation local (69.595125ms)
+✔ Workspace Session interface serializes debounced saves and retains the newest snapshot (77.397334ms)
+✔ Workspace Session explicit flush propagates save failure and retries the same pending snapshot (77.145875ms)
+✔ Renderer persistence propagates Main save rejection instead of treating localStorage mirror as success (168.04175ms)
+✔ First launch seeds Main with a default workspace so project.create is not refused (176.206209ms)
+✔ Workspace Session immediate durable save ignores runtime-only pathMissing changes (75.795458ms)
+✔ Workspace Session close drains a newer snapshot queued during an in-flight save (57.915083ms)
+✔ Workspace Session remains reusable after StrictMode-style cleanup flush (54.472959ms)
+✔ Workspace Session clear suppresses the replacement empty snapshot (52.864208ms)
+✔ Workspace Session interface merges background task threads by project path (51.16825ms)
+✔ Workspace Session can add a background thread without changing the active selection (57.624375ms)
+✔ Workspace normalization assigns user creation source to old or invalid thread snapshots (170.978625ms)
+✔ Workspace normalization preserves a local-app-only snapshot and drops dangling local tabs (160.6925ms)
+✔ Workspace normalization preserves optional Workspace Tab projectId while legacy tabs remain readable (167.562958ms)
+✔ Workspace normalization migrates missing Runtime owners, preserves project owners, and drops project-owned tabs (142.222042ms)
+✔ Workspace tab Project binding reuses the unique matching path and repairs stale links (60.45525ms)
+✔ Workspace tab Project binding creates once and the next tab with the same root reuses it (24.546125ms)
+✔ Workspace tab Project binding refuses ambiguous duplicate durable paths (6.712625ms)
+✔ Workspace Tab Chat opens the canonical backing Project, never the previously active Project (47.880041ms)
+✔ Workspace Tab Chat reuses an existing path match and does not open after save/readback failure (23.646ms)
+✔ Revision 3 Workspace entries preserve legacy helpers but make the backing Project path unreachable (1.556208ms)
+✔ QuickJS checks a real selection, blocks a stale result and saves once after confirmation (423.090916ms)
+✔ each folder can be imported alone and declares only the three needed permissions (6.543583ms)
+✔ Node computes the relative change, distinguishes time from accuracy and rejects unknown methods (89.152792ms)
+✔ requests stay stable across views, and a different subject or participant gets a distinct key (27.82075ms)
+✔ a late answer cannot overwrite a new selection, revision or changed note (22.452875ms)
+✔ web application bundles tied to the real D3 scale, with SDK and ChatPanel supplied by the host (113.219209ms)
+✔ headless progress follows the current status and never replays stale generation text (22.391625ms)
+✔ collection generator emits exactly the registered native pages without data or extra grants (335.128208ms)
+✔ only the twenty official two-file entries can join, including the original calendar and reports (593.731083ms)
+✔ association is optional, copies original marks and shelf once, and retains private local settings (358.607458ms)
+✔ 未关联书桌只提供已授权来源的导航，确认后共享，解除后恢复原笔记 (284.080042ms)
+✔ 摘录确认窗口打开后关联成员撤权，不再写入待引用清单 (238.117416ms)
+✔ staged, ungranted, changed and replaced project members invalidate access and must be rechecked (178.493625ms)
+✔ a replacement directory cannot rejoin the shared desk on a stale individual approval (165.918917ms)
+✔ a duplicate, a forged guest or a late change during the confirmation never receives access (141.531083ms)
+✔ unsent drafts remain private even during first association and only submitted events travel (432.581375ms)
+✔ adding a new member requires confirmation and preserves the shared desk and imported event versions (325.86475ms)
+✔ an independently authorized questions folder can augment the atlas without adding a project (150.595042ms)
+✔ only the intended in-app destination and one opaque document and publication can cross a project boundary (1.01175ms)
+✔ React fragments, nested local modules and hooks stay live across SDK responses and keyed moves (111.963208ms)
+✔ slot and table cell elements reconcile their own state and send only JSON data (46.091125ms)
+✔ controlled inputs acknowledge rejected edits, discard replay and detach old handlers (55.783042ms)
+✔ SDK resolves replies by id and hides the trusted native page methods (46.971583ms)
+✔ every catalog control has a guest implementation, including the two native page roots (25.352ms)
+✔ invalid modules and unhandled render, event and effect errors produce one bounded failure (95.802333ms)
+✔ production native projector consumes guest trees and sends only event ids and text back (111.587167ms)
+✔ optional SDK arguments remain omitted in JSON and explicit database null is preserved (17.86975ms)
+✔ async effects, layout state, transitions and cleanup use the mounted React lifecycle (28.991875ms)
+✔ ChatPanel roundtrips a typed request and explicit result only, with separate agent permission (39.643166ms)
+✔ a queued result cannot be applied to a newly selected item in the QuickJS guest (28.749834ms)
+✔ QuickJS sees only data, with no browser, Node or network bindings (91.65175ms)
+✔ timers keep their callback arguments in QuickJS and can cancel one another (145.088417ms)
+✔ a worker accepts only a single initialization (74.118667ms)
+✔ QuickJS cannot resolve host modules even through dynamic import (70.972416ms)
+✔ synchronous exception produces a terminal failure (52.474666ms)
+✔ null exception produces a terminal failure (74.064042ms)
+✔ rejected startup produces a terminal failure (80.97425ms)
+✔ failed microtask produces a terminal failure (91.773583ms)
+✔ failed timer produces a terminal failure (74.030917ms)
+✔ guest failure produces a terminal failure (89.836417ms)
+✔ invalid message produces a terminal failure (89.486459ms)
+✔ large output produces a terminal failure (293.183917ms)
+✔ timer limit produces a terminal failure (52.787708ms)
+✔ job limit produces a terminal failure (90.046916ms)
+✔ heap limit produces a terminal failure (54.834375ms)
+✔ multiple timers cannot bypass the output budget (113.422542ms)
+✔ an asynchronous exception in deliver is reported and stops the worker (68.610625ms)
+✔ an infinite event handler is interrupted (1081.390917ms)
+✔ production TSX renders, calls the SDK and handles a click inside QuickJS (126.155042ms)
+✔ production QuickJS projects a ChatPanel and receives only the adopted string (91.834209ms)
+✔ display switches preserve the draft, ignore duplicate submissions and never trigger apply (60.147542ms)
+✔ reattaching uses full latest reply, hides stale actions, and respects action visibility (9.798916ms)
+✔ explicit window launch waits for its real thread and does not fire on render (16.538292ms)
+✔ collapsing while a window request is in flight keeps the job without opening later (25.616917ms)
+✔ a cancelled run ignores an older poll and explicit retry gets a fresh key (46.392834ms)
+✔ selection change keeps the old suggestion, and unmounting never cancels work (21.024958ms)
+✔ approval denial does not start a new conversation; explicit open retry is single flight (25.013292ms)
+✔ group follow-up passes only the selected member; IME composition and plain Enter do not submit (18.67975ms)
+✔ focus resumes only the latest turn of this task, without replacing a draft or resubmitting (32.452708ms)
+✔ public steps are sorted and deduplicated, including repeated final progress and older snapshots (28.35575ms)
+✔ unavailable conversions do not expose or trigger a chat window (89.842ms)
+✔ restart retry resubmits the original request once and missing follow-up input requires manual editing (20.016083ms)
+✔ lost follow-up acknowledgement reattaches by command key without repeating a sent request (18.633833ms)
+✔ unknown outcome keeps the retry key and a changed follow-up target gets a different key (38.214167ms)
+✔ the draft survives over-limit, refused and failed follow-ups, and only regular chats expose attachments (113.864333ms)
+✔ focus during a running turn advances to its completed successor even if the old poll resolves last (33.594459ms)
+✔ a late terminal poll cannot enable the old answer before the newest public turn is checked (15.924583ms)
+✔ service lines and JSON data coexist and switching a pending request cannot launch a stale window (40.706125ms)
+✔ a running list item completed during reattachment is rechecked before its answer can be adopted (7.066666ms)
+✔ initial over-limit message must be edited before launch; a missing participant is never sent blindly (32.45975ms)
+ℹ tests 1302
+ℹ suites 0
+ℹ pass 1302
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 82297.259459

@@ -1,0 +1,36 @@
+{
+  "acceptance": "AC-APP-033",
+  "packaged": true,
+  "hidden": true,
+  "provider": "synthetic ACP",
+  "caller": "repository command module with native preload and broker snapshots",
+  "threadModelOverride": false,
+  "ok": true,
+  "channel": {
+    "events": [
+      "creating",
+      "running",
+      "succeeded"
+    ],
+    "phases": [
+      "running",
+      "succeeded"
+    ],
+    "opened": false,
+    "final": "succeeded",
+    "sameCommand": true
+  },
+  "inheritedProjectModel": true,
+  "storedUserMessage": 1,
+  "storedFinalAnswer": 1,
+  "nativeTranscriptReadBack": true,
+  "calls": [
+    {
+      "modelMatched": true,
+      "folderMatched": true,
+      "promptMatched": true,
+      "noMcpServers": true,
+      "sameSession": true
+    }
+  ]
+}

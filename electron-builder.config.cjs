@@ -49,7 +49,7 @@ const core = require('./scripts/userbank-core.cjs')
 const memoryRoot = path.join(__dirname, 'native', 'memory')
 const binaries = ['agentos-memory', 'agentos-memory-desktop'].map(name => name + (process.platform === 'win32' ? '.exe' : ''))
 if (process.platform === 'darwin') {
-  base.mac.binaries = [...(base.mac.binaries ?? []), ...binaries.map(name => 'Contents/Resources/memory/' + name)]
+  base.mac.binaries = [...(base.mac.binaries ?? []), ...binaries.map(name => 'Contents/Resources/memory/' + name), 'Contents/Resources/project-app/lib/esbuild']
 }
 const fromMemory = (file, dest) => ({ from: path.join(memoryRoot, file), to: 'memory/' + dest })
 base.extraResources = [

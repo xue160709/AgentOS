@@ -13,9 +13,9 @@ AgentOS 是面向本地项目与长期任务的 Electron 桌面 Agent 工作台�
 | 模块 | 状态 | 产品文档 | 技术文档 |
 | --- | --- | --- | --- |
 | 产品总览 | 已实现，正式验收通过 | `agentos/README.md` | `agentos/technical.md` |
-| 原生项目首页 | 点项目名打开自定义界面，点 ＋ 直接进入聊天。可在独立窗口用 TypeScript 开发，支持本地导入、更新和回退。阅读与写作可按项目分批导入。关联书桌和送出摘录分别确认 | [使用说明](project-app/README.md) · [交互](project-app/design.md) | [技术实现](project-app/technical.md) |
+| 原生与 Web 项目首页 | 点项目名打开应用，点 ＋ 开始聊天。用 AI 创建或导入，接入开源库、Node、Python、本机服务与聊天组件。阅读和写作可分批导入，关联书桌和送出摘录分别确认 | [使用说明](project-app/README.md) · [交互](project-app/design.md) | [技术实现](project-app/technical.md) |
 | 工作区与会话 | 右栏按项目保留网页、文件预览和终端，顺便问问跟随对话。左栏按用途分组，可折叠合集并定位当前项目。父子与兄弟对话可以传信，跨项目创建保留来源 | [使用说明](workspace-session/README.md) · [交互](workspace-session/design.md) | [技术实现](workspace-session/technical.md) |
-| 聊天与 Agent 运行时 | 回答支持流式交互组件，普通聊天可补充受限插图。三种窗口共用模型与权限菜单、命令和压缩续聊，可查看执行过程。主窗口可切换助手、暂存建群表单、确认结束或重新邀请成员。失败消息可复制或恢复到草稿 | [使用说明](chat-agent-runtime/README.md) · [交互](chat-agent-runtime/design.md) | [技术实现](chat-agent-runtime/technical.md) |
+| 聊天与 Agent 运行时 | 回答支持流式组件和受限插图。项目应用可请求本轮结果、续问，或让主 Agent 在获准成员中组织讨论。三种窗口共用模型与权限菜单、命令和压缩续聊，可查看执行过程。主窗口可切换助手、暂存建群表单、确认结束或重新邀请成员。失败消息可复制或恢复到草稿 | [使用说明](chat-agent-runtime/README.md) · [交互](chat-agent-runtime/design.md) | [技术实现](chat-agent-runtime/technical.md) |
 | 本地文件上下文 | 按授权项目查文件名和路径，选中文件后可在文本预览中查正文，支持发送前预览 | [使用说明](file-context/README.md) · [交互](file-context/design.md) | [技术实现](file-context/technical.md) |
 | 模型与工具 | 设置首页先展示工具连接、登录和可选型号，再展示用量明细，管理安装、版本选择、启停与下载恢复。Claude Code、Codex 和 DeepSeek Harness 支持兼容的个人模型，Antigravity 沿用自带模型 | [使用说明](model-settings/README.md) · [交互](model-settings/design.md) | [技术实现](model-settings/technical.md) |
 | 持久化 | 未发草稿按窗口、项目和对话在本机保存。个人笔记、项目和 Bot 记忆分开查询 | [使用说明](persistence/README.md) · [交互](persistence/design.md) | [技术实现](persistence/technical.md) |

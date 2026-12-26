@@ -1,0 +1,43 @@
+{
+  "background": true,
+  "dialogs": [
+    {
+      "prompt": "允许此版本的项目应用运行？",
+      "allow": true
+    },
+    {
+      "prompt": "允许此版本的项目应用运行？",
+      "allow": true
+    },
+    {
+      "prompt": "把这段资料加入写作待引用？",
+      "allow": true
+    },
+    {
+      "prompt": "允许项目页面复制内容？",
+      "allow": true
+    },
+    {
+      "prompt": "允许此版本的项目应用运行？",
+      "allow": true
+    },
+    {
+      "prompt": "保存到所选文稿？",
+      "allow": false
+    },
+    {
+      "prompt": "保存到所选文稿？",
+      "allow": true
+    },
+    {
+      "prompt": "允许项目页面复制内容？",
+      "allow": true
+    },
+    {
+      "prompt": "允许项目页面复制内容？",
+      "allow": true
+    }
+  ],
+  "errors": [],
+  "ok": true
+}

@@ -22,6 +22,7 @@ import { SemanticButton, semanticAliases } from '../multimodal/semantic-controls
 import type { RecentChat } from '../cli-activity'
 import { ThreadIdentity, BotManageButton, BotRail, NewGroupChatButton } from './bots/BotRail'
 import { RecentChats } from './RecentChats'
+import { BackgroundRuns } from '../project-app/BackgroundRuns'
 import type { AppUpdaterState } from '../desktop-types'
 import type { AppLocale } from '../i18n/i18n'
 import { orderedFamily } from '../thread-family'
@@ -1457,6 +1458,7 @@ export function AppShellSidebar({
             )}
           </div>
         </div>
+        <BackgroundRuns />
         {!isSettingsSidebar && (
           <footer className="app-sidebar-footer">
             <SemanticButton

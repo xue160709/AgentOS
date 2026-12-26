@@ -1,0 +1,277 @@
+{
+  "implementationSnapshot": "13550a9ab75434de4a4de3e6e5dec71c95a99b36cb5be10f049224a860b8eddb",
+  "implementationFiles": 117,
+  "sourceChanges": {
+    "runtime": {
+      "files": 64,
+      "linesAdded": 5559,
+      "linesRemoved": 311
+    },
+    "verification": {
+      "files": 34,
+      "linesAdded": 6873,
+      "linesRemoved": 11
+    },
+    "examples": {
+      "files": 14,
+      "linesAdded": 1102,
+      "linesRemoved": 0
+    },
+    "build": {
+      "files": 5,
+      "linesAdded": 125,
+      "linesRemoved": 1
+    }
+  },
+  "concurrentExport": {
+    "durationMs": 31249,
+    "shortCallMs": 1,
+    "bytes": 1048579,
+    "statusAtShortReply": "running"
+  },
+  "frameworkBaselineSame": true,
+  "modelGroup": {
+    "mode": "--live",
+    "cli": "codex",
+    "model": "gpt-5.6-luna",
+    "localLogin": true,
+    "requests": 9,
+    "tokens": 94698,
+    "checks": [
+      "capabilities",
+      "history-and-tools-denied",
+      "model",
+      "skill",
+      "bot",
+      "three-to-two",
+      "public-summary",
+      "named-followup"
+    ],
+    "selected": 2,
+    "members": [
+      "duration",
+      "evidence"
+    ],
+    "target": "duration",
+    "status": "passed"
+  },
+  "modelUI": {
+    "native": {
+      "cli": "codex",
+      "model": "gpt-5.6-luna",
+      "calls": 2,
+      "stillStreamingAtWindowReady": true
+    },
+    "web": {
+      "cli": "codex",
+      "model": "gpt-5.6-luna",
+      "calls": 2,
+      "stillStreamingAtWindowReady": true
+    }
+  },
+  "layout": {
+    "total": 160,
+    "buttonsHit": 640,
+    "scenarios": 4,
+    "minPrimaryContrast": 13.39
+  },
+  "gui": {
+    "dev": {
+      "command": {
+        "exit": 0,
+        "dialogs": 0,
+        "background": true
+      },
+      "compat": {
+        "exit": 0,
+        "dialogs": 1,
+        "background": true
+      },
+      "development": {
+        "exit": 0,
+        "dialogs": 3,
+        "background": true
+      },
+      "sdk": {
+        "exit": 0,
+        "dialogs": 4,
+        "background": true
+      },
+      "chat": {
+        "exit": 0,
+        "dialogs": 1,
+        "background": true
+      },
+      "recovery": {
+        "exit": 0,
+        "dialogs": 1,
+        "background": true
+      },
+      "window": {
+        "exit": 0,
+        "dialogs": 6,
+        "background": true
+      },
+      "full": {
+        "exit": 0,
+        "dialogs": 9,
+        "background": true
+      },
+      "linked": {
+        "exit": 0
+      },
+      "web": {
+        "exit": 0,
+        "dialogs": 9,
+        "background": true
+      },
+      "web-view": {
+        "exit": 0
+      },
+      "author": {
+        "exit": 0,
+        "dialogs": 4,
+        "background": true
+      }
+    },
+    "package": {
+      "command": {
+        "exit": 0,
+        "dialogs": 0,
+        "background": true
+      },
+      "compat": {
+        "exit": 0,
+        "dialogs": 1,
+        "background": true
+      },
+      "research-web": {
+        "exit": 0,
+        "dialogs": 12,
+        "background": true
+      },
+      "research-native": {
+        "exit": 0,
+        "dialogs": 12,
+        "background": true
+      },
+      "web": {
+        "exit": 0,
+        "dialogs": 9,
+        "background": true
+      },
+      "development": {
+        "exit": 0,
+        "dialogs": 3,
+        "background": true
+      },
+      "sdk": {
+        "exit": 0,
+        "dialogs": 4,
+        "background": true
+      },
+      "recovery": {
+        "exit": 0,
+        "dialogs": 1,
+        "background": true
+      },
+      "window": {
+        "exit": 0,
+        "dialogs": 6,
+        "background": true
+      },
+      "full": {
+        "exit": 0,
+        "dialogs": 9,
+        "background": true
+      },
+      "chat": {
+        "exit": 0,
+        "dialogs": 1,
+        "background": true
+      }
+    },
+    "independent": {
+      "command": {
+        "exit": 0,
+        "dialogs": 0,
+        "background": true
+      },
+      "research-web": {
+        "exit": 0,
+        "dialogs": 12,
+        "background": true
+      },
+      "research-native": {
+        "exit": 0,
+        "dialogs": 12,
+        "background": true
+      }
+    },
+    "live": {
+      "live-web": {
+        "exit": 0,
+        "dialogs": 4,
+        "background": true
+      },
+      "live-native": {
+        "exit": 0,
+        "dialogs": 4,
+        "background": true
+      }
+    }
+  },
+  "trial": {
+    "exit": 0,
+    "sourceFiles": 12,
+    "archiveSha256": "33fadb689e193ac0b3e6b1480f97dedc5aead179ee67e666e7dbe44d1d99b507",
+    "entry": "e5b60fcb74551fc16348fd4f16e79685922b8a1a45bb7479e420a336dbbf7864"
+  },
+  "versions": {
+    "node": "v26.8.1",
+    "npm": "11.19.0",
+    "electron": "30.5.1",
+    "os": "27.0",
+    "arch": "arm64"
+  },
+  "sources": {
+    "commit": "c65fcf146010511bd70513a95b485b898c8eb4b3",
+    "tree": "693bbbdf552bef6edabdbcbdb6ca5ffdf7149a3c",
+    "baseline": "27a3f1f5d4c3c753d7c48050a2239e18011d5bdc",
+    "files": 1969
+  },
+  "hostBuild": {
+    "dist-electron/main.js": "11bd10fd9bf0fb9b91946fa5d9883bb2efe569737be728fec8a3425919500add",
+    "dist-electron/preload.mjs": "64267636f8a1285c1613e7779ccd15b92ae42f389f2915ff8addf3820eea0b0d",
+    "dist/index.html": "053be08531ad046eb7d5751d40d402b88b0e82700ea5a07e8de621b03470fee9",
+    "app.asar": "7bcaf52937cd0cd84c1c416703eede370c41ae7bc3a4899ebf36977da114cae2"
+  },
+  "personalData": false,
+  "testTotals": {
+    "main": {
+      "passed": 1302,
+      "failed": 0,
+      "skipped": 0
+    },
+    "readerStandalone": {
+      "passed": 306,
+      "skipped": 4,
+      "failed": 0
+    }
+  },
+  "omniControls": {
+    "tsxFileCount": 104,
+    "nativeControls": {
+      "total": 697,
+      "covered": 697,
+      "missing": 0,
+      "gaps": []
+    },
+    "customInteractiveControls": {
+      "total": 112,
+      "covered": 112,
+      "missing": 0,
+      "gaps": []
+    }
+  }
+}

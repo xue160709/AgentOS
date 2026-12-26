@@ -2126,6 +2126,7 @@
     "dataCardDraftHeading": "我们需要构建什么数据卡片？",
     "scrollBottomTitle": "滚动到底部",
     "scrollBottomAria": "滚动到底部",
+    "appFollowupPlaceholder": "输入追问内容",
     "composerPlaceholder": "输入消息，@ 引用文件或对话，/ 使用命令",
     "smartFallback": "智能 · 询问",
     "smartFallbackDesc": "当前工具或模型不支持自动审查，按「询问」执行。",

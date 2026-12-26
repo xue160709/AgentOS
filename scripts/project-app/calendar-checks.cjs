@@ -1,3 +1,4 @@
+const { expectReceipt } = require('./receipt-checks.cjs')
 const assert = require('node:assert/strict')
 module.exports = async function checkCalendar({mm,tap,see,shown,inPage,fill,expectPage,pause,wait,step}) {
   const metric = 'select[aria-label="日历指标"]'
@@ -44,7 +45,7 @@ module.exports = async function checkCalendar({mm,tap,see,shown,inPage,fill,expe
   await tap('[data-reader-back]')
   await see(mm('查看当日回执'))
   await tap(mm('查看当日回执'))
-  await expectPage('今天交付了什么')
+  await expectReceipt(inPage,wait,'2026-12-24')
   await shown('proof')
   await tap('[data-reader-back]')
   await see(mm('阅读 2026-12-24 情报日报'))
@@ -52,7 +53,7 @@ module.exports = async function checkCalendar({mm,tap,see,shown,inPage,fill,expe
   await see(mm('核对本期交付'))
   await shown('day-report')
   await tap(mm('核对本期交付'))
-  await expectPage('今天交付了什么')
+  await expectReceipt(inPage,wait,'2026-12-24')
   await tap('[data-reader-back]')
   await see(mm('核对本期交付'))
   await tap('[data-reader-back]')

@@ -1,4 +1,5 @@
 import { createElement, lazy, type ComponentType, type ReactNode } from 'react'
+import { nativeChat } from './NativeChat'
 import { controls } from './NativeControls'
 import type { AppCapability } from './contract'
 
@@ -8,6 +9,7 @@ type Control = keyof typeof controls
 export type ProjectRender = { content: ReactNode; kind: 'controls' | 'calendar' | 'reports' | 'writing' }
 export type NativeSession = {
   permissions: AppCapability[]
+  locale?: 'zh' | 'en'
   entryUrl?: string
   openPeer?: (url: string) => Promise<boolean>
   dispatch: (event: number, value?: string) => number
@@ -62,8 +64,13 @@ export function renderProject(tree: unknown, ack: number, session: NativeSession
     const nodes = items.map((item): ReactNode => {
       check(--budget >= 0)
       if (string(item)) return item
-      check(map(item) && string(item.type) && own(properties, item.type) && validId(item.key) && !ids.has(item.key))
+      check(map(item) && string(item.type) && validId(item.key) && !ids.has(item.key))
       ids.add(item.key)
+      if (item.type === 'ChatPanel') {
+        check(Array.isArray(item.children) && !item.children.length && !item.slots)
+        return nativeChat(item.key, item.props, session)
+      }
+      check(own(properties, item.type))
       const kind = item.type as Control
       const props: Dict = { key: item.key }
       const allowed = properties[kind].split(' ')

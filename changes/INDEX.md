@@ -2,7 +2,7 @@
 
 | Change ID | 标题 | 状态 | 路径 |
 |---|---|---|---|
-| `chg-20261226-project-app-sdk` | 自定义应用与 Agent SDK | 开发中 · 修订 1 · 34 个场景 | [概览](active/chg-20261226-project-app-sdk/view.html) · [规格](active/chg-20261226-project-app-sdk/product.md) · [场景](active/chg-20261226-project-app-sdk/ExampleMapping.md) · [任务](active/chg-20261226-project-app-sdk/TODO.md) |
+| `chg-20261226-project-app-sdk` | 自定义应用与 Agent SDK | 已归档（verified · 修订 1 · 34/34） | [界面](archive/2026/chg-20261226-project-app-sdk/view.html) · [规格](archive/2026/chg-20261226-project-app-sdk/product.md) · [场景](archive/2026/chg-20261226-project-app-sdk/ExampleMapping.md) · [逐项验收](archive/2026/chg-20261226-project-app-sdk/verification.md) · [证据](archive/2026/chg-20261226-project-app-sdk/evidence.md) |
 | `chg-20261226-first-use` | 新手走查 20 项 | 已归档（delivered · 修订 1 · 开发自检 20/20） | [实测界面](archive/2026/chg-20261226-first-use/view.html) · [逐项记录](archive/2026/chg-20261226-first-use/verification.md) · [任务](archive/2026/chg-20261226-first-use/TODO.md) · [提交版本 055a0ce](https://github.com/xue160709/AgentOS/commit/055a0ce3b7261af70829431f5420c694fea58851) |
 | `chg-20261226-bot-profiles` | 持久化 Bot 与聊天 | 已归档（verified · 修订 1 · 10/10） | [界面](archive/2026/chg-20261226-bot-profiles/view.html) · [系统关联](archive/2026/chg-20261226-bot-profiles/design.md) · [验收](archive/2026/chg-20261226-bot-profiles/verification.md) |
 | `chg-20261226-userbank` | UserBank Skill、CLI 与 Hook | 修订 11 · UserBank Core 独立 CLI，AgentOS 锁定打包并完成开发自检，待独立验收，未切换 | [方案](active/chg-20261226-userbank/view.html) · [任务](active/chg-20261226-userbank/TODO.md) |

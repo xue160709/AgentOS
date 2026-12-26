@@ -1,0 +1,8 @@
+  • electron-builder  version=24.13.3 os=27.0.0
+  • loaded configuration  file=$TEMP/pack/electron-builder.json5
+  • skipped dependencies rebuild  reason=npmRebuild is set to false
+  • packaging       platform=darwin arch=arm64 electron=30.5.1 appOutDir=$TEMP/bundle-epsilon/mac-arm64
+  • copying Electron  source=$TEMP/pack/node_modules/electron/dist/Electron.app destination=$TEMP/bundle-epsilon/mac-arm64/Electron.app
+PASS packaged resources arm64 two executables, skill, access, cross-client exchange with empty PATH
+  • skipped macOS code signing  reason=identity explicitly is set to null
+[]

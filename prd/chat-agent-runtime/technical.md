@@ -1,5 +1,13 @@
 # 聊天与 Agent 运行时技术文档
 
+## 项目应用的调用与追问
+
+[调用代理](../../electron/project-app/chat.ts)先核对项目、应用版本、授权与目标。一次性模型和技能请求只提供受限文本执行。会话和 Bot 复用 [ProjectChatBroker](../../electron/project-chat-broker.ts)，应用接收公开状态和本轮文本。`pickThread` 让用户选择对话，`history` 和 `tools` 分别校验权限与本次同意。未获授权的对话标题、工具内部数据和私有提示不作为能力列表或历史返回。
+
+[窗口回传](../../electron/project-app/window-followup.ts)与[原生输入流程](../../src/components/chat/use-app-window-followup.tsx)绑定原始调用、当前会话和接收者。`ChatPanel` 的呈现方式与调用身份分离。切换时沿用运行 ID 和业务对象。重复操作用相同请求键复核，确认失败后再显式重试。应用只应在最新轮次、对象和版本匹配时采用结果。
+
+[应用讨论](../../electron/project-app/discussion.ts)要求 `agent` 和 `group`。主持使用项目模型或选定 Bot，候选为 2 至 12 位不同且获准的 Bot，排除主持。主持选择 2 至 3 位参与。默认预算 50,000 tokens，另可指定 120,000 或 250,000。选人、执行和点名都要复核名单，不把无法验证的结果改为全员执行。点名走原群聊中的单个目标。任务使用讨论公开上下文，不新增常驻记忆。
+
 ## 恢复原文和群聊边界
 
 `FailedPromptRecovery.tsx` 只向当前编辑器提交用户确认的恢复方式，发送仍经过统一提交入口。`BotGroupDialog.tsx` 和 `BotWorkspace.tsx` 在当前窗口保存待发讨论，返回时按项目、成员与完整的模型引用重新核对。`electron/collaboration/group-runtime.ts` 及 `group-context.ts` 区分讨论状态与下一轮接收者，重新邀请仍走现有公开上下文和权限检查。
@@ -173,6 +181,8 @@ agy 在当前会话的生成目录内查找新增子代理描述。恢复会话�
 - `AgentCommandEvent`：通道线程复用的 `creating`、`running`、`waiting`、`asking`、`succeeded`、`failed`、`cancelled` 状态。
 
 ## 全局 Agent 指令通道
+
+旧指令经已授权窗口创建 `app-command` 线程时，主进程按项目真实路径读取当前默认模型，通过可用性检查后再保存。后续纯文本提交沿用该模型。明确选过模型的 SDK 调用与普通聊天不按此入口覆盖模型。
 
 `AppShell` 负责把 `agentCommandChannel` 配置到当前目标项目，并注入创建线程、提交 Chat Run 和打开线程的运行时能力。业务模块只传完整指令，不传项目 ID：
 

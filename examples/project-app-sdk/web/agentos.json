@@ -1,0 +1,8 @@
+{
+  "id": "sample.paper-review.web",
+  "name": "论文核查 · Web",
+  "version": "1.0.0",
+  "api": 2,
+  "mode": "web",
+  "permissions": ["node", "agent", "group"]
+}

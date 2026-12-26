@@ -1,0 +1,11 @@
+Mounted 20 precompiled native entries in QuickJS
+Compiled and mounted calendar Reader
+Compiled and mounted reports Reader
+Compiled and mounted writing Writing
+Compiled and mounted watering Page
+Compiled and mounted pantry Page
+Compiled and mounted quotes Page
+API 2 Web compiled with packaged esbuild 0.21.5 and verified CSS, assets and SDK
+API 2 offline multi-file handler verified: module
+API 2 offline multi-file handler verified: commonjs
+Packaged client, reader and server types verified. Invalid TypeScript rejected. PASS

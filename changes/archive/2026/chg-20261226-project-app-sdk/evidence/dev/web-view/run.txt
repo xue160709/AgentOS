@@ -1,0 +1,1 @@
+PASS WebContentsView 30.5.1 isolated partition, CSP, initial viewport, visible content, startup failures, SDK, cross-partition denial, CSS/WASM, popup, navigation, bounds, disposal

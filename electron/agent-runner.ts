@@ -98,6 +98,7 @@ type PendingPermissionEntry = {
 }
 
 type HostThreadRuntimeState = {
+  appGuide?: { backend: AgentBackendId; session: string; cwd: string }
   botStamp?: string
   sessionId?: string
   sessionBackendId?: AgentBackendId
@@ -628,12 +629,11 @@ export class AgentRunner {
       const projectRuntimeContext = activeRequest.projectRuntimePrompt && !activeRequest.projectApp
         ? await resolveProjectAgentRuntimeContext(activeRequest.projectId, activeRequest.cwd)
         : null
-      // Applications are an isolated TSX project. Never feed the legacy website
-      // deployment instructions or user-edited declaration files to this builder.
+      // 指南和声明由当前宿主提供。已有项目中的手写 Skill 与类型保留原样，不作为系统指令注入。
       const projectRuntimePrompt = activeRequest.projectApp
         ? [
             builderGuide,
-            '宿主提供的 agentos.d.ts（只读）',
+            '当前宿主 agentos.d.ts（只读，优先于旧版声明）',
             projectAppTypes,
             '用户要求创建或修改界面时，直接使用文件工具完成。聊天中的代码块和 agent-ui 不能代替项目文件。',
           ].join('\n\n')
@@ -688,8 +688,15 @@ export class AgentRunner {
       const digest = skipMemory ? undefined : activeRequest.scopedDigest
       const freshPrompt = nativeCompact || skipOnce ? turnPrompt
         : withHandoffContext(activePrompt, digest ?? activeRequest.payload.retryHandoffContext ?? activeRequest.handoffContext)
-      // Codex/ACP/DSH only receive host system sections on a fresh session.
-      const continuedPrompt = proposal && adapter.id !== 'claude-code' ? activePrompt + '\n\n' + proposal : activePrompt
+      const guide = threadState.appGuide
+      // 部分 CLI 续接旧会话时不会重新读取系统段。每个编辑会话首次续接补发一次，保留 /compact 的原生语义。
+      const refreshGuide = activeRequest.projectApp && resumeSessionId && adapter.id !== 'claude-code' && !compact &&
+        (guide?.backend !== adapter.id || guide.session !== resumeSessionId || guide.cwd !== activeRequest.cwd)
+      const continuedPrompt = [
+        refreshGuide ? projectRuntimePrompt : undefined,
+        activePrompt,
+        adapter.id !== 'claude-code' ? proposal : undefined,
+      ].filter(Boolean).join('\n\n')
       let checkpoint: Promise<string> | undefined
 
       if (attachments.length > 0) {
@@ -881,6 +888,9 @@ export class AgentRunner {
       } else if (event.sessionId) {
         threadState.sessionId = event.sessionId
         threadState.sessionBackendId = adapter.id
+      }
+      if (activeRequest.projectApp && threadState.sessionId && !isCompactCommand(activeRequest.payload.text)) {
+        threadState.appGuide = { backend: adapter.id, session: threadState.sessionId, cwd: activeRequest.cwd }
       }
       threadState.updatedAt = Date.now()
     } else if (event.type === 'error') {

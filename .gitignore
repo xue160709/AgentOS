@@ -38,6 +38,7 @@ codex-sidebar-project-chat-design.md
 codex-ui-framework-notes.md
 /docs
 package-lock.json
+!/examples/project-app-sdk/**/package-lock.json
 .npmrc
 /.codex
 /.cursor
@@ -48,10 +49,6 @@ package-lock.json
 /changes/*
 !/changes/active/
 /changes/active/*
-!/changes/active/chg-20261226-project-app-sdk/
-/changes/active/chg-20261226-project-app-sdk/*
-!/changes/active/chg-20261226-project-app-sdk/*.md
-!/changes/active/chg-20261226-project-app-sdk/view.html
 !/changes/active/chg-20261226-userbank/
 /changes/active/chg-20261226-userbank/*
 !/changes/active/chg-20261226-userbank/*.md
@@ -63,7 +60,7 @@ package-lock.json
 /changes/archive/2026/*
 !/changes/archive/2026/chg-20261226-bot-profiles/
 !/changes/archive/2026/chg-20261226-first-use/
+!/changes/archive/2026/chg-20261226-project-app-sdk/
 
 /native/memory/target/
 /.memory-deps/
-/changes

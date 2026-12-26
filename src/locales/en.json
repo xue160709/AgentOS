@@ -2126,6 +2126,7 @@
     "dataCardDraftHeading": "What data card should we build?",
     "scrollBottomTitle": "Scroll to bottom",
     "scrollBottomAria": "Scroll to bottom",
+    "appFollowupPlaceholder": "Ask a follow-up question",
     "composerPlaceholder": "Message, @ for files or chats, / for commands",
     "smartFallback": "Smart · Ask",
     "smartFallbackDesc": "Auto review is unavailable here. Ask mode applies.",

@@ -1,0 +1,15 @@
+{
+  "tsxFileCount": 104,
+  "nativeControls": {
+    "total": 697,
+    "covered": 697,
+    "missing": 0,
+    "gaps": []
+  },
+  "customInteractiveControls": {
+    "total": 112,
+    "covered": 112,
+    "missing": 0,
+    "gaps": []
+  }
+}

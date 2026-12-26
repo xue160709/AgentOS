@@ -1,0 +1,31 @@
+2026-12-26T14:21:42.131Z Dialog 允许此版本的项目应用运行？ true
+2026-12-26T14:21:42.139Z Project created 写作
+2026-12-26T14:21:44.699Z Saved two local registrations on the same document
+2026-12-26T14:21:45.694Z Dialog 允许此版本的项目应用运行？ true
+2026-12-26T14:21:45.740Z Project created 粉丝看板
+2026-12-26T14:21:46.243Z Dialog 关联这些项目的阅读资料与书桌？ false
+2026-12-26T14:21:46.514Z Dialog 关联这些项目的阅读资料与书桌？ true
+2026-12-26T14:21:46.649Z Confirmed sharing; both private registrations reached the approved desk
+2026-12-26T14:21:48.051Z Round trip returned to the original article and the selected feedback
+2026-12-26T14:21:49.316Z Dialog 允许此版本的项目应用运行？ true
+2026-12-26T14:21:49.366Z Project created 日报
+2026-12-26T14:21:49.876Z Dialog 关联这些项目的阅读资料与书桌？ true
+2026-12-26T14:21:50.628Z Third member required a new confirmation; prior publications were preserved
+2026-12-26T14:21:51.630Z Dialog 允许此版本的项目应用运行？ true
+2026-12-26T14:21:51.690Z Project created 书桌
+2026-12-26T14:21:53.030Z Dialog 允许此版本的项目应用运行？ true
+2026-12-26T14:21:53.083Z Project created 今天
+2026-12-26T14:21:54.919Z Snapshot saved-locally
+2026-12-26T14:21:56.034Z Dialog 把这段资料加入写作待引用？ false
+2026-12-26T14:21:57.272Z Dialog 把这段资料加入写作待引用？ true
+2026-12-26T14:21:57.405Z Dialog 把这段资料加入写作待引用？ true
+2026-12-26T14:21:58.422Z Snapshot confirmed-excerpt
+2026-12-26T14:21:58.958Z Only one confirmed excerpt arrived. Source lookup kept the original draft and excluded personal notes
+2026-12-26T14:22:00.511Z Dialog 关联这些项目的阅读资料与书桌？ false
+2026-12-26T14:22:00.644Z Dialog 关联这些项目的阅读资料与书桌？ true
+2026-12-26T14:22:01.489Z Snapshot linked-desk
+2026-12-26T14:22:01.491Z Dialog 解除本组合集的关联？ true
+2026-12-26T14:22:01.894Z Dialog 关联这些项目的阅读资料与书桌？ true
+2026-12-26T14:22:03.713Z Dialog 解除本组合集的关联？ true
+2026-12-26T14:22:04.590Z Scoped desks restored the private note after cancellation, link, re-link and unlink
+2026-12-26T14:22:04.590Z PASS

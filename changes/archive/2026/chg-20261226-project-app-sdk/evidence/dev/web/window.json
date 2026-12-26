@@ -1,0 +1,43 @@
+{
+  "background": true,
+  "dialogs": [
+    {
+      "prompt": "允许此版本的项目应用运行？",
+      "allow": true
+    },
+    {
+      "prompt": "信任此版本的完整 Node.js 代码？",
+      "allow": true
+    },
+    {
+      "prompt": "允许此版本的项目应用运行？",
+      "allow": true
+    },
+    {
+      "prompt": "信任此版本的完整 Node.js 代码？",
+      "allow": true
+    },
+    {
+      "prompt": "允许此版本的项目应用运行？",
+      "allow": true
+    },
+    {
+      "prompt": "信任此版本的完整 Node.js 代码？",
+      "allow": true
+    },
+    {
+      "prompt": "允许此版本的项目应用运行？",
+      "allow": true
+    },
+    {
+      "prompt": "信任此版本的完整 Node.js 代码？",
+      "allow": true
+    },
+    {
+      "prompt": "只恢复应用代码？",
+      "allow": true
+    }
+  ],
+  "errors": [],
+  "ok": true
+}

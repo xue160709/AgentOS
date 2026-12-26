@@ -1,0 +1,33 @@
+{
+  "mode": "native",
+  "cli": "codex",
+  "model": "gpt-5.6-luna",
+  "hidden": true,
+  "packaged": false,
+  "proof": [
+    {
+      "check": "real example, data points, Node computation and Bot discovery"
+    },
+    {
+      "check": "Opened the original Codex thread, collapsed the panel and verified one completed reply",
+      "detail": {
+        "windowReadyStatus": "streaming",
+        "stillStreamingAtWindowReady": true,
+        "requests": 1
+      }
+    },
+    {
+      "check": "two live text-only turns, same-thread follow-up and exact match with saved note"
+    }
+  ],
+  "calls": [
+    {
+      "number": 1,
+      "textOnly": true
+    },
+    {
+      "number": 2,
+      "textOnly": true
+    }
+  ]
+}

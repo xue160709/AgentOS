@@ -967,3 +967,28 @@ test('AC-BOT-007: status, submit and rewind protect live, retired and restored B
     assert.equal((await runner.rewindFiles({ ...checkpoint, sessionId: normal })).ok, true)
   } finally { await runner.dispose() }
 })
+
+test('AC-APP-003 a restored app editor session gets the new host guide once, regardless of files left by its author', async t => {
+  const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'agentos-builder-')))
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }))
+  const skill = path.join(dir, '.agents/skills/agentos-app-builder/SKILL.md')
+  const types = path.join(dir, 'agentos.d.ts')
+  fs.mkdirSync(path.dirname(skill), { recursive: true })
+  for (const file of [skill, types]) fs.writeFileSync(file, 'handwritten-sentinel')
+  fs.writeFileSync(path.join(dir, 'agentos.json'), JSON.stringify({ api: 1 }))
+  for (const id of ['antigravity', 'codex', 'deepseek-harness', 'claude-code']) {
+    const h = compactHarness(id, { onRunTurn(context) {
+      context.emit({ type: 'result', requestId: context.requestId, sessionId: 'restored', result: 'ok' })
+    } })
+    const edit = { cwd: dir, runtimeRoot: dir, projectApp: true, projectId: 'work', sessionId: 'restored', sessionBackendId: id }
+    await h.submit('/agentos-app-builder 图表', edit)
+    await h.submit('重试', edit)
+    const [first, second] = h.adapter.calls
+    const sent = id === 'claude-code' ? first.appendSystemPrompt : first.prompt
+    assert.ok(sent.includes('agentos-app-builder') && sent.includes('ChatPanel') && sent.includes('client/main.tsx'), id)
+    assert.ok(sent.includes('api: 1') && sent.includes('api: 2') && !sent.includes('handwritten-sentinel'), id)
+    assert.equal(second.prompt, '重试')
+    await h.runner.dispose()
+  }
+  for (const file of [skill, types]) assert.equal(fs.readFileSync(file, 'utf8'), 'handwritten-sentinel')
+})

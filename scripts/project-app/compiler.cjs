@@ -60,7 +60,7 @@ function validate(tree, server, checker) {
       }
       if (ts.isImportSpecifier(n) && n.parent.parent.parent.moduleSpecifier?.text === '@agentos/ui') {
         const item = (n.propertyName || n.name).text
-        const required = item === 'Reader' ? 'reading' : item === 'Writing' ? 'writing' : null
+        const required = item === 'Reader' ? 'reading' : item === 'Writing' ? 'writing' : item === 'ChatPanel' ? 'agent' : null
         if (required && !allowed.has(required)) fail(item + ' 组件需要在 agentos.json 的 permissions 中声明 ' + required)
       }
       if (ts.isJsxOpeningElement(n) || ts.isJsxSelfClosingElement(n)) {

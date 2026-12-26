@@ -1,5 +1,7 @@
 # AgentOS 全量验收清单
 
+- [x] 2026-12-26 自定义应用与 Agent SDK，修订 1。独立正式验收 `c65fcf146010511bd70513a95b485b898c8eb4b3`，AC-APP-001 至 034 全部通过，DI-01 至 08 已映射。主回归 1,302/1,302，29 个桌面流程、160 组布局。真实调用限 Codex 和合成资料。签名与安装未测，额外工程模板检查有 5 项原有差异，补充阅读检查 4 项依赖私人资料而跳过。[逐项验收](changes/archive/2026/chg-20261226-project-app-sdk/verification.md) · [证据](changes/archive/2026/chg-20261226-project-app-sdk/evidence.md)
+
 - [x] 2026-12-26 持久化 Bot 与聊天，修订 1 独立正式验收 `cb732acafad3d11b4fcef8bdba7097ae5465901b`。AC-BOT-001 至 010、DI-BOT-1 至 6 全部通过。全量 1,016/1,016，独立窗口检查 19 组，CLI 使用本地替身。[验收记录](changes/archive/2026/chg-20261226-bot-profiles/verification.md) · [实测截图](changes/archive/2026/chg-20261226-bot-profiles/screenshots/index.html)
 
 - [ ] 2026-12-26 UserBank 记忆与跨 CLI 接续，修订 11。双仓开发自检通过，38 项独立验收尚未签发，旧服务保持不变。[开发自检](changes/active/chg-20261226-userbank/verification.md) · [独立验收计划](changes/active/chg-20261226-userbank/ExampleMapping.md)

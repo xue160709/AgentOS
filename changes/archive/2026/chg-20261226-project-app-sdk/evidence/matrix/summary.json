@@ -1,0 +1,20 @@
+{
+  "output": "$RUN/matrix/agentos-chat-panel-hHDXmm",
+  "cases": 160,
+  "summary": [
+    {
+      "locale": "zh",
+      "folder": "$RUN/matrix/agentos-chat-panel-hHDXmm",
+      "cases": 80,
+      "interactions": 2,
+      "failures": []
+    },
+    {
+      "locale": "en",
+      "folder": "$RUN/matrix/agentos-chat-panel-hHDXmm/en",
+      "cases": 80,
+      "interactions": 2,
+      "failures": []
+    }
+  ]
+}

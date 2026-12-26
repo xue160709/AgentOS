@@ -1,10 +1,10 @@
-import { existsSync, lstatSync, readFileSync, realpathSync } from 'node:fs'
+import { existsSync } from 'node:fs'
 import { mkdir } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import type { ProjectFolder } from '../../src/project-app/contract'
 import { resolveCliExecutablePath } from '../agent-backends/cli-env'
 import { RuntimeChildProcess, redactRuntimeLine, terminateProcessTree } from '../local-app-runtime/child-process'
-import { LOCAL_APP_RUNTIME_DEFAULTS } from '../local-app-runtime/defaults'
+import { checkFile, installDependencies, npmCli, validateLock } from './npm-install'
 
 type Options = {
   directory: string
@@ -13,6 +13,11 @@ type Options = {
   check: () => void
   signal?: AbortSignal
   offline?: boolean
+  /** v2 的可执行目录已按锁文件准备完成。 */
+  prepared?: boolean
+  /** 后台调用在独立进程执行，取消时不打断短请求。 */
+  background?: boolean
+  resultDirectory?: string
   onStop?: (message: string) => void
 }
 
@@ -36,10 +41,13 @@ if (process.platform !== 'win32') {
   process.once('exit', () => { try { process.kill(-process.pid, 'SIGKILL') } catch {} })
 }
 const errorText = e => String(e && e.message || e || 'Node.js error').slice(0, 512)
-function start() {
+async function start() {
   let handle
   try {
-    handle = require('./index.cjs').default
+    const entry = process.env.AGENTOS_BACKEND_ENTRY
+    const target = require('node:path').join(process.cwd(), entry)
+    const mod = entry.endsWith('.mjs') ? await import(require('node:url').pathToFileURL(target).href) : require(target)
+    handle = typeof mod === 'function' ? mod : mod.default
     if (typeof handle !== 'function') throw new Error('server/index.ts 需要默认导出处理函数。')
   } catch (e) {
     process.send({ id: 0, error: errorText(e) })
@@ -49,8 +57,19 @@ function start() {
     try {
       const value = await handle(method, input)
       const result = JSON.stringify(value === undefined ? null : value)
-      if (Buffer.byteLength(result) > ${maxBytes}) throw new Error('后端返回的数据超过 1 MB。')
-      process.send({ id, result })
+      const size = Buffer.byteLength(result)
+      if (size <= ${maxBytes}) {
+        process.send({ id, result })
+        return
+      }
+      const dir = process.env.AGENTOS_RESULT_DIR
+      if (!dir) throw new Error('后端返回的数据超过 1 MB。')
+      if (size > 128 * ${maxBytes}) throw new Error('后台结果超过 128 MB。')
+      const expiresAt = Date.now() + 86400000
+      const fileId = expiresAt + '-' + require('node:crypto').randomUUID()
+      const target = require('node:path').join(dir, fileId)
+      await require('node:fs/promises').writeFile(target, result, { flag: 'wx', mode: 0o600 })
+      process.send({ id, result: JSON.stringify({fileId, size, expiresAt}) })
     } catch (e) {
       if (process.connected) process.send({ id, error: errorText(e) })
     }
@@ -59,77 +78,6 @@ function start() {
 }
 start()
 `
-
-function checkFile(file: string) {
-  if (!existsSync(file) || !lstatSync(file).isFile()) throw new Error('缺少可信后端文件，请重新构建应用。')
-}
-
-// 仅允许 npm 按已确认的锁文件安装。拒绝工作区链接、Git、文件型依赖及来源不明确的条目。
-function validateLock(directory: string) {
-  const manifest = join(directory, 'package.json')
-  const lockFile = join(directory, 'package-lock.json')
-  if (!existsSync(manifest) && !existsSync(lockFile)) return false
-  if (!existsSync(manifest) || !existsSync(lockFile)) throw new Error('请同时提供 server/package.json 和 package-lock.json。')
-  checkFile(manifest)
-  checkFile(lockFile)
-  const pkg = JSON.parse(readFileSync(manifest, 'utf8'))
-  const lock = JSON.parse(readFileSync(lockFile, 'utf8'))
-  if (pkg.workspaces || ![2, 3].includes(lock.lockfileVersion) || !lock.packages?.['']) {
-    throw new Error('请使用独立的 npm 项目和第 2 或 3 版锁文件。')
-  }
-  for (const field of ['dependencies', 'devDependencies', 'optionalDependencies', 'peerDependencies']) {
-    for (const [name, spec] of Object.entries(pkg[field] ?? {})) {
-      if (typeof spec !== 'string' || /[:/\\]/.test(spec) || spec !== lock.packages[''][field]?.[name] ||
-        (field === 'dependencies' && !lock.packages['node_modules/' + name])) {
-        throw new Error('后端依赖清单与锁文件不符，请使用已锁定的 npm 版本。')
-      }
-    }
-  }
-  for (const [name, entry] of Object.entries<Record<string, unknown>>(lock.packages)) {
-    if (!name) continue
-    const url = typeof entry?.resolved === 'string' && URL.canParse(entry.resolved) ? new URL(entry.resolved) : null
-    if (!/^node_modules\//.test(name) || name.includes('..') || name.includes('\\') || entry?.link ||
-      url?.origin !== 'https://registry.npmjs.org' || url.username || url.password ||
-      typeof entry.integrity !== 'string' || !/^sha(256|384|512)-[\w+/]+=*$/.test(entry.integrity)) {
-      throw new Error('依赖须锁定到 npm 官方源的 HTTPS 包并包含完整性校验。')
-    }
-  }
-  return true
-}
-
-async function install(options: Options, node: string, signal: AbortSignal) {
-  const { directory } = options
-  const npm = resolveCliExecutablePath('npm').path
-  if (!npm) throw new Error('未找到 npm，无法安装后端依赖。')
-  const cli = process.platform === 'win32' && npm.toLowerCase().endsWith('.cmd')
-    ? join(dirname(npm), 'node_modules', 'npm', 'bin', 'npm-cli.js')
-    : realpathSync(npm)
-  checkFile(cli)
-  for (const name of ['.npmrc', 'empty.npmrc', 'empty-global.npmrc', 'npm-shrinkwrap.json']) {
-    if (existsSync(join(directory, name))) throw new Error('后端安装目录存在额外的 npm 配置，请重新构建应用。')
-  }
-  options.check()
-  signal.throwIfAborted()
-  const child = RuntimeChildProcess.run({
-    executable: node,
-    args: [cli, 'ci', '--ignore-scripts', '--no-audit', '--no-fund', '--no-update-notifier',
-      '--no-bin-links', '--omit=dev', options.offline ? '--offline' : '--prefer-offline',
-      '--fetch-retries=1', '--registry=https://registry.npmjs.org'],
-    cwd: directory,
-    env: {
-      npm_config_userconfig: join(directory, 'empty.npmrc'),
-      npm_config_globalconfig: join(directory, 'empty-global.npmrc'),
-      // 每次启动使用独立的执行目录，仅包内容缓存按应用复用，同样由锁文件核验。
-      npm_config_cache: join(dirname(options.dataDirectory), 'npm-cache'),
-    },
-    // 持续消费输出，避免 npm 阻塞，也不将其配置、下载地址或凭据传给前端。
-    onLine: () => {},
-  })
-  const result = await child.awaitExit({ timeoutMs: LOCAL_APP_RUNTIME_DEFAULTS.prepareTimeoutMs, signal })
-  if (result.aborted) throw new Error(revoked)
-  if (result.timedOut) throw new Error('后端依赖安装超时。')
-  if (result.code !== 0) throw new Error('后端依赖安装失败，请检查 npm、网络和依赖锁是否一致。')
-}
 
 // 普通 Runtime 的 IPC 子进程是独立监管器，本协议的 IPC 子进程则是应用本身。
 // 不能把 runtime-shutdown 当作业务消息发过去，直接终止这次启动的进程组。
@@ -150,7 +98,8 @@ export async function startAppBackend(options: Options): Promise<Backend> {
   const { directory, dataDirectory, folders, signal, check } = options
   check()
   if (signal?.aborted) throw new Error(revoked)
-  checkFile(join(directory, 'index.cjs'))
+  const entry = options.prepared ? (existsSync(join(directory, 'app-handler.mjs')) ? 'app-handler.mjs' : 'app-handler.cjs') : 'index.cjs'
+  checkFile(join(directory, entry))
   const node = resolveCliExecutablePath('node').path
   if (!node) throw new Error('未找到系统 Node.js，请先安装 Node.js。')
   const controller = new AbortController()
@@ -179,7 +128,7 @@ export async function startAppBackend(options: Options): Promise<Backend> {
   watch.unref()
   signal?.addEventListener('abort', revoke, { once: true })
   const wait = (id: number) => new Promise<unknown>((resolve, reject) => {
-    const timer = setTimeout(() => shutdown(id ? '后端请求超时，已停止运行。' : '后端启动超时。'), id ? callMs : startupMs)
+    const timer = setTimeout(() => shutdown(id ? '后端请求超时，已停止运行。' : '后端启动超时。'), id ? (options.background ? 3_600_000 : callMs) : startupMs)
     pending.set(id, { resolve, reject, timer })
   })
   const receive = (reply: Reply) => {
@@ -196,13 +145,19 @@ export async function startAppBackend(options: Options): Promise<Backend> {
     } catch (error) { request.reject(error instanceof Error ? error : new Error('后端响应失败。')) }
   }
   try {
-    if (validateLock(directory)) await install(options, node, controller.signal)
+    if (!options.prepared && validateLock(directory, {legacy: true})) await installDependencies({
+      directory, node, cli: npmCli(), cache: join(dirname(dataDirectory), 'npm-cache'),
+      offline: options.offline, check, signal: controller.signal,
+    })
+    const resultDir = options.background && options.resultDirectory
+    if (resultDir) await mkdir(resultDir, { recursive: true, mode: 0o700 })
     await mkdir(dataDirectory, { recursive: true })
     check()
     if (stopped) throw new Error(revoked)
     child = RuntimeChildProcess.run({
       executable: node, args: ['--input-type=commonjs', '-e', bootstrap], cwd: directory, ipc: true,
-      env: { AGENTOS_DATA_DIR: dataDirectory, AGENTOS_FOLDERS: JSON.stringify(folders) },
+      env: { AGENTOS_DATA_DIR: dataDirectory, AGENTOS_FOLDERS: JSON.stringify(folders), AGENTOS_BACKEND_ENTRY: entry,
+        ...(resultDir ? { AGENTOS_RESULT_DIR: resultDir } : {}) },
       onLine: () => {},
     })
     const proc = child.process

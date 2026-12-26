@@ -8,7 +8,14 @@ import { ProjectAppEngine } from './project-app/engine'
 import { createPageServices, hasDirtyWriting } from '../integrations/intelligent-pages/host'
 import { createIllustrationBridge } from '../integrations/intelligent-pages/illustration'
 import { takePublishingConfig } from '../integrations/intelligent-pages/writing-actions'
-import { ProjectAppTasks } from './project-app/tasks'
+import { ProjectAppTasks, type ProjectAppTaskOptions } from './project-app/tasks'
+import { AppChat } from './project-app/chat'
+import { chooseProjectThread } from './project-app/thread-picker'
+import { AppDiscussion } from './project-app/discussion'
+import { createWebView } from './project-app/web-view'
+import { reportBuild } from './project-app/build-feedback'
+import { appWindowFollowup } from './project-app/window-followup'
+import type { WorkspaceProject } from '../src/components/types'
 import { canonicalDirectory, prepareProjectSpace, folderAvailable } from './project-app/source'
 import type { AppCommand } from '../src/project-app/contract'
 import { chooseFiles, saveFile } from './weixin/dialogs'
@@ -252,6 +259,7 @@ const PROJECT_CHAT_BROKER_V2_ENABLED = projectChatBrokerV2Enabled(process.env)
 protocol.registerSchemesAsPrivileged([
   { scheme: STATIC_PREVIEW_SCHEME, privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: false, stream: true } },
   { scheme: 'agentos', privileges: { standard: true, secure: true } },
+  { scheme: 'agentos-app', privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true, stream: true } },
 ])
 
 const TRAY_LOCALE_BUNDLE = { zh, en } as const
@@ -269,7 +277,7 @@ let claudeChatEventMultiplexer: ClaudeChatEventMultiplexer | null = null
 let weixinChannel: WeixinService | undefined
 let projectChatBroker: ProjectChatBroker | null = null
 let projectAppEngine: ProjectAppEngine | null = null
-let openWritingChat: ((id: string) => Promise<void>) | undefined
+let openWritingChat: ((id: string, threadId?: string) => Promise<void>) | undefined
 // Remove opt-in credentials before the app starts any CLI subprocesses.
 const writingPublishing = takePublishingConfig()
 let projectChatCompositionDispose: (() => void) | null = null
@@ -872,6 +880,14 @@ function collaborationService() {
 let activity: ActivityService | undefined
 function projectApps() {
   const locale = () => normalizeUiLocale(getDesktopPreferencesStore().read().locale)
+  const taskOptions = (project: WorkspaceProject): Omit<ProjectAppTaskOptions, 'confirm'> => ({
+    root: project.path, project: project.name, locale: locale(),
+    settings: () => getClaudeAgentSettingsStore().getSnapshot().settings,
+    backends: () => withCliInstallationStatus(getAgentBackendSettingsStore().load({ forEditing: true })),
+    defaultPick: () => getAgentModeSettingsStore().getProjectModelPick(project.path),
+    preflight: async pick => preflightChat({ modelPick: pick, text: 'project-app' }) ?? await prepareChat(pick),
+    run: request => textTurn(getClaudeAgentRunner().getRegistry(), row => activityService().record(row), request),
+  })
   return projectAppEngine ??= new ProjectAppEngine({
     base: path.join(app.getPath('userData'), 'project-apps'), protectedRoot: app.getPath('userData'),
     runtime: app.isPackaged ? path.join(process.resourcesPath, 'project-app')
@@ -921,14 +937,40 @@ function projectApps() {
         },
       }),
     }),
-    tasks: (project, confirm) => new ProjectAppTasks({
-      root: project.path, project: project.name, locale: locale(), confirm,
-      settings: () => getClaudeAgentSettingsStore().getSnapshot().settings,
-      backends: () => withCliInstallationStatus(getAgentBackendSettingsStore().load({ forEditing: true })),
-      defaultPick: () => getAgentModeSettingsStore().getProjectModelPick(project.path),
-      preflight: async pick => preflightChat({ modelPick: pick, text: 'project-app' }) ?? await prepareChat(pick),
-      run: request => textTurn(getClaudeAgentRunner().getRegistry(), row => activityService().record(row), request),
-    }),
+    tasks: (project, confirm) => new ProjectAppTasks({ ...taskOptions(project), confirm }),
+    web: options => createWebView({ ...options, window: () => win }),
+    agent: (project, permissions, allowedThreads) => {
+      const options = taskOptions(project)
+      const broker = () => projectChatBroker ?? undefined
+      const workspace = () => chatWorkspaceStore?.current() ?? chatWorkspaceStore?.read()
+      const chat = new AppChat({
+        ...options, projectId: project.id, permissions, allowedThreads, broker, workspace, bots: botStore,
+        chooseThread: async choices => {
+          const parent = win
+          if (!parent || parent.isDestroyed()) return
+          const id = await chooseProjectThread(choices, locale(), opts => dialog.showMessageBox(parent, opts))
+          if (win === parent && !parent.isDestroyed()) return id
+        },
+        openThread: async (id, threadId) => {
+          if (!openWritingChat) throw new Error('项目对话窗口尚未就绪')
+          await openWritingChat(id, threadId)
+        },
+      })
+      const groups = new AppDiscussion({
+        projectId: project.id, broker, workspace, collaboration: collaborationService,
+        getBot: id => botStore.get(id),
+        defaultPick: () => resolveEffectiveModelPick(options.settings(), options.defaultPick(), options.backends()),
+        valid: modelPick => !preflightChat({ modelPick, text: 'discussion' }),
+        turn: options.run, locale,
+      })
+      return {
+        run: (input, ctx) => input.kind === 'group' ? groups.run(input, ctx) : chat.run(input, ctx),
+        capabilities: () => chat.capabilities(),
+        pickThread: ctx => chat.pickThread(ctx),
+        history: (id, ctx) => chat.history(id, ctx),
+        open: (run, ctx) => chat.open(run, ctx),
+      }
+    },
   })
 }
 
@@ -1083,7 +1125,9 @@ function installProjectChatProductionComposition(): void {
     const target = BrowserWindow.getAllWindows().map((item) => item.webContents).find((contents) => contents.id === webContentsId)
     if (target && !target.isDestroyed()) target.send('project-chat:event', event)
   })
+  const readProjectDefault = (rootPath: string) => getAgentModeSettingsStore().getProjectModelPick(rootPath)
   const broker = new ProjectChatBroker({
+    readProjectDefault,
     bots: botStore,
     groupBusy: threadId => collaboration?.isGroupBusy(threadId) ?? false,
     preflight: preflightChat, prepare: prepareChat,
@@ -1139,8 +1183,18 @@ function installProjectChatProductionComposition(): void {
     isProjectApp: scope => Boolean(resolveRuntimeChatScope(scope)?.projectAppId),
     publishProjectApp: async (scope, beforeCommit) => {
       const owner = parseRuntimeScopeId(scope)
-      if (owner?.kind !== 'project' || !resolveRuntimeChatScope(scope)?.projectAppId) throw new Error('应用已更换')
-      await projectApps().publish(owner.projectId, beforeCommit)
+      const target = resolveRuntimeChatScope(scope)
+      if (owner?.kind !== 'project' || !target?.projectAppId) throw new Error('应用已更换')
+      const current = () => {
+        const now = resolveRuntimeChatScope(scope)
+        return now?.projectAppId === target.projectAppId && now?.cwd === target.cwd && beforeCommit()
+      }
+      try {
+        await projectApps().publish(owner.projectId, current, false, target.cwd)
+      } catch (error) {
+        if (current()) reportBuild(target.cwd, 'build', error)
+        throw error
+      }
     },
     coordinator: runtimeCoordinator, manager: localAppRuntimeManager!, resolveDefinition: (runtimeScopeId) => {
       const definitionId = resolveRuntimeChatScope(runtimeScopeId)?.runtimeDefinitionId
@@ -1173,7 +1227,6 @@ function installProjectChatProductionComposition(): void {
     }
     return out
   }
-  const readProjectDefault = (rootPath: string) => getAgentModeSettingsStore().getProjectModelPick(rootPath)
   const scopedRead = createProjectChatScopedReadCollaborator({
     readProjectDefault,
     workspace, settings: getClaudeAgentSettingsStore(), backendSettings: { load: () => withCliInstallationStatus(getAgentBackendSettingsStore().load()) }, getBackendCapabilities, runner, discoverAgentContext, searchProjectFiles: async (rootPath, query) => searchProjectFiles(rootPath, query),
@@ -1269,7 +1322,15 @@ function installProjectChatProductionComposition(): void {
         onWebContentsUnavailable: (webContentsId) => { void broker.onWebContentsUnavailable(webContentsId) },
         onCapabilityRegistered: lifecycle.onCapabilityRegistered, onWindowState: lifecycle.onWindowState, onWindowCleanup: lifecycle.onWindowCleanup,
       })
-      openWritingChat = async id => { await manager.open(id) }
+      const selectProjectThread = async (projectId: string, threadId?: string) => {
+        if (!threadId) { await manager.open(projectId); return }
+        await readProjectChatView(projectId)
+        await viewStateStore.save({ projectId, patch: { selectedThreadId: threadId } })
+        const projectWindow = await manager.open(projectId)
+        const target = BrowserWindow.getAllWindows().find((candidate) => candidate.webContents.id === projectWindow.webContents.id)
+        target?.webContents.send('project-chat:event', { type: 'select-thread', projectId, threadId })
+      }
+      openWritingChat = selectProjectThread
       // Website tasks run in the project history without opening or selecting a chat window.
       // Keep the previous seen timestamp so the new task remains discoverable as unread.
       refreshExternalTaskUnread = async (projectId) => {
@@ -1280,14 +1341,10 @@ function installProjectChatProductionComposition(): void {
         openProjectWindow: async (projectId: string) => { await manager.open(projectId); return { ok: true as const, value: undefined } },
         startProjectRuntimeChat: async (projectId: string) => {
           const copy = (normalizeUiLocale(getDesktopPreferencesStore().read().locale) === 'zh' ? zh : en).runtime
-          const created = await broker.createThread({ projectId, title: copy.createWithAgent, source: 'app-command' })
+          const created = await broker.createThread({ projectId, title: copy.createWithAgent, source: 'app-command' }, 'project-default')
           if (!created.ok) return created
           const threadId = created.value.threadId
-          await readProjectChatView(projectId)
-          await viewStateStore.save({ projectId, patch: { selectedThreadId: threadId } })
-          const projectWindow = await manager.open(projectId)
-          const target = BrowserWindow.getAllWindows().find((candidate) => candidate.webContents.id === projectWindow.webContents.id)
-          target?.webContents.send('project-chat:event', { type: 'select-thread', projectId, threadId })
+          await selectProjectThread(projectId, threadId)
           const submitted = await broker.submitRun({ projectId, threadId, text: copy.createPrompt }, { projectRuntimePrompt: true })
           if (!submitted.ok) return submitted
           return { ok: true as const, value: { threadId, requestId: submitted.value.requestId } }
@@ -1323,7 +1380,9 @@ function installProjectChatProductionComposition(): void {
         },
       }
     },
-    createHandlers: (collaborator) => createProjectChatIpcRouter({ broker, capabilities, rendererEntries: [rendererEntry], permissionService: new ProjectChatPermissionService(getDesktopPreferencesStore()), scopedRead, presence, collaborator }).handlers,
+    createHandlers: (collaborator) => createProjectChatIpcRouter({ broker, capabilities, rendererEntries: [rendererEntry], permissionService: new ProjectChatPermissionService(getDesktopPreferencesStore()), scopedRead, presence, collaborator,
+      appFollowup: input => appWindowFollowup(input, projectAppEngine, broker, workspace.current() ?? workspace.read()),
+    }).handlers,
   })
   const runtimeScopedRead = createRuntimeChatScopedReadCollaborator({
     readProjectDefault,

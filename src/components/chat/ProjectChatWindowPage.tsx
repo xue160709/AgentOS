@@ -10,6 +10,7 @@ import type { WorkspaceAgentModeState } from '../useWorkspaceAgentMode'
 import type { ThreadRunState, TranscriptItem, WorkspaceProject, WorkspaceThread } from '../types'
 import { ProjectChatSnapshotController } from '../workspace-session'
 import { ChatPage } from './ChatPage'
+import { useAppWindowFollowup } from './use-app-window-followup'
 import { useBrokerSnapshotSource } from './broker-snapshot-source'
 import { usePublishedThreadChatStates } from './thread-chat-state-store'
 import { chatWindowProject } from './thread-directory'
@@ -98,9 +99,11 @@ export function ProjectChatWindowPage({ projectId }: { projectId: string }) {
       return
     }
     let active = true
+    let selectedByHost = false
     const unsubscribe = api.onEvent((event) => {
       if (event.type === 'select-thread') {
         if (!active || event.projectId !== projectId) return
+        selectedByHost = true
         setCreatingNewThread(false)
         setNewThreadModelPick(undefined)
         setSelectedThreadId(event.threadId)
@@ -116,13 +119,15 @@ export function ProjectChatWindowPage({ projectId }: { projectId: string }) {
     })
     void Promise.all([api.getWindowViewState(projectId), api.getSnapshot(projectId)]).then(([saved, snapshot]) => {
       if (!active) return
-      if (saved.ok) {
+      if (saved.ok && !selectedByHost) {
         viewStateRef.current = saved.value
         setSelectedThreadId(saved.value.selectedThreadId)
         setCreatingNewThread(!!saved.value.newThreadSelected ||
           (!saved.value.selectedThreadId && snapshot.ok && !snapshot.value.threads.some(row => !row.archivedAt)))
       }
       if (snapshot.ok) {
+        const current = controllerRef.current.snapshot(projectId)
+        if (current && current.routeGeneration === snapshot.value.routeGeneration && current.sequence > snapshot.value.sequence) return
         controllerRef.current.adopt(snapshot.value)
         setState({ kind: 'ready', snapshot: snapshot.value })
       } else if (snapshot.error.code === 'project-not-found') setState({ kind: 'removed' })
@@ -186,17 +191,18 @@ export function ProjectChatWindowPage({ projectId }: { projectId: string }) {
     void window.projectChat?.markExternalTasksSeen(projectId, seenAt)
   }, [projectId, queueViewState, selectThread, snapshot])
 
+  const activeThread = windowThreads.find(thread => thread.id === selectedThreadId && !thread.archivedAt)
+  const appFollowup = useAppWindowFollowup(projectId, snapshot?.routeGeneration, activeThread, locale === 'en')
   if (state.kind === 'loading') return <main className="chat-window" aria-label={t('projectChatWindow.aria')}><p>{t('projectChatWindow.loading')}</p></main>
   if (state.kind === 'removed') return <main className="chat-window" aria-label={t('projectChatWindow.aria')}><p role="alert">{t('projectChatWindow.removed')}</p></main>
   if (state.kind === 'error' || !snapshot) return <main className="chat-window" aria-label={t('projectChatWindow.aria')}><p role="alert">{t('projectChatWindow.unavailable')}</p></main>
 
   const project = projectFromSnapshot(snapshot)
   const threads = windowThreads
-  const activeThread = threads.find((thread) => thread.id === selectedThreadId)
   const isNewThread = creatingNewThread || !activeThread
   const chatProject = chatWindowProject(project, isNewThread ? undefined : snapshot.threads.find(thread => thread.id === selectedThreadId))
   const runtimeStatus = runtimeEditStatus(t, snapshot.runtimeEdit)
-  const botHint = activeThread?.bot?.active
+  const botHint = activeThread?.bot?.active && !appFollowup?.send && !appFollowup?.issue
     ? (locale === 'en' ? 'Continue this Bot chat in the main window.' : '请在主窗口继续与 Bot 聊天。')
     : undefined
 
@@ -229,7 +235,7 @@ export function ProjectChatWindowPage({ projectId }: { projectId: string }) {
         {status ? <p className="chat-window__status" role="status">{status}</p> : null}
       </div>
       <ChatPage
-        submitBlockedReason={botHint} hidden={false} activeProject={chatProject} activeThread={activeThread} projectChatSnapshots={brokerSnapshots} projectChatEnabled agentStatusSnapshot={null}
+        appFollowup={appFollowup} submitBlockedReason={botHint} hidden={false} activeProject={chatProject} activeThread={activeThread} projectChatSnapshots={brokerSnapshots} projectChatEnabled agentStatusSnapshot={null}
         threads={threads} projects={[project]} projectOrderIds={[projectId]} threadRunStates={runStatesFromSnapshot(snapshot)} onStatusChange={setStatus}
         onNewThread={beginNewThread} onForkThread={() => undefined} onCreateProject={() => undefined} onSelectProject={() => undefined} onSelectThread={selectThread}
         onThreadChatStateChange={() => undefined} onThreadPromptSubmit={() => undefined} onThreadRunStateChange={() => undefined} onThreadCompletionStateChange={() => undefined}

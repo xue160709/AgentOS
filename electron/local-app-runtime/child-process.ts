@@ -6,7 +6,7 @@ import { waitWithAbort } from './loopback'
 
 export type RuntimeProcess = ChildProcess & { pid: number }
 
-export function redactRuntimeLine(value: string, limit = LOCAL_APP_RUNTIME_DEFAULTS.logLineLimit): string {
+export function redactRuntimeLine(value: string, limit: number = LOCAL_APP_RUNTIME_DEFAULTS.logLineLimit): string {
   let line = value.replace(/\u001b\[[0-?]*[ -/]*[@-~]/g, '').replace(/[\r\n]+/g, ' ').trim()
   line = line.replace(/\b(Bearer\s+)[^\s]+/gi, '$1[redacted]')
   line = line.replace(/\b([A-Z0-9_]*(?:KEY|TOKEN|SECRET|PASSWORD)[A-Z0-9_]*)\s*[:=]\s*([^\s,;]+)/gi, '$1=[redacted]')
