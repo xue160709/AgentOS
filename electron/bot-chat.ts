@@ -116,16 +116,6 @@ export function chatIdentity(
   }
 }
 
-// Keep the visible timeline. A private digest and a rewind checkpoint are
-// specific to the session that generated them and cannot cross a role switch.
-export function withoutSessionSecrets(items: ChatState['items'], keepDigest = false): ChatState['items'] {
-  return items.map(item => {
-    if (!keepDigest && item.type === 'context_compaction' && item.id.startsWith('handoff-') && item.summary) return { ...item, summary: undefined }
-    if (item.type === 'file_diff' && item.checkpointId) return { ...item, checkpointId: undefined, rewindable: false }
-    return item
-  })
-}
-
 export function conflictingBotSession(state: ChatWorkspaceState, thread: WorkspaceThread): boolean {
   const id = thread.chatState.sessionId?.trim()
   return !!id && state.threads.some(other => other.id !== thread.id && (other.bot?.active || thread.bot?.active)

@@ -1,3 +1,4 @@
+import { runFailure } from '../src/chat-recovery'
 import { awarenessKey, type AwarenessPayload, type AwarenessTurn } from './project-awareness-turn'
 /**
  * 后端无关的统一 Agent 宿主编排器。
@@ -9,6 +10,7 @@ import { collapseSamples, type Receipt, type Sample } from './activity/usage'
 import { isCliBackendId } from '../src/model-pick'
 import { cliUsage } from './cli-tools/usage'
 import { randomUUID } from 'node:crypto'
+import { RunnerPrompts } from './agent-runner-prompts'
 import * as path from 'node:path'
 import {
   type AgentBackendDescriptor,
@@ -36,10 +38,7 @@ import { declinesLibrary, libraryScope, libraryTurnKey, type LibraryTurn, type L
 import { AgentBackendRegistry } from './agent-backends/registry'
 import type {
   AgentBackendAdapter,
-  AgentBackendPermissionDecision,
-  AgentBackendPermissionRequest,
   AgentBackendStatusPatch,
-  AgentBackendUserQuestionRequest,
 } from './agent-backends/types'
 import { isFileMutationToolName, isShellToolName } from './agent-backends/types'
 import { runtimeMutationTargetAllowed } from './chat-broker-core'
@@ -92,16 +91,6 @@ type ActiveHostRequest = {
   donePromise?: Promise<void>
 }
 
-type PendingPermissionEntry = {
-  requestId: string
-  toolUseId: string
-  toolName: string
-  input: Record<string, unknown>
-  abortSignal: AbortSignal
-  abortListener: () => void
-  resolve: (decision: AgentBackendPermissionDecision) => void
-}
-
 type HostThreadRuntimeState = {
   appGuide?: { backend: AgentBackendId; session: string; cwd: string }
   botStamp?: string
@@ -141,7 +130,7 @@ export class AgentRunner {
   // Retain ownership across newThread(). Retired handles must not be revived by
   // another legacy submit or file rewind after a role has been removed.
   private readonly botSessions = new Map<string, BotSessionOwner>()
-  private readonly pendingPermissionRequests = new Map<string, PendingPermissionEntry>()
+  private readonly pendingPermissionRequests = new RunnerPrompts(event => this.emit(event))
   private readonly eventCoalescer: ClaudeChatEventCoalescer
   private readonly defaultThreadId = 'default'
   private runtimeEditHook?: RuntimeEditRunnerHook
@@ -426,36 +415,7 @@ export class AgentRunner {
   }
 
   async answerPermissionRequest(payload: ClaudePermissionResponsePayload): Promise<void> {
-    const pending = this.pendingPermissionRequests.get(payload.permissionRequestId)
-    if (!pending) return
-
-    if (payload.behavior === 'allow') {
-      this.resolvePendingPermission(payload.permissionRequestId, {
-        behavior: 'allow',
-        updatedInput: payload.updatedInput ?? pending.input,
-      })
-      this.emit({
-        type: 'tool_update',
-        permissionOnly: true,
-        requestId: pending.requestId,
-        toolUseId: pending.toolUseId,
-        detail: pending.toolName === 'AskUserQuestion' ? '已收到用户回答' : '已允许',
-      })
-      return
-    }
-
-    this.resolvePendingPermission(payload.permissionRequestId, {
-      behavior: 'deny',
-      message: payload.message || 'Denied by user.',
-    })
-    this.emit({
-      type: 'tool_done',
-      permissionOnly: true,
-      requestId: pending.requestId,
-      toolUseId: pending.toolUseId,
-      status: 'denied',
-      detail: payload.message || '用户已拒绝',
-    })
+    this.pendingPermissionRequests.answer(payload)
   }
 
   async rewindFiles(input: ClaudeFileRewindPayload & BotRewindPayload): Promise<ClaudeFileRewindResult> {
@@ -560,7 +520,7 @@ export class AgentRunner {
     if (activeRequest.cancelled || activeRequest.terminal) return
     activeRequest.cancelled = true
     activeRequest.abortController.abort()
-    this.denyPendingRequests(activeRequest.requestId, 'Request cancelled.')
+    this.pendingPermissionRequests.denyAll(activeRequest.requestId, 'Request cancelled.')
     this.emit({
       type: 'cancelled',
       requestId: activeRequest.requestId,
@@ -579,6 +539,13 @@ export class AgentRunner {
     const { signal } = activeRequest.abortController
     let awareness: Awaited<ReturnType<AwarenessTurn>>
     let library: ReturnType<typeof libraryScope> | undefined
+    const releaseContext = () => {
+      const prior = awareness, sources = library
+      awareness = undefined
+      library = undefined
+      try { prior?.close() } catch { safeConsoleWarn('[AgentRunner] project context cleanup failed') }
+      try { sources?.close() } catch { safeConsoleWarn('[AgentRunner] library cleanup failed') }
+    }
     let session = '', model = activeRequest.modelPick?.anthropicModel ?? '', resumed = ''
     try {
       // AC-BACKEND-007: 同线程重新提交前等待旧请求/子进程完全退出，防止会话锁竞争
@@ -723,7 +690,7 @@ export class AgentRunner {
             supportsImages: adapter.id === 'codex' || adapter.capabilities.images,
           })
         } catch (error) {
-          library.close()
+          releaseContext()
           if (error instanceof Error && error.message === 'library-image-unavailable') {
             throw new Error('请使用支持图片的模型，并选择每张不超过 5 MiB 的图片。')
           }
@@ -819,10 +786,10 @@ export class AgentRunner {
         abortSignal: activeRequest.abortController.signal,
         reportUsage: sample => samples.push(sample),
         emit: event => {
+          if (activeRequest.cancelled || activeRequest.terminal || signal.aborted ||
+              event.requestId !== activeRequest.requestId || (event.threadId && event.threadId !== activeRequest.threadId)) return
           if (event.type === 'result' || event.type === 'error' || event.type === 'cancelled') {
-            awareness?.close()
-            awareness = undefined
-            library?.close()
+            releaseContext()
           }
           if ((event.type === 'session_start' || event.type === 'result') && event.sessionId) {
             const id = event.sessionId.trim()
@@ -863,11 +830,12 @@ export class AgentRunner {
         },
         requestPermission: (request) => summarize
           ? Promise.resolve({ behavior: 'deny', message: '压缩上下文无需工具。' })
-          : this.enqueuePermissionRequest(activeRequest, request),
+          : this.pendingPermissionRequests.ask(activeRequest, request),
         requestUserQuestion: (request) => summarize
           ? Promise.resolve({ behavior: 'deny', message: '压缩上下文无需提问。' })
-          : this.enqueueUserQuestion(activeRequest, request),
+          : this.pendingPermissionRequests.ask(activeRequest, request),
         checkRuntimeMutation: async (toolName, input) => {
+          if (activeRequest.terminal || signal.aborted) return { allowed: false, reason: '本轮已结束。' }
           // Claude's pre-tool hook reaches this guard even when its native
           // permission mode would skip a host approval request.
           if (summarize) return { allowed: false, reason: '压缩上下文无需工具。' }
@@ -882,6 +850,7 @@ export class AgentRunner {
             input,
             activeRequest.cwd,
           )
+          if (activeRequest.terminal || signal.aborted) return { allowed: false, reason: '本轮已结束。' }
           if (!allowed) {
             safeConsoleWarn('[AgentRunner] runtime mutation rejected', {
               backendId: adapter.id,
@@ -895,6 +864,7 @@ export class AgentRunner {
           return { allowed: true }
         },
         notifyBeforeTool: (toolUseId, toolName) => {
+          if (activeRequest.terminal || signal.aborted) return
           this.notifyRuntimeEditHooks('beforeTool', {
             requestId: activeRequest.requestId,
             toolUseId,
@@ -902,6 +872,7 @@ export class AgentRunner {
           })
         },
         notifyAfterTool: (toolUseId, toolName, _input, succeeded, hasProjectDiff = false) => {
+          if (activeRequest.terminal || signal.aborted) return
           this.notifyRuntimeEditHooks('afterTool', {
             requestId: activeRequest.requestId,
             toolUseId,
@@ -911,10 +882,16 @@ export class AgentRunner {
           })
         },
       })
+      if (!activeRequest.cancelled && !activeRequest.terminal) {
+        this.handleAdapterEvent(activeRequest, adapter, {
+          type: 'error', requestId: activeRequest.requestId, code: 'runner_incomplete',
+          message: '工具在回复完成前退出了。请先检查已完成的操作，再决定是否重发。',
+        })
+      }
       await checkpoint
     } catch (error) {
       if (!activeRequest.cancelled && !activeRequest.terminal) {
-        this.emit({
+        this.handleAdapterEvent(activeRequest, adapter, {
           type: 'error',
           requestId: activeRequest.requestId,
           threadId: activeRequest.threadId,
@@ -923,8 +900,7 @@ export class AgentRunner {
         })
       }
     } finally {
-      awareness?.close()
-      library?.close()
+      releaseContext()
       // 仅保存归属和数字。即使取消或失败也可能已产生消耗；记账不能阻止请求收尾。
       if (this.options.recordUsage && (session || samples.length) && isCliBackendId(adapter.id)) {
         try {
@@ -974,6 +950,7 @@ export class AgentRunner {
       }
       threadState.updatedAt = Date.now()
     } else if (event.type === 'error') {
+      event = { ...event, ...runFailure(event.code, event.message, this.options.resolveUiLocale()) }
       if (event.code === 'session_missing') {
         threadState.sessionId = undefined
         threadState.sessionBackendId = undefined
@@ -996,126 +973,9 @@ export class AgentRunner {
     })
   }
 
-  private enqueuePermissionRequest(
-    activeRequest: ActiveHostRequest,
-    request: AgentBackendPermissionRequest,
-  ): Promise<AgentBackendPermissionDecision> {
-    if (activeRequest.cancelled || activeRequest.abortController.signal.aborted) {
-      return Promise.resolve({ behavior: 'deny', message: 'Request cancelled.' })
-    }
-
-    const permissionRequestId = randomUUID()
-    const toolUseId = request.toolUseId || `permission-${permissionRequestId}`
-    const pendingPromise = new Promise<AgentBackendPermissionDecision>((resolve) => {
-      const abortListener = () => {
-        this.resolvePendingPermission(permissionRequestId, {
-          behavior: 'deny',
-          message: 'Request cancelled.',
-        })
-      }
-      activeRequest.abortController.signal.addEventListener('abort', abortListener, { once: true })
-      this.pendingPermissionRequests.set(permissionRequestId, {
-        requestId: activeRequest.requestId,
-        toolUseId,
-        toolName: request.toolName,
-        input: request.input,
-        abortSignal: activeRequest.abortController.signal,
-        abortListener,
-        resolve,
-      })
-    })
-
-    this.emit({
-      type: 'permission_request',
-      requestId: activeRequest.requestId,
-      threadId: activeRequest.threadId,
-      permissionRequestId,
-      toolUseId,
-      toolName: request.toolName,
-      title: request.title,
-      displayName: request.displayName,
-      description: request.description,
-      inputPreview: request.inputPreview,
-    })
-    this.emitActivity(
-      activeRequest,
-      `permission-request-${permissionRequestId}`,
-      '等待权限确认',
-      'running',
-      request.displayName,
-    )
-    return pendingPromise
-  }
-
-  private enqueueUserQuestion(
-    activeRequest: ActiveHostRequest,
-    request: AgentBackendUserQuestionRequest,
-  ): Promise<AgentBackendPermissionDecision> {
-    if (activeRequest.cancelled || activeRequest.abortController.signal.aborted) {
-      return Promise.resolve({ behavior: 'deny', message: 'Request cancelled.' })
-    }
-
-    const permissionRequestId = randomUUID()
-    const toolUseId = request.toolUseId || `permission-${permissionRequestId}`
-    const pendingPromise = new Promise<AgentBackendPermissionDecision>((resolve) => {
-      const abortListener = () => {
-        this.resolvePendingPermission(permissionRequestId, {
-          behavior: 'deny',
-          message: 'Request cancelled.',
-        })
-      }
-      activeRequest.abortController.signal.addEventListener('abort', abortListener, { once: true })
-      this.pendingPermissionRequests.set(permissionRequestId, {
-        requestId: activeRequest.requestId,
-        toolUseId,
-        toolName: 'AskUserQuestion',
-        input: request.input,
-        abortSignal: activeRequest.abortController.signal,
-        abortListener,
-        resolve,
-      })
-    })
-
-    this.emit({
-      type: 'ask_user_question',
-      requestId: activeRequest.requestId,
-      threadId: activeRequest.threadId,
-      permissionRequestId,
-      toolUseId,
-      questions: request.questions,
-    })
-    this.emitActivity(
-      activeRequest,
-      `ask-user-question-${permissionRequestId}`,
-      '等待用户输入',
-      'running',
-      `${request.questions.length} 个问题`,
-    )
-    return pendingPromise
-  }
-
-  private resolvePendingPermission(permissionRequestId: string, decision: AgentBackendPermissionDecision): boolean {
-    const pending = this.pendingPermissionRequests.get(permissionRequestId)
-    if (!pending) return false
-    this.pendingPermissionRequests.delete(permissionRequestId)
-    pending.abortSignal.removeEventListener('abort', pending.abortListener)
-    pending.resolve(decision)
-    return true
-  }
-
-  private denyPendingRequests(requestId: string, message: string): void {
-    for (const [permissionRequestId, pending] of this.pendingPermissionRequests) {
-      if (pending.requestId !== requestId) continue
-      this.resolvePendingPermission(permissionRequestId, {
-        behavior: 'deny',
-        message,
-      })
-    }
-  }
-
   private finish(activeRequest: ActiveHostRequest): void {
     this.eventCoalescer.flushRequest(activeRequest.requestId)
-    this.denyPendingRequests(activeRequest.requestId, 'Request finished.')
+    this.pendingPermissionRequests.denyAll(activeRequest.requestId, 'Request finished.')
     this.activeRequests.delete(activeRequest.requestId)
     if (this.activeRequestIdsByThread.get(activeRequest.threadId) === activeRequest.requestId) {
       this.activeRequestIdsByThread.delete(activeRequest.threadId)
@@ -1182,7 +1042,7 @@ export class AgentRunner {
   }
 
   private publishEventNow(event: ClaudeChatEvent): void {
-    this.options.observeEvent?.(event)
+    try { this.options.observeEvent?.(event) } catch { safeConsoleWarn('[AgentRunner] event observer failed') }
     try {
       this.options.eventSink.publish(event)
     } catch {

@@ -7,6 +7,8 @@
 
 ## §1 项目概览
 
+- [x] [Agent Runtime 容错走查](changes/archive/2026/chg-20261227-runtime-resilience/view.html) · 7 条新手路径、四端 CLI、Bot、群聊与恢复。[25 项走查表](changes/archive/2026/chg-20261227-runtime-resilience/walkthrough.md) · [实施记录](changes/archive/2026/chg-20261227-runtime-resilience/TODO.md) · [开发自检完成，直接归档](changes/archive/2026/chg-20261227-runtime-resilience/checks.md)（未做独立正式验收）。
+
 - [x] [项目页面插件](changes/archive/2026/chg-20261227-page-plugins/TODO.md) · 情报中心与写作已外置，独立验收 6/6。
 
 - [x] [OmniUI 0.4 与跨页导航](changes/active/chg-20261227-omni-discovery/TODO.md) · [增量验收 8/8](changes/active/chg-20261227-omni-discovery/verification.md)。100 条模拟终稿回放通过，20 项直达、19 项有条件、4 项需确认、8 项仅说明。未测真实麦克风和在线模型。

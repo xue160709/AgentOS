@@ -12,6 +12,7 @@ const { setTimeout: wait } = require('node:timers/promises')
 const { randomUUID } = require('node:crypto')
 const { join } = path
 const json = JSON.stringify
+const catalogFixture = json({id:'catalog',name:'目录',version:'1.0.0',mode:'web',api:2,permissions:[],navigation:[{id:'news',label:'新闻'}]})
 
 async function run() {
   const root = path.resolve(__dirname, '..')
@@ -47,12 +48,16 @@ async function run() {
     : process.argv.includes('--legacy-files') ? ['legacy', 'restore'] : ['initial', 'project', 'navigation', 'recovery', 'legacy', 'restore']
   for (const phase of phases) {
     if (phase !== 'initial' && phase !== 'restore') {
-      const rows = projects
+      // Navigation requires installed pages. Keep the recovery and legacy
+      // phases on the original, empty projects even in the full suite.
+      const rows = phase === 'navigation'
+        ? projects.map(p => ({ ...p, path: join(home, 'navigation', p.name) }))
+        : projects
       if (phase === 'navigation') {
-        const sample = join(projects[0].path,'.agentos','pages','sample')
+        const sample = join(rows[0].path,'.agentos','pages','sample')
         fs.mkdirSync(sample,{recursive:true})
-        fs.writeFileSync(join(sample,'agentos.json'),json({id:'catalog',name:'目录',version:'1.0.0',mode:'web',api:2,permissions:[],navigation:[{id:'news',label:'新闻'}]}))
-        const root = join(projects[1].path, '.agentos')
+        fs.writeFileSync(join(sample,'agentos.json'),catalogFixture)
+        const root = join(rows[1].path, '.agentos')
         const navigation = [{ id:'day', label:'日视图', icon:'calendar' }, { id:'week', label:'周视图', icon:'chart' }]
         fs.mkdirSync(join(root,'client'), { recursive:true })
         fs.writeFileSync(join(root,'agentos.json'), json({ id:'sample', name:'测试菜单', version:'1.0.0', api:1, permissions:[], navigation }))
@@ -64,7 +69,7 @@ export default function App() {
   useEffect(() => { project.get().then(p => setRoute(p.navigationId || 'index')) }, [])
   return <Page title={'Route-' + route} />
 }`)
-        rows[1].space = { folders:[{ id:'demo', name:'Demo', path:projects[1].path }], home:{ root, appId:'sample', enabled:true }, showInNavigation:true }
+        rows[1].space = { folders:[{ id:'demo', name:'Demo', path:rows[1].path }], home:{ root, appId:'sample', enabled:true }, showInNavigation:true }
       }
       if (phase === 'legacy') for (const project of projects) {
         fs.mkdirSync(join(project.path, '资料'))
@@ -105,7 +110,7 @@ async function desktop() {
   const dir = process.cwd()
   const home = join(dir, 'home')
   const profile = join(dir, 'profile')
-  const folder = join(home, '周末茶歇')
+  const folder = join(home, phase === 'navigation' ? 'navigation' : '', '周末茶歇')
   const token = process.env.FIRST_USE_TOKEN
   assert.ok(token && token === fs.readFileSync(join(dir, '.run'), 'utf8') && ['initial', 'project', 'navigation', 'recovery', 'legacy', 'restore'].includes(phase))
   assert.equal(os.homedir(), home)
@@ -316,7 +321,10 @@ async function desktop() {
       await change('#app-search-input', 'BTW')
       await until(q('.app-search-results') + '.innerText.includes("顺便问问")', 'old BTW command')
       assert.deepEqual(BrowserWindow.getAllWindows().map(w => w.id),windows)
-      assert.ok(!fs.existsSync(join(folder,'.agentos')))
+      const page = join('pages','sample','agentos.json')
+      const root = join(folder,'.agentos')
+      assert.deepEqual(fs.readdirSync(root, { recursive:true }).sort(), ['pages', join('pages','sample'), page])
+      assert.equal(fs.readFileSync(join(root, page),'utf8'), catalogFixture)
       await shot('10-btw-alias')
       console.log('PASS 20 registered project entries, current project rediscovery, old aliases without execution')
     } else if (phase === 'restore') {

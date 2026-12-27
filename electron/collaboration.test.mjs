@@ -526,3 +526,27 @@ test('AC-05 three independent participants receive separate assignments and one 
   assert.equal(d.lines.filter((l) => l.kind === 'task').length, 3)
   assert.equal(d.lines.filter((l) => l.kind === 'answer').length, 3)
 })
+
+test('旁聊登记失败不发出请求，最终用量记录写入失败仍能拿到回答和预算', async () => {
+  for (const failAt of [1,2]) {
+    let sent = false, records = 0, cleared = false, cwd
+    const adapter = {
+      id:'codex', isEnabled:() => true, resetThread:async () => { cleared = true },
+      async runTurn(c) {
+        cwd = c.cwd
+        c.emit({type:'session_start',sessionId:'private'})
+        sent = true
+        c.reportUsage({session:'private',key:'receipt',counts:{total:123}})
+        c.emit({type:'result',sessionId:'private',result:'完成'})
+      },
+    }
+    const turn = textTurn({get:() => adapter}, () => {
+      if (++records === failAt) throw new Error('disk unavailable')
+    }, {pick, project:'test',prompt:'hi',signal:new AbortController().signal})
+    if (failAt === 1) await assert.rejects(turn, /disk unavailable|storage/)
+    else assert.deepEqual(await turn, { text:'完成', tokens:123 })
+    assert.equal(sent, failAt === 2)
+    assert.equal(cleared, true)
+    assert.equal(existsSync(cwd), false)
+  }
+})

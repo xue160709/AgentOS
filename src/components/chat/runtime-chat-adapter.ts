@@ -75,6 +75,7 @@ function runtimeChatThread(thread: RuntimeChatThreadSnapshot): WorkspaceThread {
     chatState: {
       model: thread.chatState.model,
       modelPick: thread.chatState.modelPick,
+      tasks: thread.chatState.tasks,
       items: thread.chatState.items.map(runtimeChatTranscriptItem),
     },
   }

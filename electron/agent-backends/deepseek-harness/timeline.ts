@@ -21,6 +21,11 @@ export class DeepSeekTimeline {
 
   get result() { return this.replies.get(this.root) ?? '' }
 
+  ownsSession(id: unknown) {
+    return id === undefined || id === this.root ||
+      (typeof id === 'string' && this.timeline.has(id) && !this.finished.has(id))
+  }
+
   callInput(session: string, callId: string) {
     return this.calls.get((session || this.root) + ':' + callId)?.input
   }

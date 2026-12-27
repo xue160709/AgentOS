@@ -1,3 +1,4 @@
+import { isEditOrigin } from '../src/chat-preflight'
 import { effortField, isEffort } from '../src/reasoning-effort'
 import { projectCliBackends } from './chat-model-projection'
 import { parseDraftRequest, type DraftRequest, type DraftResult } from '../src/composer-draft'
@@ -228,7 +229,15 @@ function submitRunInput(raw: unknown): SubmitRuntimeChatRunInput | null {
   if (raw.handoffContext !== undefined && typeof raw.handoffContext !== 'string') return null
   return { threadId: raw.threadId, text: raw.text, ...(attachments ? { attachments } : {}), ...(modelPick ? { modelPick } : {}), ...(typeof raw.handoffContext === 'string' ? { handoffContext: raw.handoffContext } : {}) }
 }
-function editRunInput(raw: unknown): EditAndSubmitRuntimeChatRunInput | null { if (!exactOptional(raw, ['threadId', 'messageId', 'text'], ['modelPick']) || !string(raw.threadId) || !string(raw.messageId) || typeof raw.text !== 'string') return null; const modelPick = raw.modelPick === undefined ? undefined : chatModelPick(raw.modelPick); return raw.modelPick !== undefined && !modelPick ? null : { threadId: raw.threadId, messageId: raw.messageId, text: raw.text, ...(modelPick ? { modelPick } : {}) } }
+function editRunInput(raw: unknown): EditAndSubmitRuntimeChatRunInput | null {
+  if (!exactOptional(raw, ['threadId', 'messageId', 'text'], ['modelPick', 'editOrigin']) ||
+      !string(raw.threadId) || !string(raw.messageId) || typeof raw.text !== 'string') return null
+  if (raw.editOrigin !== undefined && !isEditOrigin(raw.editOrigin)) return null
+  const modelPick = raw.modelPick === undefined ? undefined : chatModelPick(raw.modelPick)
+  if (raw.modelPick !== undefined && !modelPick) return null
+  return { threadId: raw.threadId, messageId: raw.messageId, text: raw.text,
+    ...(raw.editOrigin ? { editOrigin: raw.editOrigin } : {}), ...(modelPick ? { modelPick } : {}) }
+}
 function pinnedInput(raw: unknown): SetRuntimeChatThreadPinnedInput | null { return exact(raw, ['threadId', 'pinned']) && string(raw.threadId) && typeof raw.pinned === 'boolean' ? { threadId: raw.threadId, pinned: raw.pinned } : null }
 function modelInput(raw: unknown): SetRuntimeChatThreadModelInput | null { const modelPick = record(raw) ? chatModelPick(raw.modelPick) : null; return exact(raw, ['threadId', 'modelPick']) && string(raw.threadId) && modelPick ? { threadId: raw.threadId, modelPick } : null }
 function diffInput(raw: unknown): RuntimeChatDiffInput | null { return exact(raw, ['threadId', 'changeSetId']) && string(raw.threadId) && string(raw.changeSetId) ? { threadId: raw.threadId, changeSetId: raw.changeSetId } : null }

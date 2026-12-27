@@ -272,7 +272,7 @@ async function probeTool(payload: CliAgentBackendTestPayload, options: {listMode
   try {
     const launch = cliInvocation(resolved.path,['--version'])
     const { stdout, stderr } = await execFileAsync(launch.command, launch.args, {
-      timeout: timeoutMs,
+      timeout: timeoutMs, killSignal: 'SIGKILL',
       env,
       windowsHide: true,
     })
@@ -357,7 +357,7 @@ async function probeAntigravityModels(
   timeoutMs: number,
 ): Promise<string[]> {
   const { stdout } = await execFileAsync(executablePath, ['models'], {
-    timeout: timeoutMs,
+    timeout: timeoutMs, killSignal: 'SIGKILL',
     env,
     windowsHide: true,
   })

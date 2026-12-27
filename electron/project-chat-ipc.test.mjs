@@ -296,6 +296,20 @@ test('Project Chat IPC whitelists broker inputs and passes the authorized owner 
   assert.equal(harness.broker.calls.filter(([name]) => name === 'answer').length, 1, 'mismatched prompt response never reaches the runner seam')
 })
 
+test('IPC preserves explicit general/bot expectations and rejects malformed targets without dispatch', async () => {
+  const h = makeHarness()
+  h.capabilities.registerMainWindow(1)
+  for (const expectedBotId of ['b1', null, '', 2, { id:'b2' }]) {
+    const run = {projectId:'project-1',threadId:'thread-1',text:'hello',expectedBotId}
+    const ok = expectedBotId === null || expectedBotId === 'b1'
+    assert.equal((await h.router.submitRun(event(1),run)).ok,ok)
+    assert.equal((await h.router.editAndSubmitRun(event(1),{...run,messageId:'m',routeGeneration:1})).ok,ok)
+  }
+  for (const method of ['submit','edit']) {
+    assert.deepEqual(h.broker.calls.filter(([name])=> name === method).map(([,input])=>input.expectedBotId),['b1',null])
+  }
+})
+
 test('IPC derives Runtime prompt authority from the registered sender, never renderer input', async () => {
   const harness = makeHarness()
   harness.capabilities.registerMainWindow(1)
@@ -1313,4 +1327,16 @@ test('library selections are opaque, bounded and restricted to the authenticated
   assert.equal((await h.router.submitRun(event(1), { ...input, libraryRefs:refs, libraryTurn:true })).ok, true)
   assert.deepEqual(h.broker.calls[0][1].libraryRefs, refs)
   assert.equal(h.broker.calls[0][1].libraryTurn, undefined)
+})
+
+test('edit origin crosses Project IPC unchanged and malformed origins cannot disable the guard', async()=>{
+  const h=makeHarness()
+  h.capabilities.registerMainWindow(1)
+  const edit={projectId:'project-1',threadId:'thread',messageId:'q',routeGeneration:1,text:'修改'}
+  const editOrigin={originalText:'原问题',itemCount:2,tailId:'a'}
+  assert.ok((await h.router.editAndSubmitRun(event(1),{...edit,editOrigin})).ok)
+  assert.deepEqual(h.broker.calls.find(([key])=>key==='edit')[1].editOrigin,editOrigin)
+  for(const bad of [null,{}, {...editOrigin,itemCount:0}, {...editOrigin,tailId:[]},{...editOrigin,extra:1}])
+    assert.equal((await h.router.editAndSubmitRun(event(1),{...edit,editOrigin:bad})).ok,false)
+  assert.equal(h.broker.calls.filter(([key])=>key==='edit').length,1)
 })

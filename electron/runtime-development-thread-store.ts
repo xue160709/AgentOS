@@ -1,4 +1,6 @@
 import { execFileSync } from 'node:child_process'
+import { ChatWriteBuffer } from './chat-write-buffer'
+import { commitRollouts, interruptOrphans } from './chat-rollout-files'
 import { existsSync, readFileSync } from 'node:fs'
 import { mkdir, rename, unlink, writeFile } from 'node:fs/promises'
 import path from 'node:path'
@@ -62,72 +64,61 @@ export class RuntimeDevelopmentThreadStore {
   private readonly sidecarPath: string
   private readonly sessionsDir: string
   private sqliteAvailable: boolean | null = null
-  private currentState: RuntimeDevelopmentWorkspace | null = null
+  private readonly writes: ChatWriteBuffer<RuntimeDevelopmentWorkspace>
 
-  constructor(userDataPath: string) {
+  constructor(userDataPath: string, options: {durableFlushDelayMs?: number} = {}) {
+    this.writes = new ChatWriteBuffer(state => this.writeDurable(state), options.durableFlushDelayMs)
     this.dbPath = path.join(userDataPath, WORKSPACE_DB_NAME)
     this.sidecarPath = path.join(userDataPath, SIDECAR_FILE_NAME)
     this.sessionsDir = path.join(userDataPath, SESSIONS_DIR_NAME)
   }
 
   read(): RuntimeDevelopmentWorkspace {
-    const database = this.readDatabaseSnapshot()
-    const sidecar = this.readSidecarSnapshot()
-    const selected = selectNewestSnapshot(database, sidecar)
+    if (this.writes.active && this.writes.current) return this.writes.current
+    const selected = selectNewestSnapshot(this.readDatabaseSnapshot(), this.readSidecarSnapshot())
     const state = selected?.state ?? createEmptyRuntimeDevelopmentWorkspace()
-    this.currentState = state
+    if (!this.writes.hasLocalWrites) {
+      for (const thread of state.runtimeDevelopmentThreads) interruptOrphans(thread.chatState)
+    }
+    this.writes.loaded(state)
     return state
   }
 
-  current(): RuntimeDevelopmentWorkspace | null {
-    return this.currentState
-  }
+  current() { return this.writes.current }
 
-  async save(
-    input: unknown,
-    expectedRevision?: number,
-  ): Promise<RuntimeDevelopmentWorkspace> {
-    const runtimeDevelopmentThreads = parseRuntimeDevelopmentThreadsForWrite(input)
-    const current = this.read()
+  private next(input: unknown, current: RuntimeDevelopmentWorkspace, expectedRevision?: number): RuntimeDevelopmentWorkspace {
     if (expectedRevision !== undefined && expectedRevision !== current.runtimeThreadRevision) {
       throw new Error('runtime-thread-stale-revision')
     }
-    const previousRolloutPaths = this.readDatabaseRolloutPathMap()
-
-    const state: RuntimeDevelopmentWorkspace = {
+    return {
       schemaVersion: RUNTIME_DEVELOPMENT_WORKSPACE_SCHEMA_VERSION,
       runtimeThreadRevision: current.runtimeThreadRevision + 1,
-      runtimeDevelopmentThreads: sortRuntimeDevelopmentThreads(runtimeDevelopmentThreads),
+      runtimeDevelopmentThreads: sortRuntimeDevelopmentThreads(parseRuntimeDevelopmentThreadsForWrite(input)),
     }
+  }
+
+  stage(input: unknown, expectedRevision: number) {
+    return this.writes.stage(this.next(input, this.current() ?? this.read(), expectedRevision))
+  }
+
+  flushPending() { return this.writes.flush() }
+
+  async save(input: unknown, expectedRevision?: number): Promise<RuntimeDevelopmentWorkspace> {
+    return this.writes.save(this.next(input, this.read(), expectedRevision))
+  }
+
+  private async writeDurable(state: RuntimeDevelopmentWorkspace): Promise<void> {
     const savedAt = Date.now()
     await mkdir(path.dirname(this.sidecarPath), { recursive: true })
-    await mkdir(this.sessionsDir, { recursive: true })
-    // 每个 revision 使用新 rollout 路径；快照提交失败时，旧 revision 不会误读新 Transcript。
-    const rolloutPaths = await this.saveRolloutFiles(
-      state.runtimeDevelopmentThreads,
-      state.runtimeThreadRevision,
+    const databaseSaved = this.canUseSqlite() && await commitRollouts(
+      this.sessionsDir, state.runtimeDevelopmentThreads, this.readDatabaseRolloutPathMap(),
+      thread => serializeChatThreadRollout(thread, {
+        purpose: thread.purpose, runtimeScopeId: thread.runtimeScopeId,
+        runtimeDefinitionId: thread.runtimeDefinitionId, runtimeOwner: thread.runtimeOwner,
+      }), files => this.saveDatabaseSnapshot(state, savedAt, files),
     )
-
-    let databaseSaved = false
-    let sidecarSaved = false
-    try { databaseSaved = this.saveDatabaseSnapshot(state, savedAt, rolloutPaths) } catch { databaseSaved = false }
-    try { sidecarSaved = await this.saveSidecarSnapshot(state, savedAt) } catch { sidecarSaved = false }
-    // SQLite 与 sidecar 都是完整恢复源；任一成功即可，双失败必须向单写者报错。
-    if (!databaseSaved && !sidecarSaved) {
-      console.error('[runtime-thread-store] save-failed', { media: 'sqlite-and-sidecar' })
-      throw new Error('runtime-thread-save-failed')
-    }
-    if (databaseSaved) {
-      const currentRolloutPaths = new Set(rolloutPaths.values())
-      await this.cleanupRolloutFiles(
-        [...previousRolloutPaths.values()].filter((rolloutPath) => !currentRolloutPaths.has(rolloutPath)),
-      )
-    } else if (!this.canUseSqlite()) {
-      // 纯 sidecar 模式不引用 rollout，成功落盘后移除本轮中间恢复文件。
-      await this.cleanupRolloutFiles([...rolloutPaths.values()])
-    }
-    this.currentState = state
-    return state
+    const sidecarSaved = await this.saveSidecarSnapshot(state, savedAt).catch(() => false)
+    if (!databaseSaved && !sidecarSaved) throw new Error('runtime-thread-save-failed')
   }
 
   search(
@@ -350,45 +341,6 @@ export class RuntimeDevelopmentThreadStore {
     }
   }
 
-  private async saveRolloutFiles(
-    threads: RuntimeDevelopmentThread[],
-    runtimeThreadRevision: number,
-  ): Promise<Map<string, string>> {
-    const rolloutPaths = new Map<string, string>()
-    await Promise.all(threads.map(async (thread) => {
-      const rolloutPath = this.rolloutPathForThread(thread, runtimeThreadRevision)
-      rolloutPaths.set(thread.id, rolloutPath)
-      await mkdir(path.dirname(rolloutPath), { recursive: true })
-      const temporaryPath = `${rolloutPath}.tmp-${process.pid}-${Date.now().toString(36)}`
-      try {
-        await writeFile(temporaryPath, serializeChatThreadRollout(thread, {
-          purpose: thread.purpose,
-          runtimeScopeId: thread.runtimeScopeId,
-          runtimeDefinitionId: thread.runtimeDefinitionId,
-          runtimeOwner: thread.runtimeOwner,
-        }), 'utf8')
-        await rename(temporaryPath, rolloutPath)
-      } catch (error) {
-        await unlink(temporaryPath).catch(() => undefined)
-        console.error('[runtime-thread-store] save-failed', { medium: 'rollout' })
-        throw error
-      }
-    }))
-    return rolloutPaths
-  }
-
-  private rolloutPathForThread(thread: RuntimeDevelopmentThread, runtimeThreadRevision: number): string {
-    const date = new Date(thread.createdAt || Date.now())
-    const stamp = date.toISOString().replace(/\.\d{3}Z$/, '').replace(/:/g, '-')
-    return path.join(
-      this.sessionsDir,
-      String(date.getFullYear()),
-      String(date.getMonth() + 1).padStart(2, '0'),
-      String(date.getDate()).padStart(2, '0'),
-      `rollout-${stamp}-${safeFilename(thread.id)}-r${runtimeThreadRevision}.jsonl`,
-    )
-  }
-
   private readDatabaseRolloutPathMap(): Map<string, string> {
     if (!existsSync(this.dbPath) || !this.canUseSqlite()) return new Map()
     try {
@@ -404,17 +356,6 @@ export class RuntimeDevelopmentThreadStore {
     }
   }
 
-  private async cleanupRolloutFiles(rolloutPaths: string[]): Promise<void> {
-    await Promise.all(rolloutPaths.map(async (rolloutPath) => {
-      try {
-        await unlink(rolloutPath)
-      } catch (error) {
-        if (isRecord(error) && error.code === 'ENOENT') return
-        console.error('[runtime-thread-store] cleanup-failed', { medium: 'rollout' })
-      }
-    }))
-  }
-
   private canUseSqlite(): boolean {
     if (this.sqliteAvailable !== null) return this.sqliteAvailable
     try {
@@ -427,7 +368,7 @@ export class RuntimeDevelopmentThreadStore {
   }
 
   private runSql(sql: string): void {
-    execFileSync('sqlite3', [this.dbPath], { input: sql, encoding: 'utf8', stdio: ['pipe', 'pipe', 'pipe'] })
+    execFileSync('sqlite3', ['-bail', this.dbPath], { input: sql, encoding: 'utf8', stdio: ['pipe', 'pipe', 'pipe'] })
   }
 
   private runtimeThreadColumns(): string[] {
@@ -542,7 +483,9 @@ function selectNewestSnapshot(
   if (database.state.runtimeThreadRevision !== sidecar.state.runtimeThreadRevision) {
     return database.state.runtimeThreadRevision > sidecar.state.runtimeThreadRevision ? database : sidecar
   }
-  return database.savedAt >= sidecar.savedAt ? database : sidecar
+  // Older rollouts omitted task lists. On an exact revision/time tie the
+  // normalized JSON snapshot is the complete copy from that same commit.
+  return database.savedAt > sidecar.savedAt ? database : sidecar
 }
 
 function sortRuntimeDevelopmentThreads(threads: RuntimeDevelopmentThread[]): RuntimeDevelopmentThread[] {
@@ -647,10 +590,6 @@ function optionalTimestamp(value: unknown): number | undefined {
 function safeJsonParse(value: string | null | undefined, fallback: unknown): unknown {
   if (!value) return fallback
   try { return JSON.parse(value) as unknown } catch { return fallback }
-}
-
-function safeFilename(value: string): string {
-  return value.replace(/[^a-zA-Z0-9._-]/g, '_')
 }
 
 function sqlValue(value: unknown): string {

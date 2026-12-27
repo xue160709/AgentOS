@@ -1,0 +1,488 @@
+{
+  "baseline": "eb208f5ea3a44b4475e02f3c2ff00e46de1aad1e",
+  "command": "node scripts/benchmark-agent-runtime.mjs",
+  "run": "Three paired runs on isolated synthetic fixtures, baseline first in each pair. Durations in ms. No network or model latency.",
+  "prior": {
+    "worktreeDiffSHA256": "e9871a9a89f9bb8e9143b5c79c67d947e443e6c9a40758f2abdadf01689cd190",
+    "Before": {
+      "node": "v26.8.1",
+      "splitLines": {
+        "ms": [
+          845.22,
+          760.77,
+          773.26,
+          684.76,
+          984.42
+        ],
+        "median": 773.26
+      },
+      "profiles": {
+        "ms": [
+          24.58,
+          32.61,
+          35.22,
+          48.22,
+          31.72
+        ],
+        "median": 32.61,
+        "fileReadsPerWarmBatch": 57
+      },
+      "history": {
+        "bytes": 2052386,
+        "runBytes": 1016283,
+        "messages": 200
+      },
+      "runtime": [
+        {
+          "mid": {
+            "read": 40,
+            "save": 10,
+            "selectJson": 140,
+            "events": 10,
+            "ms": 1142.79
+          },
+          "total": {
+            "read": 44,
+            "save": 11,
+            "selectJson": 154,
+            "events": 11,
+            "ms": 1254.12
+          }
+        },
+        {
+          "mid": {
+            "read": 40,
+            "save": 10,
+            "selectJson": 140,
+            "events": 10,
+            "ms": 1443.99
+          },
+          "total": {
+            "read": 44,
+            "save": 11,
+            "selectJson": 154,
+            "events": 11,
+            "ms": 1592.12
+          }
+        },
+        {
+          "mid": {
+            "read": 40,
+            "save": 10,
+            "selectJson": 140,
+            "events": 10,
+            "ms": 2419.73
+          },
+          "total": {
+            "read": 44,
+            "save": 11,
+            "selectJson": 154,
+            "events": 11,
+            "ms": 2583.99
+          }
+        }
+      ]
+    },
+    "After": {
+      "node": "v26.8.1",
+      "splitLines": {
+        "ms": [
+          7.67,
+          6.5,
+          5.71,
+          4.96,
+          6.23
+        ],
+        "median": 6.23
+      },
+      "profiles": {
+        "ms": [
+          1.01,
+          1.88,
+          1.67,
+          1.46,
+          5.48
+        ],
+        "median": 1.67,
+        "fileReadsPerWarmBatch": 0
+      },
+      "history": {
+        "bytes": 1036249,
+        "runBytes": 146,
+        "messages": 200
+      },
+      "runtime": [
+        {
+          "mid": {
+            "read": 0,
+            "save": 0,
+            "selectJson": 0,
+            "events": 10,
+            "ms": 0.76
+          },
+          "total": {
+            "read": 1,
+            "save": 1,
+            "selectJson": 2,
+            "events": 11,
+            "ms": 32.3
+          }
+        },
+        {
+          "mid": {
+            "read": 0,
+            "save": 0,
+            "selectJson": 0,
+            "events": 10,
+            "ms": 0.23
+          },
+          "total": {
+            "read": 1,
+            "save": 1,
+            "selectJson": 2,
+            "events": 11,
+            "ms": 32.51
+          }
+        },
+        {
+          "mid": {
+            "read": 0,
+            "save": 0,
+            "selectJson": 0,
+            "events": 10,
+            "ms": 1.17
+          },
+          "total": {
+            "read": 1,
+            "save": 1,
+            "selectJson": 2,
+            "events": 11,
+            "ms": 38.25
+          }
+        }
+      ]
+    }
+  },
+  "final": {
+    "worktreeDiffSHA256": "ba81a6be24874f86d1243cd1f47770dfa0fe754d3ef93b373caf530d787e526b",
+    "Before": {
+      "node": "v26.8.1",
+      "splitLines": {
+        "ms": [
+          822.81,
+          672.46,
+          778.39,
+          829.24,
+          750.47
+        ],
+        "median": 778.39
+      },
+      "profiles": {
+        "ms": [
+          31.01,
+          34.71,
+          27.29,
+          26.37,
+          20.02
+        ],
+        "median": 27.29,
+        "fileReadsPerWarmBatch": 57
+      },
+      "history": {
+        "bytes": 2052389,
+        "runBytes": 1016283,
+        "messages": 200
+      },
+      "runtime": [
+        {
+          "mid": {
+            "read": 40,
+            "save": 10,
+            "selectJson": 140,
+            "events": 10,
+            "ms": 2506.87
+          },
+          "total": {
+            "read": 44,
+            "save": 11,
+            "selectJson": 154,
+            "events": 11,
+            "ms": 2782.06
+          }
+        },
+        {
+          "mid": {
+            "read": 40,
+            "save": 10,
+            "selectJson": 140,
+            "events": 10,
+            "ms": 2201.43
+          },
+          "total": {
+            "read": 44,
+            "save": 11,
+            "selectJson": 154,
+            "events": 11,
+            "ms": 2467.61
+          }
+        },
+        {
+          "mid": {
+            "read": 40,
+            "save": 10,
+            "selectJson": 140,
+            "events": 10,
+            "ms": 2291.47
+          },
+          "total": {
+            "read": 44,
+            "save": 11,
+            "selectJson": 154,
+            "events": 11,
+            "ms": 2440.9
+          }
+        }
+      ]
+    },
+    "After": {
+      "node": "v26.8.1",
+      "splitLines": {
+        "ms": [
+          5.11,
+          5.28,
+          4.97,
+          4.33,
+          4.22
+        ],
+        "median": 4.97
+      },
+      "profiles": {
+        "ms": [
+          0.75,
+          0.71,
+          0.7,
+          0.82,
+          2.55
+        ],
+        "median": 0.75,
+        "fileReadsPerWarmBatch": 0
+      },
+      "history": {
+        "bytes": 1036249,
+        "runBytes": 146,
+        "messages": 200
+      },
+      "runtime": [
+        {
+          "mid": {
+            "read": 0,
+            "save": 0,
+            "selectJson": 0,
+            "events": 10,
+            "ms": 2.18
+          },
+          "total": {
+            "read": 1,
+            "save": 1,
+            "selectJson": 2,
+            "events": 11,
+            "ms": 52.09
+          }
+        },
+        {
+          "mid": {
+            "read": 0,
+            "save": 0,
+            "selectJson": 0,
+            "events": 10,
+            "ms": 0.53
+          },
+          "total": {
+            "read": 1,
+            "save": 1,
+            "selectJson": 2,
+            "events": 11,
+            "ms": 72.72
+          }
+        },
+        {
+          "mid": {
+            "read": 0,
+            "save": 0,
+            "selectJson": 0,
+            "events": 10,
+            "ms": 0.19
+          },
+          "total": {
+            "read": 1,
+            "save": 1,
+            "selectJson": 2,
+            "events": 11,
+            "ms": 53.83
+          }
+        }
+      ]
+    }
+  },
+  "production": {
+    "worktreeDiffSHA256": "13b15952a8b6e694d264c95bd650b27681f95a295f70f7f4364d6078f5afac9d",
+    "Before": {
+      "node": "v26.8.1",
+      "splitLines": {
+        "ms": [
+          568.29,
+          529.98,
+          536.73,
+          533.03,
+          548.15
+        ],
+        "median": 536.73
+      },
+      "profiles": {
+        "ms": [
+          21.35,
+          19.65,
+          18.65,
+          18.09,
+          19.6
+        ],
+        "median": 19.6,
+        "fileReadsPerWarmBatch": 57
+      },
+      "history": {
+        "bytes": 2052386,
+        "runBytes": 1016283,
+        "messages": 200
+      },
+      "runtime": [
+        {
+          "mid": {
+            "read": 40,
+            "save": 10,
+            "selectJson": 140,
+            "events": 10,
+            "ms": 869.54
+          },
+          "total": {
+            "read": 44,
+            "save": 11,
+            "selectJson": 154,
+            "events": 11,
+            "ms": 952.43
+          }
+        },
+        {
+          "mid": {
+            "read": 40,
+            "save": 10,
+            "selectJson": 140,
+            "events": 10,
+            "ms": 785.91
+          },
+          "total": {
+            "read": 44,
+            "save": 11,
+            "selectJson": 154,
+            "events": 11,
+            "ms": 868.96
+          }
+        },
+        {
+          "mid": {
+            "read": 40,
+            "save": 10,
+            "selectJson": 140,
+            "events": 10,
+            "ms": 744.11
+          },
+          "total": {
+            "read": 44,
+            "save": 11,
+            "selectJson": 154,
+            "events": 11,
+            "ms": 823.7
+          }
+        }
+      ]
+    },
+    "After": {
+      "node": "v26.8.1",
+      "splitLines": {
+        "ms": [
+          4.02,
+          4.26,
+          3.84,
+          3.36,
+          3.87
+        ],
+        "median": 3.87
+      },
+      "profiles": {
+        "ms": [
+          0.69,
+          0.68,
+          0.65,
+          0.62,
+          0.57
+        ],
+        "median": 0.65,
+        "fileReadsPerWarmBatch": 0
+      },
+      "history": {
+        "bytes": 1036249,
+        "runBytes": 146,
+        "messages": 200
+      },
+      "runtime": [
+        {
+          "mid": {
+            "read": 0,
+            "save": 0,
+            "selectJson": 0,
+            "events": 10,
+            "ms": 1.04
+          },
+          "total": {
+            "read": 1,
+            "save": 1,
+            "selectJson": 2,
+            "events": 11,
+            "ms": 23.23
+          }
+        },
+        {
+          "mid": {
+            "read": 0,
+            "save": 0,
+            "selectJson": 0,
+            "events": 10,
+            "ms": 0.19
+          },
+          "total": {
+            "read": 1,
+            "save": 1,
+            "selectJson": 2,
+            "events": 11,
+            "ms": 17.41
+          }
+        },
+        {
+          "mid": {
+            "read": 0,
+            "save": 0,
+            "selectJson": 0,
+            "events": 10,
+            "ms": 0.16
+          },
+          "total": {
+            "read": 1,
+            "save": 1,
+            "selectJson": 2,
+            "events": 11,
+            "ms": 14.84
+          }
+        }
+      ]
+    }
+  }
+}

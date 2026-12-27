@@ -698,3 +698,284 @@ test('Codex project tool rejects other turns and keeps excerpts off the timeline
     assert.doesNotMatch(JSON.stringify(events),/PRIVATE_DIRECTORY/)
   }
 })
+
+for (const Adapter of [CodexBackendAdapter, AntigravityBackendAdapter, DeepSeekHarnessBackendAdapter]) {
+  test(Adapter.name + ' never replays user text after a plugin or login session error', async () => {
+    const events = await exercise(Adapter, () => m => {
+      if (m.method === 'thread/resume') answer(m.id, {thread:{id:'saved'}})
+      if (m.method === 'session/load' || m.method === 'session/resume') answer(m.id, {modes:{currentModeId:'default'}})
+      if (m.method === 'turn/start') {
+        answer(m.id, {turn:{id:'current'}})
+        notify('turn/completed', {turn:{id:'current',status:'failed',error:{message:'plugin session expired'}}})
+      }
+      if (m.method === 'session/prompt') send({id:m.id, error:{code:-32000, message:'authentication session expired'}})
+    }, {sessionId:'saved'}, wire => {
+      assert.equal(wire.filter(m => ['turn/start','session/prompt'].includes(m.method)).length, 1)
+    })
+    assert.equal(events.at(-1).code, 'cli_error')
+    assert.equal(events.filter(e => e.type === 'error' || e.type === 'result').length, 1)
+  })
+
+  test(Adapter.name + ' rejects a mismatched resume without sending the prompt', async () => {
+    const events = await exercise(Adapter, () => m => {
+      if (m.method === 'thread/resume') answer(m.id,{thread:{id:'foreign'}})
+      if (m.method === 'session/load' || m.method === 'session/resume') answer(m.id,{sessionId:'foreign',modes:{currentModeId:'default'}})
+      if (m.method === 'turn/start' || m.method === 'session/prompt') send({id:m.id,error:{code:-32000,message:'already sent'}})
+    }, {sessionId:'saved'}, wire => {
+      assert.ok(!wire.some(m => m.method === 'turn/start' || m.method === 'session/prompt'))
+    })
+    assert.deepEqual(events.map(e=>e.type), ['error'])
+  })
+
+  test(Adapter.name + ' refuses foreign approvals even when the host would allow them', async () => {
+    const events = await exercise(Adapter, () => {
+      let pending, sid
+      return m => {
+        if (m.method === 'turn/start') {
+          answer(m.id,{turn:{id:'current'}})
+          send({id:90,method:'item/commandExecution/requestApproval',params:{threadId:'foreign',itemId:'cmd'}})
+          send({id:91,method:'item/commandExecution/requestApproval',params:{threadId:'fresh',turnId:'old',itemId:'cmd'}})
+        }
+        if (m.method === 'session/prompt') {
+          pending = m.id
+          sid = m.params.sessionId
+          if (m.params.contentBlocks) answer(m.id,{messageId:'queued'})
+          else send({id:90,method:'session/request_permission',params:{sessionId:'foreign',options:[{kind:'allow_once',optionId:'yes'}]}})
+        }
+        if (m.method === 'session/wait') {
+          pending = m.id
+          send({id:90,method:'approval/request',params:{sessionId:'foreign',callId:'old',toolName:'read'}})
+        }
+        if (m.id === 91) notify('turn/completed',{turn:{id:'current',status:'completed'}})
+        if (m.id === 90 && sid) {
+          notify('session.event',{sessionId:sid,event:{type:'turn/end',data:{reason:{kind:'completed'}}}})
+          answer(pending,{stopReason:'end_turn'})
+        }
+      }
+    }, {}, (wire, run) => {
+      assert.equal(run.approvals.length, 0)
+      const responses = wire.filter(m => m.id === 90 || m.id === 91)
+      assert.equal(responses.length, Adapter === CodexBackendAdapter ? 2 : 1)
+      for (const {result} of responses) {
+        if (Adapter === CodexBackendAdapter) assert.equal(result.decision,'decline')
+        else if (Adapter === AntigravityBackendAdapter) assert.equal(result.outcome.outcome,'cancelled')
+        else assert.equal(result.outcome,'rejected')
+      }
+    })
+    assert.equal(events.at(-1).type, 'result')
+  })
+}
+
+test('Codex binds the ACK before processing same-chunk notifications and ignores stale turns', async () => {
+  const events = await exercise(CodexBackendAdapter, () => m => {
+    if (m.method !== 'turn/start') return
+    const frames = [{id:m.id,result:{turn:{id:'current'}}}]
+    for (const id of ['old','current']) {
+      frames.push({method:'item/agentMessage/delta',params:{threadId:'fresh',turnId:id,delta:id}})
+      frames.push({method:'turn/completed',params:{threadId:'fresh',turn:{id,status:'completed'}}})
+    }
+    process.stdout.write(frames.map(x=>JSON.stringify(x)).join('\n')+'\n')
+  })
+  assert.deepEqual(events.filter(e=>e.type === 'assistant_delta').map(e=>e.text), ['current'])
+  assert.equal(events.at(-1).result, 'current')
+})
+
+test('Codex never publishes a success before a rejected turn/start', async () => {
+  const events = await exercise(CodexBackendAdapter, () => m => {
+    if (m.method !== 'turn/start') return
+    notify('turn/completed',{threadId:'fresh',turn:{id:'old',status:'completed'}})
+    send({id:m.id,error:{code:-32000,message:'admission failed'}})
+  })
+  assert.deepEqual(events.map(e=>e.type), ['session_start','error'])
+})
+
+test('DSH ignores replay before admission and keeps the first event adjacent to the receipt', async () => {
+  const events = await exercise(DeepSeekHarnessBackendAdapter, () => m => {
+    if (m.method === 'session/resume') answer(m.id,{})
+    if (m.method === 'session/prompt') {
+      const row = (type,data) => ({method:'session.event',params:{sessionId:m.params.sessionId,event:{type,data}}})
+      const text = text => row('assistant/message',{message:{content:[{type:'text',text}]}})
+      const end = row('turn/end',{reason:{kind:'completed'}})
+      const frames = [text('old'), end, {id:m.id,result:{messageId:'new'}}, text('current'), end]
+      process.stdout.write(frames.map(x=>JSON.stringify(x)).join('\n')+'\n')
+    }
+    if (m.method === 'session/wait') answer(m.id,{})
+  }, {sessionId:'saved'})
+  assert.deepEqual(events.map(e=>e.type), ['session_start','assistant_delta','result'])
+  assert.equal(events.at(-1).result, 'current')
+})
+
+test('ACP limit and late data keep partial text but do not report success', async () => {
+  const events = await exercise(AntigravityBackendAdapter, () => m => {
+    if (m.method !== 'session/prompt') return
+    const data = text => ({method:'session/update',params:{sessionId:'new',update:{sessionUpdate:'agent_message_chunk',content:{text}}}})
+    const frames = [data('partial'),{id:m.id,result:{stopReason:'max_tokens'}},data('stale')]
+    process.stdout.write(frames.map(x=>JSON.stringify(x)).join('\n')+'\n')
+  })
+  assert.deepEqual(events.filter(e=>e.type === 'assistant_delta').map(e=>e.text), ['partial'])
+  assert.equal(events.at(-1).type,'error')
+})
+
+test('CLI diff uses the previous path on deletion and keeps increments inside hunks', () => {
+  const { parseUnifiedDiffToFileDiffs } = loadTs(path.resolve(root,'electron/agent-backends/cli-shared.ts'))
+  const files = parseUnifiedDiffToFileDiffs([
+    'diff --git a/gone b/gone','--- a/gone','+++ /dev/null','@@ -1 +0,0 @@','-removed',
+    'diff --git a/count b/count','--- a/count','+++ b/count','@@ -1 +1 @@','---count','+++count',
+  ].join('\n'), process.cwd())
+  assert.deepEqual(files.map(f=>[f.status,f.relativePath,f.deletions,f.additions]),
+    [['deleted','gone',1,0],['modified','count',1,1]])
+})
+
+function wireFixture(source, options = {}) {
+  return new StdioJsonRpcClient({
+    command: process.execPath, args:['-e', 'process.stdin.once("data",()=>{' + source + '})'],
+    killGraceMs:100, requestTimeoutMs:1400, ...options,
+  })
+}
+
+test('CLI stdout EOF or inherited pipes release unbounded calls without waiting for a descendant', async t => {
+  for (const program of [
+    'process.stdout.end(); setInterval(()=>{},5000)',
+    'require("node:child_process").spawn(process.execPath,["-e","setTimeout(()=>{},3200)"],{stdio:["ignore","inherit","inherit"]}).unref();process.exit(3)',
+  ]) {
+    let exits = 0
+    const client = wireFixture(program, {onExit:()=>{exits++}})
+    t.after(()=>client.close())
+    const stop = AbortSignal.timeout(2000)
+    await assert.rejects(client.request('session/wait',{}, {timeoutMs:0, signal:stop}), e=>!e.message.includes('aborted'))
+    await Promise.all([client.close(),client.close(),client.waitForExit()])
+    assert.equal(exits,1)
+    assert.equal(getActiveStdioJsonRpcClientCount(),0)
+  }
+})
+
+test('RPC keeps the last complete frame at EOF, rejects malformed responses and bounds diagnostics', async t => {
+  const create = source => {const c=wireFixture(source);t.after(()=>c.close());return c}
+  const final = create('process.stdout.end(JSON.stringify({id:1,result:"ok"}))')
+  assert.equal(await final.request('last'),'ok')
+  const malformed = create('console.log(JSON.stringify({id:1,log:"not a result"}))')
+  await assert.rejects(malformed.request('invalid'), /无效|invalid/i)
+  const long = create('process.stderr.write("x".repeat(2000000),()=>process.exit(1))')
+  await assert.rejects(long.request('failure'),e=>e.message.length<5000)
+  assert.ok(long.getStderrSummary().length > 0 && long.getStderrSummary().length <= 4096)
+})
+
+test('RPC contains a broken notification handler and drains pending calls exactly once', async t => {
+  const c = wireFixture('console.log(JSON.stringify({method:"delta"}));setInterval(()=>{},5000)', {
+    onNotification(){throw new Error('private diagnostic')},
+  })
+  t.after(()=>c.close())
+  await assert.rejects(c.request('active'),e=>!e.message.includes('private diagnostic') && !e.message.includes('timed out'))
+  await c.close()
+  assert.equal(getActiveStdioJsonRpcClientCount(),0)
+})
+
+test('Codex routes a nested thread/started frame with its own threadId only under the current root', async () => {
+  const events = await exercise(CodexBackendAdapter, () => m => {
+    if (m.method !== 'turn/start') return
+    answer(m.id,{turn:{id:'current'}})
+    for (const [threadId,parentThreadId] of [['wrong','foreign'],['child','fresh'],['grandchild','child']]) {
+      notify('thread/started',{threadId,thread:{id:threadId,parentThreadId}})
+      notify('item/agentMessage/delta',{threadId,turnId:'nested',itemId:'answer',delta:threadId})
+    }
+    notify('item/agentMessage/delta',{threadId:'fresh',turnId:'current',delta:'only root'})
+    notify('turn/completed',{threadId:'fresh',turn:{id:'current',status:'completed'}})
+  })
+  assert.deepEqual(events.flatMap(e=>e.type==='subagent' && e.step?.type==='assistant_delta' ? [e.step.text] : []),['child','grandchild'])
+  assert.equal(events.at(-1).result,'only root')
+})
+
+test('line decoder caps a never-ending frame and holds only a short diagnostic tail', () => {
+  const {CliLines,DIAGNOSTIC_LIMIT} = loadTs(path.resolve(root,'electron/agent-backends/cli-process.ts'))
+  const rows = []
+  const decoder = new CliLines(value=>rows.push(value))
+  const part = 'x'.repeat(1024*1024)
+  for (let i=0;i<48;i++) decoder.push(part)
+  assert.throws(()=>decoder.push('x'),/过长/)
+  decoder.push('a\r\nb\nc')
+  decoder.end()
+  assert.deepEqual(rows,['a','b','c'])
+  const err = new CliLines(value=>rows.push(value),true)
+  for (let i=0;i<49;i++) err.push(part)
+  err.push('end')
+  err.end()
+  assert.equal(rows.at(-1).length,DIAGNOSTIC_LIMIT)
+  assert.ok(rows.at(-1).endsWith('end'))
+})
+
+for (const Adapter of [CodexBackendAdapter, AntigravityBackendAdapter, DeepSeekHarnessBackendAdapter]) {
+  test(Adapter.name+' cannot replace an old conversation when a different prerequisite is missing', async () => {
+    const events=await exercise(Adapter, () => m => {
+      const errors = {
+        'thread/resume': 'thread resume failed: project folder not found',
+        'session/load': 'Failed to load session: model not found',
+        'session/resume': 'invalid session parameter',
+      }
+      if (errors[m.method]) send({id:m.id,error:{code:-32602,message:errors[m.method]}})
+      else if (m.id !== undefined) send({id:m.id,error:{code:-32601,message:'unexpected'}})
+    },{sessionId:'old'},wire=>{
+      assert.equal(wire.filter(m=>['thread/resume','session/load','session/resume'].includes(m.method)).length,1)
+      assert.deepEqual(wire.filter(m=>['thread/start','turn/start','session/new','session/prompt'].includes(m.method)),[])
+    })
+    assert.deepEqual(events.map(e=>e.type),['error'])
+  })
+}
+
+test('only an explicit missing conversation permits falling back to a fresh context', () => {
+  const {isMissingSessionMessage}=loadTs(path.resolve(root,'electron/agent-backends/cli-shared.ts'))
+  for (const message of ['Session not found', 'thread does not exist', 'session expired', 'unknown session',
+    'No conversation found with session ID: 10-e8.', 'no rollout found for thread id 10-e8'])
+    assert.equal(isMissingSessionMessage(message),true,message)
+  for (const message of ['Session for login not found', 'invalid session parameter', 'session model not found',
+    'thread resume failed: project folder not found', 'plugin session expired', 'Failed to load session: model not found',
+    'unknown session option', 'session key not found', 'No conversation found in project search'])
+    assert.equal(isMissingSessionMessage(message),false,message)
+})
+
+test('RPC drains one last unframed record even when a descendant inherits both pipes', async t => {
+  for (const valid of [true,false]) {
+    const client=wireFixture(
+      'require("node:child_process").spawn(process.execPath,["-e","setTimeout(()=>{},1200)"],{stdio:["ignore","inherit","inherit"]}).unref();' +
+      'process.stdout.write('+(valid ? 'JSON.stringify({id:1,result:"末帧"})' : '"{"')+',()=>process.exit(0))')
+    t.after(()=>client.close())
+    if(valid) assert.equal(await client.request('last'),'末帧')
+    else await assert.rejects(client.request('last'))
+    await client.waitForExit()
+    assert.equal(getActiveStdioJsonRpcClientCount(),0)
+  }
+})
+
+test('Codex permits only live child turn approvals and rechecks on asynchronous reply', async () => {
+  const seen=[]
+  await exercise(CodexBackendAdapter, () => {
+    const threadId='child'
+    const ask=(id,turnId)=>send({id,method:'item/commandExecution/requestApproval',params:{threadId,turnId,itemId:id,command:'echo ok'}})
+    return m=>{
+      if(m.method==='turn/start') {
+        answer(m.id,{turn:{id:'root-turn'}})
+        notify('thread/started',{threadId,thread:{id:threadId,parentThreadId:'fresh'}})
+        notify('turn/started',{threadId,turn:{id:'child-turn'}})
+        ask('foreign','other-turn')
+        ask('live','child-turn')
+      }
+      if(m.id==='live') {
+        send({id:'pending',method:'item/permissions/requestApproval',
+          params:{threadId,turnId:'child-turn',itemId:'pending',permissions:{network:{enabled:true}}}})
+        notify('turn/completed',{threadId,turn:{id:'child-turn',status:'completed'}})
+        ask('late','child-turn')
+        ask('next','different')
+      }
+      if(m.id==='pending') notify('turn/completed',{threadId:'fresh',turn:{id:'root-turn',status:'completed'}})
+    }
+  },{requestPermission:async ({toolUseId,signal})=>{
+    seen.push(toolUseId)
+    if(toolUseId==='pending') await new Promise(resolve=>signal?.addEventListener('abort',resolve,{once:true}))
+    return {behavior:'allow'}
+  }},wire=>{
+    assert.deepEqual(seen,['live','pending'])
+    assert.deepEqual(wire.find(m=>m.id==='pending')?.result?.permissions,{})
+    for (const id of ['foreign','late','next','live']) {
+      assert.equal(wire.find(m=>m.id===id)?.result?.decision,id==='live'?'accept':'decline',id)
+    }
+  })
+})

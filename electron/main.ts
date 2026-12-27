@@ -127,6 +127,7 @@ import { buildMcpExecutableEnv } from './claude-agent-runner/mcp'
 import { testWebSearchProviderSettings } from './claude-agent-runner/web-search'
 import { ClaudeAgentSettingsStore } from './claude-agent-settings'
 import { ChatWorkspaceStore } from './chat-workspace-store'
+import { drainOnQuit } from './shutdown'
 import { publicBotWorkspace, validatedWorkspaceMirror } from './workspace-mirror-policy'
 import { migrateAttachmentThumbnails, shrinkAttachmentThumbnail } from './chat-attachment-thumbnail'
 import { ChatWorkspaceCoordinator } from './chat-workspace-coordinator'
@@ -1956,20 +1957,25 @@ async function prepareForAppQuit(): Promise<void> {
   runtimeDevelopmentCoordinator?.setQuitting()
   runtimeDevelopmentConflictTokens.clear()
   localAppQuitCleanup = (async () => {
-    // Flush staged transcript deltas before releasing the runtimes.
-    await chatWorkspaceStore?.flushPending().catch(() => undefined)
-    speechRecognitionService?.dispose()
-    disposeProjectFileWatchers()
-    await Promise.race([
-      Promise.all([
-        localAppPreviewManager?.closeAll() ?? Promise.resolve(),
-        runtimeDevelopmentRuntimeBridge?.releaseProspectiveLeases() ?? Promise.resolve(),
-        activity?.close(),
-        cliTools?.dispose(), disposeAllStdioJsonRpcClients(), closeClaudeSessions(), claudeAgentRunner?.dispose(),
-        localAppRuntimeManager?.stopAll('app-quit') ?? Promise.resolve(),
-      ]),
-      new Promise<void>((resolve) => setTimeout(resolve, 5_000)),
-    ])
+    const drained = await drainOnQuit({
+      stores: [chatWorkspaceStore, runtimeDevelopmentThreadStore],
+      brokers: [projectChatBroker, runtimeDevelopmentBroker],
+      stopOther: [
+        () => localAppPreviewManager?.closeAll(),
+        () => runtimeDevelopmentRuntimeBridge?.releaseProspectiveLeases(),
+        () => speechRecognitionService?.dispose(),
+        disposeProjectFileWatchers,
+        () => activity?.close(350),
+        () => localAppRuntimeManager?.stopAll('app-quit'),
+      ],
+      stopChat: [
+        () => cliTools?.dispose(),
+        disposeAllStdioJsonRpcClients,
+        closeClaudeSessions,
+        () => claudeAgentRunner?.dispose(),
+      ],
+    })
+    if (!drained) console.warn('[AgentOS] 退出等待超时，部分最近的进度可能未保存。')
     projectRuntimeHosts.clear()
     tray?.destroy()
     tray = null

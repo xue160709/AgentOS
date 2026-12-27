@@ -18,7 +18,7 @@ import {
   buildCliTurnPrompt,
   cliMessage,
   evaluateCliApprovalRequest,
-  isCliSessionMissingError,
+  resumeCliSession,
   resolveConfiguredCliBinary,
 } from '../cli-shared'
 import { initializeCli } from '../cli-handshake'
@@ -133,7 +133,6 @@ export class DeepSeekHarnessBackendAdapter implements AgentBackendAdapter {
     const signal = context.abortSignal
     const requestId = context.requestId
     const timeline = new DeepSeekTimeline(context, sessionId)
-    let admitted = false
     let accepting = false
     let initialized = false
     const client = new StdioJsonRpcClient({
@@ -148,8 +147,10 @@ export class DeepSeekHarnessBackendAdapter implements AgentBackendAdapter {
       },
       onServerRequest: async (method, params, id) => {
         if (method !== 'approval/request') throw new Error('Unsupported dsh request')
-        if (!accepting || signal.aborted) return { outcome: 'cancelled' }
         const rec = asRecord(params)
+        const current = () => accepting && !signal.aborted && !timeline.ended
+          && !context.textOnly && timeline.ownsSession(rec.sessionId)
+        if (!current()) return { outcome: signal.aborted ? 'cancelled' : 'rejected' }
         const toolUseId = readString(rec, 'callId') || String(id)
         const toolName = readString(rec, 'toolName')
         if (!toolName) return { outcome: 'rejected' }
@@ -158,14 +159,16 @@ export class DeepSeekHarnessBackendAdapter implements AgentBackendAdapter {
           toolUseId, toolName, title, displayName: title, description: readString(rec, 'reason') || title,
           input: timeline.callInput(readString(rec, 'sessionId'), toolUseId) ?? rec,
         })
-        return { outcome: signal.aborted ? 'cancelled' : decision.behavior === 'allow' ? 'allowed-once' : 'rejected' }
+        return { outcome: !current() ? 'cancelled' : decision.behavior === 'allow' ? 'allowed-once' : 'rejected' }
       },
     })
     try {
       await initializeCli(client, this.id, context.cwd, { signal, model, provider: launch?.provider ?? config.provider, reasoningEffort: context.modelPick?.reasoningEffort })
       initialized = true
       guard?.check()
-      if (resumeSessionId) await client.request('session/resume', { sessionId }, { signal })
+      if (resumeSessionId && !await resumeCliSession(client, 'session/resume', { sessionId }, signal)) {
+        return { retryWithoutSession: true }
+      }
       const text = buildCliTurnPrompt(cliMessage(context, resumeSessionId), context.appendSystemPrompt, !resumeSessionId, context.runtimeRoot)
       const contentBlocks = [
         ...(text ? [{ type: 'text', text }] : []),
@@ -173,27 +176,27 @@ export class DeepSeekHarnessBackendAdapter implements AgentBackendAdapter {
           type: 'image', data: file.base64, mimeType: file.mimeType, name: file.name,
         })),
       ]
-      accepting = true
       if (guard) context.emit({
         type: 'session_start', requestId, sessionId, backendId: this.id, model, cwd: context.cwd,
         tools: [], skills: [], slashCommands: [], agents: [], mcpServers: [], plugins: [], permissionMode: 'plan',
       })
-      const receipt = await client.request<{messageId: string}>('session/prompt', { sessionId, contentBlocks }, { signal })
-      if (!receipt?.messageId) throw new Error('dsh 没有返回入队凭据，请检查 SDK 版本。')
-      admitted = true
-      if (!guard) context.emit({
-        type: 'session_start', requestId, sessionId, backendId: this.id, model, cwd: context.cwd,
-        tools: [], skills: [], slashCommands: [], agents: [], mcpServers: [], plugins: [],
-        permissionMode: context.effectivePermissionMode,
+      await client.request<{messageId: string}>('session/prompt', { sessionId, contentBlocks }, {
+        signal, onResponse: receipt => {
+          if (receipt === undefined || signal.aborted) return
+          if (!readString(asRecord(receipt), 'messageId')) throw new Error('dsh 没有返回入队凭据，请检查 SDK 版本。')
+          accepting = true
+          if (!guard) context.emit({
+            type: 'session_start', requestId, sessionId, backendId: this.id, model, cwd: context.cwd,
+            tools: [], skills: [], slashCommands: [], agents: [], mcpServers: [], plugins: [],
+            permissionMode: context.effectivePermissionMode,
+          })
+        },
       })
       await client.request('session/wait', { sessionId }, { signal, timeoutMs: 0 })
       if (!timeline.ended || timeline.failure) throw new Error(timeline.failure || 'dsh 缺少本轮完成事件，请检查 SDK 版本。')
       if (!signal.aborted) context.emit({ type: 'result', requestId, sessionId, result: timeline.result })
     } catch (error) {
       if (signal.aborted) return { retryWithoutSession: false }
-      if (resumeSessionId && initialized && !accepting && !admitted && !timeline.result && isCliSessionMissingError(error)) {
-        return { retryWithoutSession: true }
-      }
       const detail = error instanceof Error ? error.message : String(error)
       context.emit({ type: 'error', requestId, code: initialized ? 'cli_error' : 'cli_start_failed',
         message: initialized ? detail : `dsh 启动失败，请在后端设置检查路径、Profile、Provider 和模型。中止原因为 ${detail}` })

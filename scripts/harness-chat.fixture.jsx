@@ -6,6 +6,7 @@ import { createRoot } from 'react-dom/client'
 import { I18nProvider, LOCALE_STORAGE_KEY } from '../src/i18n/i18n'
 import { Transcript } from '../src/components/chat/Transcript'
 import { foldChatRunEvent } from '../src/project-chat-reducer'
+import { GroupComposer } from '../src/components/collaboration/GroupComposer'
 import { ChatPage } from '../src/components/chat/ChatPage'
 import { threadChatStore } from '../src/components/chat/thread-chat-state-store'
 import { BrokerSnapshotStore } from '../src/components/chat/broker-snapshot-source'
@@ -44,6 +45,7 @@ async function chat(kind) {
   store.set('p',initial)
   const submitted=[], picks=[], cancelled=[], permissions=[]
   const responses=[]
+  let submitFault
   let enabled = true, dshEnabled = false, handshakeOk = false, includeImage = false, failPick = false
   const cli = (enabled,models)=>({enabled,models,defaultModel:models[0],executablePath:''})
   const shot = name => kind === 'main' && window.takeShot?.(name)
@@ -67,6 +69,9 @@ async function chat(kind) {
     {id:'raw',type:'tool',name:'Read',inputPreview:'private tool body',toolUseId:'tool',status:'done'}, {...message('partial','unfinished'),status:'streaming'}]
   for(const row of related)threadChatStore.set(row.id,{model:'codex',modelPick,items:row.id==='empty'?items.slice(2):items})
   window.desktop={
+    getThreadTokens:async()=>({agents:{'plain-answer':[
+      {id:'child:recovered:a',type:'subagent',requestId:'recovered',agentKey:'a',title:'历史子任务',status:'done',steps:[]},
+    ]}}),
     library:{mentions:async (projectId,query,refs)=>{
       libraryReads++
       check(kind==='main' && projectId==='p','scoped window queried the library')
@@ -115,6 +120,8 @@ async function chat(kind) {
     },
     answerPrompt:async input=>{responses.push(input);store.set('p',initial);return ok()},
     submitRun:async input=>{
+      if (submitFault==='bridge') throw new Error('IPC off /private/path')
+      if (submitFault) return {ok:false,error:{code:submitFault,message:'backend busy /private/path'}}
       if (input.modelPick.backendId==='deepseek-harness' && !handshakeOk) {
         return {ok:false,error:{code:'invalid-argument',message:'invalid SDK profile'}}
       }
@@ -211,6 +218,56 @@ async function chat(kind) {
     await click(find('.chat-message-edit__btn--submit'))
     check(!edited && !submitted.length && text.value==='保留我的草稿\n\n修改过的问题' && document.body.innerText.includes('原消息引用过资料'),
       'editing a prior library turn replayed it or overwrote the current draft')
+    threadChatStore.set('t',{ ...old, items:[message('plain-question','修改前的问题'),message('plain-answer','原有回答','assistant')] })
+    await until(()=>find('[data-transcript-item-id=plain-question] [aria-label="编辑消息"]'),'missing original')
+    await until(()=>find('[data-testid=transcript-agents]'),'missing recovered subagent in rendered answer')
+    await click(find('[data-transcript-item-id=plain-question] [aria-label="编辑消息"]'))
+    check(find('.chat-message-edit')?.innerText.includes('后面的记录会移除'),'editing lacks a history warning')
+    await change(find('.chat-message-edit textarea'),'新的问题，请保留')
+    let finishEdit
+    bridge.editAndSubmitRun = ({editOrigin}) => new Promise(resolve=>{
+      check(editOrigin?.originalText==='修改前的问题' && editOrigin.itemCount===2 && editOrigin.tailId==='plain-answer','recovered agent must not change the edit origin')
+      edited++;finishEdit=resolve
+    })
+    find('.chat-message-edit__btn--submit').click()
+    find('.chat-message-edit__btn--submit')?.click()
+    await wait()
+    check(edited===1 && find('.chat-message-edit__btn--submit')?.disabled,'duplicate edit or editor dismissed before acknowledgement')
+    finishEdit({ok:false,error:{code:'thread-busy',message:'Thread is busy.'}})
+    await wait()
+    check(find('.chat-message-edit textarea')?.value==='新的问题，请保留' && text.value==='保留我的草稿\n\n修改过的问题' &&
+      find('.chat-message-edit [role=alert]')?.innerText.includes('等待') && !find('.composer-notices')?.innerText.includes('等待'),
+      'rejected edit discarded text or warned on the wrong draft')
+    const editButtons = all('.chat-message-edit__actions button')
+    check(editButtons.length === 2 && editButtons[0].offsetTop === editButtons[1].offsetTop,'edit buttons wrapped')
+    await shot('edit-retained')
+    bridge.editAndSubmitRun = async () => { edited++; return ok({requestId:'edit'}) }
+    await click(find('.chat-message-edit__btn--submit'))
+    check(edited===2 && !find('.chat-message-edit'),'successful retry did not close editor')
+    await click(find('[data-transcript-item-id=plain-question] [aria-label="编辑消息"]'))
+    await change(find('.chat-message-edit textarea'),'窗口里未发出的修改')
+    threadChatStore.set('t',prev=>({...prev,items:[...prev.items,message('another','另一个窗口的新回答','assistant')]}))
+    await until(()=>find('[data-transcript-item-id=another]'),'missing concurrent answer')
+    await click(find('.chat-message-edit__btn--submit'))
+    check(edited===2 && find('.chat-message-edit textarea')?.value==='窗口里未发出的修改' &&
+      find('.chat-message-edit [role=alert]')?.innerText.includes('记录已变更'),'an edit erased a concurrent reply')
+    check(find('.chat-message-edit__btn--submit')?.innerText.includes('转到草稿'),'no way to keep a concurrent edit')
+    await shot('concurrent-edit')
+    await click(find('.chat-message-edit__btn--submit'))
+    check(edited===2 && !submitted.length && !find('.chat-message-edit') && find('[data-transcript-item-id=another]') &&
+      text.value==='保留我的草稿\n\n修改过的问题\n\n窗口里未发出的修改','lost concurrent edits when transferring to draft')
+    threadChatStore.set('t',{...old,items:[{...message('file-question','检查附件'),attachments:[
+      {id:'file',name:'note.txt',size:4,kind:'text',mimeType:'text/plain',path:''},
+    ]},message('file-answer','原来的回答','assistant')]})
+    await until(()=>find('[data-transcript-item-id=file-question] [aria-label="编辑消息"]'),'missing file question')
+    await click(find('[data-transcript-item-id=file-question] [aria-label="编辑消息"]'))
+    check(find('.chat-message-edit__btn--submit')?.innerText.includes('转到草稿'),'file edit claims instant send')
+    await change(find('.chat-message-edit textarea'),'核对附件标题')
+    await click(find('.chat-message-edit__btn--submit'))
+    check(edited===2 && !submitted.length && text.value.endsWith('窗口里未发出的修改\n\n核对附件标题') &&
+      find('.composer-notices')?.innerText.includes('重新选择需要的附件') && document.body.innerText.includes('原来的回答'),
+      'file edit silently submitted text without an attachment or lost the original answer')
+    await shot('file-edit')
     threadChatStore.set('t',old)
     passed.push('PASS main · '+innerWidth+'px · @ library, from-library insertion, stale source, one-turn IDs, explicit send')
   } else {
@@ -401,8 +458,23 @@ async function chat(kind) {
   await change(text,'retry draft'); await attach()
   await click(send)
   check(submitted.length===1 && text.value==='retry draft' && all('.composer-attachment').length===2 &&
-    find('.composer-notices')?.innerText.includes('invalid SDK profile') && find('.composer-notices button'),'startup failure lost input or recovery')
-  handshakeOk=true; await click(send)
+    find('.composer-notices')?.innerText.includes('检查安装和连接') && !find('.composer-notices')?.innerText.includes('SDK') &&
+    find('.composer-notices button'),'startup failure lost input or recovery')
+  await shot('setup-guidance')
+  handshakeOk=true
+  submitFault='thread-busy'
+  await click(send)
+  await shot('busy-draft')
+  check(submitted.length===1 && text.value==='retry draft' && all('.composer-attachment').length===2 &&
+    find('.composer-notices')?.innerText.includes('等待') && !find('.composer-notices button'),'busy turn lost the draft or suggested unrelated setup')
+  submitFault='bridge'
+  await click(send)
+  await shot('uncertain-draft')
+  check(submitted.length===1 && text.value==='retry draft' && all('.composer-attachment').length===2 &&
+    find('.composer-notices')?.innerText.includes('对话记录') && !find('.composer-notices')?.innerText.includes('未发送') &&
+    !document.body.innerText.includes('/private/path') && !find('.composer-notices button'),'lost acknowledgement treated as safe to resend')
+  submitFault=undefined
+  await click(send)
   check(submitted.length===2 && submitted[1].modelPick.backendId==='deepseek-harness' &&
     submitted[1].attachments.length===2 && text.value==='','unexpected retry')
   includeImage=true
@@ -537,11 +609,68 @@ async function chat(kind) {
       'stale creation sent an earlier draft')
     await click(find('#btn-send'))
     await until(()=>created,'second thread creation did not start')
+    submitFault='thread-busy'
     created(ok({threadId:'new-thread'}))
+    created=undefined
+    await until(()=>find('.composer-notices')?.innerText.includes('等待'),'missing rejection on a new conversation')
+    check(!selected && !created && submitted.length===4 && find(sourceChip),'rejected first request discarded the source or selected an empty conversation')
+    submitFault=undefined
+    await click(find('#btn-send'))
+    check(!created,'retry left an extra empty conversation')
     await until(()=>selected==='new-thread','new ordinary thread was not selected after successful submission')
     check(submitted.length===5 && submitted[4].threadId==='new-thread' && submitted[4].text==='更新后的草稿' &&
       JSON.stringify(submitted[4].libraryRefs)===JSON.stringify([docRef]) && !find(sourceChip),'new thread lost the selected source')
-    passed.push('PASS main · '+innerWidth+'px · guarded library edit, failure reselection and draft version during thread creation')
+    // Home invitations have no thread until the first create RPC completes.
+    // Keep both ids on a lost receipt, but never send into a stale draft.
+    const homeRef={current:null}, deliveries=[], visits=[]
+    let createCount=0, releaseHome
+    const invite='@小满 请讨论预算'
+    const create=async()=>{ createCount++; return 'created-'+createCount }
+    window.desktop.collaborate=async cmd=>{
+      deliveries.push(cmd)
+      if(deliveries.length===1) throw new Error('lost reply')
+      return {ok:true,value:{revision:1}}
+    }
+    const renderHome=(make=create,thread)=>root.render(<I18nProvider><GroupComposer ref={homeRef} thread={thread}
+      threads={[]} text={invite} host={modelPick} bots={[{id:'b',name:'小满',role:'reviewer'}]}
+      rows={[{...modelPick,anthropicModelId:'same',pickKey:'same'}]} create={make} navigate={id=>visits.push(id)}
+      focus={noop} locked={false}/></I18nProvider>)
+    renderHome()
+    await until(()=>homeRef.current,'missing home group')
+    check(await homeRef.current.send(invite,false)==='blocked' && deliveries.length===1,'first home receipt not lost')
+    await wait()
+    check(await homeRef.current.send(invite,false)==='sent','retry not confirmed')
+    check(createCount===1 && visits.join(',')==='created-1' && deliveries[0].threadId===deliveries[1].threadId &&
+      deliveries[0].id===deliveries[1].id,'retry created another thread or another round')
+    renderHome(()=>new Promise(resolve=>{releaseHome=resolve}))
+    await wait()
+    let current=true
+    const opening=homeRef.current.send(invite,false,()=>current)
+    await until(()=>releaseHome,'missing create for new intentional repeat')
+    current=false
+    const duplicate=homeRef.current.send(invite,false,()=>current)
+    releaseHome('created-2')
+    check(await opening==='blocked' && await duplicate==='blocked' && deliveries.length===2,'a stale or double-clicked home question was sent')
+    const closed={id:'closed',projectId:'p',title:'closed'}
+    const guest={...modelPick,bot:{id:'b',name:'小满'}}
+    const closedItems=[{...message('prior','讨论结束','assistant'),group:{kind:'summary',closed:true,round:'closed-round',host:modelPick,members:[guest]}}]
+    threadChatStore.set(closed.id,{model:'same',modelPick,items:closedItems})
+    let firstDelivery
+    window.desktop.collaborate=async cmd=>{
+      if(cmd.kind!=='group') return {ok:true,value:{revision:1}}
+      if (!firstDelivery) { firstDelivery=cmd;return undefined }
+      check(cmd.id===firstDelivery.id && cmd.reopenAfter==='closed-round','retry lost the original reopening receipt after refreshed history')
+      return {ok:true,value:{revision:2}}
+    }
+    renderHome(create,closed)
+    await wait()
+    check(await homeRef.current.send(invite,false)==='blocked' && firstDelivery?.reopenAfter==='closed-round','closed thread failed to start')
+    threadChatStore.set(closed.id,prev=>({...prev,items:[...prev.items,{...message('next',invite),
+      group:{kind:'request',round:firstDelivery.id,host:modelPick,members:firstDelivery.members}}]}))
+    await wait()
+    check(await homeRef.current.send(invite,false)==='sent','closed group receipt was not recovered')
+    passed.push('PASS main · '+innerWidth+'px · first group receipt lost, same recipient retry and stale draft during creation')
+    passed.push('PASS main · '+innerWidth+'px · guarded edits, busy and unknown delivery, attachment recovery, first-turn rejection and retry, draft version during creation')
   }
   passed.push('PASS '+kind+' · '+innerWidth+'px · grouped controls, permissions, @ references, message range, scope, menus, IME, stale reader, local commands, focus, expiry, cancellation, handoff, attachments, direct command, question, denial, stop, late stop, dsh retry, failed selection, image correction, legacy isolation, restore failed prompt')
 }

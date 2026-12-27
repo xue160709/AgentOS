@@ -33,6 +33,10 @@ export function BotGroupDialog({ profiles, projects, initialProjectId, initialBo
   const dialog = useRef<HTMLDialogElement>(null)
   const inFlight = useRef(false)
   const created = useRef<{projectId:string; threadId:string} | undefined>(undefined)
+  // The user may see a lost response after the main process accepted the round.
+  // Keep the round id for an unchanged retry. A changed question or roster is a new request.
+  const attempt = useRef<{key:string; id:string} | undefined>(undefined)
+  const [unconfirmed,setUnconfirmed] = useState<string>()
   const [busy,setBusy] = useState(false)
   const [error,setError] = useState('')
   const [projectId,chooseProject] = useState(initialProjectId)
@@ -55,7 +59,12 @@ export function BotGroupDialog({ profiles, projects, initialProjectId, initialBo
   const hostReady = !!modelRowForPick(rows, host)
   const checking = loading || !catalog
   const members = groupBotPicks(active, host).filter(p=>p.bot && selected.includes(p.bot.id))
-  const valid = !suspended && !failed && !checking && !!project && hostReady &&
+  const rosterChanged = selected.length !== choices.length
+  const guestNames = active.filter(p => selected.includes(p.id)).map(p => p.name).join(locale === 'en' ? ', ' : '、')
+  const key = JSON.stringify([projectId, text.trim(), host, members])
+  const needsNewThread = !!unconfirmed && key !== unconfirmed
+  const keepLabel = tr('只邀请这两位','Keep these two guests')
+  const valid = !rosterChanged && !suspended && !failed && !checking && !!project && hostReady &&
     selected.length >= 2 && selected.length <= 3 && members.length === selected.length &&
     members.every(p=>modelRowForPick(catalog?.rows ?? [],p)) && !!text.trim()
   useEffect(() => {
@@ -91,20 +100,30 @@ export function BotGroupDialog({ profiles, projects, initialProjectId, initialBo
     inFlight.current = true
     setBusy(true)
     setError('')
+    let dispatching = false
     try {
-      if (!created.current || created.current.projectId!==projectId) {
+      if (needsNewThread || !created.current || created.current.projectId!==projectId) {
         const result = await window.projectChat?.createThread({projectId, title:t('thread.newThreadTitle'),source:'user'})
         if (!result?.ok) { setError(result?.error.message ?? t('chat.errorGeneric')); return }
         created.current = {projectId,threadId:result.value.threadId}
+        attempt.current = undefined
+        setUnconfirmed(undefined)
       }
       const {threadId} = created.current
+      if (attempt.current?.key !== key) attempt.current = { key, id: crypto.randomUUID() }
+      dispatching = true
       const result = await window.desktop?.collaborate?.({
-        kind:'group', id:crypto.randomUUID(), threadId, text:text.trim(), host, members, targets:members,
+        kind:'group', id:attempt.current.id, threadId, text:text.trim(), host, members, targets:members,
         budget:120000, revisions:1,
       })
-      if (!result?.ok) { setError(label(result?.error ?? 'error')); return }
+      if (!result) { setUnconfirmed(key); return }
+      if (!result.ok) { setError(label(result.error)); return }
       await onCreated(projectId,threadId)
-    } catch { setError(t('chat.errorGeneric')) }
+      setUnconfirmed(undefined)
+    } catch {
+      if (dispatching) setUnconfirmed(key)
+      else setError(tr('未能确认是否已创建对话，议题还在。请先查看项目中的对话。','Check the project for a new conversation. Your question is still here.'))
+    }
     finally { inFlight.current = false; setBusy(false) }
   }
   if (suspended) return null
@@ -115,7 +134,8 @@ export function BotGroupDialog({ profiles, projects, initialProjectId, initialBo
   const add = tr('添加 Bot','Add bot')
   const close = () => text || choices.length || manual || projectId !== initialProjectId ? onPause() : onClose()
   const question = tr('讨论什么？','What should the group discuss?')
-  const startLabel = tr('发起讨论','Start discussion')
+  const startLabel = needsNewThread ? tr('新建群聊并发送','Send to new group')
+    : unconfirmed ? tr('核对并重试','Check and retry') : tr('发起讨论','Start discussion')
   return <dialog ref={dialog} className="bot-group-dialog no-drag" aria-labelledby="bot-group-title" data-testid="bot-group-dialog"
     onCancel={e=>{e.preventDefault(); if(!busy) close()}}>
     <form onSubmit={start}>
@@ -151,16 +171,21 @@ export function BotGroupDialog({ profiles, projects, initialProjectId, initialBo
         </>}
       </details>}
       <fieldset><legend>{tr('选择 2–3 位 Bot','Choose 2–3 bots')}</legend>
-        {!checking && !failed && selected.length !== choices.length && <p role="status">
-          {tr('有成员已删除或停用，请补选。议题和其他成员已保留。','A guest is no longer available. Choose another guest. Your other selections and question are kept.')}
-        </p>}
+        {!checking && !failed && rosterChanged && <div role="status">
+          <p>{selected.length >= 2
+            ? tr('一位成员已不可用。议题已保留，请补选或确认只邀请'+guestNames+'。','One guest is unavailable. Choose another guest or confirm inviting only '+guestNames+'.')
+            : tr('有成员已不可用，议题已保留。请补选至至少两位。','A guest is unavailable. Your question is kept. Choose at least two guests.')}</p>
+          {selected.length >= 2 && <button type="button" className="btn btn-ghost" disabled={busy}
+            data-testid="bot-group-keep" data-mm-label={keepLabel} onClick={() => { choose(selected); setError('') }}>
+            {keepLabel}</button>}
+        </div>}
         {active.map(p=>{
           const checked = selected.includes(p.id)
           const unavailable = !!p.modelPick && !!catalog && !modelRowForPick(catalog.rows,p.modelPick)
           return <button type="button" className="bot-group-member" key={p.id} aria-pressed={checked}
             data-testid={'bot-group-member-'+p.id} data-mm-label={p.name}
             disabled={busy || (!checked && ((unavailable && !!rows.length) || selected.length >= 3))}
-            onClick={()=>choose(checked ? selected.filter(id=>p.id!==id) : [...selected,p.id])}>
+            onClick={()=>{ choose(checked ? selected.filter(id=>p.id!==id) : [...selected,p.id]); setError('') }}>
             <BotAvatar bot={p}/><span>{p.name}</span><small>{unavailable ? label('botUnavailable') : p.role}</small>
             {checked && <Check size={15}/>}
           </button>
@@ -171,6 +196,9 @@ export function BotGroupDialog({ profiles, projects, initialProjectId, initialBo
       <label>{question}<textarea data-mm-label={question} data-mm-sensitive="true" data-testid="bot-group-text"
         maxLength={6000} disabled={busy} rows={3} value={text} onChange={event=>setText(event.target.value)}
         placeholder={tr('请从各自的角度评估…','Consider this question from your respective perspectives…')} /></label>
+      {unconfirmed && !error && <p role="alert">{needsNewThread
+        ? tr('上次讨论可能已经开始。内容或成员有变动，这次将新建群聊，不带入上次记录。','The previous discussion may have started. Your changes will start a separate group without the earlier conversation.')
+        : tr('暂时无法确认是否已发出。议题已保留。原样重试不会重复讨论，改动后将新建群聊。','Delivery is unconfirmed. Retry unchanged to avoid a duplicate, or edit to start a separate group.')}</p>}
       {error && <p role="alert">{error}</p>}
       <footer>
         <button type="button" className="btn btn-ghost" data-mm-label={discardLabel} data-testid="bot-group-discard" disabled={busy} onClick={()=>setDiscard(true)}>{discardLabel}</button>

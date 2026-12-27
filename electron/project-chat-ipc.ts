@@ -1,3 +1,4 @@
+import { isEditOrigin } from '../src/chat-preflight'
 import { effortField, isEffort } from '../src/reasoning-effort'
 import { parseLibraryRefs } from './library/turn'
 import { isBotHome } from '../src/bot-profiles'
@@ -259,7 +260,8 @@ export function projectSnapshotForRecipient(
     sequence: snapshot.sequence,
     routeGeneration: snapshot.routeGeneration,
     threads: snapshot.threads,
-    runs: snapshot.runs,
+    // CLI 原始结果只供主进程交付回执，窗口已从对话记录获得可见正文。
+    runs: snapshot.runs.map(({ finalResult: _result, ...status }) => status),
     pendingPrompts: snapshot.pendingPrompts
       .filter(prompt => !restricted?.has(prompt.threadId) && (mainWindow || !isBotHome(prompt.projectId)))
       .map((prompt) => ({
@@ -645,6 +647,13 @@ function createThreadInput(raw: unknown): CreateProjectThreadInput | null {
   return { projectId, title, source: 'website', idempotencyKey, bindingId, receivedAt: raw.receivedAt }
 }
 
+function recipientExpectation(value: unknown): Pick<SubmitProjectRunInput, 'expectedBotId'> | null {
+  if (value === undefined) return {}
+  if (value === null) return { expectedBotId: null }
+  const id = validString(value)
+  return id ? { expectedBotId: id } : null
+}
+
 function submitRunInput(raw: unknown): SubmitProjectRunInput | null {
   if (!isRecord(raw)) return null
   const projectId = validString(raw.projectId)
@@ -664,8 +673,9 @@ function submitRunInput(raw: unknown): SubmitProjectRunInput | null {
   }
   if (raw.handoffContext !== undefined && typeof raw.handoffContext !== 'string') return null
   const refs = raw.libraryRefs === undefined ? [] : parseLibraryRefs(raw.libraryRefs)
-  if (!refs) return null
-  return { projectId, threadId, text: raw.text, attachments, modelPick, handoffContext: raw.handoffContext as string | undefined,
+  const recipient = recipientExpectation(raw.expectedBotId)
+  if (!refs || !recipient) return null
+  return { ...recipient, projectId, threadId, text: raw.text, attachments, modelPick, handoffContext: raw.handoffContext as string | undefined,
     ...(refs.length ? { libraryRefs: refs } : {}) }
 }
 
@@ -719,7 +729,10 @@ function editAndSubmitInput(raw: unknown): EditAndSubmitProjectRunInput | null {
   const base = commandBase(raw); const messageId = isRecord(raw) ? validString(raw.messageId) : null
   if (!base || !messageId || !isRecord(raw) || typeof raw.text !== 'string' || raw.libraryRefs !== undefined) return null
   if (raw.modelPick !== undefined && !chatModelPick(raw.modelPick)) return null
-  return { ...base, messageId, text: raw.text, ...(raw.modelPick === undefined ? {} : { modelPick: chatModelPick(raw.modelPick)! }) }
+  const recipient = recipientExpectation(raw.expectedBotId)
+  if (!recipient) return null
+  if (raw.editOrigin !== undefined && !isEditOrigin(raw.editOrigin)) return null
+  return { ...base, ...recipient, messageId, ...(raw.editOrigin ? { editOrigin: raw.editOrigin } : {}), text: raw.text, ...(raw.modelPick === undefined ? {} : { modelPick: chatModelPick(raw.modelPick)! }) }
 }
 function archiveThreadInput(raw: unknown): ArchiveProjectThreadInput | null { return commandBase(raw) }
 function setPinnedInput(raw: unknown): SetProjectThreadPinnedInput | null { const base = commandBase(raw); return base && isRecord(raw) && typeof raw.pinned === 'boolean' ? { ...base, pinned: raw.pinned } : null }

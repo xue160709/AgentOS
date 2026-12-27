@@ -18,7 +18,7 @@ import {
   buildCliTurnPrompt,
   cliMessage,
   evaluateCliApprovalRequest,
-  isCliSessionMissingError,
+  resumeCliSession,
   parseUnifiedDiffToFileDiffs,
   resolveConfiguredCliBinary,
 } from '../cli-shared'
@@ -151,7 +151,6 @@ export class AntigravityBackendAdapter implements AgentBackendAdapter {
     const args = context.textOnly ? textOnlyAgent(context.cwd) : [
       'acp', ...cliExtraDirectories(context).flatMap(directory => ['--add-dir', directory]), ...(config.extraArgs ?? []),
     ]
-    let didEmitOutput = false
     let accumulatedText = ''
     let activeSessionId = resumeSessionId || ''
     let accepting = false
@@ -202,7 +201,6 @@ export class AntigravityBackendAdapter implements AgentBackendAdapter {
         if (type === 'agent_message_chunk' || type === 'message_chunk') {
           if (!text) return
           closeThought()
-          didEmitOutput = true
           const blockId = source || messageBlock || 'message-' + ++sequence
           if (messageBlock !== blockId) accumulatedText = ''
           messageBlock = blockId
@@ -212,7 +210,6 @@ export class AntigravityBackendAdapter implements AgentBackendAdapter {
         }
         if (type === 'agent_thought_chunk' || type === 'thought_chunk') {
           if (!text) return
-          didEmitOutput = true
           messageBlock = ''
           if (source && source !== thoughtSource) closeThought()
           if (!thought) {
@@ -226,7 +223,6 @@ export class AntigravityBackendAdapter implements AgentBackendAdapter {
         if (type !== 'tool_call' && type !== 'tool_call_update') return
         const toolUseId = readString(update, 'toolCallId', 'id')
         if (!toolUseId || completed.has(toolUseId)) return
-        didEmitOutput = true
         const previous = calls.get(toolUseId)
         const name = previous?.name || readString(update, 'name', 'title', 'kind') || 'Tool'
         const input = asRecord(update.rawInput ?? update.args ?? update.input ?? previous?.input)
@@ -263,8 +259,10 @@ export class AntigravityBackendAdapter implements AgentBackendAdapter {
       },
       onServerRequest: async (method, params) => {
         if (method !== 'session/request_permission') throw new Error('Unsupported ACP method')
-        didEmitOutput = true
         const rec = asRecord(params)
+        const current = () => accepting && !context.textOnly && !context.abortSignal.aborted
+          && (rec.sessionId === undefined || rec.sessionId === activeSessionId)
+        if (!current()) return { outcome: { outcome: 'cancelled' } }
         const toolCall = asRecord(rec.toolCall)
         const toolUseId = readString(toolCall, 'toolCallId', 'id') || `acp-perm-${Date.now()}`
         const toolName = readString(toolCall, 'kind', 'name', 'title') || 'tool'
@@ -287,7 +285,7 @@ export class AntigravityBackendAdapter implements AgentBackendAdapter {
           input: rawInput,
         })
         const selected = decision.behavior === 'allow' ? allow : reject
-        if (context.abortSignal.aborted || !selected) return { outcome: { outcome: 'cancelled' } }
+        if (!current() || !selected) return { outcome: { outcome: 'cancelled' } }
         return { outcome: { outcome: 'selected', optionId: selected.optionId } }
       },
     })
@@ -311,20 +309,12 @@ export class AntigravityBackendAdapter implements AgentBackendAdapter {
       let sessionOptions: unknown
       let sessionModes: unknown
       if (resumeSessionId) {
-        const loaded = asRecord(
-          await client.request(
-            'session/load',
-            {
-              sessionId: resumeSessionId,
-              cwd: context.cwd,
-              mcpServers: [],
-            },
-            { signal: context.abortSignal },
-          ),
-        )
+        const loaded = await resumeCliSession(client, 'session/load', {
+          sessionId: resumeSessionId, cwd: context.cwd, mcpServers: [],
+        }, context.abortSignal)
+        if (!loaded) return { retryWithoutSession: true }
         sessionOptions = loaded.configOptions
         sessionModes = loaded.modes
-        activeSessionId = readString(loaded, 'sessionId') || resumeSessionId
       } else {
         const created = asRecord(
           await client.request(
@@ -340,7 +330,8 @@ export class AntigravityBackendAdapter implements AgentBackendAdapter {
         )
         sessionOptions = created.configOptions
         sessionModes = created.modes
-        activeSessionId = readString(created, 'sessionId') || `agy-${context.requestId}`
+        activeSessionId = readString(created, 'sessionId')
+        if (!activeSessionId) throw new Error('Antigravity 未返回新会话标识，已停止发送。')
       }
 
       // ACP restores the saved mode on load. Confirm the actual option before
@@ -437,18 +428,16 @@ export class AntigravityBackendAdapter implements AgentBackendAdapter {
             prompt: [{ type: 'text', text: nativeGoal ? '/goal ' + finalPrompt : finalPrompt }],
             ...(effectiveModel ? { model: effectiveModel } : {}),
           },
-          { signal: context.abortSignal, timeoutMs: 0 },
+          { signal: context.abortSignal, timeoutMs: 0, onResponse: () => { accepting = false } },
         ),
       )
 
-      accepting = false
       const meta = asRecord(promptResp._meta)
       const vendor = asRecord(meta.antigravity)
       reportUsage(context.reportUsage, this.id, vendor.turnUsage ?? meta.turnUsage ?? promptResp.usage,
         activeSessionId, requestId, effectiveModel)
       await subagents?.finish()
       closeThought()
-      if (promptResp.stopReason === 'cancelled') throw new Error('Antigravity 已中断本轮，请检查后重试。')
       if (!context.abortSignal.aborted) {
         const fallbackText = readString(promptResp, 'text', 'output')
         if (fallbackText && !accumulatedText) {
@@ -460,6 +449,11 @@ export class AntigravityBackendAdapter implements AgentBackendAdapter {
             text: fallbackText,
           })
         }
+        if (promptResp.stopReason === 'cancelled') throw new Error('Antigravity 已中断本轮，请检查后重试。')
+        if (promptResp.stopReason !== undefined && promptResp.stopReason !== 'end_turn') {
+          throw new Error('Antigravity 的回答提前结束。请查看已收到的内容，再决定是否继续。')
+        }
+        if (!promptResp.stopReason && !accumulatedText) throw new Error('Antigravity 未返回完成标识或回答。')
         context.emit({
           type: 'result',
           requestId: context.requestId,
@@ -476,13 +470,10 @@ export class AntigravityBackendAdapter implements AgentBackendAdapter {
       if(context.textOnly && !refreshedOptions && error instanceof UnavailableOption){
         return {retryWithoutSession:false,refreshOptions:true}
       }
-      if (resumeSessionId && !didEmitOutput && isCliSessionMissingError(error)) {
-        return { retryWithoutSession: true }
-      }
       context.emit({
         type: 'error',
         requestId: context.requestId,
-        code: isCliSessionMissingError(error) ? 'session_missing' : 'cli_error',
+        code: 'cli_error',
         message: error instanceof Error ? error.message : String(error),
       })
       return { retryWithoutSession: false }

@@ -191,3 +191,86 @@ test(
     }
   },
 )
+
+test('Claude retries a missing conversation only before sending, never after a tool or auth failure', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'agentos-claude-resume-'))
+  t.after(() => rmSync(dir,{recursive:true,force:true}))
+  for (const scenario of ['missing','tool','auth','cancel','version']) {
+    const path = join(dir, scenario)
+    writeFileSync(path, `#!/usr/bin/env node
+      const resume = process.argv.includes('--resume')
+      const mode = require('node:path').basename(__filename)
+      if(mode==='version') {
+        require('node:fs').appendFileSync(__filename+'.log','start')
+        console.error("error: unknown option '--fixture'")
+        process.exit(1)
+      }
+      const send = value => console.log(JSON.stringify(value))
+      require('node:readline').createInterface({input:process.stdin}).on('line', line => {
+        const f = JSON.parse(line)
+        if (f.type === 'control_request') {
+          const response = {request_id:f.request_id,subtype:'success',response:{}}
+          if (resume && mode === 'missing') Object.assign(response,{subtype:'error',error:'No conversation found with session ID.'})
+          send({type:'control_response',response})
+        }
+        if (f.type !== 'user') return
+        require('node:fs').appendFileSync(__filename + '.log',resume ? 'resume' : 'fresh')
+        if (resume && mode === 'tool') send({type:'assistant',message:{id:'m',content:[{type:'tool_use',name:'Read',id:'r1',input:{}}]}})
+        if (mode === 'cancel') {
+          send({type:'control_request',request_id:'p',request:{subtype:'can_use_tool',tool_name:'Read',tool_use_id:'r1',input:{}}})
+          send({type:'control_cancel_request',request_id:'p'})
+          setTimeout(()=>send({type:'result',session_id:'existing',result:'done'}),120)
+          return
+        }
+        send({type:'result',session_id:resume?'existing':'new',is_error:resume,
+          result:resume ? (mode === 'auth'?'authentication session expired':'No conversation found with session ID.') : 'done'})
+      })
+    `, { mode:0o700 })
+    const adapter = new ClaudeCodeBackendAdapter({
+      appRoot:dir, resolveTool:() => ({ enabled:true, executablePath:path }),
+      resolveConfig:() => ({ native:true, model:'opus', configSource:'settings', supportsImages:true, apiKey:'', baseUrl:'', authToken:'' }),
+      resolveWebSearchSettings:() => undefined,
+    })
+    const events = []
+    let approvals = 0
+    await adapter.runTurn({
+      requestId:'r', threadId:'t', assistantMessageId:'a', sessionId:'existing', cwd:dir,
+      permissionMode:'default', effectivePermissionMode:'default', agentModeSettings:{ enabled:false, mcpServers:[] },
+      prompt:'fixture', attachments:[], abortSignal:AbortSignal.timeout(4000), emit:e => events.push(e),
+      checkRuntimeMutation:async()=>{await new Promise(r=>setTimeout(r,45));return {allowed:true}},
+      requestPermission:async()=>{approvals++;return {behavior:'allow'}}, notifyBeforeTool(){}, notifyAfterTool(){},
+    })
+    if (scenario === 'version') {
+      assert.equal(readFileSync(path+'.log','utf8'),'start')
+      assert.equal(events.at(-1).code,'cli_version_unsupported')
+      assert.match(events.at(-1).message,/更新.*指定新版/)
+    } else assert.equal(readFileSync(path+'.log','utf8'),scenario === 'missing'?'fresh':'resume',scenario)
+    assert.equal(approvals,0)
+    assert.deepEqual(events.filter(e=>['error','result'].includes(e.type)).map(e=>e.type),
+      [scenario === 'missing' || scenario === 'cancel' ? 'result':'error'],scenario)
+  }
+})
+
+test('Claude does not wait forever for an inherited stdout after the launcher exits', async t => {
+  const dir = mkdtempSync(join(tmpdir(),'agentos-claude-exit-'))
+  t.after(()=>rmSync(dir,{recursive:true,force:true}))
+  const path = join(dir,'claude')
+  writeFileSync(path,`#!/usr/bin/env node
+    process.stdin.once('data',()=>{
+      require('node:child_process').spawn(process.execPath,['-e','setTimeout(()=>{},3200)'],{stdio:['ignore','inherit','inherit']}).unref()
+      process.exit(3)
+    })
+  `,{mode:0o700})
+  const adapter = new ClaudeCodeBackendAdapter({
+    appRoot:dir,resolveTool:()=>({enabled:true,executablePath:path}),
+    resolveConfig:()=>({native:true,model:'opus',configSource:'settings',supportsImages:true,apiKey:'',baseUrl:'',authToken:''}),
+    resolveWebSearchSettings:()=>undefined,
+  })
+  const events=[]
+  await adapter.runTurn({
+    requestId:'exit',threadId:'t',assistantMessageId:'a',cwd:dir,
+    effectivePermissionMode:'default',agentModeSettings:{enabled:false,mcpServers:[]},
+    prompt:'fixture',attachments:[],abortSignal:AbortSignal.timeout(2000),emit:e=>events.push(e),
+  })
+  assert.deepEqual(events.map(e=>e.type), ['error'])
+})

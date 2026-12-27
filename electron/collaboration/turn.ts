@@ -51,7 +51,7 @@ export async function textTurn(
       cancel()
     }
     const deny = async () => ({ behavior: 'deny' as const, message: 'Text only' })
-    function save(key: string, id: string, usage: Sample[]) {
+    function receiptFor(key: string, id: string, usage: Sample[]) {
       const r: Receipt = {
         tool: adapter!.id as Receipt['tool'],
         threadId,
@@ -64,7 +64,6 @@ export async function textTurn(
         time: Date.now(),
         samples: usage,
       }
-      record(r)
       return r
     }
     try {
@@ -97,7 +96,7 @@ export async function textTurn(
             session = event.sessionId
             model = event.model || model
             // 原生索引可能在请求完成前扫描，先登记归属。结算使用另一收据 ID。
-            if (session) save(session, 'open-' + requestId, [])
+            if (session) record(receiptFor(session, 'open-' + requestId, []))
           } else if (event.type === 'result') {
             session = event.sessionId || session
             answer = event.result.trim() || partial.trim()
@@ -116,7 +115,9 @@ export async function textTurn(
       signal.removeEventListener('abort', cancel)
       try {
         if (samples.length || session) {
-          const receipt = save(session || samples[0].session, requestId, collapseSamples(samples))
+          const receipt = receiptFor(session || samples[0].session, requestId, collapseSamples(samples))
+          // 用量写盘故障不丢回答，也不允许绕过本轮预算。首次归属登记仍须成功。
+          try { record(receipt) } catch { console.warn('[collaboration] 用量未能写入本地记录。') }
           tokens = summarizeReceipts([receipt]).messages.get(threadId)?.get(assistantId)?.total
         }
       } finally {

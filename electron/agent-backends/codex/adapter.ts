@@ -17,7 +17,7 @@ import {
   buildCliTurnPrompt,
   cliMessage,
   evaluateCliApprovalRequest,
-  isCliSessionMissingError,
+  resumeCliSession,
   parseUnifiedDiffToFileDiffs,
   resolveConfiguredCliBinary,
 } from '../cli-shared'
@@ -137,19 +137,14 @@ export class CodexBackendAdapter implements AgentBackendAdapter {
   ): Promise<{ retryWithoutSession: boolean }> {
     const additionalDirectories = cliExtraDirectories(context)
     const args = context.textOnly ? textOnlyArgs(launch?.args) : launch?.args ?? ['app-server', ...(config.extraArgs ?? [])]
-    let didEmitOutput = false
     let didEmitTerminal = false
     let activeThreadId = resumeSessionId || ''
     let activeTurnId = ''
-    let admission: Promise<void> | undefined
     let projects = context.textOnly || context.runtimeRoot || context.isolateSettings ? undefined : context.projectLookup
     const libraryEnabled = !context.textOnly && !context.runtimeRoot && !context.isolateSettings && !!context.libraryDispatch
     let lookup = libraryEnabled ? context.libraryDispatch : undefined
     let accepting = false
-    const timeline = new CodexTimeline({ ...context, emit(event) {
-      didEmitOutput = true
-      context.emit(event)
-    } })
+    const timeline = new CodexTimeline(context)
 
     let resolveTurnDone!: () => void
     let rejectTurnDone!: (error: Error) => void
@@ -162,56 +157,69 @@ export class CodexBackendAdapter implements AgentBackendAdapter {
     void turnDone.catch(() => undefined)
     const approvalsReviewer = context.effectivePermissionMode === 'auto' && !launch && !context.runtimeRoot
       ? 'auto_review' : 'user'
+    const early: Array<{ method: string; rec: Record<string, unknown> }> = []
+    const handleNotification = (method: string, rec: Record<string, unknown>) => {
+      if (didEmitTerminal || context.abortSignal.aborted ||
+          !timeline.belongsToTurn(rec, activeThreadId, activeTurnId, method) ||
+          !timeline.handle(method, rec, activeThreadId)) return
+
+      if (method === 'turn/diff/updated') {
+        const diffText = readString(rec, 'diff', 'unifiedDiff')
+        const files = diffText ? parseUnifiedDiffToFileDiffs(diffText, context.cwd) : []
+        if (files.length > 0) {
+          context.emit({
+            type: 'file_diff',
+            requestId: context.requestId,
+            changeSetId: `file-diff-${context.requestId}`,
+            backendId: this.id,
+            rewindable: false,
+            files,
+          })
+        }
+        return
+      }
+
+      if (method === 'turn/completed') {
+        const turn = asRecord(rec.turn)
+        const status = readString(turn, 'status') || readString(rec, 'status')
+        if (status !== 'completed') {
+          const errMsg = readString(asRecord(turn.error), 'message') || readString(rec, 'message') || (status === 'interrupted' ? 'Codex 已中断本轮，请检查已有输出后重试。' : 'Codex turn failed')
+          didEmitTerminal = true
+          rejectTurnDone(new Error(errMsg))
+          return
+        }
+        didEmitTerminal = true
+        context.emit({
+          type: 'result',
+          requestId: context.requestId,
+          sessionId: activeThreadId,
+          result: timeline.result,
+          ...(timeline.finalBlockId ? { finalBlockId: timeline.finalBlockId } : {}),
+        })
+        resolveTurnDone()
+        return
+      }
+
+      if (method === 'error' && !rec.willRetry) {
+        const errMsg = readString(rec, 'message') || readString(asRecord(rec.error), 'message') || 'Codex error'
+        didEmitTerminal = true
+        rejectTurnDone(new Error(errMsg))
+      }
+    }
+
     const client = new StdioJsonRpcClient({
       env: launch?.env,
       command: executablePath,
       args,
       cwd: context.cwd,
       onNotification: (method, params) => {
-        if (didEmitTerminal || context.abortSignal.aborted) return
+        if (!accepting || didEmitTerminal || context.abortSignal.aborted) return
         const rec = asRecord(params)
-        if (!accepting || !timeline.handle(method, rec, activeThreadId)) return
-
-        if (method === 'turn/diff/updated') {
-          const diffText = readString(rec, 'diff', 'unifiedDiff')
-          const files = diffText ? parseUnifiedDiffToFileDiffs(diffText, context.cwd) : []
-          if (files.length > 0) {
-            context.emit({
-              type: 'file_diff',
-              requestId: context.requestId,
-              changeSetId: `file-diff-${context.requestId}`,
-              backendId: this.id,
-              rewindable: false,
-              files,
-            })
-          }
-          return
-        }
-
-        if (method === 'turn/completed') {
-          const turn = asRecord(rec.turn)
-          const status = readString(turn, 'status') || readString(rec, 'status')
-          if (status !== 'completed') {
-            const errMsg = readString(asRecord(turn.error), 'message') || readString(rec, 'message') || (status === 'interrupted' ? 'Codex 已中断本轮，请检查已有输出后重试。' : 'Codex turn failed')
-            didEmitTerminal = true
-            rejectTurnDone(new Error(errMsg))
-            return
-          }
-          didEmitTerminal = true
-          context.emit({
-            type: 'result',
-            requestId: context.requestId,
-            sessionId: activeThreadId,
-            result: timeline.result,
-          })
-          resolveTurnDone()
-          return
-        }
-
-        if (method === 'error' && !rec.willRetry) {
-          const errMsg = readString(rec, 'message') || readString(asRecord(rec.error), 'message') || 'Codex error'
-          didEmitTerminal = true
-          rejectTurnDone(new Error(errMsg))
+        if (activeTurnId) return handleNotification(method, rec)
+        // turn/started 可能先于 ACK。只暂存带明确轮次的帧，拒绝用旧终态提前结算。
+        if (rec.turnId || asRecord(rec.turn).id) {
+          if (early.length >= 128) throw new Error('Codex 在确认本轮前返回过多消息。')
+          early.push({ method, rec })
         }
       },
       onServerRequest: async (method, params) => {
@@ -220,15 +228,20 @@ export class CodexBackendAdapter implements AgentBackendAdapter {
         if (method === 'item/tool/call' && (rec.tool === libraryTool.name || rec.tool === projectTool.name)) {
           // The turn/start response and a server request can share one stdout
           // chunk. Bind the tool to the acknowledged turn, never to a subagent.
-          didEmitOutput = true
-          if (admission) await admission.catch(() => undefined)
           const current = () => accepting && !didEmitTerminal && !context.abortSignal.aborted
             && !!activeThreadId && activeThreadId === rec.threadId && (!resumeSessionId || activeThreadId === resumeSessionId)
             && !!activeTurnId && activeTurnId === rec.turnId
           return rec.tool === projectTool.name ? answerProjectRequest(rec, projects, current) : answerLibraryRequest(rec, lookup, current)
         }
+        const signal = timeline.promptSignal(rec.threadId)
+        const current = () => accepting && !signal?.aborted && !!activeTurnId && !didEmitTerminal && !context.abortSignal.aborted
+          && timeline.belongsToTurn(rec, activeThreadId, activeTurnId)
+        if (!current()) {
+          if (method === 'item/tool/requestUserInput') return { answers: {} }
+          if (method === 'item/permissions/requestApproval') return { permissions: {}, scope: 'turn' }
+          return { decision: 'decline' }
+        }
         const itemId = readString(rec, 'itemId', 'callId', 'id') || `approval-${Date.now()}`
-        didEmitOutput = true
         if (method === 'item/tool/requestUserInput') {
           const source = Array.isArray(rec.questions) ? rec.questions.map(asRecord) : []
           if (!source.length || source.some(q => !readString(q, 'id') || !readString(q, 'question') || q.isSecret)) {
@@ -245,8 +258,8 @@ export class CodexBackendAdapter implements AgentBackendAdapter {
               label: readString(o, 'label'), description: readString(o, 'description'),
             })) : [],
           }))
-          const decision = await context.requestUserQuestion({ toolUseId: itemId, questions, input: { questions } })
-          if (decision.behavior !== 'allow' || context.abortSignal.aborted) return { answers: {} }
+          const decision = await context.requestUserQuestion({ signal, toolUseId: itemId, questions, input: { questions } })
+          if (decision.behavior !== 'allow' || !current()) return { answers: {} }
           const answers = asRecord(decision.updatedInput?.answers)
           return { answers: Object.fromEntries(questions.map((q, i) => {
             const value = answers[q.question]
@@ -261,11 +274,11 @@ export class CodexBackendAdapter implements AgentBackendAdapter {
             return { permissions: {}, scope: 'turn' }
           }
           const decision = await context.requestPermission({
-            toolUseId: itemId, toolName: 'permissions', title: 'Codex 请求本轮权限',
+            signal, toolUseId: itemId, toolName: 'permissions', title: 'Codex 请求本轮权限',
             displayName: 'Codex', description: readString(rec, 'reason'), input: rec,
             inputPreview: JSON.stringify(permissions, null, 2),
           })
-          return { permissions: decision.behavior === 'allow' && !context.abortSignal.aborted ? permissions : {}, scope: 'turn' }
+          return { permissions: decision.behavior === 'allow' && current() ? permissions : {}, scope: 'turn' }
         }
         const isFileChange = method === 'item/fileChange/requestApproval'
         if (!isFileChange && method !== 'item/commandExecution/requestApproval') {
@@ -279,7 +292,7 @@ export class CodexBackendAdapter implements AgentBackendAdapter {
         const description = readString(rec, 'reason', 'command', 'cwd') || method
 
         const decision = await evaluateCliApprovalRequest(context, {
-          toolUseId: itemId,
+          signal, toolUseId: itemId,
           toolName,
           title: displayName,
           displayName,
@@ -288,7 +301,7 @@ export class CodexBackendAdapter implements AgentBackendAdapter {
         })
 
         return {
-          decision: decision.behavior === 'allow' && !context.abortSignal.aborted ? 'accept' : 'decline',
+          decision: decision.behavior === 'allow' && current() ? 'accept' : 'decline',
         }
       },
       onExit: ({ code, signal, stderr }) => {
@@ -320,22 +333,13 @@ export class CodexBackendAdapter implements AgentBackendAdapter {
       await initializeCli(client, this.id, context.cwd, { signal: context.abortSignal })
 
       if (resumeSessionId) {
-        const resumed = asRecord(
-          await client.request(
-            'thread/resume',
-            {
-              threadId: resumeSessionId,
-              cwd: context.cwd,
-              ...(model ? { model } : {}),
-              ...(launch ? {modelProvider:launch.provider} : {}),
-              approvalsReviewer,
-              approvalPolicy: policy.codexApprovalPolicy,
-              sandbox: policy.codexSandboxMode,
-            },
-            { signal: context.abortSignal },
-          ),
-        )
-        activeThreadId = readString(asRecord(resumed.thread), 'id') || readString(resumed, 'threadId') || resumeSessionId
+        const resumed = await resumeCliSession(client, 'thread/resume', {
+          threadId: resumeSessionId, cwd: context.cwd,
+          ...(model ? { model } : {}),
+          ...(launch ? { modelProvider: launch.provider } : {}),
+          approvalsReviewer, approvalPolicy: policy.codexApprovalPolicy, sandbox: policy.codexSandboxMode,
+        }, context.abortSignal)
+        if (!resumed) return { retryWithoutSession: true }
       } else {
         const options = {
           ...(context.textOnly ? await textOnlyOptions(client, context.cwd, context.abortSignal) : {}),
@@ -362,8 +366,8 @@ export class CodexBackendAdapter implements AgentBackendAdapter {
           started = asRecord(await start())
         }
         const issuedId = readString(asRecord(started.thread), 'id') || readString(started, 'threadId')
-        if (!issuedId) { lookup = undefined; projects = undefined }
-        activeThreadId = issuedId || `codex-${context.requestId}`
+        if (!issuedId) throw new Error('Codex 未返回新会话标识，已停止发送。')
+        activeThreadId = issuedId
         if (context.textOnly) await textOnlyReady(client, activeThreadId, context.abortSignal)
       }
 
@@ -391,7 +395,7 @@ export class CodexBackendAdapter implements AgentBackendAdapter {
       )
 
       accepting = true
-      admission = client.request(
+      await client.request(
         'turn/start',
         {
           threadId: activeThreadId,
@@ -416,25 +420,25 @@ export class CodexBackendAdapter implements AgentBackendAdapter {
             ? { type: 'workspaceWrite', writableRoots: [context.cwd, ...additionalDirectories] }
             : undefined,
         },
-        { signal: context.abortSignal },
-      ).then(result => {
-        const turnResp = asRecord(result)
-        activeTurnId = readString(asRecord(turnResp.turn), 'id') || readString(turnResp, 'turnId')
-      })
-      await admission
+        { signal: context.abortSignal, onResponse: result => {
+          if (result === undefined) return
+          const turnResp = asRecord(result)
+          activeTurnId = readString(asRecord(turnResp.turn), 'id') || readString(turnResp, 'turnId')
+          if (!activeTurnId) throw new Error('Codex 未返回本轮标识，已停止接收。')
+          for (const {method, rec} of early) handleNotification(method, rec)
+          early.length = 0
+        } },
+      )
       await turnDone
       return { retryWithoutSession: false }
     } catch (error) {
       if (context.abortSignal.aborted) {
         return { retryWithoutSession: false }
       }
-      if (resumeSessionId && !didEmitOutput && isCliSessionMissingError(error)) {
-        return { retryWithoutSession: true }
-      }
       context.emit({
         type: 'error',
         requestId: context.requestId,
-        code: isCliSessionMissingError(error) ? 'session_missing' : 'cli_error',
+        code: 'cli_error',
         message: error instanceof Error ? error.message : String(error),
       })
       return { retryWithoutSession: false }

@@ -28,10 +28,18 @@ export type AppGroupGrant = {
   progress: (activity: GroupActivity) => void
 }
 
+// 检查函数仅由主进程构造。写队列真正执行时，成员版本和应用授权都可能已经变更。
+export type GroupCommit = GroupChange & { check?: (thread: WorkspaceThread) => void }
+
+function checkReopen(thread: WorkspaceThread, after?: string) {
+  const prior = latestGroup(thread.chatState.items)
+  if ((prior?.closed ? prior.round : undefined) !== after) throw new Error('changed')
+}
+
 type Port = {
   getBot?: GetBot
   current: (id: string) => { thread: WorkspaceThread; project: { name: string } }
-  commit: (change: GroupChange) => Promise<void>
+  commit: (change: GroupCommit) => Promise<void>
   valid: (pick: ChatModelPick) => boolean
   turn: (r: TextRequest) => Promise<TextReply>
   notice: (id: string) => void
@@ -86,10 +94,7 @@ export class GroupRuntime {
     const duplicate = thread.chatState.items.find((i) => i.type === 'message' && i.group?.round === c.id)
     if (duplicate) return
     // A stale review must not interrupt a newer discussion or grant access to its history.
-    if (c.reopenAfter) {
-      const prior = latestGroup(thread.chatState.items)
-      if (!prior?.closed || prior.round !== c.reopenAfter) throw new Error('changed')
-    }
+    checkReopen(thread, c.reopenAfter)
     if (
       thread.bot?.active?.id !== c.host.bot?.id ||
       (thread.chatState.modelPick && !sameModelPick(thread.chatState.modelPick, c.host))
@@ -126,7 +131,6 @@ export class GroupRuntime {
       await this.stop(c.threadId, undefined, 'interrupted')
     }
     const { thread: current } = this.port.current(c.threadId)
-    bots.check()
     if (
       current.bot?.active?.id !== c.host.bot?.id ||
       (current.chatState.modelPick && !sameModelPick(current.chatState.modelPick, c.host))
@@ -150,6 +154,12 @@ export class GroupRuntime {
       threadId: c.threadId,
       expectedTail: tail(current),
       ...(grant && { signal: grant.signal }),
+      check: latest => {
+        if (this.closed) throw new Error('interrupted')
+        checkReopen(latest, c.reopenAfter)
+        grant?.check()
+        bots.check()
+      },
       host: c.host,
       message,
     })
@@ -211,11 +221,14 @@ export class GroupRuntime {
       run.reason = 'timeout'
       control.abort()
     }, 600000)
-    const check = () => {
+    const checkAccess = () => {
       if (control.signal.aborted || this.live.get(threadId) !== run) throw new Error('interrupted')
       grant?.check()
-      const { thread, project } = this.port.current(threadId)
       bots.check()
+    }
+    const check = () => {
+      checkAccess()
+      const { thread, project } = this.port.current(threadId)
       if (
         tail(thread) !== expectedTail ||
         thread.bot?.active?.id !== host.bot?.id ||
@@ -233,7 +246,6 @@ export class GroupRuntime {
       { through, tokens, reportedModel, shared }: Contribution,
     ) => {
       const write = publishing.then(async () => {
-        check()
         const now = Date.now()
         const message: ChatMessageItem = {
           type: 'message',
@@ -261,6 +273,7 @@ export class GroupRuntime {
           expectedTail,
           host,
           message,
+          check: checkAccess,
           signal: control.signal,
         })
         expectedTail = message.id

@@ -44,7 +44,7 @@ import type {
 import { CLAUDE_AGENT_MODEL_CATALOG_CHANGED_EVENT, CLAUDE_AGENT_SETTINGS_CHANGED_EVENT, OPEN_AGENT_STATUS_EVENT } from '../../app-events'
 import { effectiveChatPermission } from '../../chat-permission'
 import { projectSurface } from '../project-surface'
-import { attachmentIssue, attachmentMetadata, isCompactCommand } from '../../chat-preflight'
+import { attachmentIssue, attachmentMetadata, changedEditHint, editRequiresDraft, guardEdit, isCompactCommand } from '../../chat-preflight'
 import { buildHandoffContext } from '../../chat-handoff'
 import type { HomePluginRunItem, SpeechRecognitionStatus } from '../../desktop-types'
 import { useI18n } from '../../i18n/i18n'
@@ -94,8 +94,9 @@ import { Composer } from './Composer'
 import type { WindowFollowup } from './use-app-window-followup'
 import { ComposerReferenceDialog } from './ComposerReferenceDialog'
 import { libraryThreadAllowed, mentionQuery, quoteFile, quoteLibrary, referenceMessages, splitComposerReferences, type ReferenceDraft } from './composer-references'
+import { submissionNotice, type EditOptions, type SubmitNotice } from '../../chat-recovery'
 import { ComposerDrafts, draftKey, restoreReference, type DraftToken } from './composer-drafts'
-import { groupIntent } from '../../group-intent'
+import { groupIntent, startsWithAddress } from '../../group-intent'
 import { buildComposerSuggestions, commandName, composerAction, getComposerTrigger, isComposerSuggestionAlreadyApplied, type ComposerAction } from './composer-suggestions'
 import { useComposerMentions } from './use-composer-mentions'
 import { formatBytes } from './format'
@@ -311,6 +312,7 @@ type ChatPageProps = {
   /** Broker 快照 seam：只订阅真正渲染的片段，流式期间 ChatPage 与 Composer 都不重渲染。 */
   projectChatSnapshots?: ChatBrokerSnapshotSource
   projectChatEnabled: boolean
+  flushLegacyWorkspace?: () => Promise<void>
   /** 非 Project scope（如 Runtime 开发窗口）自带 broker 通道；缺省时按 activeProject 就地构造。 */
   chatBridge?: ChatBridge
   /** 有值时禁用输入并用它作为拦截文案；用于 Runtime 未就绪或只读态。 */
@@ -403,6 +405,7 @@ export const ChatPage = forwardRef<ChatPageHandle, ChatPageProps>(function ChatP
     projectHomeModelPick,
     projectChatSnapshots,
     projectChatEnabled,
+    flushLegacyWorkspace,
     agentStatusSnapshot,
     threads,
     projects,
@@ -480,7 +483,15 @@ export const ChatPage = forwardRef<ChatPageHandle, ChatPageProps>(function ChatP
   const [isComposingText, setIsComposingText] = useState(false)
   const [showScrollButton, setShowScrollButton] = useState(false)
   const [catalogError, setCatalogError] = useState(false)
-  const [submitError, setSubmitError] = useState('')
+  const [submission, setSubmission] = useState<SubmitNotice>({ message: '' })
+  const setSubmitError = useCallback((message: string) => setSubmission({ message }), [])
+  const pendingThread = useRef<{ target: DraftToken['target']; threadId: string } | undefined>(undefined)
+  const reportSubmission = (error?: Parameters<typeof submissionNotice>[0], inline = true) => {
+    const notice = submissionNotice(error, locale)
+    if (inline) setSubmission(notice)
+    onStatusChange(notice.message)
+    return false
+  }
   const [submitting, setSubmitting] = useState(false)
   const groupRef=useRef<GroupHandle>(null)
   const submittingRef = useRef(false)
@@ -648,6 +659,10 @@ export const ChatPage = forwardRef<ChatPageHandle, ChatPageProps>(function ChatP
     samePrompt,
   )
   const activeReadOnlyPrompt = projectChatEnabled ? foreignBrokerPrompt : undefined
+  const saveFailed = useBrokerSnapshotSelector(
+    projectChatSnapshots, activeProject.id,
+    snapshot => snapshot?.runs.some(run => run.threadId === activeThread?.id && run.error?.code === 'chat-save-failed'),
+  )
   const brokerPermissionMode = useBrokerSnapshotSelector(
     projectChatSnapshots,
     activeProject.id,
@@ -1885,7 +1900,7 @@ export const ChatPage = forwardRef<ChatPageHandle, ChatPageProps>(function ChatP
       target?.project ?? (activeThread ? projects.find((project) => project.id === activeThread.projectId) : undefined) ?? activeProject
 
     if (projectChatEnabled) {
-      if (!chatBridge) return false
+      if (!chatBridge) return reportSubmission()
       const directoryMissing = differentThread || projectForSubmit.id !== activeProject.id
         ? await targetThreadDirectoryMissing(projectForSubmit, threadChatStore.read(target?.threadId).cwd)
         : activeDirectoryMissing
@@ -1907,27 +1922,31 @@ export const ChatPage = forwardRef<ChatPageHandle, ChatPageProps>(function ChatP
         }
       }
       const modelPickForSubmit = requestedPick ?? (differentThread || legacyClaude || !row ? undefined : modelPickFromRow(row))
+      if (!threadId && submittedDraft && pendingThread.current?.target === submittedDraft.target) {
+        threadId = pendingThread.current.threadId
+      }
       if (!threadId) {
-        const created = await chatBridge.createThread({ title: '新对话' })
-        if (!created?.ok) { onStatusChange(created?.error.message ?? t('chat.errorGeneric')); return false }
-        if (brokerScopeIdRef.current !== projectForSubmit.id) return false
-        if (libraryRefs.length && !drafts.current(submittedDraft)) return false
+        const created = await chatBridge.createThread({ title: t('thread.newThreadTitle') })
+        if (brokerScopeIdRef.current !== projectForSubmit.id || (submittedDraft && !drafts.current(submittedDraft))) return false
+        if (!created?.ok) return reportSubmission(created?.error)
         threadId = created.value.threadId
+        if (submittedDraft) pendingThread.current = { target: submittedDraft.target, threadId }
       }
       // 快照不含 sessionId，恢复与历史交接由 Broker 判定。
       const result = await chatBridge.submitRun({
         threadId,
         text,
+        ...(!differentThread && chatBridge.kind === 'project' ? { expectedBotId: activeBot?.id ?? null } : {}),
         attachments: attachments.map(projectChatAttachmentFromComposer),
         ...(libraryRefs.length ? { libraryRefs } : {}),
         modelPick: modelPickForSubmit,
       })
       if (!result?.ok) {
         if (submittedDraft && !drafts.current(submittedDraft)) return false
-        if (!differentThread && result?.error.code === 'invalid-argument') setSubmitError(result.error.message)
-        onStatusChange(result?.error.code === 'thread-busy' ? '当前对话正在处理中，请等待完成后再发送。' : result?.error.message ?? t('chat.errorGeneric'))
-        return false
+        if (createdHere && result?.error.code === 'thread-not-found') pendingThread.current = undefined
+        return reportSubmission(result?.error, !differentThread)
       }
+      if (createdHere && pendingThread.current?.threadId === threadId) pendingThread.current = undefined
       const current = !submittedDraft || drafts.current(submittedDraft)
       if (createdHere && current && !activeThreadIdRef.current && brokerScopeIdRef.current === projectForSubmit.id) {
         if (target?.preserveComposerDraft) keepDraftForThreadRef.current = { threadId, token: drafts.snapshot() }
@@ -1970,6 +1989,17 @@ export const ChatPage = forwardRef<ChatPageHandle, ChatPageProps>(function ChatP
     const resumeSessionId = target?.resetSession || modelPickChanged || backendChanged
       ? undefined
       : submittingChatState.sessionId
+    if (resumeSessionId && flushLegacyWorkspace) {
+      try {
+        await flushLegacyWorkspace()
+      } catch {
+        const message = t('chat.resumeSaveFailed')
+        onStatusChange(message)
+        if (activeThreadIdRef.current === submittingThreadId) setSubmitError(message)
+        return false
+      }
+      if (threadChatStore.read(submittingThreadId).sessionId !== resumeSessionId) return false
+    }
     const handoffContext =
       !resumeSessionId && submittingChatState.items.length
         ? buildHandoffContext(submittingChatState.items)
@@ -2055,75 +2085,134 @@ export const ChatPage = forwardRef<ChatPageHandle, ChatPageProps>(function ChatP
     [activeProject.id, activeThread, chatBridge, onForkThread, projectChatEnabled],
   )
 
-  const editUserMessage = (messageId: string, text: string) => {
-    if (isRunningRef.current || submittingRef.current) return
+  const editUserMessage = async (messageId: string, text: string, { toDraft, origin, replaceDraft }: EditOptions = {}) => {
+    if (!toDraft && (isRunningRef.current || submittingRef.current)) return submissionNotice({ code:'thread-busy', message:'' }, locale)
     const nextText = text.trim()
-    if (!nextText) return
+    if (!nextText) return false
 
     const threadId = activeThreadIdRef.current
-    if (!threadId) return
+    if (!threadId) return false
 
     const original = threadChatStore.read(threadId).items.find((item): item is ChatMessageItem =>
       item.type === 'message' && item.role === 'user' && item.id === messageId)
-    if (!original) return
-    if (original.hadLibraryReferences) {
+    if (!original) return false
+    const addressed = groupEnabled && startsWithAddress(nextText)
+    if (toDraft || addressed || editRequiresDraft(original)) {
       // 历史只保存是否引用过资料。编辑不能在丢失原授权后直接改用自动检索。
       if (draftLoading || draftError === 'read') {
-        onStatusChange(t('chat.draftReadFailed'))
-        return
+        return { message:t('chat.draftReadFailed') }
       }
       const current = inputValueRef.current
+      const different = !!current.trim() && current.trim() !== nextText
+      // Only the first line determines recipients. Never silently prepend a
+      // different invitation or attach a private source to a public question.
+      const separate = !!original.group || addressed || (groupEnabled && startsWithAddress(current))
+      if (separate && (pendingAttachmentsRef.current.length || draftMissing)) {
+        return { message: t('chat.groupEditHasFiles') }
+      }
+      if (separate && different && replaceDraft !== current) {
+        return { message: t('chat.groupEditConflict'), conflictingDraft: current }
+      }
+      if (separate) groupRef.current?.resetAudience()
       clearSpeechDraft()
-      setComposerDraftValue(current.trim() && current.trim() !== nextText ? current + '\n\n' + nextText : nextText)
-      setComposerHint(t('chat.libraryReselect'))
+      setComposerDraftValue(different && !separate ? current + '\n\n' + nextText : nextText)
+      setComposerHint(original.group ? t('chat.groupEditReselect') : original.attachments?.length ? t('chat.fileEditReselect') :
+        original.hadLibraryReferences ? t('chat.libraryReselect') : t('chat.editedDraftKept'))
       requestAnimationFrame(focusDraft)
-      return
+      return true
     }
 
     if (selectionIssue || !currentRow) {
-      onStatusChange(selectionIssue || t('chat.modelUnavailable'))
-      return
+      return { message: selectionIssue || t('chat.modelUnavailable') }
     }
     if (projectChatEnabled) {
-      void chatBridge?.editAndSubmitRun({ threadId, messageId, text: nextText }).then(result=>{
-        if (!result?.ok) setSubmitError(result?.error.message ?? t('chat.errorGeneric'))
-      }).catch(()=>setSubmitError(t('chat.errorGeneric')))
-      return
+      const scope = brokerScopeIdRef.current
+      const current = () => activeThreadIdRef.current === threadId && brokerScopeIdRef.current === scope
+      submittingRef.current = true
+      setSubmitting(true)
+      setSubmitError('')
+      try {
+        const result = await chatBridge?.editAndSubmitRun({
+          threadId, messageId, text: nextText, modelPick: boundPick, editOrigin: origin,
+          ...(chatBridge.kind === 'project' ? { expectedBotId: activeBot?.id ?? null } : {}),
+        })
+        if (result?.ok) return true
+        if (!current()) return false
+        // An edited transcript can be durably committed before tool startup fails.
+        // In that case the edited text and recovery controls are already in the thread.
+        if (result?.error.code === 'sdk-submit-failed' && threadChatStore.read(threadId).items.some(item =>
+          item.type === 'message' && item.id === messageId && item.content === nextText)) return true
+        return submissionNotice(result?.error, locale)
+      } catch {
+        return current() && submissionNotice(undefined, locale)
+      } finally {
+        submittingRef.current = false
+        setSubmitting(false)
+      }
     }
 
     const projectForSubmit =
       activeThread ? projects.find((project) => project.id === activeThread.projectId) ?? activeProject : activeProject
 
-    const editedAt = Date.now()
-    setThreadChatState(threadId, (prev) => {
-      const idx = prev.items.findIndex((item) => item.type === 'message' && item.role === 'user' && item.id === messageId)
-      if (idx < 0) return prev
-      const item = prev.items[idx] as ChatMessageItem
-      const nextItems = prev.items.slice(0, idx + 1)
-      nextItems[idx] = {
-        ...item,
-        content: nextText,
-        status: 'done',
-        createdAt: item.createdAt ?? editedAt,
-        completedAt: editedAt,
-      }
-      return {
-        ...prev,
-        sessionId: undefined,
-        items: nextItems,
-      }
-    })
+    if (!window.claudeChat) return { message: t('chat.bridgeErrorBody') }
+    if (projectForSubmit.pathMissing) return { message: t('shell.projectPathMissingSubmitBlocked') }
+    const issue = submitBlockedReason || inputIssue(nextText, [], currentRow)
+    if (issue) return { message: issue }
+    if (nextText.toLowerCase() === '/status' || isCompactCommand(nextText)) {
+      return { message: t('chat.editCommandDraft'), preserveEdit: true }
+    }
 
-    scrollIntentRef.current = 'force-bottom'
-    void (async () => {
-      await window.claudeChat?.newThread(threadId)
-      await submitPrompt(nextText, {
+    // In compatibility mode the renderer owns the history. Resetting the old
+    // session can fail or finish after a navigation. Commit the edit only once
+    // the reset has succeeded and the visible history is still current.
+    const guard = guardEdit(threadChatStore.read(threadId).items, messageId, origin)
+    const stale = () => !guard.matches(threadChatStore.read(threadId).items)
+    const conflict = () => submissionNotice({ code: 'invalid-argument', message: changedEditHint }, locale)
+    if (stale()) return conflict()
+    submittingRef.current = true
+    setSubmitting(true)
+    try {
+      await window.claudeChat.newThread(threadId)
+      if (activeThreadIdRef.current !== threadId) return false
+      if (stale()) return conflict()
+      if (chatRun.isThreadRunning(threadId)) return submissionNotice({ code:'thread-busy', message:'' }, locale)
+      const editedAt = Date.now()
+      setThreadChatState(threadId, (prev) => {
+        const idx = prev.items.findIndex((item) => item.type === 'message' && item.role === 'user' && item.id === messageId)
+        if (idx < 0) return prev
+        const item = prev.items[idx] as ChatMessageItem
+        const nextItems = prev.items.slice(0, idx + 1)
+        nextItems[idx] = {
+          ...item,
+          content: nextText,
+          status: 'done',
+          createdAt: item.createdAt ?? editedAt,
+          completedAt: editedAt,
+        }
+        return {
+          ...prev,
+          sessionId: undefined,
+          sessionBackendId: undefined,
+          tasks: undefined,
+          items: nextItems,
+        }
+      })
+
+      scrollIntentRef.current = 'force-bottom'
+      const submitted = await submitPrompt(nextText, {
         threadId,
         project: projectForSubmit,
+        modelPick: boundPick,
         reuseUserMessageId: messageId,
         resetSession: true,
       })
-    })()
+      return submitted || { message: t('chat.startFailed') }
+    } catch {
+      return { message: t('chat.startFailed') }
+    } finally {
+      submittingRef.current = false
+      setSubmitting(false)
+    }
   }
 
   const revealMessage = useCallback(
@@ -2808,11 +2897,11 @@ export const ChatPage = forwardRef<ChatPageHandle, ChatPageProps>(function ChatP
     submittingRef.current = true
     setSubmitting(true)
     setSubmitError('')
+    const origin = drafts.snapshot()
     try {
       return await sendDraft()
-    } catch (error) {
-      onStatusChange(error instanceof Error ? error.message : t('chat.errorGeneric'))
-      return false
+    } catch {
+      return drafts.current(origin) && reportSubmission()
     } finally {
       submittingRef.current = false
       setSubmitting(false)
@@ -2845,7 +2934,8 @@ export const ChatPage = forwardRef<ChatPageHandle, ChatPageProps>(function ChatP
     if (groupRef.current && !submitBlockedReason && !botIssue && text.trim()) {
       const origin = activeThreadIdRef.current
       const project = brokerScopeIdRef.current
-      const routed = await groupRef.current.send(text, !!pendingAttachmentsRef.current.length)
+      const routed = await groupRef.current.send(text, !!pendingAttachmentsRef.current.length, () =>
+        origin === activeThreadIdRef.current && project === brokerScopeIdRef.current && drafts.current(submittedDraft))
       if (routed !== 'normal') {
         if (routed === 'sent') {
           if (drafts.current(submittedDraft)) scrollToBottom('auto')
@@ -3193,9 +3283,10 @@ export const ChatPage = forwardRef<ChatPageHandle, ChatPageProps>(function ChatP
             }}>{t('chat.removeMissingReferences')}</button></>}
         </div>
       ) : null}
-      submitError={submitting && backend === 'deepseek-harness' ? t('chat.checkingBackend') : submitError}
+      submitError={submitting && backend === 'deepseek-harness' ? t('chat.checkingBackend') : submission.message ||
+        (saveFailed ? submissionNotice({ code: 'chat-save-failed', message: '' }, locale).message : '')}
       onReload={modelLoadError ? () => window.dispatchEvent(new Event(CLAUDE_AGENT_MODEL_CATALOG_CHANGED_EVENT)) : undefined}
-      showSettings={missingModel || Boolean(pickerError || submitError)}
+      showSettings={missingModel || Boolean(pickerError || submission.setup)}
       noTools={noTools}
       switchOptions={switchOptions}
       permissionForRow={permissionForRow}
@@ -3347,6 +3438,7 @@ export const ChatPage = forwardRef<ChatPageHandle, ChatPageProps>(function ChatP
             onScrollToBottom={scrollToBottom}
             onCopyMessage={(text) => void copyMessage(text)}
             onForkMessage={forkMessage}
+            groupEnabled={groupEnabled}
             onEditUserMessage={editUserMessage}
             onUserMessageEditDismissed={notifyUserMessageEditDismissed}
             onReviewFileChanges={reviewFileChanges}

@@ -4,6 +4,8 @@
  */
 
 import * as path from 'node:path'
+import { StdioJsonRpcError, type StdioJsonRpcClient } from './stdio-jsonrpc'
+import { fields } from './timeline'
 import type {
   AgentBackendAvailability,
   ClaudeFileDiffFile,
@@ -22,9 +24,38 @@ import {
   type AgentBackendTurnContext,
 } from './types'
 
-export function isCliSessionMissingError(error: unknown): boolean {
-  const text = error instanceof Error ? error.message : String(error ?? '')
-  return /session.*(?:not found|expired|does not exist)|unknown session|thread not found|no rollout found for thread id\b|no conversation found|invalid session/i.test(text)
+/** 只有恢复 RPC 明确拒绝旧会话才能重建。发送后、认证错误和 stderr 文本均不能触发重放。 */
+export async function resumeCliSession(
+  client: StdioJsonRpcClient,
+  method: 'thread/resume' | 'session/load' | 'session/resume',
+  params: Record<string, unknown>,
+  signal: AbortSignal,
+): Promise<Record<string, unknown> | null> {
+  let response: unknown
+  try {
+    response = await client.request(method, params, { signal })
+  } catch (error) {
+    if (!signal.aborted && error instanceof StdioJsonRpcError && isMissingSessionMessage(error.message)) return null
+    throw error
+  }
+  // 旧协议可省略回显，但显式不匹配时不能把正文交给另一条会话。
+  const loaded = fields(response)
+  const codex = method === 'thread/resume'
+  const expected = codex ? params.threadId : params.sessionId
+  const candidates = codex ? [loaded.threadId, fields(loaded.thread).id] : [loaded.sessionId]
+  if (candidates.some(id => id !== undefined && id !== expected)) {
+    throw new Error('工具恢复了其他会话，已停止发送。请重新打开对话。')
+  }
+  return loaded
+}
+
+export function isMissingSessionMessage(message: string): boolean {
+  // A missing model, folder or parameter may be reported during resume too.
+  // Only accept messages whose subject is the old conversation itself.
+  const reason = message.trim().replace(/^error:\s*/i, '')
+  return /^(?:session|thread) (?:not found|expired|does not exist)[.!]?$/i.test(reason)
+    || /^unknown (?:session|thread)[.!]?$/i.test(reason)
+    || /^(?:no rollout found for thread id|no conversation found with session id)(?::?\s+["']?[\w-]+["']?)?[.!]?$/i.test(reason)
 }
 
 /**
@@ -62,6 +93,7 @@ export function buildCliTurnPrompt(
 export async function evaluateCliApprovalRequest(
   context: AgentBackendTurnContext,
   params: {
+    signal?: AbortSignal
     toolUseId: string
     toolName: string
     title: string
@@ -70,12 +102,13 @@ export async function evaluateCliApprovalRequest(
     input: Record<string, unknown>
   },
 ): Promise<AgentBackendPermissionDecision> {
-  if (context.abortSignal.aborted) {
+  if (context.abortSignal.aborted || params.signal?.aborted) {
     return { behavior: 'deny', message: 'Request cancelled.' }
   }
 
   // 1. Runtime 专用开发线程文件围栏（Q-004 = A）
   const mutationCheck = await context.checkRuntimeMutation(params.toolName, params.input)
+  if (context.abortSignal.aborted || params.signal?.aborted) return { behavior: 'deny', message: 'Request cancelled.' }
   if (!mutationCheck.allowed) {
     return {
       behavior: 'deny',
@@ -110,6 +143,7 @@ export async function evaluateCliApprovalRequest(
 
   // 3. 转交宿主统一挂起队列等待用户批准或拒绝
   return context.requestPermission({
+    signal: params.signal,
     toolUseId: params.toolUseId,
     toolName: params.toolName,
     title: params.title,
@@ -156,16 +190,18 @@ export function parseUnifiedDiffToFileDiffs(unifiedDiff: string, cwd: string): C
     const lines = block.split(/\r?\n/)
     const plusLine = lines.find((l) => l.startsWith('+++ '))
     const minusLine = lines.find((l) => l.startsWith('--- '))
-    const rawRel = (plusLine?.slice(4) || minusLine?.slice(4) || '').replace(/^[ab]\//, '').trim()
+    const fileName = (header?: string) => header?.slice(4).split('\t', 1)[0].trim()
+    const before = fileName(minusLine)
+    const after = fileName(plusLine)
+    const rawRel = (after === '/dev/null' ? before : after || before)?.replace(/^[ab]\//, '')
     if (!rawRel || rawRel === '/dev/null') continue
     const absPath = path.isAbsolute(rawRel) ? rawRel : path.resolve(cwd, rawRel)
     let additions = 0
     let deletions = 0
     const diffLines: ClaudeFileDiffFile['hunks'][number]['lines'] = []
-    for (const line of lines) {
-      if (line.startsWith('+++') || line.startsWith('---') || line.startsWith('@@') || line.startsWith('index ')) {
-        continue
-      }
+    // 文件头只出现在块的开始，正文中也可能有 ++count、--count。
+    const headerEnd = Math.max(lines.indexOf(plusLine ?? ''), lines.indexOf(minusLine ?? ''))
+    for (const line of lines.slice(headerEnd + 1)) {
       if (line.startsWith('+')) {
         additions++
         diffLines.push({ kind: 'add', content: line.slice(1) })
@@ -177,7 +213,7 @@ export function parseUnifiedDiffToFileDiffs(unifiedDiff: string, cwd: string): C
       }
     }
     const status =
-      minusLine?.includes('/dev/null') ? 'added' : plusLine?.includes('/dev/null') ? 'deleted' : 'modified'
+      before === '/dev/null' ? 'added' : after === '/dev/null' ? 'deleted' : 'modified'
     files.push({
       path: absPath,
       relativePath: path.relative(cwd, absPath) || rawRel,

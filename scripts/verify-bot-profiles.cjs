@@ -35,7 +35,8 @@ const markers = {instruction,secondInstruction,globalNote,localNote,suggestion,b
 const caseLabel = 'Bot profiles · production Electron, isolated local CLI doubles (offline)'
 // --first-use runs only the offline UX-07/08 journey with fresh settings.
 const firstUseOnly = process.argv.includes('--first-use') || process.argv[2] === 'first-use'
-const phases = (process.argv.includes('--draft-only') || process.argv[2]==='draft') ? ['draft'] : firstUseOnly ? ['first-use'] : ['create','restore','group']
+const legacyOnly = process.argv.includes('--legacy-edit') || process.argv[2]==='legacy-edit'
+const phases = legacyOnly ? ['legacy-edit'] : (process.argv.includes('--draft-only') || process.argv[2]==='draft') ? ['draft'] : firstUseOnly ? ['first-use'] : ['create','restore','group']
 
 // This runs in a temporary executable, never as a replacement for an installed CLI.
 // Only record known fixture markers, not prompts or credentials.
@@ -58,6 +59,8 @@ function fixtureCLI(markers) {
       global: text.includes(markers.globalNote), local: text.includes(markers.localNote),
     }
     if (text.includes('POST_GROUP_PRIVATE')) event.postGroupPrivate = true
+    if (text.includes('周五的读书会是否需要直播')) event.priorTopic = true
+    if (text.includes('下周适合读哪本书')) event.replacementTopic = true
     if (text.includes('NEW_PUBLIC_TOPIC')) event.newTopic = true
     appendFileSync(join(__dirname,'calls.jsonl'), JSON.stringify(event) + '\n')
     if (text.includes('给我创建一位校对助手')) return ['```bot-draft',JSON.stringify({name:'校对助手',role:'校对',instructions:'逐条列出错别字。'}),'```'].join('\n')
@@ -188,6 +191,7 @@ function runDesktop() {
       env:{
         HOME:home,TMPDIR:join(dir,'tmp'),PATH:[dir,dirname(process.execPath),'/usr/bin','/bin'].join(':'),
         LANG:'en_US.UTF-8',BOT_EVIDENCE:out,BOT_RUN_KEY:key,
+        ...(legacyOnly ? {AGENTOS_PROJECT_CHAT_BROKER_V2:'0'} : {}),
         ...(process.env.DISPLAY?{DISPLAY:process.env.DISPLAY}:{}),
       },
     })
@@ -204,7 +208,26 @@ function runDesktop() {
 }
 
 async function inElectron() {
-  const {app,BrowserWindow,globalShortcut,nativeTheme,protocol,session} = require('electron')
+  const {app,BrowserWindow,globalShortcut,nativeTheme,protocol,session,ipcMain} = require('electron')
+  // Drop only the return value after Main has accepted the request. The actual
+  // renderer, broker, CLI doubles, history, and resulting broadcasts all run.
+  let dropReceipt = false
+  let rejectReset = false
+  let rejectSave = false
+  const handle = ipcMain.handle.bind(ipcMain)
+  ipcMain.handle = (channel,handler) => handle(channel, legacyOnly && channel==='chat-workspace:save' ? async (event,state)=>{
+    // The next submit must wait for the acknowledged session, not the autosave timer.
+    await new Promise(resolve=>setTimeout(resolve,175))
+    if (rejectSave) throw new Error('Fixture storage unavailable')
+    return handler(event,state)
+  } : channel === 'claude-chat:new-thread' ? (event,id)=>{
+    if (rejectReset) { rejectReset=false; throw new Error('Fixture cannot reset this session') }
+    return handler(event,id)
+  } : channel !== 'desktop:collaborate' ? handler : async (event,command)=>{
+    const result=await handler(event,command)
+    if (dropReceipt && command?.kind==='group' && result?.ok) { dropReceipt=false; return undefined }
+    return result
+  })
   const dir=process.cwd(), phase=process.argv[2], out=process.env.BOT_EVIDENCE
   assert.ok(phases.includes(phase))
   assert.ok(process.env.BOT_RUN_KEY && process.env.BOT_RUN_KEY===fs.readFileSync(join(dir,'.isolation'),'utf8'))
@@ -257,11 +280,24 @@ async function inElectron() {
   }
   const set=(id,v)=>fill(by(id),v)
   const snap=async name=>{
-    await pause(180)
     const file=phase+'-'+name+'.png'
-    const image=await win.webContents.capturePage()
-    assert.ok(!image.isEmpty(),file)
-    fs.writeFileSync(join(out,file),image.toPNG())
+    // An occluded window can pass the DOM checks while capturePage still
+    // returns the previous dialog. Wait for a paint before taking evidence.
+    const contents=win.webContents
+    const throttled=contents.getBackgroundThrottling()
+    try {
+      contents.setBackgroundThrottling(false)
+      await pause(180)
+      await js(`new Promise((resolve,reject)=>{
+        const timer=setTimeout(()=>reject(Error('No frame for screenshot')),5000)
+        requestAnimationFrame(()=>requestAnimationFrame(()=>{clearTimeout(timer);resolve(true)}))
+      })`)
+      const image=await contents.capturePage()
+      assert.ok(!image.isEmpty(),file)
+      fs.writeFileSync(join(out,file),image.toPNG())
+    } finally {
+      if(!contents.isDestroyed())contents.setBackgroundThrottling(throttled)
+    }
     const dark=await js('matchMedia("(prefers-color-scheme: dark)").matches')
     screenshots.push({file,size:win.getContentSize(),dark})
   }
@@ -294,7 +330,7 @@ async function inElectron() {
     win.setContentSize(1280,850)
     nativeTheme.themeSource='light'
     await ready('#chat-input')
-    await wait('!!window.projectChat && !!window.desktop')
+    await wait(legacyOnly ? '!!window.claudeChat && !!window.desktop' : '!!window.projectChat && !!window.desktop')
   }
   const has=selector=>js(visible(selector))
   const entry=id=>by('bot-entry')+'[data-bot-id="'+id+'"]'
@@ -927,7 +963,7 @@ async function inElectron() {
     })).savedId
     const first = await createBot(firstName, instruction)
     const second = await createBot(secondName, secondInstruction)
-    const third = await createBot('暂用成员','仅用于核对成员失效。')
+    const third = await createBot('小禾','仅用于核对成员失效。')
     for (const id of [first,second]) {
       await bridge({kind:'remember',id,revision:(await profileFor(id)).revision,text:globalNote})
     }
@@ -1004,6 +1040,22 @@ async function inElectron() {
     await expectDraft([first,third],'p2')
     await set('bot-group-project','p1')
     pass('UX-07 · disabled project and manual selections or a missing account block fallback, even to the same model')
+    await wait('!'+q(by('bot-group-start'))+'.disabled','original project moderator ready')
+    await pick(second)
+    await press('bot-group-cancel')
+    await bridge({kind:'archive',id:third,revision:(await profileFor(third)).revision,archived:true})
+    await press('bot-create-group')
+    await expectDraft([first,second])
+    await wait(q(dialog)+'.innerText.includes("补选")','missing third guest shown')
+    await snap('changed-roster')
+    assert.ok(await js(q(by('bot-group-start'))+'.disabled'),'losing one of three guests requires confirmation')
+    await js(q(dialog+' form')+'.requestSubmit()')
+    await expectDraft([first,second])
+    await press('bot-group-keep')
+    await wait('!'+q(by('bot-group-start'))+'.disabled','confirmed two guests')
+    await expectDraft([first,second])
+    await bridge({kind:'archive',id:third,revision:(await profileFor(third)).revision,archived:false})
+    pass('UX-08 · losing one of three guests keeps the draft and needs explicit confirmation before sending')
     await tools(false,false)
     await press('bot-group-discard')
     await press('bot-group-discard-confirm')
@@ -1029,7 +1081,14 @@ async function inElectron() {
     await wait('!'+q(by('bot-group-start'))+'.disabled','ready after returning from setup')
     await expectDraft([first,second])
     await snap('restored-draft')
+    dropReceipt = true
     await js('(()=>{const start='+q(by('bot-group-start'))+';start.click();start.click()})()')
+    await ready(dialog+' [role=alert]')
+    await wait('!'+q(by('bot-group-start'))+'.disabled','can confirm missing receipt')
+    assert.equal(await value(by('bot-group-text')),topic)
+    assert.match(await text(dialog+' [role=alert]'),/原样重试/)
+    await snap('receipt-retry')
+    await press('bot-group-start')
     await wait('!'+q(dialog),'single creation')
     const added=(await workspace()).threads.filter(row=>!['t0','t1'].includes(row.id))
     assert.equal(added.length,1)
@@ -1038,7 +1097,7 @@ async function inElectron() {
     await groupDone(created.id)
     const group=await checkGroup(created.id,0,first,second)
     assert.equal(group[0].content,topic)
-    pass('UX-07 · setup, cancel, add bot, pause, discard, missing guest and double submit')
+    pass('UX-07 · setup, cancel, add bot, pause, discard, missing guest, double submit and retry after a lost receipt')
     await press('group-leave')
     await press('group-leave-cancel')
     await fill('#chat-input','@'+firstName+' 请补充')
@@ -1053,6 +1112,34 @@ async function inElectron() {
     await openProject(created.title)
     await ready(by('group-end-note'))
     assert.match(await text(by('group-recipient')), /普通助手/)
+    const personalDraft='@'+secondName+' 请先核对费用'
+    await fill('#chat-input',personalDraft)
+    const beforeEdit=await groupHistory(created.id)
+    const request=beforeEdit.find(row=>row.group.kind==='request')
+    const editSelector='[data-transcript-item-id="'+request.id+'"] [aria-label="编辑消息"]'
+    await click(editSelector)
+    const editedTopic='@'+firstName+' 继续'
+    await fill('.chat-message-edit textarea',editedTopic)
+    assert.match(await text('.chat-message-edit__btn--submit'),/转到草稿/)
+    await click('.chat-message-edit__btn--submit')
+    await ready(by('group-edit-keep'))
+    assert.equal(await value('#chat-input'),personalDraft)
+    await snap('group-edit-conflict')
+    await press('group-edit-keep')
+    assert.equal(await value('#chat-input'),personalDraft)
+    assert.equal(await value('.chat-message-edit textarea'),editedTopic)
+    await click('.chat-message-edit__btn--submit')
+    await press('group-edit-replace')
+    await wait(q('#chat-input')+'.value==='+json(editedTopic),'public request moved to draft')
+    await ready('.group-guest[data-addressed=true][data-bot-id="'+first+'"]')
+    assert.equal(await has('.group-guest[data-addressed=true][data-bot-id="'+second+'"]'),false)
+    assert.ok((await text('.composer-notices')).includes('群聊'))
+    assert.deepEqual(await groupHistory(created.id),beforeEdit)
+    assert.equal(calls().length,4)
+    await ready(by('group-end-note'))
+    await snap('closed-group-edit')
+    await fill('#chat-input','')
+    pass('UX-08 · editing a group request never merges two recipients, cancellation keeps both drafts, explicit replacement does not send')
     const plain = await turn('你们再聊聊，能不能先借？POST_GROUP_PRIVATE',created.id)
     assert.equal(plain.kind,'chat')
     assert.equal(plain.postGroupPrivate,true)
@@ -1075,11 +1162,108 @@ async function inElectron() {
     await ready(by('group-end-note'))
     await ready(by('group-manage'))
     pass('UX-08 · cancellation, recipient after opening again, one assistant request and isolated reinvitation')
+
+    // The first roster has already received its own question, but the window
+    // did not get the receipt. A changed roster must start with a clean thread.
+    await bridge({kind:'archive',id:third,revision:(await profileFor(third)).revision,archived:false})
+    const before = new Set((await workspace()).threads.map(row=>row.id))
+    await press('bot-create-group')
+    await ready(dialog)
+    await set('bot-group-project','p1')
+    await pick(first)
+    await pick(second)
+    await set('bot-group-text','周五的读书会是否需要直播？')
+    await wait('!'+q(by('bot-group-start'))+'.disabled','original guests ready')
+    dropReceipt=true
+    await press('bot-group-start')
+    await ready(dialog+' [role=alert]')
+    const previous=(await workspace()).threads.find(row=>!before.has(row.id))
+    await groupDone(previous.id)
+    const previousHistory=await groupHistory(previous.id)
+    const marker=calls().length
+    await pick(second)
+    await pick(third)
+    await set('bot-group-text','下周适合读哪本书？请各推荐一本。')
+    assert.match(await text(dialog+' [role=alert]'),/新建群聊.*不带入/)
+    await snap('receipt-change')
+    await press('bot-group-start')
+    await wait('!'+q(dialog),'changed guest accepted')
+    const another=(await workspace()).threads.find(row=>!before.has(row.id)&&row.id!==previous.id)
+    assert.ok(another,'a recipient change after lost delivery confirmation must not reuse the previous group')
+    await groupDone(another.id)
+    assert.deepEqual(await groupHistory(previous.id),previousHistory)
+    assert.deepEqual((await groupHistory(another.id))[0].group.members.map(p=>p.bot.id).sort(),[first,third].sort())
+    const replacement=calls().slice(marker)
+    assert.equal(replacement.length,4)
+    assert.ok(replacement.every(c=>!c.priorTopic && c.replacementTopic))
+    pass('UX-08 · a changed roster after a lost receipt starts a separate discussion without the old topic')
+
+    // Use the actual project bridge and persisted hydration, not only the component fixture.
+    await openProject(conversation)
+    const baseCount=calls().length
+    const originalQuestion='[data-transcript-item-id="user"] [aria-label="编辑消息"]'
+    await ready(originalQuestion)
+    await click(originalQuestion)
+    const targetedEdit='请 @'+firstName+' 核对房租'
+    await fill('.chat-message-edit textarea',targetedEdit)
+    assert.match(await text('.chat-message-edit__btn--submit'),/转到草稿/)
+    await click('.chat-message-edit__btn--submit')
+    assert.equal(await value('#chat-input'),targetedEdit)
+    assert.equal(calls().length,baseCount)
+    assert.deepEqual((await thread('t0')).chatState.items.map(m=>m.content),['Existing question','Existing answer'])
+    await fill('#chat-input','')
+    await click(originalQuestion)
+    const replacementQuestion='把普通问题改成一句话，再核对结果'
+    await fill('.chat-message-edit textarea',replacementQuestion)
+    await click('.chat-message-edit__btn--submit')
+    await wait(async()=> (await thread('t0')).chatState.items.some(item=>
+      item.role==='assistant' && item.status==='done' && item.content.includes('Local fixture done.')),'accepted project edit')
+    const messages=(await thread('t0')).chatState.items.filter(item=>item.type==='message')
+    assert.deepEqual(messages.filter(item=>item.role==='user').map(item=>item.content),[replacementQuestion])
+    assert.equal(messages.some(item=>item.content==='Existing answer'),false)
+    assert.equal(calls().length,baseCount+1)
+    assert.equal(await has('.chat-message-edit'),false)
+    pass('Ordinary edit through the project bridge replaces the original answer and starts exactly one request')
   }
 
   try {
     await load()
-    if (phase==='draft') {
+    if (phase==='legacy-edit') {
+      await wait('document.body.innerText.includes("Existing answer")')
+      await click('[data-transcript-item-id="user"] [aria-label="编辑消息"]')
+      const draft='旧窗口里的修改'
+      await fill('.chat-message-edit textarea',draft)
+      rejectReset=true
+      await click('.chat-message-edit__btn--submit')
+      await wait(()=>!rejectReset,'legacy reset invoked')
+      await ready('.chat-message-edit [role=alert]')
+      assert.equal(await value('.chat-message-edit textarea'),draft)
+      assert.ok(await js('document.body.innerText.includes("Existing answer")'))
+      assert.equal(calls().length,0)
+      await click('.chat-message-edit__btn--submit')
+      await wait('document.body.innerText.includes("Local fixture done.")','legacy edited reply')
+      assert.equal(calls().length,1)
+      assert.equal(calls()[0].resumed,false)
+      assert.equal(await has('.chat-message-edit'),false)
+      assert.ok(!await js('document.body.innerText.includes("Existing answer")'))
+      await submit('第二句接着问')
+      await wait('document.body.innerText.split("Local fixture done.").length === 3','immediate legacy follow-up')
+      assert.equal(calls().length,2)
+      assert.equal(calls()[1].resumed,true)
+      pass('Legacy reset failure keeps both versions, then retry and immediate follow-up each submit once')
+      rejectSave=true
+      const unsent='保存恢复后再发送这一条'
+      await submit(unsent)
+      await wait('document.body.innerText.includes("上一轮还没保存")','resume failure notice')
+      assert.equal(await value('#chat-input'),unsent)
+      assert.equal(calls().length,2)
+      rejectSave=false
+      await click('#btn-send')
+      await wait('document.body.innerText.split("Local fixture done.").length === 4','retry after storage recovery')
+      assert.equal(calls().length,3)
+      assert.equal(calls()[2].resumed,true)
+      pass('Failed persistence keeps the follow-up draft, storage recovery resumes the same session once')
+    } else if (phase==='draft') {
       await wait('document.body.innerText.includes("Existing answer")')
       await submit('给我创建一位校对助手')
       await ready('.bot-draft-card button')

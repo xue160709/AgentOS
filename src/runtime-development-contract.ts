@@ -6,6 +6,7 @@ import type {
 import type { ChatModelPick, ClaudePermissionMode, ClaudePermissionResponsePayload } from './claude-chat-types'
 import type {
   ProjectChatAgentContext,
+  ProjectChatTaskState,
   ProjectChatAttachment,
   ProjectChatAttachmentSelection,
   ProjectChatFileSearchItem,
@@ -152,7 +153,7 @@ export type RuntimeChatThreadSnapshot = {
   updatedAt: number
   pinnedAt?: number
   archivedAt?: number
-  chatState: { model: string; modelPick?: ChatModelPick; items: ProjectChatTranscriptItem[] }
+  chatState: { model: string; modelPick?: ChatModelPick; tasks?: ProjectChatTaskState; items: ProjectChatTranscriptItem[] }
 }
 
 export type RuntimeChatRunSnapshot = {
@@ -220,7 +221,7 @@ export type ReportRuntimeChatPresenceInput = { selectedThreadId?: string }
 export type CreateRuntimeChatThreadInput = { title: string }
 export type SubmitRuntimeChatRunInput = { threadId: string; text: string; attachments?: ProjectChatAttachment[]; modelPick?: ChatModelPick; handoffContext?: string }
 export type ForkRuntimeChatThreadInput = { threadId: string; messageId: string }
-export type EditAndSubmitRuntimeChatRunInput = { threadId: string; messageId: string; text: string; modelPick?: ChatModelPick }
+export type EditAndSubmitRuntimeChatRunInput = { editOrigin?: import('./chat-preflight').EditOrigin; threadId: string; messageId: string; text: string; modelPick?: ChatModelPick }
 export type RuntimeChatThreadInput = { threadId: string }
 export type SetRuntimeChatThreadPinnedInput = RuntimeChatThreadInput & { pinned: boolean }
 export type SetRuntimeChatThreadModelInput = RuntimeChatThreadInput & { modelPick: ChatModelPick }

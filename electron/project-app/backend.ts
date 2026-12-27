@@ -31,6 +31,8 @@ type Backend = {
 }
 
 const maxBytes = 1024 * 1024
+// Page replies are inline. Background calls move larger JSON to the result directory.
+const maxPageReplyBytes = 24 * maxBytes
 const startupMs = 12_000
 const callMs = 30_000
 const revoked = '项目应用授权已失效。'
@@ -69,7 +71,7 @@ async function start() {
       const value = await handle(method, input, { confirm })
       const result = JSON.stringify(value === undefined ? null : value)
       const size = Buffer.byteLength(result)
-      if (size <= (process.env.AGENTOS_RESULT_DIR ? ${maxBytes} : 24 * ${maxBytes})) {
+      if (size <= (process.env.AGENTOS_RESULT_DIR ? ${maxBytes} : ${maxPageReplyBytes})) {
         process.send({ id, result })
         return
       }
@@ -151,7 +153,7 @@ export async function startAppBackend(options: Options): Promise<Backend> {
     try {
       check()
       if (typeof reply.error === 'string') throw new Error(redactRuntimeLine(reply.error).slice(0, 512))
-      if (typeof reply.result !== 'string' || Buffer.byteLength(reply.result) > (options.background ? 1 : 24) * maxBytes) throw new Error('无效的后端响应。')
+      if (typeof reply.result !== 'string' || Buffer.byteLength(reply.result) > (options.background ? maxBytes : maxPageReplyBytes)) throw new Error('无效的后端响应。')
       request.resolve(JSON.parse(reply.result))
     } catch (error) { request.reject(error instanceof Error ? error : new Error('后端响应失败。')) }
   }

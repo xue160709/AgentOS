@@ -649,3 +649,39 @@ test('embedded parent metadata cannot replace the child baseline or turn boundar
   assert.equal(await mod.exports.codexBaseline(source), 900)
   assert.equal([...(await readSource(source, false)).daily.values()][0].counts.total, 32)
 })
+
+test('late counters do not double-count the same usage on receipts and native continuation', () => {
+  const time = Date.now() - 1000
+  const values = [100, 70, 100, 130]
+  const rows = values.map((total, i) => ({
+    tool:'codex', session:'sid', requestId:'r'+i, threadId:'t', assistantId:'a'+i, model:'m',
+    project:'p', resumed:i > 0, time:time+i,
+    samples:[{session:'sid', key:'total', model:'m', counts:{total}, cumulative:true}],
+  }))
+  const {sessions, messages} = summarizeReceipts(rows)
+  assert.equal(summarizePeriod(sessions.values(), 'all').total.total,130)
+  assert.equal(sessions.get('codex:sid').partial, true)
+  assert.deepEqual([...messages.get('t')],[['a0',{total:100}],['a3',{total:30}]])
+  const resumed = summarizeReceipts(rows.map(row=>({...row,resumed:true})))
+  assert.equal(summarizePeriod(resumed.sessions.values(), 'all').total.total,130)
+  assert.deepEqual([...resumed.messages.get('t')],[['a3',{total:30}]])
+  const reader = new mod.exports.TranscriptReader({tool:'codex',id:'sid',title:'',project:'p',model:'m',time}, true)
+  for (const total_tokens of values) reader.accept({type:'event_msg',timestamp:time,
+    payload:{type:'token_count',info:{total_token_usage:{total_tokens}}}})
+  assert.equal([...reader.daily.values()].reduce((n,day)=>n+day.counts.total,0),130)
+  assert.equal(reader.incomplete,true)
+})
+
+test('quit lets an in-flight activity read settle within a short grace period without accepting new work', async t => {
+  const home = temp(t)
+  const script = join(home, 'respond.cjs')
+  appendFileSync(script, 'const port=require("node:worker_threads").parentPort;port.on("message", ({id})=>setTimeout(()=>port.postMessage({id,value:"done"}),20))')
+  const service = new ActivityService(home,home,script,()=>[])
+  t.after(()=>service.close())
+  const pending = service.list({})
+  const closed = service.close(1200)
+  await assert.rejects(service.list({}), /activity unavailable/)
+  assert.equal(await pending, 'done')
+  assert.equal(await closed, 1)
+  assert.equal(service.close(), closed)
+})

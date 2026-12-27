@@ -108,13 +108,13 @@ test('Web build resolves only restored code/assets and fails closed on stale aut
   await assert.rejects(buildV2(f.prepare({'client/main.ts':'const b = 1'})))
 })
 
-test('Builds CJS/ESM handlers from multiple files; background returns metadata for large JSON, foreground keeps 1 MiB', async t => {
+test('Builds CJS/ESM handlers from multiple files; background files above 1 MiB, foreground accepts up to 24 MiB', async t => {
   const f = fixture(t)
   f.options.manifest.mode = 'native'
   f.options.manifest.permissions = ['node']
   for (const type of ['module', 'commonjs']) {
     const {serverDir,webRoot} = await buildV2(f.prepare({
-      'server/index.ts': 'import {size} from "./calc"; export default async function (method:string) {return method === "big" ? "x".repeat(size) : size}',
+      'server/index.ts': 'import {size} from "./calc"; export default async function (method:string) {return method === "big" ? "x".repeat(size) : method === "limit" ? "x".repeat(1048574) : method === "over" ? "字".repeat(8 * 1024 * 1024) : size}',
       'server/calc.ts': 'export const size = 1048600',
       'server/package.json': { name: 'demo', version: '1.0.0', type },
       'server/package-lock.json': {lockfileVersion:3,packages:{'':{name:'demo',version:'1.0.0'}}},
@@ -122,10 +122,12 @@ test('Builds CJS/ESM handlers from multiple files; background returns metadata f
     assert.equal(webRoot, undefined)
     const fg = await f.start(serverDir)
     assert.equal(await fg.call('size'), 1048600)
-    await assert.rejects(fg.call('big'), /1 MB/)
+    assert.equal((await fg.call('big')).length, 1048600)
+    await assert.rejects(fg.call('over'), /24 MB/)
     fg.dispose()
     const resultDirectory = join(f.root, 'results')
     const bg = await f.start(serverDir, {background:true,resultDirectory})
+    assert.equal((await bg.call('limit')).length,1048574)
     const {fileId,size,expiresAt} = await bg.call('big')
     assert.match(fileId,/^\d{13}-[0-9a-f-]{36}$/)
     assert.equal(Number(fileId.slice(0,13)),expiresAt)

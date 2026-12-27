@@ -3,7 +3,7 @@
  * Dual-write chat workspace state (localStorage + Electron) with normalization helpers.
  */
 
-import { isBotHome, normalizeBotRef, type BotBinding } from './bot-profiles'
+import { isBotHome, normalizeBotRef, withoutSessionSecrets, type BotBinding } from './bot-profiles'
 import { normalizeProjectSpace } from './project-app/contract'
 import { publicGroup } from './group-chat'
 import { normalizeThreadLinks } from './thread-family'
@@ -378,10 +378,13 @@ export function normalizeChatWorkspaceState(value: unknown): ChatWorkspaceState 
     const bot = normalizeStoredBotBinding(thread.bot)
     const chatState = normalizeStoredChatState(thread.chatState)
     // Never resume a CLI under an identity that was lost to corrupt metadata.
-    if ((thread.bot != null && !bot) || (isRecord(thread.bot) && thread.bot.active && !bot?.active) ||
-        (isBotHome(thread.projectId) && !bot?.active) || (bot?.active && !bot.sessionStamp)) {
+    const lostIdentity = isRecord(thread.bot) && !bot?.active &&
+      (thread.bot.active !== undefined || thread.bot.sessionStamp !== undefined)
+    if ((thread.bot != null && !bot) || lostIdentity || (isBotHome(thread.projectId) && !bot?.active) ||
+        (bot?.active && !bot.sessionStamp)) {
       delete chatState.sessionId
       delete chatState.sessionBackendId
+      chatState.items = withoutSessionSecrets(chatState.items)
     }
     return [
       {
@@ -568,6 +571,7 @@ export function serializeChatThreadRollout(
         model: thread.chatState.model,
         modelPick: thread.chatState.modelPick,
         cwd: thread.chatState.cwd,
+        tasks: thread.chatState.tasks,
       },
     },
     ...thread.chatState.items.map((item) => ({
@@ -601,6 +605,7 @@ export function readChatThreadRollout(text: string, fallback: ChatState): ChatSt
         state.model = typeof payload.model === 'string' ? payload.model : state.model
         state.modelPick = normalizeStoredModelPick(payload.modelPick) ?? state.modelPick
         state.cwd = typeof payload.cwd === 'string' ? payload.cwd : state.cwd
+        if (event.type === 'thread_state') state.tasks = normalizeStoredTaskState(payload.tasks) ?? state.tasks
       } else if (event.type === 'response_item') {
         state.items.push(...normalizeTranscriptItem(payload))
       }
@@ -689,7 +694,7 @@ function normalizeStoredBotBinding(value: unknown): BotBinding | undefined {
     ...(active && { active }),
     participants: [...participants.values()],
     ...(previousModelPick && { previousModelPick }),
-    ...(active && typeof stamp === 'string' && stamp.length > 0 && stamp.length <= 128 &&
+    ...(active && typeof stamp === 'string' && stamp.trim().length > 0 && stamp.length <= 128 &&
       !/[\u0000-\u001f]/.test(stamp) && { sessionStamp: stamp }),
   }
 }
@@ -699,7 +704,8 @@ function normalizeTranscriptItem(value: unknown): ChatState['items'] {
 
   const requestId = typeof value.requestId === 'string' ? value.requestId : undefined
   if (value.type === 'commentary' && typeof value.content === 'string') {
-    return [{ type: 'commentary', id: value.id, requestId, content: value.content }]
+    return [{ type: 'commentary', id: value.id, requestId, content: value.content,
+      ...(typeof value.blockId === 'string' ? {blockId:value.blockId} : {}) }]
   }
   if (value.type === 'subagent' && typeof value.agentKey === 'string') {
     // 磁盘只恢复公开的步骤，拒绝任意嵌套消息、授权或会话元数据。

@@ -1,3 +1,4 @@
+import { CodexChildTurns } from './child-turns'
 import { projectTool } from './project-tool'
 import { libraryTool } from './library-tool'
 import { reportUsage } from '../../activity/usage'
@@ -11,6 +12,7 @@ type Stream = {
   reasons: Map<string, Reason>
   tools: Map<string, { name: string; input: Fields; output: string }>
   answer: string
+  answerId?: string
 }
 const toolNames: Record<string, string> = {
   commandExecution: 'Bash', fileChange: 'Edit', mcpToolCall: 'MCP', dynamicToolCall: 'Tool',
@@ -20,11 +22,29 @@ const joinText = (value: unknown) => Array.isArray(value) ? value.map(stringOf).
 
 export class CodexTimeline {
   private readonly timeline: Timeline
+  private readonly children = new CodexChildTurns()
+
+  promptSignal(threadId: unknown) { return this.children.signal(threadId) }
   private readonly streams = new Map<string, Stream>()
   private sequence = 0
   constructor(private readonly context: AgentBackendTurnContext) { this.timeline = new Timeline(context) }
 
   get result() { return this.streams.get('')?.answer ?? '' }
+
+  get finalBlockId() { return this.streams.get('')?.answerId }
+
+  /** 子代理有自己的轮次，只能通过已登记的父子关系进入根对话。 */
+  belongsToTurn(rec: Fields, root: string, turnId: string, method?: string) {
+    const thread = rec.threadId
+    if (method === 'thread/started' && thread !== undefined && thread !== root) {
+      const child = fields(rec.thread)
+      const parent = stringOf(child.parentThreadId)
+      return thread === child.id && !!parent && (parent === root || this.children.live(parent))
+        && (rec.turnId === undefined || rec.turnId === turnId)
+    }
+    if (thread !== undefined && thread !== root) return typeof thread === 'string' && this.children.matches(thread, rec, method)
+    return [rec.turnId, fields(rec.turn).id].every(id => id === undefined || id === turnId)
+  }
 
   private stream(id: string) {
     let stream = this.streams.get(id)
@@ -70,8 +90,12 @@ export class CodexTimeline {
     const previous = stream.messages.get(key) ?? ''
     const delta = snapshot ? (text.startsWith(previous) ? text.slice(previous.length) : '') : text
     if (!delta) return
-    stream.answer = previous + delta
-    stream.messages.set(key, stream.answer)
+    const content = previous + delta
+    stream.messages.set(key, content)
+    if (!previous || stream.answerId === key) {
+      stream.answerId = key
+      stream.answer = content
+    }
     this.timeline.step(agent, { type: 'assistant_delta', requestId: this.context.requestId,
       messageId: this.context.assistantMessageId, blockId: key, text: delta })
   }
@@ -85,12 +109,14 @@ export class CodexTimeline {
     if (method === 'thread/started') {
       const parent = stringOf(thread.parentThreadId)
       const id = stringOf(thread.id)
-      if (id && id !== root && parent && (parent === root || this.timeline.has(parent))) {
+      if (id && id !== root && parent && (parent === root || this.children.live(parent))) {
+        this.children.register(id, parent === root ? '' : parent)
         this.timeline.agent(id, { title: stringOf(thread.agentNickname) || stringOf(thread.agentRole) }, parent === root ? undefined : parent)
       }
       return false
     }
     if (agent && !this.timeline.has(agent)) return false
+    if (method === 'thread/closed' && agent) this.children.finish(agent)
     if (method === 'thread/tokenUsage/updated') {
       reportUsage(this.context.reportUsage, 'codex', fields(rec.tokenUsage).total, threadId || root,
         'total', this.context.modelPick?.anthropicModel ?? '', true)
@@ -107,12 +133,23 @@ export class CodexTimeline {
         // 部分版本只在终态给出完整条目。补齐未完成的条目，已确认的工具不能再次触发宿主回调。
         for (const entry of blocks(turn.items)) {
           const id = stringOf(entry.id)
-          if (entry.type === 'agentMessage') this.message(agent, id || 'answer', stringOf(entry.text), true)
-          else if (id && !stream.completed.has(id)) this.handle('item/completed', { threadId, item: entry }, root)
+          if (entry.type === 'agentMessage') {
+            const key = id || 'answer'
+            const text = stringOf(entry.text)
+            this.message(agent, key, text, true)
+            // The completed list fixes the order even when every byte has
+            // already streamed and the last delta belonged to another item.
+            const content = text || stream.messages.get(key)
+            if (content?.trim()) {
+              stream.answerId = key
+              stream.answer = content
+            }
+          } else if (id && !stream.completed.has(id)) this.handle('item/completed', { threadId, item: entry }, root)
         }
         for (const reasonKey of stream.reasons.keys()) this.closeReason(agent, reasonKey)
       }
       if (!agent) return true
+      this.children.finish(agent)
       this.timeline.agent(agent, {
         status: turn.status === 'completed' ? 'done' : turn.status === 'interrupted' ? 'cancelled' : 'error',
         result: stringOf(fields(turn.error ?? rec.error).message) || undefined,
@@ -149,10 +186,13 @@ export class CodexTimeline {
       } else if (type === 'subAgentActivity') {
         const id = stringOf(item.agentThreadId)
         const title = stringOf(item.agentPath).split('/').pop()
-        if (id && id !== root && id !== agent) this.timeline.agent(id, {
-          title, status: item.kind === 'completed' ? 'done' : item.kind === 'failed' ? 'error'
-            : item.kind === 'cancelled' ? 'cancelled' : undefined,
-        }, agent)
+        if (id && id !== root && id !== agent) {
+          const status = item.kind === 'completed' ? 'done' : item.kind === 'failed' ? 'error'
+            : item.kind === 'cancelled' ? 'cancelled' : undefined
+          this.children.register(id, agent)
+          if (status) this.children.finish(id)
+          this.timeline.agent(id, { title, status }, agent)
+        }
       } else if (type === 'collabAgentToolCall') {
         const states = fields(item.agentsStates)
         const ids = new Set([...(Array.isArray(item.receiverThreadIds) ? item.receiverThreadIds.map(stringOf) : []), ...Object.keys(states)])
@@ -161,9 +201,15 @@ export class CodexTimeline {
           const state = fields(states[id])
           const result = stringOf(state.message)
           const spawn = item.tool === 'spawnAgent' || item.tool === 'spawn'
-          this.timeline.agent(id, { task: spawn ? preview(item.prompt) : undefined,
-            status: state.status === 'completed' ? 'done' : state.status === 'errored' || state.status === 'failed' ? 'error'
-              : state.status === 'shutdown' ? 'cancelled' : undefined,
+          const status = state.status === 'completed' ? 'done' : state.status === 'errored' || state.status === 'failed' ? 'error'
+            : state.status === 'shutdown' ? 'cancelled' : undefined
+          const restart = item.tool === 'sendInput' || item.tool === 'resumeAgent'
+          if (this.children.register(id, agent, restart && !status)) {
+            this.timeline.restart(id)
+            this.streams.delete(id)
+          }
+          if (status) this.children.finish(id)
+          this.timeline.agent(id, { task: spawn ? preview(item.prompt) : undefined, status,
             ...(!this.stream(id).answer && result ? { result: preview(result), summaryOnly: true } : {}),
           }, spawn ? agent : undefined)
         }

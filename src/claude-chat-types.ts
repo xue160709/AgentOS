@@ -767,6 +767,7 @@ export type ChatStepEvent =
   | {
       type: 'tool_done'
       permissionOnly?: true
+      permissionRequestId?: string
       requestId: string
       toolUseId: string
       status: 'done' | 'error' | 'denied' | 'cancelled'
@@ -905,6 +906,7 @@ export type ClaudeChatEventBase =
       requestId: string
       sessionId: string
       result: string
+      finalBlockId?: string
       compactSummary?: string
       costUsd?: number
       durationMs?: number

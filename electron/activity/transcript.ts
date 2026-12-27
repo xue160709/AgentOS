@@ -235,6 +235,8 @@ export class TranscriptReader {
         const last = normalizeTokens('codex', fields(p.info).last_token_usage)
         delta = last && last.total <= current.total ? last : undefined
       }
+      // Only an explicit fork boundary may reset the cumulative counter.
+      if (!this.snapshot || current.total >= this.snapshot.total || this.counterMayReset) this.snapshot = current
       if (!this.inherited) {
         if (!this.baselineChecked) {
           this.baselineChecked = true
@@ -244,7 +246,6 @@ export class TranscriptReader {
         else this.incomplete = true
         this.counterMayReset = false
       }
-      this.snapshot = current
       return
     }
     if (!this.detail) return

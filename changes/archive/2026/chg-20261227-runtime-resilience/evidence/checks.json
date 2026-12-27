@@ -1,0 +1,365 @@
+{
+  "asOf": "2026-12-27",
+  "level": "development self-check",
+  "formalAcceptance": false,
+  "environment": {
+    "os": "darwin arm64",
+    "node": "v26.8.1",
+    "electron": "30.5.1",
+    "tsc": "5.9.3",
+    "vite": "5.4.21",
+    "isolation": "Temporary home, synthetic workspaces, local loopback, offline CLI and browser bridge doubles. No live provider accounts."
+  },
+  "baseline": "eb208f5ea3a44b4475e02f3c2ff00e46de1aad1e",
+  "productionDiffSHA256": "13b15952a8b6e694d264c95bd650b27681f95a295f70f7f4364d6078f5afac9d",
+  "finalDiffSHA256": "ba81a6be24874f86d1243cd1f47770dfa0fe754d3ef93b373caf530d787e526b",
+  "lastChange": "Only scripts/verify-bot-profiles.cjs changed after the production snapshot. It waits for the window to paint before capturing evidence. All eight window suites then ran again.",
+  "manifestSHA256": "a1a10b3cd39afc737cadbbd01e0fd80a0c96fe3c2072f571580f77b0f826d2ec",
+  "manifest": "implementation.sha256",
+  "implementationFileCount": 85,
+  "testFileCount": 19,
+  "checks": [
+    {
+      "command": "npm run typecheck",
+      "exitCode": 0
+    },
+    {
+      "command": "node node_modules/vite/bin/vite.js build",
+      "exitCode": 0
+    },
+    {
+      "command": "node scripts/omni/audit.mjs --check",
+      "exitCode": 0
+    },
+    {
+      "command": "node --check scripts/verify-bot-profiles.cjs",
+      "exitCode": 0
+    },
+    {
+      "command": "npm run audit:omni-controls",
+      "exitCode": 0
+    }
+  ],
+  "controls": {
+    "tsxFileCount": 112,
+    "nativeControls": {
+      "total": 709,
+      "covered": 709,
+      "missing": 0,
+      "gaps": []
+    },
+    "customInteractiveControls": {
+      "total": 153,
+      "covered": 153,
+      "missing": 0,
+      "gaps": []
+    }
+  },
+  "suites": [
+    {
+      "command": "node --test --test-concurrency=3 electron/*.test.mjs",
+      "snapshot": "production",
+      "tests": 1463,
+      "pass": 1463,
+      "fail": 0,
+      "cancelled": 0,
+      "skipped": 0,
+      "todo": 0,
+      "duration_ms": 114356.554375
+    },
+    {
+      "command": "npm run test:project-app",
+      "snapshot": "production",
+      "tests": 251,
+      "pass": 251,
+      "fail": 0,
+      "cancelled": 0,
+      "skipped": 0,
+      "todo": 0,
+      "duration_ms": 61636.797375
+    },
+    {
+      "command": "npm run test:library",
+      "snapshot": "production",
+      "tests": 70,
+      "pass": 70,
+      "fail": 0,
+      "cancelled": 0,
+      "skipped": 0,
+      "todo": 0,
+      "duration_ms": 2242.4145
+    },
+    {
+      "command": "npm run test:omni",
+      "snapshot": "renderer and controls",
+      "tests": 138,
+      "pass": 138,
+      "fail": 0,
+      "cancelled": 0,
+      "skipped": 0,
+      "todo": 0,
+      "duration_ms": 3641.846958
+    }
+  ],
+  "suiteNote": "Suites overlap. Do not sum.",
+  "targetedExternalAndProject": {
+    "tests": 128,
+    "pass": 128,
+    "fail": 0,
+    "cancelled": 0,
+    "skipped": 0,
+    "todo": 0,
+    "duration_ms": 8101.277334
+  },
+  "quitProbe": {
+    "before": {
+      "done": false,
+      "cliStops": 0
+    },
+    "after": {
+      "done": true,
+      "cliStops": 1
+    }
+  },
+  "pairedNamesNote": "Unique test titles seen failing in development failure probes and passing in the full run. Includes fixture corrections and follow-up failures during development. Not a count of independent defects.",
+  "pairedNames": [
+    "ACP limit and late data keep partial text but do not report success",
+    "AntigravityBackendAdapter cannot replace an old conversation when a different prerequisite is missing",
+    "AntigravityBackendAdapter never replays user text after a plugin or login session error",
+    "AntigravityBackendAdapter refuses foreign approvals even when the host would allow them",
+    "AntigravityBackendAdapter rejects a mismatched resume without sending the prompt",
+    "CLI failures keep partial output, suggest a safe next step and omit raw diagnostics",
+    "CLI stdout EOF or inherited pipes release unbounded calls without waiting for a descendant",
+    "Claude does not wait forever for an inherited stdout after the launcher exits",
+    "Claude retries a missing conversation only before sending, never after a tool or auth failure",
+    "Codex aligns interleaved blocks and the final receipt across flushes",
+    "Codex aligns interleaved blocks and the final receipt inside a burst",
+    "Codex binds the ACK before processing same-chunk notifications and ignores stale turns",
+    "Codex keeps one answer when the same block continues across tools and a terminal snapshot",
+    "Codex never publishes a success before a rejected turn/start",
+    "Codex permits only live child turn approvals and rechecks on asynchronous reply",
+    "Codex reusing a child for new work cannot let the old turn claim the next question",
+    "Codex routes a nested thread/started frame with its own threadId only under the current root",
+    "CodexBackendAdapter cannot replace an old conversation when a different prerequisite is missing",
+    "CodexBackendAdapter never replays user text after a plugin or login session error",
+    "CodexBackendAdapter refuses foreign approvals even when the host would allow them",
+    "CodexBackendAdapter rejects a mismatched resume without sending the prompt",
+    "DSH ignores replay before admission and keeps the first event adjacent to the receipt",
+    "DeepSeekHarnessBackendAdapter cannot replace an old conversation when a different prerequisite is missing",
+    "DeepSeekHarnessBackendAdapter refuses foreign approvals even when the host would allow them",
+    "DeepSeekHarnessBackendAdapter rejects a mismatched resume without sending the prompt",
+    "IPC preserves explicit general/bot expectations and rejects malformed targets without dispatch",
+    "RPC contains a broken notification handler and drains pending calls exactly once",
+    "RPC drains one last unframed record even when a descendant inherits both pipes",
+    "RPC keeps the last complete frame at EOF, rejects malformed responses and bounds diagnostics",
+    "Runtime 只合并同一版本链的流式更新，冲突拒绝，刷新失败保留前缀，可再次落盘",
+    "Runtime 暂存、热读与重开保留任务，只有冷启动清理孤立的运行状态",
+    "Runtime 进行中的任务实时可见，冷启动与中断后回到待办，完成项不丢失",
+    "Runtime 连续分块不逐帧查询与写盘，通知顺序正确，终态立即持久化",
+    "SQLite 事务中途报错应回滚整批修改，保留上次可恢复索引",
+    "UX-08 结束后保留位置，重新邀请只共享确认的新议题，重启和点名也不会带回私聊",
+    "a delayed initial snapshot and stale progress cannot overwrite terminal delivery",
+    "a failed initial status read leaves the accepted run observable and another thread cannot supply its answer",
+    "a newer turn on the same thread does not replace an earlier external task result",
+    "a terminal filterEvent exception cannot leave a prompt or a busy run behind",
+    "a terminal isRouteCurrent exception cannot leave a prompt or a busy run behind",
+    "edit origin crosses Project IPC unchanged and malformed origins cannot disable the guard",
+    "edit origin crosses Runtime IPC unchanged and malformed origins cannot disable the guard",
+    "editing an old file question cannot silently submit plain text or discard later answers",
+    "invalidating a route cancels its run once, releases prompt ids and never closes a replacement",
+    "late counters do not double-count the same usage on receipts and native continuation",
+    "legacy rollout with no task state reads tasks from its matching local snapshot only",
+    "only an explicit missing conversation permits falling back to a fresh context",
+    "quit lets an in-flight activity read settle within a short grace period without accepting new work",
+    "reopen while terminal save fails transfers the active runtime and settles once",
+    "reopen while terminal save finishes transfers the active runtime and settles once",
+    "route changes during submit retire the late receipt before registration",
+    "route replacement while staging a failed save does not retire a request twice",
+    "runtime edit retains full history and original session when blocked by ending",
+    "runtime edit retains full history and original session when blocked by handshake",
+    "runtime edit retains full history and original session when blocked by new-answer",
+    "runtime edit retains full history and original session when blocked by reset-exit",
+    "runtime edit retains full history and original session when blocked by save-exit",
+    "runtime edit retains full history and original session when blocked by switched",
+    "terminal cleanup failure cannot replace a valid answer or close the same scope twice",
+    "unread marker failure cannot suppress an accepted task and its eventual receipt",
+    "从早期回答分支不会带入后面的任务或会话，原对话可以继续停止",
+    "协作回调异常与未写入均完成清理，无工具文本轮次的调用者会收到落盘失败",
+    "双介质写失败不会改写上一次 SQLite 引用，成功后才替换，未修改的线程复用原文件",
+    "工具撤回已经显示的审批或问题时结束等待，下一项仍可处理",
+    "已完成的请求不能再停止，窗口保留最近状态，应用可按请求读取近期结果",
+    "并发确认和提问分别结算，只撤掉对应的提示，旧回答不可重用",
+    "恢复身份损坏的助手只保留可见历史，摘要、会话和撤回操作一起失效",
+    "成员在回答排队落盘时已换版本，只保留已发布的消息",
+    "手动勾选多位普通模型后，中文点名只唤醒指定的一位，找不到时不扩大名单",
+    "旁聊登记失败不发出请求，最终用量记录写入失败仍能拿到回答和预算",
+    "界面仍显示原助手时发送不会误投给新助手",
+    "界面仍显示原助手时编辑不会误投给新助手",
+    "终态保存失败仍保留已显示的文字，撤掉待确认项和运行锁，能继续",
+    "结束后未确认重新邀请的旧窗口不能启动讨论，也不能分享主持人的私聊",
+    "讨论中的线程不能并行发送、改写、改模型或归档，其他项目不受影响，停止后恢复",
+    "适配器静默结束、抛错或观察器故障都只产生一个终态，忽略晚到和误送的事件",
+    "项目与 Runtime 都按编辑框打开时的消息核对迟到快照，不删除之后完成的问答",
+    "项目暂存写入中断后，新窗口仍可见前缀，下一次提交包含完整文本",
+    "项目的正文目录不可写时仍可用独立 JSON 恢复，Bot 的任务列表也能单从 SQLite 恢复",
+    "预检中换成同型号的另一位助手，消息不发送",
+    "预检中换成同型号的另一位助手，编辑不覆盖原文",
+    "预检期间另一窗口已问完下一题，旧编辑不能覆盖新问答"
+  ],
+  "windows": [
+    {
+      "id": "composer",
+      "command": "node scripts/verify-harness-chat.mjs --screens",
+      "exitCode": 0,
+      "count": 16,
+      "passed": [
+        "PASS main · 375px · @ library, from-library insertion, stale source, one-turn IDs, explicit send",
+        "PASS main · 375px · first group receipt lost, same recipient retry and stale draft during creation",
+        "PASS main · 375px · guarded edits, busy and unknown delivery, attachment recovery, first-turn rejection and retry, draft version during creation",
+        "PASS main · 375px · grouped controls, permissions, @ references, message range, scope, menus, IME, stale reader, local commands, focus, expiry, cancellation, handoff, attachments, direct command, question, denial, stop, late stop, dsh retry, failed selection, image correction, legacy isolation, restore failed prompt",
+        "PASS project · 375px · grouped controls, permissions, @ references, message range, scope, menus, IME, stale reader, local commands, focus, expiry, cancellation, handoff, attachments, direct command, question, denial, stop, late stop, dsh retry, failed selection, image correction, legacy isolation, restore failed prompt",
+        "PASS runtime · 375px · grouped controls, permissions, @ references, message range, scope, menus, IME, stale reader, local commands, focus, expiry, cancellation, handoff, attachments, direct command, question, denial, stop, late stop, dsh retry, failed selection, image correction, legacy isolation, restore failed prompt",
+        "PASS configuration generation and protocol evidence",
+        "PASS terminal labels with and without trace, early stop and partial output",
+        "PASS main · 1000px · @ library, from-library insertion, stale source, one-turn IDs, explicit send",
+        "PASS main · 1000px · first group receipt lost, same recipient retry and stale draft during creation",
+        "PASS main · 1000px · guarded edits, busy and unknown delivery, attachment recovery, first-turn rejection and retry, draft version during creation",
+        "PASS main · 1000px · grouped controls, permissions, @ references, message range, scope, menus, IME, stale reader, local commands, focus, expiry, cancellation, handoff, attachments, direct command, question, denial, stop, late stop, dsh retry, failed selection, image correction, legacy isolation, restore failed prompt",
+        "PASS project · 1000px · grouped controls, permissions, @ references, message range, scope, menus, IME, stale reader, local commands, focus, expiry, cancellation, handoff, attachments, direct command, question, denial, stop, late stop, dsh retry, failed selection, image correction, legacy isolation, restore failed prompt",
+        "PASS runtime · 1000px · grouped controls, permissions, @ references, message range, scope, menus, IME, stale reader, local commands, focus, expiry, cancellation, handoff, attachments, direct command, question, denial, stop, late stop, dsh retry, failed selection, image correction, legacy isolation, restore failed prompt",
+        "PASS configuration generation and protocol evidence",
+        "PASS terminal labels with and without trace, early stop and partial output"
+      ]
+    },
+    {
+      "id": "first",
+      "command": "node scripts/verify-bot-profiles.cjs --first-use",
+      "exitCode": 0,
+      "count": 7,
+      "passed": [
+        "✓ UX-07 · disabled project and manual selections or a missing account block fallback, even to the same model",
+        "✓ UX-08 · losing one of three guests keeps the draft and needs explicit confirmation before sending",
+        "✓ UX-07 · setup, cancel, add bot, pause, discard, missing guest, double submit and retry after a lost receipt",
+        "✓ UX-08 · editing a group request never merges two recipients, cancellation keeps both drafts, explicit replacement does not send",
+        "✓ UX-08 · cancellation, recipient after opening again, one assistant request and isolated reinvitation",
+        "✓ UX-08 · a changed roster after a lost receipt starts a separate discussion without the old topic",
+        "✓ Ordinary edit through the project bridge replaces the original answer and starts exactly one request"
+      ]
+    },
+    {
+      "id": "bots",
+      "command": "node scripts/verify-bot-profiles.cjs",
+      "exitCode": 0,
+      "count": 16,
+      "passed": [
+        "✓ AC-BOT-007 · untrusted renderer and malformed memory ID rejected",
+        "✓ AC-BOT-010 · adding a bot from the empty group dialog preserves the selected destination and draft",
+        "✓ AC-1 · model draft fills editable fields",
+        "✓ AC-BOT-001/002/006 · configured two CLIs, copied an independent role, rejected duplicate name, saved scoped notes",
+        "✓ AC-BOT-003/005 · empty private chat reused, two histories with independent drafts, no duplicate project row or project memory",
+        "✓ AC-BOT-004/005 · project draft and history retained, related link resolves one thread, busy switch blocked, effective role and session reset checked at CLI",
+        "✓ AC-BOT-006 · explicit memory confirmation, cross-role, cross-project and private memory isolation",
+        "✓ AC-BOT-008 · same-model guests, distinct public speakers, user-directed single turn, stop, no private memory in CLI input",
+        "✓ AC-BOT-001/007/008/009 · cold restart restored profiles, ordinary history, recent/search and group attribution without a second chat store",
+        "✓ AC-BOT-002/010 · narrow English manager and picker reachable, unsaved edits discarded, unavailable tool blocks chat and save",
+        "✓ AC-BOT-006 · scoped note survives restart, editable and removable without deleting source chat",
+        "✓ AC-BOT-009 · archive retains private history, refuses new runs and can be reversed",
+        "✓ AC-BOT-002/005/008 · changed fixed model blocks stale send, applies explicitly, and leaves old group bylines intact",
+        "✓ AC-BOT-004 · move a project-home draft exactly once to the first project thread, without a private copy",
+        "✓ AC-BOT-003/009 · confirm archive for both private chats, return to an ordinary project, then create one usable fresh chat",
+        "✓ AC-BOT-008 · sidebar cancellation has no side effects, one new project discussion runs with a general host and two distinct same-model bots, no private memory"
+      ]
+    },
+    {
+      "id": "legacy",
+      "command": "node scripts/verify-bot-profiles.cjs --legacy-edit",
+      "exitCode": 0,
+      "count": 2,
+      "passed": [
+        "✓ Legacy reset failure keeps both versions, then retry and immediate follow-up each submit once",
+        "✓ Failed persistence keeps the follow-up draft, storage recovery resumes the same session once"
+      ]
+    },
+    {
+      "id": "botdraft",
+      "command": "node scripts/verify-bot-profiles.cjs --draft-only",
+      "exitCode": 0,
+      "count": 2,
+      "passed": [
+        "✓ AC-2 · chat preview, manual edits, explicit adoption and discard",
+        "✓ AC-3 · host event opens editable draft and saves only once"
+      ]
+    },
+    {
+      "id": "journey",
+      "command": "node scripts/verify-first-use-journey.cjs",
+      "exitCode": 0,
+      "count": 6,
+      "passed": [
+        "✓ first UX-19 从空白页选择唯一项目，在 1100 × 720 下发出一条消息，收到一条离线回复",
+        "✓ first UX-19 通过记忆页创建个人笔记，Rust 记忆服务确认仅本机私有",
+        "✓ return UX-19 冷启动后在个人范围搜索并读回同一条私有笔记",
+        "✓ return UX-19 从左栏打开原对话，核对原项目、线程标识、问题和回复",
+        "✓ return UX-20 顺便问问只产生一条旁聊，带回时追加到原稿，未发送到主对话",
+        "✓ reopen UX-20 再次冷启动后原稿和旁聊补充仍在，正式对话历史不变"
+      ]
+    },
+    {
+      "id": "shell",
+      "command": "node scripts/verify-first-use-shell.cjs",
+      "exitCode": 0,
+      "count": 8,
+      "passed": [
+        "PASS cold start, configuration round trip, browse with no model",
+        "PASS project rename before/after creation failure, local error and page switch",
+        "PASS file review, cancel, confirm, undo through production preload and main",
+        "PASS find and open files in their owning project",
+        "PASS 20 registered project entries, current project rediscovery, old aliases without execution",
+        "PASS controlled runtime replies: permissions, one retry clears error, busy opens the matching task",
+        "PASS legacy file lookup by project, duplicate directory names, local preview text find",
+        "PASS legacy draft survives a cold start without a new message or conversation"
+      ]
+    },
+    {
+      "id": "draft",
+      "command": "node scripts/verify-first-use-drafts.cjs --chat",
+      "exitCode": 0,
+      "count": 9,
+      "passed": [
+        "✓ chat-write UX-02/14 主窗口从设置回到有引用的原对话",
+        "✓ chat-write UX-02 两个项目、新对话及两条历史对话分别输入，历史与请求均未改变",
+        "✓ chat-restore UX-02 输入后立即正常退出，新进程恢复最后一稿及同名项目文件",
+        "✓ chat-restore UX-02 引用顺序正确，同名文件按项目区分，内容从当前文件重新读取",
+        "✓ chat-restore UX-02 原文件移动后保留文字，移除过期引用并提示重选",
+        "✓ chat-restore UX-02 模拟提交被拒，往返对话仍能恢复原文，未写入历史或调用模型",
+        "✓ chat-restore UX-05 仅本地模拟 Codex 可用，至多一次切换，保留原稿且只发送一次",
+        "✓ chat-recheck UX-02 引用顺序正确，同名文件按项目区分，内容从当前文件重新读取",
+        "✓ chat-recheck UX-02 第三次启动已清空和已发送的草稿不再出现，其他未发草稿仍在"
+      ]
+    }
+  ],
+  "windowCheckLines": 66,
+  "screenshotsSHA256": {
+    "busy.png": "c5c7e9abb918077c6869677d3a463586c0ee3499d9f4fbd913eea9ba1586d326",
+    "concurrent.png": "179389069c31f8a455d551d8b6d807c9eea4c4f8a75a18e17d0af6a8db79dcd7",
+    "files.png": "6f1cdffa24565bcbc6cf7ee4d1d2c1e90ff2f36c975b34352901660746cfec66",
+    "group-edit.png": "2744a6092832c2b5395bfece3c1fe9c4ec746b94e5804b1be7dc0a25c8d470b9",
+    "receipt-change.png": "e9f0893977edc86e2f674ae56f3b3878c2f8b41ed32b9280e8b3b8bf8dda9d0b",
+    "receipt-retry.png": "9e2cedbaf79bb024405cb8a097d6d1929cb88f9025eac244340ac28b07053f11",
+    "reinvite.png": "242ba7cd397d134372a2c085ed8fd88c974073a8ca8c8685d4ca2a7bf522b269",
+    "roster-after.png": "4069ec97c09b563d3cc81f4b9754cc4a6c930ae07de94872ccc342ae7ead733a",
+    "roster-before.png": "d5e332f22e886a86e8451b48a4e9a719715611bb6b4932bbaf7e46528f2fd6b7",
+    "setup.png": "c573be85a1340595fb356d049e181988a612943b59f4ced4a94110c141a179f6",
+    "uncertain.png": "0b736660fd50026cab64286f9c1e1d37a1688758160348aa13a91ecb5babd949"
+  },
+  "performance": "performance.json",
+  "performanceSHA256": "1ecb10fe042fe79961331074b410a537c86cc8d35f75079b379b4b7654762ff7",
+  "outOfScope": [
+    "Live CLI and paid models",
+    "Actual remote receipts or group deliveries",
+    "Human usability interviews",
+    "Physical power failure",
+    "Real microphone input",
+    "Release packaging, signing, deployment"
+  ]
+}

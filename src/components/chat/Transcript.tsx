@@ -1,3 +1,6 @@
+import { submissionNotice, type EditMessageHandler } from '../../chat-recovery'
+import { changedEditHint, editRequiresDraft, guardEdit } from '../../chat-preflight'
+import { startsWithAddress } from '../../group-intent'
 import { parseDraft } from '../../bot-draft'
 import { BotDraftCard } from '../bots/BotDraftCard'
 import { useBots } from '../bots/BotWorkspace'
@@ -31,6 +34,7 @@ import type {
 } from '../types'
 import { TokenNumber } from '../activity'
 import type { Tokens } from '../../cli-activity'
+import { GroupReview } from '../collaboration/GroupReview'
 import { AgentGroup, SubagentPanel, type AgentSelection } from './SubagentPanel'
 import { AttachmentThumb } from './AttachmentThumb'
 import { formatBytes, formatDuration } from './format'
@@ -65,12 +69,14 @@ type TranscriptRenderEntry =
 /** Memoized transcript map / Memoized transcript list renderer */
 export const Transcript = memo(function Transcript({
   items,
+  sourceItems = items,
   readOnly = false,
   tokens,
   isRunning = false,
   activeRunState,
   onCopyMessage,
   onForkMessage,
+  groupEnabled,
   onEditUserMessage,
   onUserMessageEditDismissed,
   onReviewFileChanges,
@@ -78,18 +84,23 @@ export const Transcript = memo(function Transcript({
   rewindUsesBrokerLookup = false,
 }: {
   items: TranscriptItem[]
+  /** The broker history excludes recovered rows inserted solely for display. */
+  sourceItems?: TranscriptItem[]
   readOnly?: boolean
   tokens?: Record<string, Tokens>
   isRunning?: boolean
   activeRunState?: ThreadRunState
   onCopyMessage?: (text: string) => void
   onForkMessage?: (messageId: string) => void
-  onEditUserMessage?: (messageId: string, text: string) => void
+  groupEnabled?: boolean
+  onEditUserMessage?: EditMessageHandler
   onUserMessageEditDismissed?: () => void
   onReviewFileChanges?: (item: ChatFileDiffItem) => void
   onRewindFileChanges?: (item: ChatFileDiffItem) => void
   rewindUsesBrokerLookup?: boolean
 }) {
+  const history = useRef(sourceItems)
+  useLayoutEffect(() => { history.current = sourceItems }, [sourceItems])
   const entries = useMemo(() => groupTranscriptForRendering(items, activeRunState), [items, activeRunState])
   const ends = useMemo(() => groupEndMarkers(items), [items])
   const label = useLabels()
@@ -142,10 +153,12 @@ export const Transcript = memo(function Transcript({
       <ChatMessage
         key={item.id}
         item={item}
+        history={history}
         showDurationLabel={false}
         readOnly={readOnly}
         usage={tokens?.[item.id]}
         canEdit={!readOnly && !isRunning}
+        groupEnabled={groupEnabled}
         onCopyMessage={onCopyMessage}
         onForkMessage={onForkMessage}
         onEditUserMessage={onEditUserMessage}
@@ -202,6 +215,7 @@ export const Transcript = memo(function Transcript({
             )}
             {!inline && <ChatMessage
               item={entry.message}
+              history={history}
               readOnly={readOnly}
               usage={tokens?.[entry.message.id]}
               canEdit={!readOnly && !isRunning}
@@ -524,27 +538,37 @@ function ProcessTraceBlock({
 
 const ChatMessage = memo(function ChatMessage({
   item,
+  history,
   readOnly,
   usage,
   canEdit,
   showDurationLabel = true,
   onCopyMessage,
   onForkMessage,
+  groupEnabled,
   onEditUserMessage,
   onUserMessageEditDismissed,
 }: {
   item: ChatMessageItem
+  history: { readonly current: readonly TranscriptItem[] }
   readOnly?: boolean
   usage?: Tokens
   canEdit: boolean
   showDurationLabel?: boolean
   onCopyMessage?: (text: string) => void
   onForkMessage?: (messageId: string) => void
-  onEditUserMessage?: (messageId: string, text: string) => void
+  groupEnabled?: boolean
+  onEditUserMessage?: EditMessageHandler
   onUserMessageEditDismissed?: () => void
 }) {
-  const { t } = useI18n()
+  const { t, locale } = useI18n()
+  const editCurrent = useRef<ReturnType<typeof guardEdit> | undefined>(undefined)
   const [isEditing, setIsEditing] = useState(false)
+  const [savingEdit, setSavingEdit] = useState(false)
+  const [editError, setEditError] = useState('')
+  const [preserveEdit, setPreserveEdit] = useState(false)
+  const [conflict, setConflict] = useState<string>()
+  const editInFlight = useRef(false)
   const [draft, setDraft] = useState(item.content)
   const editTextareaRef = useRef<HTMLTextAreaElement>(null)
 
@@ -566,14 +590,44 @@ const ChatMessage = memo(function ChatMessage({
   const showOutcome = item.role === 'assistant' && (item.status === 'cancelled' || item.status === 'error')
   const canCopy = item.content.trim().length > 0
   const canFork = hasBody && item.status !== 'streaming'
+  const addressed = groupEnabled && isEditing && startsWithAddress(draft)
+  const moveToDraft = preserveEdit || addressed || editRequiresDraft(item)
+  const visibleContent = item.status === 'error' && item.content === 'Unable to submit the run.' ? t('chat.startFailed') : item.content
   const canSaveEdit = draft.trim().length > 0 && draft.trim() !== item.content.trim()
   const shouldRenderBubble = isEditing || hasBody
 
-  const saveEdit = () => {
-    const next = draft.trim()
-    if (!next) return
-    setIsEditing(false)
-    onEditUserMessage?.(item.id, next)
+  const saveEdit = async (replaceDraft?: string) => {
+    if (!canSaveEdit || editInFlight.current || !onEditUserMessage) return
+    if (!moveToDraft && editCurrent.current && !editCurrent.current.matches(history.current)) {
+      setPreserveEdit(true)
+      setEditError(submissionNotice({code: 'invalid-argument', message: changedEditHint}, locale).message)
+      editTextareaRef.current?.focus({ preventScroll: true })
+      return
+    }
+    editInFlight.current = true
+    setSavingEdit(true)
+    setEditError('')
+    try {
+      const result = await onEditUserMessage(item.id, draft.trim(), {
+        origin: editCurrent.current?.origin, toDraft: preserveEdit, replaceDraft,
+      })
+      if (result && typeof result === 'object' && result.conflictingDraft !== undefined) {
+        setConflict(result.conflictingDraft)
+        return
+      }
+      setConflict(undefined)
+      if (result && typeof result === 'object') {
+        if (result.preserveEdit) setPreserveEdit(true)
+        setEditError(result.message)
+      }
+      if (result === false || (result && typeof result === 'object')) editTextareaRef.current?.focus({ preventScroll: true })
+      else setIsEditing(false)
+    } catch {
+      setEditError(t('chat.startFailed'))
+    } finally {
+      editInFlight.current = false
+      setSavingEdit(false)
+    }
   }
 
   const contentNode = (
@@ -583,6 +637,8 @@ const ChatMessage = memo(function ChatMessage({
         <div className="chat-message-edit">
           <textarea
             ref={editTextareaRef}
+            readOnly={savingEdit}
+            aria-busy={savingEdit}
             value={draft}
             aria-label={t('chat.editMessageAria')}
             data-mm-label={t('chat.editMessageAria')}
@@ -590,6 +646,7 @@ const ChatMessage = memo(function ChatMessage({
             data-mm-exposure="value"
             onChange={(event) => setDraft(event.currentTarget.value)}
             onKeyDown={(event) => {
+              if (editInFlight.current || event.nativeEvent.isComposing) return
               if ((event.metaKey || event.ctrlKey) && event.key === 'Enter') {
                 event.preventDefault()
                 if (canSaveEdit) saveEdit()
@@ -602,10 +659,29 @@ const ChatMessage = memo(function ChatMessage({
               }
             }}
           />
+          {!preserveEdit && <small>{t(item.group ? 'chat.groupEditNotice' : editRequiresDraft(item) ? 'chat.editDraftNotice' :
+            addressed ? 'chat.addressEditNotice' : 'chat.editReplaceNotice')}</small>}
+          {editError && <small role="alert">{editError}</small>}
+          {conflict !== undefined && <GroupReview title={t('chat.groupEditConflictTitle')} busy={savingEdit}
+            cancel={() => setConflict(undefined)}>
+            <p>{t('chat.groupEditConflict')}</p>
+            <div data-mm-sensitive="true" className="chat-draft-comparison">
+              <p><strong>{t('chat.groupEditBefore')}</strong>{conflict}</p>
+              <p><strong>{t('chat.groupEditAfter')}</strong>{draft}</p>
+            </div>
+            <footer>
+              <button type="button" className="btn btn-ghost" data-testid="group-edit-keep" disabled={savingEdit}
+                data-mm-label={t('chat.groupEditKeep')} onClick={() => setConflict(undefined)}>{t('chat.groupEditKeep')}</button>
+              <button type="button" className="btn btn-primary" data-testid="group-edit-replace" disabled={savingEdit}
+                data-mm-sensitive="true" data-mm-label={t('chat.groupEditReplace')}
+                onClick={() => void saveEdit(conflict)}>{t('chat.groupEditReplace')}</button>
+            </footer>
+          </GroupReview>}
           <div className="chat-message-edit__actions">
             <button
               type="button"
               className="chat-message-edit__btn chat-message-edit__btn--cancel"
+              disabled={savingEdit}
               data-mm-label={t('chat.editCancel')}
               data-mm-aliases={t('chat.editMessageAria')}
               onClick={() => {
@@ -619,20 +695,20 @@ const ChatMessage = memo(function ChatMessage({
             <button
               type="button"
               className="chat-message-edit__btn chat-message-edit__btn--submit"
-              disabled={!canSaveEdit}
-              data-mm-label={t(item.hadLibraryReferences ? 'chat.editToDraft' : 'chat.editSubmit')}
+              disabled={savingEdit || !canSaveEdit}
+              data-mm-label={t(moveToDraft ? 'chat.editToDraft' : 'chat.editSubmit')}
               data-mm-aliases={t('chat.editMessageAria')}
-              onClick={saveEdit}
+              onClick={() => void saveEdit()}
             >
               <IconInline name="check" />
-              <span>{t(item.hadLibraryReferences ? 'chat.editToDraft' : 'chat.editSubmit')}</span>
+              <span>{t(moveToDraft ? 'chat.editToDraft' : 'chat.editSubmit')}</span>
             </button>
           </div>
         </div>
       ) : hasBody ? (
         item.role === 'assistant' ? (
-          readOnly ? <div className="recent-plain">{item.content}</div> :
-            <AssistantMessageContent content={item.content} status={item.status} />
+          readOnly ? <div className="recent-plain">{visibleContent}</div> :
+            <AssistantMessageContent content={visibleContent} status={item.status} />
         ) : (
           <div><p style={{whiteSpace:"pre-wrap"}}>{readOnly?item.content:<MediaText text={item.content}/>}</p></div>
         )
@@ -664,7 +740,7 @@ const ChatMessage = memo(function ChatMessage({
               aria-label={t('chat.copyMessage')}
               data-mm-label={t('chat.copyMessage')}
               data-mm-aliases={t('chat.messageActionsAria')}
-              onClick={() => onCopyMessage?.(item.content)}
+              onClick={() => onCopyMessage?.(visibleContent)}
             >
               <IconInline name="copy" />
             </button>
@@ -692,7 +768,12 @@ const ChatMessage = memo(function ChatMessage({
                 aria-label={t('chat.editMessage')}
                 data-mm-label={t('chat.editMessage')}
                 data-mm-aliases={t('chat.messageActionsAria')}
-                onClick={() => setIsEditing(true)}
+                onClick={() => {
+                  editCurrent.current = guardEdit(history.current, item.id)
+                  setPreserveEdit(false)
+                  setEditError('')
+                  setIsEditing(true)
+                }}
               >
                 <IconInline name="edit" />
               </button>

@@ -5,6 +5,8 @@
 
 import { normalizeProjectSpace } from '../src/project-app/contract'
 import { execFileSync } from 'node:child_process'
+import { ChatWriteBuffer } from './chat-write-buffer'
+import { commitRollouts, interruptOrphans } from './chat-rollout-files'
 import { existsSync, readFileSync, statSync } from 'node:fs'
 import { mkdir, rename, unlink, writeFile } from 'node:fs/promises'
 import path from 'node:path'
@@ -41,16 +43,6 @@ const MAX_HISTORY_SEARCH_LIMIT = 64
 const SEARCH_DOCUMENT_BODY_LIMIT = 12_000
 const SEARCH_DOCUMENT_TOOL_LIMIT = 2_400
 const SEARCH_SNIPPET_LENGTH = 180
-/**
- * Upper bound on how long a staged (streaming) mutation may stay memory-only.
- * A durable `save()` rewrites every rollout file and rebuilds the search index,
- * so running it once per coalesced delta (up to 20/s) costs tens of milliseconds
- * of blocked Main per event and grows with the whole workspace. Streaming writes
- * are staged instead and flushed on this interval, plus unconditionally on the
- * run's terminal event and before quit.
- */
-const DEFAULT_DURABLE_FLUSH_DELAY_MS = 5_000
-
 export type ChatWorkspaceStoreOptions = {
   /** Test seam: shorten the staged-write flush interval. */
   durableFlushDelayMs?: number
@@ -134,18 +126,6 @@ type SearchDocumentRow = {
   rank?: number
 }
 
-function interruptOrphan(item: TranscriptItem) {
-  if (item.type === 'subagent') {
-    for (const step of item.steps) interruptOrphan(step)
-  }
-  if (item.type === 'message' && item.role === 'assistant' && item.status === 'streaming') item.status = 'cancelled'
-  if ((item.type === 'subagent' || item.type === 'thinking' || item.type === 'tool') && item.status === 'running') {
-    item.status = 'cancelled'
-  }
-  if (item.type === 'activity' && item.status === 'running') item.status = 'info'
-  if (item.type === 'context_compaction' && item.status === 'running') item.status = 'error'
-}
-
 function snapshotCursorAtLeast(
   snapshot: Pick<ChatWorkspaceSnapshot, 'savedAt' | 'revision'>,
   cursor: Pick<ChatWorkspaceSnapshot, 'savedAt' | 'revision'>,
@@ -169,19 +149,13 @@ export class ChatWorkspaceStore {
   private readonly sessionsDir: string
   private readonly historySearchIndex: HistorySearchIndex
   private sqliteAvailable: boolean | null = null
-  private currentState: ChatWorkspaceState | null = null
-  private hasLocalWrites = false
-  private pendingDurableState: ChatWorkspaceState | null = null
-  private durableFlushHandle: ReturnType<typeof setTimeout> | null = null
-  private durableChain: Promise<void> = Promise.resolve()
-  private durableWrites = 0
-  private readonly durableFlushDelayMs: number
+  private readonly writes: ChatWriteBuffer<ChatWorkspaceState>
 
   constructor(userDataPath: string, options: ChatWorkspaceStoreOptions = {}) {
     this.filePath = path.join(userDataPath, WORKSPACE_FILE_NAME)
     this.dbPath = path.join(userDataPath, WORKSPACE_DB_NAME)
     this.sessionsDir = path.join(userDataPath, SESSIONS_DIR_NAME)
-    this.durableFlushDelayMs = options.durableFlushDelayMs ?? DEFAULT_DURABLE_FLUSH_DELAY_MS
+    this.writes = new ChatWriteBuffer(state => this.writeDurable(state), options.durableFlushDelayMs)
     this.historySearchIndex = new HistorySearchIndex({
       dbPath: this.dbPath,
       canUseSqlite: () => this.canUseSqlite(),
@@ -197,7 +171,7 @@ export class ChatWorkspaceStore {
     // durable commit and overwrite the projection the next fold builds on.
     // save 和 flush 已对外发布新状态，但异步落盘尚未完成。此时读取旧磁盘会
     // 回滚群聊尾标，导致刚写入的计划被误判为另一轮对话的变更。
-    if (this.pendingDurableState || this.durableWrites > 0) return this.currentState
+    if (this.writes.active) return this.writes.current
     const fromJson = this.readJsonSnapshot()
     // The JSON mirror is a complete snapshot. In the common case it has the
     // same revision as SQLite, so compare only the tiny SQLite cursor first
@@ -215,12 +189,12 @@ export class ChatWorkspaceStore {
     const state = selected ? migrateLegacySeedProjects(selected.state) : null
     // 进程重启后没有仍存活的宿主请求。只处理首次写入前的磁盘快照；
     // 普通窗口重开、热读及 JSONL 往返都应保留真实的流式状态。
-    if (state && !this.hasLocalWrites) {
+    if (state && !this.writes.hasLocalWrites) {
       for (const thread of state.threads) {
-        for (const item of thread.chatState.items) interruptOrphan(item)
+        interruptOrphans(thread.chatState)
       }
     }
-    this.currentState = state
+    this.writes.loaded(state)
     return state
   }
 
@@ -243,104 +217,40 @@ export class ChatWorkspaceStore {
    * durable mutation paths still call read() under the workspace coordinator.
    */
   current(): ChatWorkspaceState | null {
-    return this.currentState
+    return this.writes.current
   }
 
   async save(state: unknown): Promise<ChatWorkspaceState> {
-    const toSave = this.normalizeForSave(state)
-    // An explicit save carries the staged mutations with it, so drop the
-    // deferred write rather than letting it re-run behind this one.
-    this.pendingDurableState = null
-    this.cancelDurableFlush()
-    this.hasLocalWrites = true
-    this.currentState = toSave
-    await this.enqueueDurable(toSave)
-    return toSave
+    return this.writes.save(this.normalizeForSave(state))
   }
 
-  /**
-   * Hot-path commit for streaming mutations. Updates the in-memory projection
-   * that `current()` serves and defers the durable write behind a throttle, so
-   * a burst of deltas costs one rollout+index write instead of one per event.
-   * Callers that need durability now must follow with `flushPending()`.
-   */
   stage(state: unknown): ChatWorkspaceState {
-    const toSave = this.normalizeForSave(state)
-    this.hasLocalWrites = true
-    this.currentState = toSave
-    this.pendingDurableState = toSave
-    if (this.durableFlushHandle === null) {
-      this.durableFlushHandle = setTimeout(() => {
-        this.durableFlushHandle = null
-        void this.flushPending().catch(() => undefined)
-      }, this.durableFlushDelayMs)
-      this.durableFlushHandle.unref?.()
-    }
-    return toSave
+    return this.writes.stage(this.normalizeForSave(state))
   }
 
-  /** Write any staged mutation to disk now. Safe to call when nothing is staged. */
-  async flushPending(): Promise<void> {
-    this.cancelDurableFlush()
-    const pending = this.pendingDurableState
-    if (!pending) {
-      // Still join the chain so callers observe in-flight writes.
-      await this.durableChain
-      return
-    }
-    this.pendingDurableState = null
-    await this.enqueueDurable(pending)
-  }
-
-  /** True while a streaming mutation has not reached disk yet. */
-  hasPendingDurableWrite(): boolean {
-    return this.pendingDurableState !== null
-  }
+  flushPending() { return this.writes.flush() }
+  hasPendingDurableWrite() { return this.writes.hasPending }
 
   private normalizeForSave(state: unknown): ChatWorkspaceState {
     const normalized = normalizeChatWorkspaceState(state)
     return workspaceRevisionOf(normalized) > 0 ? normalized : withNextWorkspaceRevision(normalized)
   }
 
-  private cancelDurableFlush(): void {
-    if (this.durableFlushHandle === null) return
-    clearTimeout(this.durableFlushHandle)
-    this.durableFlushHandle = null
-  }
-
-  /** Serialize durable writes so a scheduled flush cannot interleave with save(). */
-  private enqueueDurable(state: ChatWorkspaceState): Promise<void> {
-    // 排队中的新版与正在写盘的版本都需要保护。失败也要释放保护，让下次 read 恢复持久快照。
-    this.durableWrites++
-    const next = this.durableChain
-      .then(() => this.writeDurable(state))
-      .finally(() => { this.durableWrites-- })
-    this.durableChain = next.catch(() => undefined)
-    return next
-  }
-
-  private async writeDurable(toSave: ChatWorkspaceState): Promise<void> {
+  private async writeDurable(state: ChatWorkspaceState): Promise<void> {
     const savedAt = Date.now()
     await mkdir(path.dirname(this.filePath), { recursive: true })
-    await mkdir(this.sessionsDir, { recursive: true })
-    await this.saveRolloutFiles(toSave)
-    // SQLite 与 JSON 是两个独立恢复源：各自尝试，至少一个介质成功即可
-    // 完成保存；只有两边都失败才向显式调用方报告失败。
-    let databaseSaved = false
-    let jsonSaved = false
-    try {
-      databaseSaved = this.saveDatabaseIndex(toSave, savedAt)
-    } catch {
-      databaseSaved = false
-    }
-    try {
-      jsonSaved = await this.saveJsonSnapshot(toSave, savedAt)
-    } catch {
-      jsonSaved = false
-    }
-    if (!databaseSaved && !jsonSaved) {
-      throw new Error('workspace-save-failed')
-    }
+    const databaseSaved = this.canUseSqlite() && await commitRollouts(
+      this.sessionsDir, state.threads, this.readThreadRolloutPathMap(), thread => {
+        const rollout = publicBotThread(thread)
+        return serializeChatThreadRollout(rollout, {
+          projectId: thread.projectId, ...(rollout.bot && {bot:rollout.bot}),
+          purpose: thread.purpose, homePluginSlug: thread.homePluginSlug,
+          skillPath: thread.skillPath, skillCommand: thread.skillCommand, skillTitle: thread.skillTitle,
+        })
+      }, files => this.saveDatabaseIndex(state, savedAt, files),
+    )
+    const jsonSaved = await this.saveJsonSnapshot(state, savedAt).catch(() => false)
+    if (!databaseSaved && !jsonSaved) throw new Error('workspace-save-failed')
   }
 
   searchChatHistory(projectId: string, query: string, options: ChatHistorySearchOptions = {}): ChatHistorySearchResult {
@@ -473,12 +383,11 @@ export class ChatWorkspaceStore {
     }
   }
 
-  private saveDatabaseIndex(state: ChatWorkspaceState, savedAt: number): boolean {
+  private saveDatabaseIndex(state: ChatWorkspaceState, savedAt: number, paths: ReadonlyMap<string, string>): boolean {
     if (!this.canUseSqlite()) return false
 
     try {
       this.ensureWorkspaceSchemaColumns()
-      const existingRolloutPaths = this.readThreadRolloutPathMap()
       const statements: string[] = [
         'PRAGMA foreign_keys = ON;',
         `CREATE TABLE IF NOT EXISTS workspace_meta (
@@ -587,7 +496,8 @@ export class ChatWorkspaceStore {
       }
 
       for (const thread of state.threads) {
-        const rolloutPath = existingRolloutPaths.get(thread.id) ?? this.rolloutPathForThread(thread)
+        const rolloutPath = paths.get(thread.id)
+        if (!rolloutPath) return false
         const firstUser = firstUserMessageText(thread.chatState.items)
         const preview = transcriptPreview(thread.chatState.items)
         const responseDurationMs = lastAssistantDuration(thread.chatState.items)
@@ -656,28 +566,6 @@ export class ChatWorkspaceStore {
     }
   }
 
-  private async saveRolloutFiles(state: ChatWorkspaceState): Promise<void> {
-    const existingRolloutPaths = this.readThreadRolloutPathMap()
-    await Promise.all(
-      state.threads.map(async (thread) => {
-        const rolloutPath = existingRolloutPaths.get(thread.id) ?? this.rolloutPathForThread(thread)
-        await mkdir(path.dirname(rolloutPath), { recursive: true })
-        const tmpPath = `${rolloutPath}.tmp`
-        const rollout = publicBotThread(thread)
-        await writeFile(tmpPath, serializeChatThreadRollout(rollout, {
-          projectId: thread.projectId,
-          ...(rollout.bot && { bot: rollout.bot }),
-          purpose: thread.purpose,
-          homePluginSlug: thread.homePluginSlug,
-          skillPath: thread.skillPath,
-          skillCommand: thread.skillCommand,
-          skillTitle: thread.skillTitle,
-        }), 'utf8')
-        await rename(tmpPath, rolloutPath)
-      }),
-    )
-  }
-
   private readRolloutChatState(thread: ThreadRow): ChatState {
     const fallback: ChatState = {
       sessionId: thread.sessionId ?? undefined,
@@ -690,19 +578,9 @@ export class ChatWorkspaceStore {
     if (!thread.rolloutPath || !existsSync(thread.rolloutPath)) return fallback
     try {
       const restored = readChatThreadRollout(readFileSync(thread.rolloutPath, 'utf8'), fallback)
-      // Rollouts are replaced before the SQLite transaction. A crash in between
-      // must not pair the old binding's stamp with another identity's new handle.
-      return thread.botJson ? { ...fallback, items: restored.items } : restored
+      // 同时兼容早期存档。助手身份与原生会话只认同一条 SQLite 记录。
+      return thread.botJson ? { ...fallback, items: restored.items, tasks:restored.tasks } : restored
     } catch { return fallback }
-  }
-
-  private rolloutPathForThread(thread: WorkspaceThread): string {
-    const date = new Date(thread.createdAt || Date.now())
-    const year = String(date.getFullYear())
-    const month = String(date.getMonth() + 1).padStart(2, '0')
-    const day = String(date.getDate()).padStart(2, '0')
-    const stamp = date.toISOString().replace(/\.\d{3}Z$/, '').replace(/:/g, '-')
-    return path.join(this.sessionsDir, year, month, day, `rollout-${stamp}-${safeFilename(thread.id)}.jsonl`)
   }
 
   private readThreadRolloutPathMap(): Map<string, string> {
@@ -801,7 +679,7 @@ export class ChatWorkspaceStore {
   }
 
   private runSql(sql: string): void {
-    execFileSync('sqlite3', [this.dbPath], { input: sql, encoding: 'utf8', stdio: ['pipe', 'pipe', 'pipe'] })
+    execFileSync('sqlite3', ['-bail', this.dbPath], { input: sql, encoding: 'utf8', stdio: ['pipe', 'pipe', 'pipe'] })
   }
 
   private selectJson<T>(sql: string): T[] {
@@ -1441,10 +1319,6 @@ function normalizeThreadPurpose(value: string | null): WorkspaceThread['purpose'
     value === 'skill-run'
     ? value
     : undefined
-}
-
-function safeFilename(value: string): string {
-  return value.replace(/[^a-zA-Z0-9._-]/g, '_')
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

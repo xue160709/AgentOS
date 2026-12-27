@@ -992,12 +992,16 @@ test('AC-GC-001 keep the original main task as well as constraints before and af
 
   await h.send({ kind: 'leaveGroup', round: h.items().at(-1).group.round })
   h.items().push(note('user', 'NEXT-ORIGINAL'), ...filler(), note('user', 'NEXT-RULE'))
-  await h.send(h.group([neon], { text: 'NEXT-ROUND' }))
-  await h.idle()
-  const next = h.calls.at(-1).prompt
+  // 主持当前上下文仍带有新主题的两条要求；重新邀请时只交付明确确认的议题。
+  const next = JSON.stringify(publicContext(h.items()))
   assert.match(next, /NEXT-ORIGINAL/)
   assert.match(next, /NEXT-RULE/)
   assert.doesNotMatch(next, /CLOCK-72|BEFORE-INVITE/)
+  const closed = m.exports.latestGroup(h.items())
+  await h.send(h.group([neon], { text: 'NEXT-ROUND', reopenAfter:closed.round }))
+  await h.idle()
+  assert.match(h.calls.at(-1).prompt, /NEXT-ROUND/)
+  assert.doesNotMatch(h.calls.at(-1).prompt, /CLOCK-72|BEFORE-INVITE|NEXT-ORIGINAL|NEXT-RULE/)
 })
 
 test('AC-GC-001/2 direct questions in a child do not evict the parent task at the 18-message boundary', async (t) => {
@@ -1051,6 +1055,15 @@ test('UX-08 结束后保留位置，重新邀请只共享确认的新议题，�
   const closed = m.exports.latestGroup(h.items())
   assert.equal(closed.closed, true)
   assert.equal(closed.closedAfter, extra.id)
+  const beforeEdit = structuredClone(h.items())
+  const rejectedEdit = await h.broker.editAndSubmitRun({
+    projectId:'a', threadId:'main', messageId:h.items().find(item=>item.group?.kind==='request').id,
+    text:'@小满 继续', routeGeneration:1,
+  },{mainWindow:true})
+  assert.equal(rejectedEdit.ok,false)
+  assert.match(rejectedEdit.error.message,/群聊/)
+  assert.deepEqual(h.items(),beforeEdit)
+  assert.equal(h.submissions.length,0)
   assert.deepEqual(m.exports.previousGuests(closed), team)
   assert.equal(groupIntent('你们再聊聊，能不能先借？', team, currentGuests(closed), host), undefined)
   const following = await h.broker.submitRun({
@@ -1465,4 +1478,94 @@ test('AC-BOT-008 刷新流式记录或连续写盘也不回滚，写盘失败后
   }
   await assert.rejects(store.save(state(5)), /failed write/)
   assert.equal(store.read().workspaceRevision, 4)
+})
+
+test('手动勾选多位普通模型后，中文点名只唤醒指定的一位，找不到时不扩大名单', () => {
+  const members = [neon, opus]
+  for (const body of ['Neon，你怎么看', '和 Neon 讨论下', '请邀请 Neon 分析现场', '请 Neon 分析']) {
+    const intent = groupIntent(body, all, members, host)
+    assert.deepEqual(m.exports.groupRecipients(body, intent, members).targets, [neon], body)
+    assert.deepEqual(m.exports.groupRecipients(body, intent, []).targets, [])
+  }
+  const unknown = '请 @Missing 分析'
+  assert.deepEqual(m.exports.groupRecipients(unknown, groupIntent(unknown, all, members, host), members).targets, [])
+  assert.deepEqual(m.exports.groupRecipients('再检查一次', undefined, members).targets, members)
+})
+
+test('结束后未确认重新邀请的旧窗口不能启动讨论，也不能分享主持人的私聊', async t => {
+  const h = setup(t)
+  const first = h.group([neon])
+  await h.send(first)
+  await h.idle()
+  const stale = h.group([neon], { text:'旧窗口发送' })
+  await h.send({ kind:'leaveGroup', round:first.id })
+  h.items().push(note('user', 'PRIVATE_AFTER_CLOSE'))
+  await h.send(first) // 已处理的命令仍幂等
+  await assert.rejects(h.send(stale), /changed/)
+  assert.equal(h.calls.length, 1)
+  assert.equal(h.items().at(-1).content, 'PRIVATE_AFTER_CLOSE')
+})
+
+test('成员在回答排队落盘时已换版本，只保留已发布的消息', async t => {
+  let answer, queued = false, release
+  const blocked = new Promise(resolve => { release = resolve })
+  const h = botHarness(() => new Promise(resolve => { answer = resolve }), options => ({
+    ...options, commitGroup: change => {
+      if (change.message?.group.kind === 'answer') queued = true
+      return options.commitGroup(change)
+    },
+  }))
+  t.after(() => { release(); h.close() })
+  await h.send(h.group([reviewer]))
+  await h.wait(() => !!answer)
+  const pending = h.broker.core.enqueue(() => blocked)
+  answer({text:'回答已失效', tokens:3})
+  await h.wait(() => queued)
+  h.bots.get(reviewer.bot.id).revision++
+  release()
+  await pending
+  await h.idle()
+  assert.deepEqual(h.items().map(item => item.group.kind), ['request'])
+  assert.equal(h.items().at(-1).group.outcome, 'changed')
+})
+
+test('讨论中的线程不能并行发送、改写、改模型或归档，其他项目不受影响，停止后恢复', async t => {
+  let service, answer
+  class Chat extends m.exports.ProjectChatBroker {
+    constructor(options) { super({ ...options, groupBusy:id => service?.isGroupBusy(id) }) }
+  }
+  class Groups extends m.exports.Collaboration {
+    constructor(options) { super(options); service = this }
+  }
+  const h = groupHarness({...m.exports, ProjectChatBroker:Chat, Collaboration:Groups}, host,
+    () => new Promise(resolve => { answer = resolve }))
+  t.after(h.close)
+  const first = h.group([neon])
+  await h.send(first)
+  await h.wait(() => !!answer)
+  const input = { projectId:'a', threadId:'main', routeGeneration:1, text:'新的问题', messageId:h.items()[0].id, modelPick:host }
+  assert.equal(h.broker.busyThreadId('a'), 'main')
+  assert.equal(h.broker.projectBusy('b'), false)
+  for (const operation of ['submitRun','editAndSubmitRun','setThreadModel','archiveThread']) {
+    const result = await h.broker[operation](input, {mainWindow:true})
+    assert.equal(result.error?.code, 'thread-busy', operation)
+  }
+  assert.equal(h.submissions.length, 0)
+  await h.send({kind:'stopGroup',round:first.id})
+  answer({text:'迟到的发言',tokens:3})
+  assert.equal(h.broker.projectBusy('a'), false)
+  assert.equal(h.items()[0].group.outcome, 'stopped')
+  assert.ok((await h.broker.submitRun(input)).ok)
+})
+
+test('讨论中改话题沿用手选的一人、只问主持或原全组，明确点名仍优先',()=>{
+  const members=[neon, opus]
+  const body='改谈性能'
+  for(const manual of [[neon],[],undefined]) {
+    const choice=m.exports.discussionRecipients(body,groupIntent(body,all,members,host),manual,members)
+    assert.deepEqual(choice.targets,manual ?? members)
+  }
+  const named='请 Neon 分析'
+  assert.deepEqual(m.exports.discussionRecipients(named,groupIntent(named,all,members,host),[opus],members).targets,[neon])
+  assert.equal(m.exports.discussionRecipients('这段话留给我',undefined,undefined,members).request,undefined)
 })

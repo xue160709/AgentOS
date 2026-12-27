@@ -3,6 +3,7 @@
  * Active conversation layout wiring transcript viewport and composer slot.
  */
 
+import type { EditMessageHandler } from '../../chat-recovery'
 import { TokenNumber } from '../activity'
 import type { ThreadActivity } from '../../cli-activity'
 import { memo, useState, useEffect, useMemo, type ReactNode, type RefObject } from 'react'
@@ -24,7 +25,8 @@ type ChatThreadViewProps = {
   onScrollToBottom: (behavior: ScrollBehavior) => void
   onCopyMessage: (text: string) => void
   onForkMessage: (messageId: string) => void
-  onEditUserMessage: (messageId: string, text: string) => void
+  groupEnabled: boolean
+  onEditUserMessage: EditMessageHandler
   onUserMessageEditDismissed?: () => void
   onReviewFileChanges: (item: ChatFileDiffItem) => void
   onRewindFileChanges: (item: ChatFileDiffItem) => void
@@ -43,6 +45,7 @@ export function ChatThreadView({
   onScrollToBottom,
   onCopyMessage,
   onForkMessage,
+  groupEnabled,
   onEditUserMessage,
   onUserMessageEditDismissed,
   onReviewFileChanges,
@@ -62,6 +65,7 @@ export function ChatThreadView({
             activeRunState={activeRunState}
             onCopyMessage={onCopyMessage}
             onForkMessage={onForkMessage}
+            groupEnabled={groupEnabled}
             onEditUserMessage={onEditUserMessage}
             onUserMessageEditDismissed={onUserMessageEditDismissed}
             onReviewFileChanges={onReviewFileChanges}
@@ -99,7 +103,7 @@ export function ChatThreadView({
 const ThreadTranscript = memo(function ThreadTranscript({
   threadId,
   ...rest
-}: { threadId: string | undefined } & Omit<Parameters<typeof Transcript>[0], 'items'>) {
+}: { threadId: string | undefined } & Omit<Parameters<typeof Transcript>[0], 'items' | 'sourceItems'>) {
   const chatState = useThreadChatState(threadId)
   const { t } = useI18n()
   const [usage, setUsage] = useState<{ id: string; value: ThreadActivity }>()
@@ -146,7 +150,7 @@ const ThreadTranscript = memo(function ThreadTranscript({
           {t('activity.total')} <TokenNumber value={summary.total} />
         </div>
       )}
-      <Transcript key={threadId} items={items} {...rest} tokens={summary?.messages} />
+      <Transcript key={threadId} items={items} sourceItems={chatState.items} {...rest} tokens={summary?.messages} />
     </>
   )
 })

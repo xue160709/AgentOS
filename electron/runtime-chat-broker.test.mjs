@@ -56,7 +56,7 @@ function harness(options = {}) {
   const core = new ChatBrokerCore({ runner, now: (() => { let now = 100; return () => ++now })() })
   const project = new ProjectChatBroker({ core, runner, store: { read: () => projects, save: async (next) => (projects = next) }, createId: (prefix) => `${prefix}-${++id}` })
   const events = []
-  const runtime = new RuntimeChatBroker({ core, runner, permissionMode: options.permissionMode, preflight: options.preflight, store: { read: () => runtimes, save: async (next, expected) => { assert.equal(expected, runtimes.runtimeThreadRevision); runtimes = { schemaVersion: 1, runtimeThreadRevision: runtimes.runtimeThreadRevision + 1, runtimeDevelopmentThreads: next.runtimeDevelopmentThreads }; return runtimes } }, resolveScope: (id) => resolved.get(id) ?? null, createId: (prefix) => `${prefix}-${++id}`, broadcast: (event) => events.push(event), promptOwnerCandidates: () => [50], developmentCoordinator: options.developmentCoordinator })
+  const runtime = new RuntimeChatBroker({ core, runner, permissionMode: options.permissionMode, preflight: options.preflight, prepare:options.prepare, store: { read: () => runtimes, save: async (next, expected) => { options.onSave?.(next); assert.equal(expected, runtimes.runtimeThreadRevision); runtimes = { schemaVersion: 1, runtimeThreadRevision: runtimes.runtimeThreadRevision + 1, runtimeDevelopmentThreads: next.runtimeDevelopmentThreads }; return runtimes } }, resolveScope: (id) => resolved.get(id) ?? null, createId: (prefix) => `${prefix}-${++id}`, broadcast: (event) => events.push(event), promptOwnerCandidates: () => [50], developmentCoordinator: options.developmentCoordinator })
   return { core, project, runtime, runner, events, resolved, projects: () => projects, runtimes: () => runtimes }
 }
 
@@ -443,4 +443,177 @@ test('AC-PAPP-002 project model follows the primary folder while developer reads
   pinned.available = false
   await assert.rejects(scoped.getAgentContext(id), /runtime-scope-unavailable/)
   await assert.rejects(scoped.searchFiles(id, { query: 'client' }), /runtime-scope-unavailable/)
+})
+
+test('Runtime 连续分块不逐帧查询与写盘，通知顺序正确，终态立即持久化', async t => {
+  const dir = await mkdtemp(join(tmpdir(),'runtime-deltas-'))
+  t.after(()=>rm(dir,{recursive:true,force:true}))
+  const {RuntimeDevelopmentThreadStore} = load(resolve(testDir,'./runtime-development-thread-store.ts'))
+  const {ChatBrokerCore} = load(resolve(testDir,'./chat-broker-core.ts'))
+  const {RuntimeChatBroker} = load(resolve(testDir,'./runtime-chat-broker.ts'))
+  const store = new RuntimeDevelopmentThreadStore(dir,{durableFlushDelayMs:60000})
+  const core = new ChatBrokerCore({runner:{submit:()=>({requestId:'run'})}})
+  const snapshots = []
+  const broker = new RuntimeChatBroker({core,store,resolveScope:id=>scope(id),broadcast:e=>snapshots.push(e.snapshot)})
+  const actor = authority('project:p1')
+  const {value:{threadId}} = await broker.createThread(actor,{title:'测试'})
+  const {value:{requestId}} = await broker.submitRun(actor,{threadId,text:'开始'})
+  let saves = 0, reads = 0
+  const save = store.save.bind(store), read = store.read.bind(store)
+  store.save = (...args)=>{ saves++; return save(...args) }
+  store.read = ()=>{ reads++; return read() }
+  snapshots.length = 0
+  for (let i=0;i<30;i++) core.publish({type:'assistant_delta',requestId,messageId:'assistant-run',text:'字'})
+  await core.idle()
+  assert.equal(saves,0)
+  assert.equal(reads,0)
+  assert.deepEqual(snapshots.map(s=>s.threads[0].chatState.items.at(-1).content.length),Array.from({length:30},(_,i)=>i+1))
+  core.publish({type:'result',requestId,result:'字'.repeat(30),sessionId:'s'})
+  await core.idle()
+  assert.equal(saves,1)
+  const end = new RuntimeDevelopmentThreadStore(dir).read().runtimeDevelopmentThreads[0].chatState.items.at(-1)
+  assert.equal(end.content,'字'.repeat(30))
+  assert.equal(end.status,'done')
+})
+
+test('editing an old file question cannot silently submit plain text or discard later answers', async () => {
+  for (const runtime of [true,false]) {
+    const h = harness()
+    const caller = authority('workspace:w1')
+    const created = runtime ? await h.runtime.createThread(caller,{ title:'File' })
+      : await h.project.createThread({projectId:'p1',title:'File',source:'user'})
+    const thread = runtime ? h.runtimes().runtimeDevelopmentThreads[0] : h.projects().threads[0]
+    const items = [{type:'message',id:'q',role:'user',status:'done',content:'原问题',attachments:[{id:'file',name:'note.txt',size:5,kind:'text'}]},
+      {type:'message',id:'a',role:'assistant',status:'done',content:'原回答'}]
+    thread.chatState.items = structuredClone(items)
+    const edit = {threadId:created.value.threadId,messageId:'q',text:'修改后的问题'}
+    const response = runtime ? await h.runtime.editAndSubmitRun(caller,edit)
+      : await h.project.editAndSubmitRun({...edit,projectId:'p1',routeGeneration:1})
+    assert.equal(response.ok,false)
+    assert.match(response.error.message,/附件/)
+    assert.equal(h.runner.submitted.length,0)
+    assert.equal(h.runner.reset.length,0)
+    assert.deepEqual((runtime?h.runtimes().runtimeDevelopmentThreads[0]:h.projects().threads[0]).chatState.items,items)
+  }
+})
+
+for (const fault of ['handshake','ending','switched','new-answer','reset-exit','save-exit']) test('runtime edit retains full history and original session when blocked by '+fault, async()=>{
+  const caller = authority('workspace:w1')
+  let ready=true
+  const h=harness({
+    developmentCoordinator:{ canSubmit:()=>ready },
+    onSave: next => {
+      if (fault==='save-exit' && next.runtimeDevelopmentThreads[0]?.chatState.items[0]?.content==='新问题') ready=false
+    },
+    prepare:async ()=>{
+      if(fault==='handshake') return '需要检查连接'
+      if(fault==='new-answer') {
+        items.push({type:'message',role:'assistant',content:'新回答',status:'done',id:'a2'})
+        h.runtimes().runtimeDevelopmentThreads[0].chatState.items=structuredClone(items)
+      }
+      if(fault==='switched') h.runtimes().runtimeDevelopmentThreads[0].chatState.modelPick={backendId:'codex',providerId:'codex',anthropicModel:'new'}
+    },
+  })
+  const created=await h.runtime.createThread(caller,{title:'Review'})
+  const thread=h.runtimes().runtimeDevelopmentThreads[0]
+  const items=[{type:'message',id:'q',role:'user',content:'旧问题',status:'done'},
+    {type:'message',id:'a',role:'assistant',content:'旧答案',status:'done'}]
+  Object.assign(thread.chatState,{items:structuredClone(items),sessionId:'old',
+    modelPick:{backendId:'deepseek-harness',providerId:'deepseek-harness',anthropicModel:'flash'}})
+  if(fault==='ending') ready=false
+  if(fault==='reset-exit') h.runner.resetThread=async()=>{ready=false}
+  const result=await h.runtime.editAndSubmitRun(caller,{threadId:created.value.threadId,messageId:'q',text:'新问题'})
+  assert.equal(result.ok,false)
+  assert.equal(result.error.code, fault==='ending' || fault.endsWith('-exit') ? 'thread-busy' : 'invalid-argument')
+  assert.deepEqual(h.runtimes().runtimeDevelopmentThreads[0].chatState.items,items)
+  assert.equal(h.runtimes().runtimeDevelopmentThreads[0].chatState.sessionId,'old')
+  assert.equal(h.runner.submitted.length,0)
+})
+
+test('Runtime 进行中的任务实时可见，冷启动与中断后回到待办，完成项不丢失', async t => {
+  const dir=await mkdtemp(join(tmpdir(),'runtime-tasks-'))
+  t.after(()=>rm(dir,{recursive:true,force:true}))
+  const {RuntimeDevelopmentThreadStore}=load(resolve(testDir,'./runtime-development-thread-store.ts'))
+  const {ChatBrokerCore}=load(resolve(testDir,'./chat-broker-core.ts'))
+  const {RuntimeChatBroker}=load(resolve(testDir,'./runtime-chat-broker.ts'))
+  const {runtimeChatThreads}=load(resolve(testDir,'../src/components/chat/runtime-chat-adapter.ts'))
+  const actor=authority('workspace:w1')
+  function open() {
+    const store=new RuntimeDevelopmentThreadStore(dir,{durableFlushDelayMs:60000})
+    const core=new ChatBrokerCore({runner:{submit:()=>({requestId:'private-request'})}})
+    const broker=new RuntimeChatBroker({core,store,resolveScope:id=>scope(id)})
+    return {store,core,broker}
+  }
+  async function statuses(broker) {
+    const snapshot=(await broker.getSnapshot(actor)).value
+    const tasks=runtimeChatThreads(snapshot)[0].chatState.tasks
+    assert.deepEqual(tasks?.items.map(i=>i.subject), ['整理材料','打开文件'])
+    assert.doesNotMatch(JSON.stringify(tasks),/private-|metadata|requestId/)
+    return tasks.items.map(i=>i.status)
+  }
+  const {core,broker,store}=open()
+  const {value:{threadId}}=await broker.createThread(actor,{title:'测试'})
+  const {value:{requestId}}=await broker.submitRun(actor,{threadId,text:'开始'})
+  core.publish({type:'task_create',requestId,toolUseId:'tool',taskId:'1',subject:'整理材料',metadata:{internal:'private-task'}})
+  core.publish({type:'task_update',requestId,toolUseId:'tool',taskId:'1',status:'in_progress',activeForm:'正在整理'})
+  core.publish({type:'task_update',requestId,toolUseId:'other',taskId:'2',status:'completed',subject:'打开文件'})
+  await core.idle()
+  await store.flushPending()
+  assert.deepEqual(await statuses(broker),['in_progress','completed'])
+  assert.deepEqual(await statuses(open().broker),['pending','completed'])
+  core.publish({type:'cancelled',requestId})
+  await core.idle()
+  assert.deepEqual(await statuses(broker),['pending','completed'])
+  assert.deepEqual(await statuses(open().broker),['pending','completed'])
+})
+
+test('项目与 Runtime 都按编辑框打开时的消息核对迟到快照，不删除之后完成的问答', async()=>{
+  for (const runtime of [false,true]) for (const changed of ['tail','original','length']) {
+    const h=harness()
+    const caller=authority('workspace:w1')
+    const created=runtime ? await h.runtime.createThread(caller,{title:'Review'}) :
+      await h.project.createThread({projectId:'p1',title:'Review',source:'user'})
+    const thread=runtime ? h.runtimes().runtimeDevelopmentThreads[0] : h.projects().threads[0]
+    const items=[{type:'message',id:'q',role:'user',status:'done',content:'原问题'},
+      {type:'message',id:'a',role:'assistant',status:'done',content:'回答'}]
+    thread.chatState.items=items
+    const editOrigin={originalText:'原问题',itemCount:2,tailId:'a'}
+    if (changed==='tail') items[1].id='new-answer'
+    if (changed==='original') items[0].content='其他窗口已修改'
+    if (changed==='length') items.splice(1,0,{type:'message',id:'q2',role:'user',content:'新请求',status:'done'})
+    const edit={threadId:created.value.threadId,messageId:'q',text:'修改',editOrigin}
+    const result=runtime ? await h.runtime.editAndSubmitRun(caller,edit)
+      : await h.project.editAndSubmitRun({...edit,projectId:'p1',routeGeneration:1})
+    assert.equal(result.ok,false)
+    assert.match(result.error.message,/对话记录已变更/)
+    assert.equal(h.runner.submitted.length,0)
+    assert.equal(h.runner.reset.length,0)
+    assert.deepEqual((runtime?h.runtimes().runtimeDevelopmentThreads[0]:h.projects().threads[0]).chatState.items,items)
+  }
+})
+
+test('从早期回答分支不会带入后面的任务或会话，原对话可以继续停止',async()=>{
+  const h=harness(), caller=authority('workspace:w1')
+  const {value:{threadId}}=await h.runtime.createThread(caller,{title:'Review'})
+  const chat=h.runtimes().runtimeDevelopmentThreads[0].chatState
+  chat.items=[{type:'message',id:'q',role:'user',content:'第一题',status:'done'},
+    {type:'message',id:'a',role:'assistant',content:'第一答',status:'done'}]
+  chat.sessionBackendId='codex'
+  chat.sessionId='session'
+  const {value:{requestId}}=await h.runtime.submitRun(caller,{threadId,text:'第二题'})
+  h.core.publish({type:'task_update',requestId,taskId:'private',subject:'第二题才有的工作',status:'in_progress'})
+  await h.core.idle()
+  const fork=await h.runtime.forkThread(caller,{threadId,messageId:'a'})
+  assert.equal(fork.ok,true)
+  const byId=id=>h.runtimes().runtimeDevelopmentThreads.find(t=>t.id===id).chatState
+  const copy=byId(fork.value.threadId)
+  assert.equal(copy.items.length,2)
+  assert.equal(copy.tasks,undefined)
+  assert.equal(copy.sessionId,undefined)
+  assert.equal(copy.sessionBackendId,undefined)
+  assert.equal(byId(threadId).tasks.items[0].status,'in_progress')
+  h.core.publish({type:'cancelled',requestId})
+  await h.core.idle()
+  assert.equal(byId(threadId).tasks.items[0].status,'pending')
+  assert.equal(byId(fork.value.threadId).tasks,undefined)
 })

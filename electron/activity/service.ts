@@ -70,6 +70,7 @@ export function workspaceRows(state: ChatWorkspaceState | null, runtime: ChatThr
 export class ActivityService {
   private worker?: Worker
   private closing?: Promise<number>
+  private readsDrained?: () => void
   private idleTimer?: NodeJS.Timeout
   private seq = 0
   private pending = new Map<number, { resolve: (value: unknown) => void; reject: () => void }>()
@@ -125,6 +126,7 @@ export class ActivityService {
       this.worker = undefined
       for (const item of this.pending.values()) item.reject()
       this.pending.clear()
+      this.readsDrained?.()
     })
     worker.unref()
     return worker
@@ -150,12 +152,19 @@ export class ActivityService {
           reject(new Error('activity unavailable'))
         },
       })
-      worker.postMessage({ id, request })
+      try {
+        worker.postMessage({ id, request })
+      } catch {
+        this.pending.get(id)?.reject()
+        this.pending.delete(id)
+        this.releaseWhenIdle(worker)
+      }
     })
   }
   // 大库只在查询时常驻。下次打开由本地缓存与只读目录重新核对，不保留正文。
   private releaseWhenIdle(worker: Worker) {
-    if (this.closing || this.pending.size || this.worker !== worker) return
+    if (this.pending.size || this.worker !== worker) return
+    if (this.closing) { this.readsDrained?.(); return }
     clearTimeout(this.idleTimer)
     this.idleTimer = setTimeout(() => {
       if (this.worker !== worker || this.pending.size) return
@@ -163,10 +172,22 @@ export class ActivityService {
       void worker.terminate()
     }, 180_000).unref()
   }
-  close() {
+  close(graceMs = 0) {
+    if (this.closing) return this.closing
     clearTimeout(this.idleTimer)
-    // Final shutdown only. Pending reads settle in the exit listener. Late
-    // usage is still written to the ledger without starting another worker.
-    return this.closing ??= this.worker?.terminate() ?? Promise.resolve(0)
+    const worker = this.worker
+    // Reject new reads immediately. A bounded drain avoids interrupting
+    // ordinary IPC reads at app quit, even if the index is still warming up.
+    return this.closing = (async () => {
+      if (!worker) return 0
+      if (graceMs > 0 && this.pending.size) {
+        await new Promise<void>(resolve => {
+          const timer = setTimeout(resolve, graceMs)
+          this.readsDrained = () => { clearTimeout(timer); resolve() }
+        })
+        this.readsDrained = undefined
+      }
+      return this.worker === worker ? worker.terminate() : 0
+    })()
   }
 }

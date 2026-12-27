@@ -1448,3 +1448,167 @@ test('disabling new project chats preserves existing history and refuses creatio
   assert.equal(result.ok, false)
   assert.deepEqual(h.state().threads.map(row => row.id), [original])
 })
+
+for (const edit of [false, true]) {
+  test('界面仍显示原助手时' + (edit ? '编辑' : '发送') + '不会误投给新助手', async () => {
+    const { bots, a, b } = botFixture()
+    a.modelPick = b.modelPick = { backendId:'deepseek-harness', providerId:'deepseek-harness', anthropicModel:'deepseek-flash' }
+    let checks = 0
+    const h = makeHarness(workspace(), { bots, prepare:async () => { checks++ } })
+    const route = { projectId:'project-1', threadId:await createThread(h, '旧界面'), routeGeneration:1 }
+    await h.broker.bindBot({ ...route, botId:b.id })
+    h.state().threads[0].chatState.items.push({type:'message', role:'user', id:'old', content:'原文', status:'done'})
+    for (const expectedBotId of [a.id, null]) {
+      const input = { ...route, expectedBotId, modelPick:a.modelPick, messageId:'old', text:'只给原助手' }
+      const result = await (edit ? h.broker.editAndSubmitRun(input, mainWindow) : h.broker.submitRun(input, mainWindow))
+      assert.equal(result.ok, false)
+      assert.match(result.error.message, /助手.*核对/)
+    }
+    assert.equal(checks, 0)
+    assert.equal(h.runner.submitted.length, 0)
+    assert.deepEqual(h.state().threads[0].chatState.items.map(item => item.content), ['原文'])
+  })
+  test('预检中换成同型号的另一位助手，' + (edit ? '编辑不覆盖原文' : '消息不发送'), async () => {
+    const { bots, a, b } = botFixture()
+    a.modelPick = b.modelPick = { backendId:'deepseek-harness', providerId:'deepseek-harness', anthropicModel:'deepseek-flash' }
+    let unblock, entered
+    const waiting = new Promise(resolve => { entered = resolve })
+    const h = makeHarness(workspace(), { bots, prepare: () => new Promise(resolve => { unblock = resolve; entered() }) })
+    const route = { projectId:'project-1', threadId:await createThread(h, '原项目'), routeGeneration:1 }
+    await h.broker.bindBot({ ...route, botId:a.id })
+    h.state().threads[0].chatState.items.push({type:'message', role:'user', id:'old', content:'原文', status:'done'})
+    const input = { ...route, modelPick:a.modelPick, messageId:'old', text:'只给策划' }
+    const result = edit ? h.broker.editAndSubmitRun(input, mainWindow) : h.broker.submitRun(input, mainWindow)
+    await waiting
+    await h.broker.bindBot({ ...route, botId:b.id })
+    unblock()
+    const rejected = await result
+    assert.equal(rejected.ok, false)
+    assert.match(rejected.error.message, /助手.*核对/)
+    assert.equal(h.runner.submitted.length, 0)
+    assert.deepEqual(h.state().threads[0].chatState.items.map(item => item.content), ['原文'])
+  })
+}
+
+test('终态保存失败仍保留已显示的文字，撤掉待确认项和运行锁，能继续', async () => {
+  let state = workspace(), full = false
+  const terminal = []
+  const h = makeHarness(state, {
+    store:{ read:()=>state, current:()=>state, stage:next => state=next,
+      save:async next => { if (full) throw new Error('disk full /private/files'); return state=next } },
+    runtimeEditCoordinator:{registerAcceptedRun(){}, markRunTerminal:(...args) => terminal.push(args), snapshot:()=>undefined},
+  })
+  const threadId = await createThread(h,'故障')
+  const input = { projectId:'project-1',threadId,text:'试一次' }
+  const {value:{requestId}} = await h.broker.submitRun(input)
+  h.broker.publish({type:'assistant_delta',requestId,messageId:'reply',text:'写到一半'})
+  h.broker.publish({type:'permission_request',requestId,permissionRequestId:'p',toolUseId:'t',toolName:'Read'})
+  await h.broker.idle()
+  full = true
+  h.broker.publish({type:'result',requestId,result:'写到一半',sessionId:'s'})
+  h.broker.publish({type:'result',requestId,result:'迟到的结果',sessionId:'s'})
+  await h.broker.idle()
+  const s = (await h.broker.getSnapshot('project-1')).value
+  assert.equal(s.runs[0].phase,'failed')
+  assert.equal(s.runs[0].error.code,'chat-save-failed')
+  assert.deepEqual(s.pendingPrompts,[])
+  assert.equal(h.broker.threadBusy('project-1',threadId),false)
+  assert.deepEqual(terminal,[[requestId,'failed']])
+  const last = s.threads[0].chatState.items.at(-1)
+  assert.equal(last.status,'error')
+  assert.match(last.content,/写到一半[\s\S]*保存/)
+  assert.doesNotMatch(last.content,/迟到|private/)
+  full = false
+  assert.ok((await h.broker.submitRun(input)).ok)
+})
+
+test('并发确认和提问分别结算，只撤掉对应的提示，旧回答不可重用', async () => {
+  const h = makeHarness(workspace(),{promptOwnerCandidates:()=>[1]})
+  const input = {projectId:'project-1',threadId:await createThread(h,'审批'),text:'试一次',routeGeneration:1}
+  const {value:{requestId}} = await h.broker.submitRun(input)
+  const answer = promptId => h.broker.answerPrompt({...input,requestId,promptId,response:{permissionRequestId:promptId,behavior:'allow'}},1)
+  const snapshot = async () => (await h.broker.getSnapshot('project-1')).value
+  h.broker.publish({type:'permission_request',requestId,permissionRequestId:'p',toolUseId:'t',toolName:'Read'})
+  h.broker.publish({type:'ask_user_question',requestId,permissionRequestId:'q',toolUseId:'q-tool',questions:[]})
+  await h.broker.idle()
+  assert.ok((await answer('q')).ok)
+  assert.equal((await snapshot()).runs[0].phase,'waiting_permission')
+  h.broker.publish({type:'tool_done',requestId,toolUseId:'t',permissionOnly:true,permissionRequestId:'p',status:'cancelled'})
+  await h.broker.idle()
+  assert.equal((await snapshot()).runs[0].phase,'running')
+  assert.deepEqual((await snapshot()).pendingPrompts,[])
+  assert.equal((await answer('p')).ok,false)
+  assert.equal(h.runner.responses.length,1)
+})
+
+test('已完成的请求不能再停止，窗口保留最近状态，应用可按请求读取近期结果', async () => {
+  const h = makeHarness()
+  const input = {projectId:'project-1',threadId:await createThread(h,'长对话'),text:'继续',routeGeneration:1}
+  const ids = []
+  for (let i=0;i<100;i++) {
+    const {value:{requestId}} = await h.broker.submitRun(input)
+    ids.push(requestId)
+    h.broker.publish({type:'assistant_delta',requestId,messageId:'answer-'+i,text:'内容'+i})
+    h.broker.publish({type:'result',requestId,sessionId:'s',result:'结果'+i})
+    await h.broker.idle()
+  }
+  assert.equal((await h.broker.cancelRun({...input,requestId:ids.at(-1)})).ok,false)
+  assert.equal(h.runner.cancelled.length,0)
+  assert.deepEqual(h.broker.core.projectRun(input.projectId,input.threadId,ids.at(-2)),
+    {phase:'succeeded',finalResult:'结果98',messageId:'answer-98'})
+  assert.equal(h.broker.core.routes.size,0)
+  assert.ok(h.broker.core.runs.size < 100)
+  const s = (await h.broker.getSnapshot('project-1')).value
+  assert.equal(s.threads[0].chatState.items.length,200)
+  assert.deepEqual(s.runs.map(r=>r.requestId),ids.slice(-1))
+})
+
+test('协作回调异常与未写入均完成清理，无工具文本轮次的调用者会收到落盘失败', async () => {
+  const { ChatBrokerCore } = loadTsModule(resolve(testDir,'./chat-broker-core.ts'))
+  const notified = []
+  const core = new ChatBrokerCore({ runner:{submit:()=>({requestId:'r'})} })
+  const route = {scopeKind:'project',scopeId:'p',threadId:'t',routeGeneration:1,developmentGeneration:0,startedAt:1}
+  core.registerFacade('project',{
+    isRouteCurrent:()=>true,readThread:()=>({chatState:{items:[]}}),saveThreadChatState:async()=>false,
+    onPromptResolved:(_route,_id,p) => { notified.push(p); throw new Error('listener') },
+    onTerminal:(_route,_id,phase) => { notified.push(phase); throw new Error('listener') },
+    broadcast:()=>{notified.push('snapshot')},
+  })
+  await core.submit(route,{text:'hi'},'pending')
+  for (const p of ['a','b']) core.publish({type:'permission_request',requestId:'r',permissionRequestId:p,toolUseId:p,toolName:'Read'})
+  core.publish({type:'result',requestId:'r',result:'text',sessionId:'s'})
+  await core.idle()
+  assert.equal(core.hasCurrentPrompt('project','p','t'),false)
+  assert.deepEqual(notified.slice(-4),['a','b','failed','snapshot'])
+  assert.equal(core.projectRun('p','t','r').phase,'failed')
+  core.registerProjectText(route,'side',new AbortController())
+  await assert.rejects(core.finishProjectText({type:'result',requestId:'side',result:'ok',sessionId:'s'}))
+  assert.equal(core.hasActiveRun('project','p','t'),false)
+})
+
+test('预检期间另一窗口已问完下一题，旧编辑不能覆盖新问答', async () => {
+  let entered, resume, first=true
+  const waiting = new Promise(resolve=>{ entered=resolve })
+  const blocked = new Promise(resolve=>{ resume=resolve })
+  const h = makeHarness(workspace(), {prepare:async()=>{
+    if (first) { first=false; entered(); await blocked }
+  }})
+  const route = {projectId:'project-1', threadId:await createThread(h,'原项目'), routeGeneration:1}
+  const chat = h.state().threads[0].chatState
+  chat.modelPick={backendId:'deepseek-harness',providerId:'deepseek-harness',anthropicModel:'flash'}
+  chat.items.push({type:'message',role:'user',status:'done',id:'q',content:'原问题'},
+    {type:'message',role:'assistant',status:'done',id:'a',content:'原回答'})
+  const sent = h.broker.editAndSubmitRun({...route,messageId:'q',text:'修改'})
+  await waiting
+  const next=await h.broker.submitRun({...route,text:'新问题'})
+  assert.equal(next.ok,true)
+  h.broker.publish({type:'result',requestId:next.value.requestId,result:'新回答',sessionId:'s'})
+  await h.broker.idle()
+  resume()
+  const rejected=await sent
+  assert.equal(rejected.ok,false)
+  assert.match(rejected.error.message,/记录.*变更/)
+  assert.deepEqual(h.state().threads[0].chatState.items.map(i=>i.content),['原问题','原回答','新问题','新回答'])
+  assert.equal(h.runner.submitted.length,1)
+  assert.equal(h.runner.resets.length,0)
+})

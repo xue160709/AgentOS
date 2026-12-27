@@ -240,17 +240,23 @@ export function groupIntent(
   return result
 }
 
+/** A change of subject keeps the user's last audience. It is not an invitation. */
+export function discussionRecipients(body: string, typed?: InviteIntent, manual?: GroupParticipant[], active?: GroupParticipant[]) {
+  const redirect = !typed && active?.length && redirectsDiscussion(body)
+  const request = redirect ? { targets: manual ?? active, unresolved: [] } : typed
+  return { request, ...groupRecipients(body, request, manual) }
+}
+
+// Keep the edit and send paths consistent even when a user adds “请” before @.
+export function startsWithAddress(text: string) {
+  return /^\s*(?:(?:请|麻烦|帮我|你)(?:你|再|帮我|去|\s)*)?@/.test(text)
+}
+
 // 手动勾选后再点名，邀请名单保留，但本次只调明确指定的成员。
 // 未解析的 @ 不得意外扩大为整组派发。空数组仍代表用户选择了“只问主持”。
 export function groupRecipients(body: string, request?: InviteIntent, manual?: GroupParticipant[]) {
-  const addressed = !!manual?.length && /^\s*(?:(?:请|麻烦|帮我|请你|你)\s*)?@/.test(body)
-  const named =
-    !!manual?.length &&
-    !!request &&
-    !request.branch &&
-    (manual.some((p) => p.bot) ||
-      request.targets.some((p) => p.bot) ||
-      request.unresolved.some(({ choices }) => choices.some((p) => p.bot)))
+  const addressed = !!manual?.length && startsWithAddress(body)
+  const named = !!manual?.length && !!request && !request.branch
   const explicit = addressed || named || !manual
   return {
     targets: explicit ? (request?.targets ?? []) : manual,

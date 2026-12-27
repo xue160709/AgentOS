@@ -68,10 +68,16 @@ const reviews = [
   ['projects', '14e090d641d17d88', 'ProjectSettingsDialog project-app/BackgroundRuns project-app/ChatPanel project-app/NativeControls project-app/PagePlugins project-app/ProjectAppHome',
     '项目页面或运行任务由当前项目及插件提供，静态说明不授予执行权',
     '在对应项目内操作，核对页面授权、任务状态及写入后果'],
-  ['bots', '3ee0b2c450c16bfe', 'bots/BotDraftEntry bots/BotGroupDialog bots/BotManager bots/BotMemories bots/BotPicker bots/BotRail bots/BotWorkspace memory/MemoryPage',
+  // Confirming the remaining guests only changes the draft. Dispatch still
+  // requires reviewing the current project, moderator and explicit recipients.
+  ['bots', '9d3dfb58f2b316d3', 'bots/BotDraftEntry bots/BotGroupDialog bots/BotManager bots/BotMemories bots/BotPicker bots/BotRail bots/BotWorkspace memory/MemoryPage',
     '机器人、记忆和私聊依赖其所有者与授权，不使用普通项目对话作为替代目标',
     '使用原管理、编辑或选择入口，不公开成员、记忆或记录内容'],
-  ['chat', '50d078bc1ecaefc6', 'chat/AgentInputPromptModal chat/ChatStartView chat/ChatThreadView chat/Composer chat/ComposerReferenceDialog chat/FailedPromptRecovery chat/GenerativeWidget chat/RichCodeBlock chat/SubagentPanel chat/Transcript',
+  // Edit, cancel, copy and move-to-draft are bound to one visible message.
+  // The same submit control can resend or preserve text depending on history.
+  // “Keep draft” dismisses only this editor's comparison. Replacing the
+  // original is sensitive and remains outside direct voice execution.
+  ['chat', '23c9a4f76bda41bf', 'chat/AgentInputPromptModal chat/ChatStartView chat/ChatThreadView chat/Composer chat/ComposerReferenceDialog chat/FailedPromptRecovery chat/GenerativeWidget chat/RichCodeBlock chat/SubagentPanel chat/Transcript',
     '消息、附件、编辑或审批操作取决于本轮对话和运行状态',
     '保留当前会话的输入和确认流程。运行中的发送按钮会停止任务，不能按固定发送统计'],
   ['cards', 'c386efeeee979f70', 'chat/ProjectHomeSurface',

@@ -371,3 +371,73 @@ test('AC-PAPP-002 development app identity survives SQLite upgrades, fallback an
     assert.equal(normalizeRuntimeDevelopmentThread({ ...app, runtimeScopeId: 'workspace:app', runtimeOwner: { kind: 'workspace' }, runtimeDefinitionId: 'app' }), null)
   })
 })
+
+test('Runtime 暂存、热读与重开保留任务，只有冷启动清理孤立的运行状态',async () => {
+  const { RuntimeDevelopmentThreadStore } = loadRuntimeStore()
+  await withTempUserData(async dir => {
+    const store = new RuntimeDevelopmentThreadStore(dir,{durableFlushDelayMs:60_000})
+    const thread = createRuntimeThread()
+    thread.chatState.tasks = {requestId:'r',updatedAt:3,items:[{id:'1',subject:'任务',status:'pending'}]}
+    thread.chatState.items.push(
+      {type:'message',role:'assistant',id:'partial',content:'已生成',status:'streaming'},
+      {type:'tool',id:'tool:r:1',toolUseId:'1',requestId:'r',name:'Read',inputPreview:'a',status:'running'},
+    )
+    await store.save({runtimeDevelopmentThreads:[thread]},0)
+    const hot = store.read().runtimeDevelopmentThreads[0].chatState
+    assert.equal(hot.tasks?.items[0].subject,'任务')
+    assert.deepEqual(hot.items.map(i=>i.status),['done','streaming','running'])
+    if (hasSqlite()) await rm(join(dir,'runtime-development-workspace.json'))
+    const cold = new RuntimeDevelopmentThreadStore(dir).read().runtimeDevelopmentThreads[0].chatState
+    assert.equal(cold.tasks?.items[0].subject,'任务')
+    assert.equal(cold.items[1].content,'已生成')
+    assert.deepEqual(cold.items.map(i=>i.status),['done','cancelled','cancelled'])
+  })
+})
+
+test('Runtime 只合并同一版本链的流式更新，冲突拒绝，刷新失败保留前缀，可再次落盘', async () => {
+  const { RuntimeDevelopmentThreadStore } = loadRuntimeStore()
+  await withTempUserData(async dir => {
+    const store = new RuntimeDevelopmentThreadStore(dir,{durableFlushDelayMs:60_000})
+    store.sqliteAvailable = false
+    const state = title => ({runtimeDevelopmentThreads:[createRuntimeThread({title})]})
+    await store.save(state('已保存'),0)
+    store.stage(state('新增一'),1)
+    assert.throws(()=>store.stage(state('旧数据'),1), /stale-revision/)
+    store.stage(state('新增二'),2)
+    assert.equal(store.read().runtimeThreadRevision,3)
+    assert.equal(new RuntimeDevelopmentThreadStore(dir).read().runtimeThreadRevision,1)
+    const original = store.saveSidecarSnapshot.bind(store)
+    store.saveSidecarSnapshot = async () => false
+    await assert.rejects(store.flushPending(), /save-failed/)
+    assert.equal(store.read().runtimeDevelopmentThreads[0].title,'新增二')
+    store.saveSidecarSnapshot = original
+    await store.flushPending()
+    const cold = new RuntimeDevelopmentThreadStore(dir).read()
+    assert.equal(cold.runtimeDevelopmentThreads[0].title,'新增二')
+    assert.equal(cold.runtimeThreadRevision,3)
+  })
+})
+
+test('legacy rollout with no task state reads tasks from its matching local snapshot only', {skip:!hasSqlite()}, async () => {
+  const { RuntimeDevelopmentThreadStore } = loadRuntimeStore()
+  await withTempUserData(async dir=>{
+    const store = new RuntimeDevelopmentThreadStore(dir)
+    const thread = createRuntimeThread()
+    thread.chatState.tasks = {requestId:'r',updatedAt:3,items:[{id:'1',subject:'旧版任务',status:'pending'}]}
+    await store.save({runtimeDevelopmentThreads:[thread]},0)
+    const file = execFileSync('sqlite3',[join(dir,'chat-workspace.sqlite'),'SELECT rollout_path FROM runtime_development_threads LIMIT 1'],{encoding:'utf8'}).trim()
+    const lines = readFileSync(file,'utf8').trim().split('\n').map(line=>{
+      const event = JSON.parse(line)
+      if (event.type === 'thread_state') delete event.payload.tasks
+      return JSON.stringify(event)
+    })
+    await writeFile(file,lines.join('\n')+'\n')
+    const read = () => new RuntimeDevelopmentThreadStore(dir).read().runtimeDevelopmentThreads[0].chatState
+    assert.equal(read().tasks?.items[0].subject,'旧版任务')
+    const backup = join(dir,'runtime-development-workspace.json')
+    const stale = JSON.parse(readFileSync(backup,'utf8'))
+    stale.savedAt -= 10
+    await writeFile(backup,JSON.stringify(stale))
+    assert.equal(read().tasks,undefined)
+  })
+})

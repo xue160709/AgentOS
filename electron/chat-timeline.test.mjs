@@ -10,13 +10,14 @@ function load(path) {
   return mod.exports
 }
 const { reduceProjectChatEvent } = load('src/project-chat-reducer.ts')
-const { readChatThreadRollout, serializeChatThreadRollout } = load('src/chat-workspace-persistence.ts')
-function conversation() {
+const { readChatThreadRollout, serializeChatThreadRollout, normalizeStoredChatState } = load('src/chat-workspace-persistence.ts')
+function conversation(normalize = false) {
   let state = {chatState:{model:'test',items:[]},terminalRequestIds:[]}
   let now = 1000
   return {
     send(event,requestId='r') {
       state=reduceProjectChatEvent(state,{requestId,...event},{now:now+=100,assistantMessageId:'assistant-'+requestId,requestStartedAt:1000})
+      if (normalize) state.chatState = normalizeStoredChatState(state.chatState)
     },
     get chat(){return state.chatState},
     get items(){return state.chatState.items},
@@ -280,5 +281,68 @@ test('unlabelled text stays on its own side of tools and child reasoning after r
   for (const items of [c.items, readChatThreadRollout(saved,{model:'test',items:[]}).items]) {
     assert.deepEqual(items.map(item=>item.content || item.type), ['first','tool','second','subagent','last'])
     assert.deepEqual(items[3].steps.map(step=>step.content || step.type), ['a','thinking','bc'])
+  }
+})
+
+for (const split of [false,true]) {
+  test('Codex aligns interleaved blocks and the final receipt ' + (split ? 'across flushes' : 'inside a burst'), () => {
+    for (const reverse of [false,true]) for (const staged of [false,true]) {
+      const c = conversation(staged)
+      const mux = new ClaudeChatEventCoalescer(event=>c.send(event))
+      const timeline = new CodexTimeline(context({ send:event=>mux.emit(event) }))
+      const send = (method, data) => timeline.handle(method,{threadId:'sid',...data},'sid')
+      for (const [itemId,delta] of [['a','1'],['b','2'],['a','3']]) {
+        send('item/agentMessage/delta',{itemId,delta})
+        if (split) mux.flushAll()
+      }
+      const items = [{type:'agentMessage',id:'a',text:'13'},{type:'agentMessage',id:'b',text:'2'}]
+      if (reverse) items.reverse()
+      send('turn/completed',{turn:{status:'completed',items}})
+      mux.emit({type:'result',requestId:'r',result:timeline.result,finalBlockId:timeline.finalBlockId,sessionId:'sid'})
+      assert.equal(timeline.result,items.at(-1).text)
+      assert.deepEqual(c.items.map(x=>[x.type,x.content]),[['commentary',items[0].text],['message',items[1].text]])
+    }
+  })
+}
+
+test('Codex keeps one answer when the same block continues across tools and a terminal snapshot', () => {
+  for (const staged of [false,true]) {
+    const c=conversation(staged)
+    const timeline=new CodexTimeline(context(c))
+    const send=(method,data)=>timeline.handle(method,{threadId:'sid',...data},'sid')
+    const tool={type:'commandExecution',id:'check',command:'echo'}
+    send('item/agentMessage/delta',{itemId:'same',delta:'前缀'})
+    send('item/started',{item:tool})
+    send('item/completed',{item:{...tool,status:'completed'}})
+    send('item/agentMessage/delta',{itemId:'same',delta:'后缀'})
+    send('turn/completed',{turn:{status:'completed',items:[{type:'agentMessage',id:'same',text:'前缀后缀'}]}})
+    c.send({type:'result',requestId:'r',result:timeline.result,finalBlockId:timeline.finalBlockId,sessionId:'sid'})
+    assert.deepEqual(c.items.map(i=>i.content || i.type),['tool','前缀后缀'])
+  }
+})
+
+test('Codex reusing a child for new work cannot let the old turn claim the next question', () => {
+  const stream=new CodexTimeline(context(conversation()))
+  const child={threadId:'worker'}
+  const belongs=(turnId,method)=>stream.belongsToTurn({...child,turnId},'root','root-turn',method)
+  stream.handle('thread/started',{thread:{id:'worker',parentThreadId:'root'}},'root')
+  assert.equal(belongs('first','turn/started'),true)
+  assert.equal(belongs('first'),true)
+  for (const [old,fresh] of [['first','second'],['second','third']]) {
+    const signal=stream.promptSignal('worker')
+    stream.handle('turn/completed',{...child,turn:{id:old,status:'completed'}},'root')
+    assert.equal(signal.aborted,true)
+    stream.handle('item/started',{threadId:'root',item:{id:'ask-'+fresh,type:'collabAgentToolCall',
+      tool:'sendInput',receiverThreadIds:['worker']}},'root')
+    assert.equal(belongs(old,'item/agentMessage/delta'),false)
+    assert.equal(belongs(old,'turn/started'),false)
+    assert.equal(belongs('first','turn/started'),false)
+    assert.equal(belongs('unknown','item/agentMessage/delta'),false)
+    assert.equal(belongs(old),false)
+    assert.equal(belongs(fresh),false)
+    assert.equal(belongs(fresh,'turn/started'),true)
+    assert.equal(belongs(fresh),true)
+    assert.equal(belongs(old),false)
+    assert.equal(stream.promptSignal('worker').aborted,false)
   }
 })

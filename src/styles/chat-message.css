@@ -218,9 +218,9 @@
   cursor: default;
 }
 
-/* 编辑卡片宽度约为会话栏一半，仍靠右（article 为 flex-end）；不撑宽 transcript，其它消息布局不变 */
+/* 窄窗口给重发提示和两个操作留出一整行，桌面仍约占会话栏的一半。 */
 .chat-message--user .chat-message__stack:has(.chat-message-edit) {
-  width: min(430px, 50%);
+  width: clamp(min(100%, 320px), 50%, 430px);
   max-width: 100%;
 }
 
@@ -242,6 +242,16 @@
   background: transparent;
   box-shadow: none;
   overflow-anchor: none;
+}
+
+.chat-message-edit small {
+  font-size: var(--text-sm);
+  line-height: 1.5;
+  color: var(--color-token-text-secondary);
+}
+
+.chat-message-edit small[role="alert"] {
+  color: var(--color-token-error-foreground);
 }
 
 .chat-message-edit textarea {
@@ -866,3 +876,17 @@
   min-height: 28px;
 }
 
+
+.chat-draft-comparison {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+}
+.chat-draft-comparison > p {
+  max-height: min(120px, 18vh);
+  overflow: auto;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  margin: 0;
+}
+.chat-draft-comparison strong { display: block; margin-bottom: 3px; }

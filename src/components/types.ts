@@ -279,6 +279,8 @@ export type ChatThinkingItem = {
 
 export type ChatCommentaryItem = {
   type: 'commentary'
+  /** In-flight association for interleaved CLI response blocks. */
+  blockId?: string
   id: string
   requestId?: string
   content: string

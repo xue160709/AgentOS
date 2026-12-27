@@ -35,6 +35,7 @@ export type ChatBrokerRun = ChatBrokerRequestRoute & {
   error?: ReturnType<typeof projectChatError>
   /** SDK's final answer, kept separate from the accumulated streaming transcript. */
   finalResult?: string
+  assistantMessageId?: string
 }
 
 export type ChatBrokerPrompt = ChatBrokerRequestRoute & {
@@ -86,7 +87,11 @@ export type ChatBrokerCoreOptions = {
   runExclusive?: <T>(operation: () => Promise<T> | T) => Promise<T>
 }
 
-type MutableRoute = ChatBrokerRequestRoute & { assistantMessageId?: string }
+type MutableRoute = Omit<ChatBrokerRequestRoute, 'developmentGeneration'> & {
+  developmentGeneration: number
+  assistantMessageId?: string
+  unsaved?: ChatState
+}
 
 /**
  * Main-owned 单一聊天引擎。Facade 只负责各自 scope 的读取/投影；队列、Runner、route、
@@ -97,6 +102,7 @@ export class ChatBrokerCore {
   private externalOperation: Promise<void> = Promise.resolve()
   private readonly adapters = new Map<ChatBrokerScopeKind, { token: symbol; adapter: ChatBrokerFacadeAdapter }>()
   private readonly runs = new Map<string, ChatBrokerRun>()
+  private readonly finished = new Set<string>()
   private readonly routes = new Map<string, MutableRoute>()
   // 无工具文本轮次由单独的 textTurn 执行。主窗口与独立窗口沿用同一个运行状态和停止入口。
   private readonly textTurns = new Map<string, AbortController>()
@@ -141,7 +147,13 @@ export class ChatBrokerCore {
 
   adoptRouteGeneration(scopeKind: ChatBrokerScopeKind, scopeId: string, generation: number): number {
     if (!Number.isSafeInteger(generation) || generation < 1) return this.routeGenerationOf(scopeKind, scopeId)
+    if (this.routeGenerationOf(scopeKind, scopeId) === generation) return generation
     this.routeGenerations.set(scopeKey(scopeKind, scopeId), generation)
+    for (const [id, route] of this.routes) {
+      if (route.scopeKind !== scopeKind || route.scopeId !== scopeId || route.routeGeneration === generation) continue
+      const run = this.runs.get(id)
+      if (run) void this.retire(route, run)
+    }
     return generation
   }
 
@@ -152,9 +164,11 @@ export class ChatBrokerCore {
   /** Reopen transfers still-active Runtime runs/prompts, while save/build callbacks keep their old operation fence. */
   rebaseDevelopmentGeneration(scopeKind: ChatBrokerScopeKind, scopeId: string, routeGeneration: number, fromGeneration: number, toGeneration: number): void {
     if (!Number.isSafeInteger(toGeneration) || toGeneration <= fromGeneration) return
-    for (const [requestId, route] of this.routes) {
+    for (const route of this.routes.values()) {
       if (route.scopeKind === scopeKind && route.scopeId === scopeId && route.routeGeneration === routeGeneration && route.developmentGeneration === fromGeneration) {
-        this.routes.set(requestId, { ...route, developmentGeneration: toGeneration })
+        // Reopening transfers ownership of the same registration, including
+        // reads and writes that have already started.
+        route.developmentGeneration = toGeneration
       }
     }
     for (const [requestId, run] of this.runs) {
@@ -181,7 +195,12 @@ export class ChatBrokerCore {
 
   runSnapshots(scopeKind: ChatBrokerScopeKind, scopeId: string): ChatBrokerRun[] {
     const generation = this.routeGenerationOf(scopeKind, scopeId)
-    return [...this.runs.values()].filter((run) => run.scopeKind === scopeKind && run.scopeId === scopeId && run.routeGeneration === generation)
+    const latest = new Map<string, ChatBrokerRun>()
+    for (const run of this.runs.values()) {
+      if (run.scopeKind === scopeKind && run.scopeId === scopeId && run.routeGeneration === generation)
+        latest.set(run.threadId, run)
+    }
+    return [...latest.values()]
   }
 
   promptSnapshots(scopeKind: ChatBrokerScopeKind, scopeId: string): ChatBrokerPrompt[] {
@@ -203,14 +222,22 @@ export class ChatBrokerCore {
         if (!(await adapter.onSubmitting(route, pendingRequestId, permissionMode))) throw new Error('chat-broker-submitting-route-rejected')
         submittingRegistered = true
       }
+      const current = () => route.routeGeneration === this.routeGenerationOf(route.scopeKind, route.scopeId)
+      if (!current()) throw new Error('chat-broker-stale-submission')
       const submitted = await this.options.runner.submit(payload)
       if (!submitted.requestId?.trim()) throw new Error('runner-request-id-invalid')
       acceptedRequestId = submitted.requestId
+      if (!current()) throw new Error('chat-broker-stale-receipt')
       this.runs.delete(pendingRequestId)
       this.runs.set(submitted.requestId, { ...route, requestId: submitted.requestId, phase: 'running' })
       this.routes.set(submitted.requestId, { ...route })
       const accepted = await adapter?.onAccepted?.(route, submitted.requestId, permissionMode, pendingRequestId)
       if (accepted === false) throw new Error('chat-broker-accepted-route-rejected')
+      if (!current()) {
+        // The registered route was already retired while onAccepted awaited.
+        acceptedRequestId = undefined
+        throw new Error('chat-broker-stale-acceptance')
+      }
       return { requestId: submitted.requestId }
     } catch (error) {
       if (acceptedRequestId) {
@@ -236,7 +263,7 @@ export class ChatBrokerCore {
         this.runs.delete(pendingRequestId)
       } else {
         // Project facade 未采用 Runtime authority hook，保持原有失败 snapshot 语义。
-        this.runs.set(pendingRequestId, {
+        this.complete({
           ...pending,
           phase: 'failed',
           finishedAt: this.now(),
@@ -264,13 +291,13 @@ export class ChatBrokerCore {
         // The stop button and a late model response can be queued in the same tick.
         await this.foldPublishedEvent(turn.signal.aborted ? {type:'cancelled', requestId:event.requestId} : event)
         const run = this.runs.get(event.requestId)
-        if (!run || !isTerminal(run.phase)) throw new Error('text-turn-interrupted')
+        if (!run || !isTerminal(run.phase) || run.error?.code === 'chat-save-failed') throw new Error('text-turn-interrupted')
       } finally {
         this.textTurns.delete(event.requestId)
         this.routes.delete(event.requestId)
         const run = this.runs.get(event.requestId)
         if (run && !isTerminal(run.phase)) {
-          this.runs.set(event.requestId, {...run, phase: 'failed', finishedAt: this.now()})
+          this.complete({...run, phase: 'failed', finishedAt: this.now()})
           await this.adapter('project')?.broadcast(run.scopeId)
         }
       }
@@ -282,7 +309,7 @@ export class ChatBrokerCore {
     const run = this.runs.get(requestId)
     if (!run || run.scopeKind !== 'project' || run.scopeId !== projectId || run.threadId !== threadId ||
       run.routeGeneration !== this.routeGenerationOf('project', projectId)) return
-    return { phase: run.phase, finalResult: run.finalResult, messageId: this.routes.get(requestId)?.assistantMessageId }
+    return { phase: run.phase, ...(run.error ? { error: run.error } : {}), finalResult: run.finalResult, messageId: run.assistantMessageId ?? this.routes.get(requestId)?.assistantMessageId }
   }
 
   async cancel(route: Pick<ChatBrokerRequestRoute, 'scopeKind' | 'scopeId' | 'threadId' | 'routeGeneration'> & { requestId: string }): Promise<boolean> {
@@ -314,7 +341,7 @@ export class ChatBrokerCore {
     ownerWebContentsId?: number
   }): Promise<'ok' | 'not-found' | 'stale' | 'not-owned' | 'failed'> {
     const prompt = this.prompts.get(input.promptId)
-    if (!prompt || prompt.scopeKind !== input.scopeKind || prompt.scopeId !== input.scopeId || prompt.threadId !== input.threadId || prompt.requestId !== input.requestId) return 'not-found'
+    if (input.response.permissionRequestId !== input.promptId || !prompt || prompt.scopeKind !== input.scopeKind || prompt.scopeId !== input.scopeId || prompt.threadId !== input.threadId || prompt.requestId !== input.requestId) return 'not-found'
     if (prompt.routeGeneration !== input.routeGeneration || prompt.developmentGeneration !== input.developmentGeneration || this.routeGenerationOf(input.scopeKind, input.scopeId) !== input.routeGeneration) return 'stale'
     if (prompt.ownerWebContentsId === undefined || prompt.ownerWebContentsId !== input.ownerWebContentsId) return 'not-owned'
     try {
@@ -322,17 +349,15 @@ export class ChatBrokerCore {
     } catch {
       return 'failed'
     }
-    this.prompts.delete(input.promptId)
-    this.promptOwners.delete(input.promptId)
-    const run = this.runs.get(input.requestId)
-    if (run && !isTerminal(run.phase)) this.runs.set(input.requestId, { ...run, phase: 'running' })
-    await this.adapter(input.scopeKind)?.onPromptResolved?.(prompt, input.requestId, input.promptId)
-    await this.adapter(input.scopeKind)?.broadcast(input.scopeId)
+    await this.resolvePrompt(prompt)
+    await this.notify(() => this.adapter(input.scopeKind)?.broadcast(input.scopeId))
     return 'ok'
   }
 
   publish(event: ClaudeChatEvent): void {
-    void this.enqueue(() => this.foldPublishedEvent(event)).catch(() => undefined)
+    void this.enqueue(() => this.foldPublishedEvent(event)).catch(() => {
+      console.warn('[chat-broker] could not process event', event.type)
+    })
   }
 
   unknownRequestCount(): number { return this.unknownRequests }
@@ -394,62 +419,154 @@ export class ChatBrokerCore {
     return this.adapters.get(scopeKind)?.adapter
   }
 
+  private async notify(listener: () => void | Promise<void>) {
+    try { await listener() } catch { console.warn('[chat-broker] status listener failed') }
+  }
+
+  private async resolvePrompt(prompt: ChatBrokerPrompt) {
+    const { promptId, requestId, scopeKind } = prompt
+    this.prompts.delete(promptId)
+    this.promptOwners.delete(promptId)
+    const run = this.runs.get(requestId)
+    if (run && !isTerminal(run.phase)) {
+      const next = [...this.prompts.values()].find(p => p.requestId === requestId)
+      const phase = !next ? 'running' : next.kind === 'question' ? 'waiting_answer' : 'waiting_permission'
+      this.runs.set(requestId, { ...run, phase })
+    }
+    await this.notify(() => this.adapter(scopeKind)?.onPromptResolved?.(prompt, requestId, promptId))
+  }
+
+  // 项目应用按 requestId 轮询短期结果。历史正文由 transcript 保存，事件路由只属于在途请求。
+  private complete(run: ChatBrokerRun) {
+    this.routes.delete(run.requestId)
+    this.runs.set(run.requestId, run)
+    this.finished.add(run.requestId)
+    while (this.finished.size > 64) {
+      const oldest = this.finished.values().next().value!
+      this.finished.delete(oldest)
+      this.runs.delete(oldest)
+    }
+  }
+
+  private async finishRun(route: MutableRoute, run: ChatBrokerRun, phase: 'failed' | 'cancelled' | 'succeeded',
+      error?: ChatBrokerRun['error'], finalResult?: string) {
+    const { requestId } = run
+    // Route retirement can finish first while a failed durable save is being staged.
+    if (this.routes.get(requestId) !== route) return
+    this.complete({ ...run, developmentGeneration:route.developmentGeneration, phase, error, finalResult,
+      assistantMessageId:route.assistantMessageId, finishedAt:this.now() })
+    const pending = [...this.prompts.values()].filter(prompt => prompt.requestId === requestId)
+    if (pending.length) await Promise.all(pending.map(prompt => this.resolvePrompt(prompt)))
+    if (!this.textTurns.has(requestId)) {
+      await this.notify(() => this.adapter(route.scopeKind)?.onTerminal?.(route, requestId, phase))
+    }
+  }
+
+  // Revoke routing and prompt ownership synchronously. A hung CLI must not
+  // keep the next window from using this thread or the same prompt id.
+  private async retire(route: MutableRoute, run: ChatBrokerRun, failed = false) {
+    if (this.routes.get(run.requestId) !== route) return
+    const text = this.textTurns.get(run.requestId)
+    const done = this.finishRun(route, run, failed ? 'failed' : 'cancelled',
+      failed ? projectChatError('chat-save-failed', '对话状态无法确认，请先核对记录。') : undefined)
+    if (text) {
+      this.textTurns.delete(run.requestId)
+      text.abort()
+    } else {
+      void this.notify(() => this.options.runner.cancel(run.requestId))
+    }
+    await done
+  }
+
   private async foldPublishedEvent(rawEvent: ClaudeChatEvent): Promise<void> {
-    const route = this.routes.get(rawEvent.requestId)
-    if (!route) { this.unknownRequests += 1; return }
+    const { requestId } = rawEvent
+    const route = this.routes.get(requestId)
+    if (!route) {
+      if (!this.finished.has(requestId)) this.unknownRequests++
+      return
+    }
     if (route.routeGeneration !== this.routeGenerationOf(route.scopeKind, route.scopeId)) return
-    const run = this.runs.get(rawEvent.requestId)
+    const run = this.runs.get(requestId)
     if (!run || isTerminal(run.phase)) return
     const adapter = this.adapter(route.scopeKind)
-    if (!adapter || !(await adapter.isRouteCurrent(route))) return
-    const event = adapter.filterEvent ? adapter.filterEvent(route, rawEvent) : rawEvent
-    if (!event) return
-    const thread = await adapter.readThread(route.scopeId, route.threadId)
-    if (!thread) return
-
+    const terminal = rawEvent.type === 'result' || rawEvent.type === 'error' || rawEvent.type === 'cancelled'
+    let event: ClaudeChatEvent | null
+    try {
+      if (!adapter || !(await adapter.isRouteCurrent(route))) {
+        if (this.routes.get(requestId) === route) await this.retire(route, run)
+        return
+      }
+      if (this.routes.get(requestId) !== route) return
+      event = adapter.filterEvent ? adapter.filterEvent(route, rawEvent) : rawEvent
+    } catch {
+      await this.retire(route, run, true)
+      if (adapter) await this.notify(() => adapter.broadcast(route.scopeId))
+      return
+    }
+    if (!event) {
+      if (terminal) await this.retire(route, run, true)
+      return
+    }
     if (event.type === 'ask_user_question' || event.type === 'permission_request') {
       const prompt = this.promptFromEvent(route, event)
+      if (this.prompts.has(prompt.promptId)) return
       let candidates: number[] = []
       try { candidates = validOwners(adapter.promptOwnerCandidates?.(route) ?? []) } catch { candidates = [] }
       this.promptOwners.set(prompt.promptId, candidates)
       this.prompts.set(prompt.promptId, { ...prompt, ownerWebContentsId: candidates[0] })
-      this.runs.set(event.requestId, { ...run, phase: event.type === 'ask_user_question' ? 'waiting_answer' : 'waiting_permission' })
-      await adapter.onPromptWaiting?.(route, event.requestId, prompt.promptId)
-      await adapter.broadcast(route.scopeId)
+      this.runs.set(requestId, { ...run, developmentGeneration:route.developmentGeneration, phase: event.type === 'ask_user_question' ? 'waiting_answer' : 'waiting_permission' })
+      await this.notify(() => adapter.onPromptWaiting?.(route, requestId, prompt.promptId))
+      await this.notify(() => adapter.broadcast(route.scopeId))
+      return
+    }
+    if (event.type === 'tool_done' && event.permissionOnly && event.permissionRequestId) {
+      const prompt = this.prompts.get(event.permissionRequestId)
+      if (prompt?.requestId === requestId && prompt.payload.toolUseId === event.toolUseId) await this.resolvePrompt(prompt)
+    }
+    const now = this.now()
+    const context = { now, assistantMessageId:route.assistantMessageId, requestStartedAt:run.startedAt }
+    let chatState: ChatState | undefined
+    try {
+      const thread = await adapter.readThread(route.scopeId, route.threadId)
+      if (!thread) throw new Error('missing-thread')
+      if (this.routes.get(requestId) !== route) return
+      chatState = foldChatRunEvent(route.unsaved ?? thread.chatState, event, context)
+      if (event.type === 'result' && this.textTurns.has(requestId)) {
+        // Text adapters can revise or trim their preview. The final public answer is authoritative.
+        chatState.sessionId = undefined
+        chatState.items = chatState.items.map(item =>
+          item.type === 'message' && item.role === 'assistant' && item.id === 'assistant-' + requestId
+            ? { ...item, content:event.result } : item)
+      }
+      if (event.type === 'assistant_delta') route.assistantMessageId = event.messageId
+      const saved = await adapter.saveThreadChatState(route.scopeId, route.threadId, chatState, now, { durable:terminal })
+      if (this.routes.get(requestId) !== route) return
+      if (!saved) throw new Error('thread-not-saved')
+      route.unsaved = undefined
+    } catch {
+      if (this.routes.get(requestId) !== route) return
+      if (!terminal) {
+        // 保留尚未折入存储的分块，下一帧在它之上继续，不能因暂时写盘失败跳过内容。
+        if (chatState) route.unsaved = chatState
+        await this.notify(() => adapter.broadcast(route.scopeId))
+        return
+      }
+      const error = projectChatError('chat-save-failed', '本轮记录未能保存。请先复制需要的内容，检查磁盘空间，再核对已完成的操作。')
+      if (chatState && this.routes.get(requestId) === route) {
+        const failed = foldChatRunEvent(chatState, { type:'error', requestId, code:error.code, message:error.message }, context)
+        try {
+          await adapter.saveThreadChatState(route.scopeId, route.threadId, failed, now, { durable:false })
+        } catch { /* 即使临时投影也不可用，仍须释放确认项、运行锁与编辑协调器。 */ }
+      }
+      await this.finishRun(route, run, 'failed', error)
+      await this.notify(() => adapter.broadcast(route.scopeId))
       return
     }
 
-    const now = this.now()
-    const chatState = foldChatRunEvent(thread.chatState, event, { now, assistantMessageId: route.assistantMessageId, requestStartedAt: run.startedAt })
-    // Text adapters can revise or trim their preview. The final public answer is authoritative.
-    if (event.type === 'result' && this.textTurns.has(event.requestId)) {
-      chatState.sessionId = undefined
-      chatState.items = chatState.items.map(item =>
-        item.type === 'message' && item.role === 'assistant' && item.id === 'assistant-' + event.requestId
-          ? { ...item, content:event.result } : item)
-    }
-    if (event.type === 'assistant_delta') route.assistantMessageId = event.messageId
-    const terminalEvent = event.type === 'result' || event.type === 'error' || event.type === 'cancelled'
-    if (!(await adapter.saveThreadChatState(route.scopeId, route.threadId, chatState, now, { durable: terminalEvent }))) return
-
-    if (terminalEvent) {
-      const phase = event.type === 'result' ? 'succeeded' : event.type === 'error' ? 'failed' : 'cancelled'
-      this.runs.set(event.requestId, {
-        ...run,
-        phase,
-        finishedAt: now,
-        ...(event.type === 'result' ? { finalResult: event.result } : {}),
-        error: event.type === 'error' ? projectChatError('internal-error', 'Run failed.') : undefined,
-      })
-      for (const [promptId, prompt] of this.prompts) {
-        if (prompt.requestId !== event.requestId) continue
-        this.prompts.delete(promptId)
-        this.promptOwners.delete(promptId)
-        await adapter.onPromptResolved?.(prompt, event.requestId, promptId)
-      }
-      if (!this.textTurns.has(event.requestId)) await adapter.onTerminal?.(route, event.requestId, phase)
-    }
-    await adapter.broadcast(route.scopeId)
+    if (event.type === 'result') await this.finishRun(route, run, 'succeeded', undefined, event.result)
+    if (event.type === 'cancelled') await this.finishRun(route, run, 'cancelled')
+    if (event.type === 'error') await this.finishRun(route, run, 'failed', projectChatError('internal-error', 'Run failed.'))
+    await this.notify(() => adapter.broadcast(route.scopeId))
   }
 
   private promptFromEvent(route: ChatBrokerRequestRoute, event: Extract<ClaudeChatEvent, { type: 'ask_user_question' | 'permission_request' }>): ChatBrokerPrompt {

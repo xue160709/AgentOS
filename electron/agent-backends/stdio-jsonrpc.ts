@@ -5,6 +5,9 @@
  */
 
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
+import { closeCliProcess, DIAGNOSTIC_LIMIT, watchCliProcess } from './cli-process'
+import { waitAtMost } from '../shutdown'
+import { preview } from './timeline'
 import { cliInvocation, buildCliExecutableEnv, type EnvRecord } from './cli-env'
 
 export type JsonRpcId = string | number
@@ -85,20 +88,17 @@ export class StdioJsonRpcClient {
   private readonly killGraceMs: number
   private readonly pending = new Map<string, PendingRequest>()
   private readonly stderrLines: string[] = []
-  private readonly maxStderrLines = 80
+  private readonly maxStderrLines = 12
   private readonly onNotification?: StdioJsonRpcClientOptions['onNotification']
   private readonly onServerRequest?: StdioJsonRpcClientOptions['onServerRequest']
   private readonly onStderrLine?: StdioJsonRpcClientOptions['onStderrLine']
   private readonly onExit?: StdioJsonRpcClientOptions['onExit']
 
-  private stdoutBuffer = ''
-  private stderrBuffer = ''
   private nextId = 1
   private closing?: Promise<void>
   private readonly replies = new Set<Promise<void>>()
   private closed = false
   private exited = false
-  private exitPromiseResolve?: () => void
   private readonly exitPromise: Promise<void>
 
   constructor(options: StdioJsonRpcClientOptions) {
@@ -108,10 +108,6 @@ export class StdioJsonRpcClient {
     this.onServerRequest = options.onServerRequest
     this.onStderrLine = options.onStderrLine
     this.onExit = options.onExit
-
-    this.exitPromise = new Promise<void>((resolve) => {
-      this.exitPromiseResolve = resolve
-    })
 
     const env = buildCliExecutableEnv(options.env ?? process.env)
     const launch = cliInvocation(options.command, options.args)
@@ -124,30 +120,30 @@ export class StdioJsonRpcClient {
 
     activeClients.add(this)
 
-    // 对端退出时 stdin 可能在 write 回调之外触发 EPIPE。
-    this.child.stdin.on('error', (error) => this.failAllPending(error))
-    this.child.stdout.setEncoding('utf8')
-    this.child.stdout.on('data', (chunk: string) => this.handleStdoutChunk(chunk))
-
-    this.child.stderr.setEncoding('utf8')
-    this.child.stderr.on('data', (chunk: string) => this.handleStderrChunk(chunk))
-
-    this.child.on('error', (error) => {
-      this.failAllPending(error instanceof Error ? error : new Error(String(error)))
-      this.markExited(null, null)
+    this.exitPromise = watchCliProcess(this.child, {
+      output: line => this.handleStdoutLine(line),
+      diagnostic: line => {
+        const safe = preview(line, DIAGNOSTIC_LIMIT)
+        this.stderrLines.push(safe)
+        if (this.stderrLines.length > this.maxStderrLines) this.stderrLines.shift()
+        this.onStderrLine?.(safe)
+      },
+      failed: error => this.breakTransport(error),
+    }).then(() => {
+      this.exited = true
+      activeClients.delete(this)
+      if (!this.closing && !this.closed) this.breakTransport(new Error('工具意外退出，请检查已收到的内容。'))
     })
+  }
 
-    this.child.on('close', (code, signal) => {
-      const reason = this.closed
-        ? new Error('CLI process closed')
-        : new Error(
-            `CLI process exited unexpectedly (code=${code ?? 'null'}, signal=${signal ?? 'null'})${
-              this.getStderrSummary() ? `: ${this.getStderrSummary()}` : ''
-            }`,
-          )
-      this.failAllPending(reason)
-      this.markExited(code, signal)
-    })
+  private breakTransport(error: Error) {
+    if (this.closed || this.closing) return
+    this.closed = true
+    this.failAllPending(error)
+    try {
+      this.onExit?.({code:this.child.exitCode, signal:this.child.signalCode, stderr:this.getStderrSummary()})
+    } catch { /* 外部观察者不能阻止进程回收 */ }
+    if (!this.exited) void this.close()
   }
 
   get pid(): number | undefined {
@@ -159,7 +155,7 @@ export class StdioJsonRpcClient {
   }
 
   getStderrSummary(): string {
-    return this.stderrLines.slice(-12).join('\n').trim()
+    return this.stderrLines.join('\n').slice(-DIAGNOSTIC_LIMIT).trim()
   }
 
   waitForExit(): Promise<void> {
@@ -169,9 +165,14 @@ export class StdioJsonRpcClient {
   request<T = unknown>(
     method: string,
     params?: unknown,
-    options: { timeoutMs?: number; signal?: AbortSignal } = {},
+    options: {
+      timeoutMs?: number
+      signal?: AbortSignal
+      /** 与响应同一批到达的通知必须看到最新的接单状态，不能等下一次微任务。失败时传 undefined。 */
+      onResponse?: (value: T | undefined) => void
+    } = {},
   ): Promise<T> {
-    if (this.closed || this.exited) {
+    if (this.closing || this.closed || this.exited) {
       return Promise.reject(new Error(`Cannot send JSON-RPC request "${method}": transport is closed`))
     }
     if (options.signal?.aborted) {
@@ -193,10 +194,14 @@ export class StdioJsonRpcClient {
         method,
         resolve: (value) => {
           cleanupAbort()
-          resolve(value as T)
+          try {
+            options.onResponse?.(value as T)
+            resolve(value as T)
+          } catch (error) { reject(error) }
         },
         reject: (error) => {
           cleanupAbort()
+          try { options.onResponse?.(undefined) } catch { /* 保留原始请求错误 */ }
           reject(error)
         },
       }
@@ -242,7 +247,7 @@ export class StdioJsonRpcClient {
   }
 
   notify(method: string, params?: unknown): Promise<void> {
-    if (this.closed || this.exited) return Promise.resolve()
+    if (this.closing || this.closed || this.exited) return Promise.resolve()
     return this.writeMessage({
       jsonrpc: '2.0',
       method,
@@ -260,63 +265,10 @@ export class StdioJsonRpcClient {
   private async closeTransport(): Promise<void> {
     // 取消触发的审批答复仍需经过 Promise 队列。给已收到的请求一次有界写回机会。
     const drainingReplies = this.replies.size > 0
-    if (drainingReplies && !this.exited) {
-      await Promise.race([Promise.allSettled([...this.replies]), new Promise(resolve => setTimeout(resolve, 350))])
-    }
-    if (this.closed && this.exited) return
+    if (drainingReplies && !this.exited) await waitAtMost(Promise.allSettled(this.replies), 350)
     this.closed = true
     this.failAllPending(new Error('CLI JSON-RPC client closed'))
-
-    if (this.exited) {
-      activeClients.delete(this)
-      return
-    }
-
-    try {
-      this.child.stdin.end()
-    } catch {
-      // ignore
-    }
-
-    // 写入管道不代表对端已处理审批。给正在收尾的请求留出读取最后一行和 EOF 的时间。
-    const eofGraceMs = drainingReplies ? 1_000 : 100
-    await new Promise<void>((resolve) => {
-      const timer = setTimeout(resolve, eofGraceMs)
-      void this.exitPromise.then(() => {
-        clearTimeout(timer)
-        resolve()
-      })
-    })
-    if (this.exited) return
-    try {
-      this.child.kill('SIGTERM')
-    } catch {
-      // ignore
-    }
-
-    await new Promise<void>((resolve) => {
-      let settled = false
-      const done = () => {
-        if (settled) return
-        settled = true
-        clearTimeout(killTimer)
-        resolve()
-      }
-
-      const killTimer = setTimeout(() => {
-        if (!this.exited) {
-          try {
-            this.child.kill('SIGKILL')
-          } catch {
-            // ignore
-          }
-        }
-        done()
-      }, this.killGraceMs)
-
-      void this.exitPromise.then(done)
-    })
-
+    if (!this.exited) await closeCliProcess(this.child, this.exitPromise, drainingReplies ? 1000 : 100, this.killGraceMs)
     activeClients.delete(this)
   }
 
@@ -334,20 +286,8 @@ export class StdioJsonRpcClient {
     })
   }
 
-  private handleStdoutChunk(chunk: string): void {
-    this.stdoutBuffer += chunk
-    let newlineIndex = this.stdoutBuffer.indexOf('\n')
-    while (newlineIndex !== -1) {
-      const rawLine = this.stdoutBuffer.slice(0, newlineIndex).replace(/\r$/, '').trim()
-      this.stdoutBuffer = this.stdoutBuffer.slice(newlineIndex + 1)
-      if (rawLine) {
-        this.handleStdoutLine(rawLine)
-      }
-      newlineIndex = this.stdoutBuffer.indexOf('\n')
-    }
-  }
-
   private handleStdoutLine(line: string): void {
+    if (this.closed || this.closing) return
     let parsed: unknown
     try {
       parsed = JSON.parse(line)
@@ -358,7 +298,8 @@ export class StdioJsonRpcClient {
     if (!parsed || typeof parsed !== 'object') return
     const msg = parsed as Record<string, unknown>
 
-    const hasId = msg.id !== undefined && msg.id !== null
+    const hasId = typeof msg.id === 'string' || typeof msg.id === 'number'
+    if (!hasId && msg.id != null) return
     const hasMethod = typeof msg.method === 'string' && msg.method.length > 0
 
     // 1. 服务端响应客户端请求
@@ -368,13 +309,15 @@ export class StdioJsonRpcClient {
       if (!pending) return
       this.pending.delete(key)
       if (pending.timer) clearTimeout(pending.timer)
-      if (msg.error && typeof msg.error === 'object') {
+      if (msg.error && typeof msg.error === 'object' && !Array.isArray(msg.error) && !('result' in msg)) {
         const errObj = msg.error as Record<string, unknown>
         const code = typeof errObj.code === 'number' ? errObj.code : -32000
         const message = typeof errObj.message === 'string' ? errObj.message : 'JSON-RPC error'
         pending.reject(new StdioJsonRpcError(code, message, errObj.data))
-      } else {
+      } else if ('result' in msg && msg.error == null) {
         pending.resolve(msg.result)
+      } else {
+        pending.reject(new Error('工具返回了无效的响应，请检查工具版本。'))
       }
       return
     }
@@ -393,7 +336,8 @@ export class StdioJsonRpcClient {
 
     // 3. 服务端通知（实时流式事件）
     if (hasMethod && this.onNotification) {
-      void Promise.resolve(this.onNotification(msg.method as string, msg.params)).catch(() => undefined)
+      void Promise.resolve(this.onNotification(msg.method as string, msg.params))
+        .catch(() => this.breakTransport(new Error('工具消息处理失败。')))
     }
   }
 
@@ -425,23 +369,6 @@ export class StdioJsonRpcClient {
     }
   }
 
-  private handleStderrChunk(chunk: string): void {
-    this.stderrBuffer += chunk
-    let newlineIndex = this.stderrBuffer.indexOf('\n')
-    while (newlineIndex !== -1) {
-      const line = this.stderrBuffer.slice(0, newlineIndex).replace(/\r$/, '')
-      this.stderrBuffer = this.stderrBuffer.slice(newlineIndex + 1)
-      if (line.trim()) {
-        this.stderrLines.push(line)
-        if (this.stderrLines.length > this.maxStderrLines) {
-          this.stderrLines.shift()
-        }
-        this.onStderrLine?.(line)
-      }
-      newlineIndex = this.stderrBuffer.indexOf('\n')
-    }
-  }
-
   private failAllPending(error: Error): void {
     for (const [key, entry] of this.pending.entries()) {
       this.pending.delete(key)
@@ -450,11 +377,4 @@ export class StdioJsonRpcClient {
     }
   }
 
-  private markExited(code: number | null, signal: NodeJS.Signals | null): void {
-    if (this.exited) return
-    this.exited = true
-    activeClients.delete(this)
-    this.exitPromiseResolve?.()
-    if (!this.closing && !this.closed) this.onExit?.({ code, signal, stderr: this.getStderrSummary() })
-  }
 }

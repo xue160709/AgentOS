@@ -818,3 +818,154 @@ test('project pages preserve legacy site identities, titles, trust, threads and 
     }
   })
 })
+
+test('恢复身份损坏的助手只保留可见历史，摘要、会话和撤回操作一起失效', () => {
+  const { normalizeChatWorkspaceState } = loadTsModule(resolve(testDir, '../src/chat-workspace-persistence.ts'))
+  const general = { participants:[previousBot] }
+  for (const bot of [{}, {...general,active:''}, {...general,sessionStamp:'lost'}, {...general,active:botRef},
+    {...general,active:botRef,sessionStamp:' '}, general]) {
+    const original = botWorkspace()
+    const thread = original.threads[0]
+    thread.bot = bot
+    thread.chatState.items.push({type:'context_compaction',id:'handoff-secret',summary:'PRIVATE',status:'done'},
+      {type:'file_diff',id:'diff',changeSetId:'change',checkpointId:'OLD',rewindable:true,files:[]})
+    const chat = normalizeChatWorkspaceState(original).threads.find(t => t.id === 'chat').chatState
+    const valid = bot === general
+    assert.equal(chat.items[1].content, '以往建议')
+    assert.equal(chat.sessionId, valid ? 'project-handle' : undefined)
+    assert.equal(chat.items.at(-2).summary, valid ? 'PRIVATE' : undefined)
+    assert.equal(chat.items.at(-1).checkpointId, valid ? 'OLD' : undefined)
+    assert.equal(chat.items.at(-1).rewindable, valid)
+  }
+})
+
+test('双介质写失败不会改写上一次 SQLite 引用，成功后才替换，未修改的线程复用原文件', {skip:!hasSqlite()}, async () => {
+  const { ChatWorkspaceStore } = loadChatWorkspaceStore()
+  await withTempUserData(async dir => {
+    const store = new ChatWorkspaceStore(dir)
+    const state = rev => {
+      const a = createThread('thread-old',100)
+      a.chatState.items[0].content = '正文'+rev
+      a.chatState.sessionId = 'session'+rev
+      return {...createWorkspaceState({threads:[a,createThread('b',200)]}),workspaceRevision:rev}
+    }
+    const sql = statement => execFileSync('sqlite3',[join(dir,'chat-workspace.sqlite'),statement],{encoding:'utf8'}).trim()
+    const paths = () => sql('SELECT rollout_path FROM threads ORDER BY id;').split('\n')
+    await store.save(state(1))
+    const [unchanged,old] = paths()
+    const before = readFileSync(old,'utf8')
+    const other = new ChatWorkspaceStore(dir)
+    other.saveDatabaseIndex = () => false
+    other.saveJsonSnapshot = async () => false
+    await assert.rejects(other.save(state(2)), /workspace-save-failed/)
+    assert.equal(readFileSync(old,'utf8'),before)
+    await rm(join(dir,'chat-workspace.json'))
+    const restored = new ChatWorkspaceStore(dir).read()
+    const chat = restored.threads.find(t => t.id === 'thread-old').chatState
+    assert.equal(restored.workspaceRevision,1)
+    assert.equal(chat.sessionId,'session1')
+    assert.equal(chat.items[0].content,'正文1')
+    await store.save(state(3))
+    const [same,replaced] = paths()
+    assert.equal(same,unchanged)
+    assert.notEqual(replaced,old)
+    assert.ok(!existsSync(old) && existsSync(replaced) && existsSync(same))
+  })
+})
+
+test('项目暂存写入中断后，新窗口仍可见前缀，下一次提交包含完整文本', async () => {
+  const { ChatWorkspaceStore } = loadChatWorkspaceStore()
+  await withTempUserData(async dir => {
+    const store = new ChatWorkspaceStore(dir,{durableFlushDelayMs:60_000})
+    store.sqliteAvailable = false
+    await store.save({...createWorkspaceState(),workspaceRevision:1})
+    const partial = createWorkspaceState()
+    partial.threads[0].chatState.items[0].content = '前半'
+    store.stage({...partial,workspaceRevision:2})
+    const save = store.saveJsonSnapshot.bind(store)
+    store.saveJsonSnapshot = async () => false
+    await assert.rejects(store.flushPending(),/workspace-save-failed/)
+    assert.equal(store.hasPendingDurableWrite(),true)
+    assert.equal(store.read().threads[0].chatState.items[0].content,'前半')
+    const edited = structuredClone(store.current())
+    edited.threads[0].chatState.items[0].content = '未提交编辑'
+    await assert.rejects(store.save(edited),/workspace-save-failed/)
+    assert.equal(store.read().threads[0].chatState.items[0].content,'前半')
+    store.saveJsonSnapshot = save
+    const final = structuredClone(store.read())
+    final.threads[0].chatState.items[0].content += '后半'
+    await store.save({...final,workspaceRevision:3})
+    assert.equal(store.hasPendingDurableWrite(),false)
+    assert.equal(new ChatWorkspaceStore(dir).read().threads[0].chatState.items[0].content,'前半后半')
+  })
+})
+
+test('项目的正文目录不可写时仍可用独立 JSON 恢复，Bot 的任务列表也能单从 SQLite 恢复',async () => {
+  const {ChatWorkspaceStore} = loadChatWorkspaceStore()
+  await withTempUserData(async dir => {
+    await writeFile(join(dir,'chat-sessions'),'unavailable')
+    const store = new ChatWorkspaceStore(dir)
+    await store.save(createWorkspaceState())
+    assert.equal(new ChatWorkspaceStore(dir).read().activeThreadId,'thread-old')
+  })
+  if (!hasSqlite()) return
+  await withTempUserData(async dir => {
+    const state = botWorkspace()
+    state.threads[0].chatState.tasks = {requestId:'req',updatedAt:2,items:[{id:'1',subject:'任务',status:'in_progress',activeForm:'正在整理'}]}
+    await new ChatWorkspaceStore(dir).save(state)
+    await rm(join(dir,'chat-workspace.json'))
+    const chat = new ChatWorkspaceStore(dir).read().threads.find(t=>t.id === 'chat').chatState
+    assert.equal(chat.tasks.items[0].subject,'任务')
+    assert.equal(chat.tasks.items[0].status,'pending')
+    assert.equal(chat.tasks.items[0].activeForm,undefined)
+    assert.equal(chat.sessionId,'project-handle')
+  })
+})
+
+test('SQLite 事务中途报错应回滚整批修改，保留上次可恢复索引', {skip:!hasSqlite()},async () => {
+  const {ChatWorkspaceStore} = loadChatWorkspaceStore()
+  await withTempUserData(async dir => {
+    const store = new ChatWorkspaceStore(dir)
+    const sql = statement => execFileSync('sqlite3',[join(dir,'chat-workspace.sqlite'),statement],{encoding:'utf8'}).trim()
+    await store.save({...createWorkspaceState(),workspaceRevision:1})
+    sql("CREATE TRIGGER fail_thread BEFORE INSERT ON threads BEGIN SELECT RAISE(ABORT,'test'); END;")
+    store.saveJsonSnapshot = async () => false
+    await assert.rejects(store.save({...createWorkspaceState(),workspaceRevision:2}))
+    assert.equal(sql('SELECT workspace_revision FROM workspace_meta'),'1')
+    assert.equal(sql('SELECT count(*) FROM threads'),'1')
+  })
+})
+
+test('分块逐次暂存和写盘后，重开仍是正确的阶段说明与最终答复', async () => {
+  const {ChatWorkspaceStore}=loadChatWorkspaceStore()
+  const {foldChatRunEvent}=loadTsModule(resolve(testDir,'../src/project-chat-reducer.ts'))
+  for (const finalBlockId of ['a','b']) await withTempUserData(async dir=>{
+    const store=new ChatWorkspaceStore(dir,{durableFlushDelayMs:60000})
+    const context={assistantMessageId:'assistant-r',now:200,requestStartedAt:100}
+    let state=await store.save({...createWorkspaceState(),workspaceRevision:1})
+    const fold=event=>{
+      const thread=state.threads[0]
+      const chatState=foldChatRunEvent(thread.chatState,{requestId:'r',...event},context)
+      return {...state,workspaceRevision:state.workspaceRevision+1,threads:[{...thread,chatState}]}
+    }
+    for(const [blockId,text] of [['a','准备'],['b','结论'],['a','补充']]) {
+      state=store.stage(fold({type:'assistant_delta',messageId:'assistant-r',blockId,text}))
+      await store.flushPending()
+      state=store.read()
+    }
+    const result=finalBlockId==='a'?'准备补充':'结论'
+    await store.save(fold({type:'result',result,sessionId:'s',finalBlockId}))
+    const check=()=>{
+      const items=new ChatWorkspaceStore(dir).read().threads[0].chatState.items
+      assert.deepEqual(items.slice(1).map(item=>[item.type,item.content]),[
+        ['commentary',finalBlockId==='a'?'结论':'准备补充'],['message',result],
+      ])
+      assert.equal(items.at(-1).status,'done')
+    }
+    check()
+    if (hasSqlite()) {
+      await rm(join(dir,'chat-workspace.json'))
+      check()
+    }
+  })
+})

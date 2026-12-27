@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import path from 'node:path'
-import { attachmentMetadata } from '../src/chat-preflight'
+import { attachmentMetadata, changedEditHint, editRequiresDraft, guardEdit } from '../src/chat-preflight'
 import { buildHandoffContext } from '../src/chat-handoff'
 import { implicitBackendSwitch, resolveBackendId, sameModelPick, sameModelTarget } from '../src/model-pick'
 import type { ClaudeChatEvent, ClaudePermissionMode } from '../src/claude-chat-types'
@@ -35,11 +35,13 @@ import {
   type SubmitRuntimeChatRunInput,
 } from '../src/runtime-development-contract'
 import { ChatBrokerCore, type ChatBrokerPrompt, type ChatBrokerRequestRoute, type ChatBrokerRun } from './chat-broker-core'
-import { projectChatTranscriptItem } from './project-chat-broker'
+import { projectChatTasks, projectChatTranscriptItem } from './project-chat-broker'
 import type { RuntimeDevelopmentCoordinator, RuntimeDevelopmentAuthority } from './runtime-development-coordinator'
 
 export type RuntimeChatStore = {
   read(): RuntimeDevelopmentWorkspace
+  current?(): RuntimeDevelopmentWorkspace | null
+  stage?(input: unknown, expectedRevision: number): RuntimeDevelopmentWorkspace
   save(input: unknown, expectedRevision?: number): Promise<RuntimeDevelopmentWorkspace>
 }
 
@@ -83,14 +85,17 @@ export class RuntimeChatBroker {
     this.broadcast = options.broadcast ?? (() => undefined)
     this.unregisterCoreFacade = options.core.registerFacade('runtime', {
       readThread: (scopeId, threadId) => {
-        const thread = this.thread(this.options.store.read(), scopeId as RuntimeScopeId, threadId)
+        const thread = this.thread(this.projection(), scopeId as RuntimeScopeId, threadId)
         return thread ? { chatState: thread.chatState } : null
       },
-      saveThreadChatState: async (scopeId, threadId, chatState, updatedAt) => {
-        const state = this.options.store.read()
+      saveThreadChatState: async (scopeId, threadId, chatState, updatedAt, options) => {
+        const state = this.projection()
         const thread = this.thread(state, scopeId as RuntimeScopeId, threadId)
         if (!thread) return false
-        await this.options.store.save({ ...state, runtimeDevelopmentThreads: state.runtimeDevelopmentThreads.map((candidate) => candidate.id === thread.id ? { ...candidate, updatedAt, chatState } : candidate) }, state.runtimeThreadRevision)
+        const next = { ...state, runtimeDevelopmentThreads: state.runtimeDevelopmentThreads.map(candidate =>
+          candidate.id === thread.id ? { ...candidate, updatedAt, chatState } : candidate) }
+        if (options?.durable === false && this.options.store.stage) this.options.store.stage(next, state.runtimeThreadRevision)
+        else await this.options.store.save(next, state.runtimeThreadRevision)
         return true
       },
       broadcast: (scopeId) => this.broadcastSnapshot(scopeId as RuntimeScopeId),
@@ -159,15 +164,8 @@ export class RuntimeChatBroker {
     })
   }
 
-  async submitRun(authority: RuntimeChatAuthority, input: SubmitRuntimeChatRunInput, context?: CreationContext): Promise<ProjectChatResult<{ requestId: string }>> {
-    if (this.options.prepare) {
-      const pick = input.modelPick ?? this.thread(this.options.store.read(), authority.runtimeScopeId, input.threadId)?.chatState.modelPick
-      if (pick?.backendId === 'deepseek-harness') {
-        const issue = this.options.preflight?.({ ...input, modelPick: pick }) ?? await this.options.prepare(pick)
-        if (issue) return this.fail('invalid-argument', issue)
-      }
-    }
-    return this.options.core.enqueue(() => this.submit(authority, input, context))
+  submitRun(authority: RuntimeChatAuthority, input: SubmitRuntimeChatRunInput, context?: CreationContext): Promise<ProjectChatResult<{ requestId: string }>> {
+    return this.enqueueRun(authority, input, (state, thread, scope) => this.submit(authority, input, state, thread, scope, context))
   }
 
   forkThread(authority: RuntimeChatAuthority, input: ForkRuntimeChatThreadInput): Promise<ProjectChatResult<{ threadId: string; runtimeThreadRevision: number }>> {
@@ -177,7 +175,7 @@ export class RuntimeChatBroker {
       if (!thread) return this.fail('thread-not-found', 'Thread not found.')
       const index = thread.chatState.items.findIndex((item) => item.type === 'message' && item.id === input.messageId)
       if (index < 0) return this.fail('invalid-argument', 'Message was not found.')
-      const now = this.now(); const fork: RuntimeDevelopmentThread = { ...thread, id: this.createId('runtime-thread'), createdAt: now, updatedAt: now, pinnedAt: undefined, archivedAt: undefined, creationSource: { kind: 'user' }, chatState: { ...thread.chatState, sessionId: undefined, items: structuredClone(thread.chatState.items.slice(0, index + 1)) } }
+      const now = this.now(); const fork: RuntimeDevelopmentThread = { ...thread, id: this.createId('runtime-thread'), createdAt: now, updatedAt: now, pinnedAt: undefined, archivedAt: undefined, creationSource: { kind: 'user' }, chatState: { ...thread.chatState, sessionId: undefined, sessionBackendId: undefined, tasks: undefined, items: structuredClone(thread.chatState.items.slice(0, index + 1)) } }
       const saved = await this.options.store.save({ ...state, runtimeDevelopmentThreads: [fork, ...state.runtimeDevelopmentThreads] }, state.runtimeThreadRevision)
       this.broadcastSnapshot(authority.runtimeScopeId)
       return { ok: true, value: { threadId: fork.id, runtimeThreadRevision: saved.runtimeThreadRevision } }
@@ -185,10 +183,7 @@ export class RuntimeChatBroker {
   }
 
   editAndSubmitRun(authority: RuntimeChatAuthority, input: EditAndSubmitRuntimeChatRunInput): Promise<ProjectChatResult<{ requestId: string }>> {
-    return this.options.core.enqueue(async () => {
-      const authorized = this.authorize(authority, true); if (!authorized.ok) return authorized
-      const state = this.options.store.read(); const thread = this.thread(state, authority.runtimeScopeId, input.threadId)
-      if (!thread || thread.archivedAt) return this.fail('thread-not-found', 'Thread not found.')
+    return this.enqueueRun(authority, input, async (state, thread, scope) => {
       if (this.busy(authority.runtimeScopeId, thread.id)) return this.fail('thread-busy', 'Thread already has an active run.')
       if (implicitBackendSwitch(thread.chatState, input.modelPick)) return this.fail('invalid-argument', '请先在原 Claude 线程中确认新的后端和模型。')
       const issue = this.options.preflight?.({ modelPick: input.modelPick ?? thread.chatState.modelPick, text: input.text })
@@ -196,15 +191,20 @@ export class RuntimeChatBroker {
       if (this.options.preflight && input.modelPick && thread.chatState.modelPick && !sameModelPick(input.modelPick, thread.chatState.modelPick)) return this.fail('invalid-argument', '请先确认线程模型。')
       const index = thread.chatState.items.findIndex((item) => item.type === 'message' && item.role === 'user' && item.id === input.messageId)
       const text = input.text.trim(); if (index < 0 || !text) return this.fail('invalid-argument', 'User message is invalid.')
-      try { await this.options.core.resetThread(thread.id) } catch { return this.fail('internal-error', 'Unable to reset the thread.') }
-      const now = this.now(); const items = thread.chatState.items.slice(0, index + 1); const message = items[index]
+      const message = thread.chatState.items[index]
       if (message.type !== 'message') return this.fail('invalid-argument', 'User message is invalid.')
+      if (editRequiresDraft(message)) return this.fail('invalid-argument', '这条消息带有附件或引用资料，请在输入框重新选择后发送。')
+      try { await this.options.core.resetThread(thread.id) } catch { return this.fail('internal-error', 'Unable to reset the thread.') }
+      const allowed = this.authorizeSubmission(authority)
+      if (!allowed.ok) return allowed
+      const now = this.now(); const items = thread.chatState.items.slice(0, index + 1)
       items[index] = { ...message, content: text, status: 'done', completedAt: now }
       const modelPick = input.modelPick ?? thread.chatState.modelPick
-      const edited = { ...thread, updatedAt: now, chatState: { ...thread.chatState, cwd: authorized.scope.cwd, sessionId: undefined, sessionBackendId: undefined, model: modelPick?.anthropicModel ?? thread.chatState.model, modelPick, items } }
-      await this.options.store.save({ ...state, runtimeDevelopmentThreads: state.runtimeDevelopmentThreads.map((candidate) => candidate.id === thread.id ? edited : candidate) }, state.runtimeThreadRevision)
+      const edited = { ...thread, updatedAt: now, chatState: { ...thread.chatState, cwd: scope.cwd, sessionId: undefined, sessionBackendId: undefined, tasks: undefined, model: modelPick?.anthropicModel ?? thread.chatState.model, modelPick, items } }
+      const saved = await this.persistForSubmit(authority, state, thread, edited)
+      if (!saved.ok) return saved
       const editHandoffContext = index > 0 ? buildHandoffContext(thread.chatState.items.slice(0, index)) : undefined
-      return this.submitAccepted(authority, authorized.scope, edited, text, undefined, editHandoffContext, now)
+      return this.submitAccepted(authority, scope, edited, text, undefined, editHandoffContext, now)
     })
   }
 
@@ -280,15 +280,64 @@ export class RuntimeChatBroker {
   onWebContentsUnavailable(webContentsId: number): Promise<void> { return this.options.core.refreshPromptOwners('runtime', undefined, webContentsId) }
   idle(): Promise<void> { return this.options.core.idle() }
 
-  private async submit(authority: RuntimeChatAuthority, input: SubmitRuntimeChatRunInput, creation?: CreationContext): Promise<ProjectChatResult<{ requestId: string }>> {
-    const authorized = this.authorize(authority, true); if (!authorized.ok) return authorized
-    if (this.options.developmentCoordinator && !this.options.developmentCoordinator.canSubmit(authority)) return this.fail('thread-busy', 'Runtime development is ending.', true)
-    const state = this.options.store.read(); const thread = this.thread(state, authority.runtimeScopeId, input.threadId)
-    if (!thread || thread.archivedAt) return this.fail('thread-not-found', 'Thread not found.')
+  private authorizeSubmission(authority: RuntimeChatAuthority): RuntimeAuthorityResult {
+    const authorized = this.authorize(authority, true)
+    if (!authorized.ok) return authorized
+    if (this.options.developmentCoordinator && !this.options.developmentCoordinator.canSubmit(authority)) {
+      return { ok: false, error: projectChatError('thread-busy', 'Runtime development is ending.', true) }
+    }
+    return authorized
+  }
+
+  // 登录检查可较慢，不占用其他窗口的写队列。入队后统一核对权限、模型和编辑起点。
+  private async enqueueRun(authority: RuntimeChatAuthority, input: SubmitRuntimeChatRunInput | EditAndSubmitRuntimeChatRunInput,
+      perform: (state: RuntimeDevelopmentWorkspace, thread: RuntimeDevelopmentThread, scope: ResolvedRuntimeChatScope) =>
+        Promise<ProjectChatResult<{ requestId: string }>>): Promise<ProjectChatResult<{ requestId: string }>> {
+    const initial = this.authorizeSubmission(authority)
+    if (!initial.ok) return initial
+    const start = this.thread(this.projection(), authority.runtimeScopeId, input.threadId)
+    if (!start || start.archivedAt) return this.fail('thread-not-found', 'Thread not found.')
+    const model = start.chatState.modelPick
+    const currentEdit = 'messageId' in input ? guardEdit(start.chatState.items, input.messageId, input.editOrigin) : undefined
+    const pick = input.modelPick ?? model
+    if (this.options.prepare && pick?.backendId === 'deepseek-harness') {
+      const issue = this.options.preflight?.({ ...input, modelPick: pick }) ?? await this.options.prepare(pick)
+      if (issue) return this.fail('invalid-argument', issue)
+    }
+    return this.options.core.enqueue(() => {
+      const authorized = this.authorizeSubmission(authority)
+      if (!authorized.ok) return authorized
+      const state = this.options.store.read()
+      const thread = this.thread(state, authority.runtimeScopeId, input.threadId)
+      if (!thread || thread.archivedAt) return this.fail('thread-not-found', 'Thread not found.')
+      if (!sameModelPick(model, thread.chatState.modelPick)) return this.fail('invalid-argument', '线程模型已变更，请核对后重新发送。')
+      if (currentEdit && !currentEdit.matches(thread.chatState.items)) return this.fail('invalid-argument', changedEditHint)
+      return perform(state, thread, authorized.scope)
+    })
+  }
+
+  // 结束修改可能与写盘交错。未交给工具的请求撤回预写，保留原对话供用户核对。
+  private async persistForSubmit(authority: RuntimeChatAuthority, state: RuntimeDevelopmentWorkspace,
+      previous: RuntimeDevelopmentThread, next: RuntimeDevelopmentThread): Promise<RuntimeAuthorityResult> {
+    const allowed = this.authorizeSubmission(authority)
+    if (!allowed.ok) return allowed
+    const saved = await this.options.store.save({ ...state, runtimeDevelopmentThreads: state.runtimeDevelopmentThreads.map(
+      candidate => candidate.id === previous.id ? next : candidate) }, state.runtimeThreadRevision)
+    const ready = this.authorizeSubmission(authority)
+    if (!ready.ok) {
+      await this.options.store.save({ ...saved, runtimeDevelopmentThreads: saved.runtimeDevelopmentThreads.map(
+        candidate => candidate.id === previous.id ? previous : candidate) }, saved.runtimeThreadRevision)
+      this.broadcastSnapshot(authority.runtimeScopeId)
+    }
+    return ready
+  }
+
+  private async submit(authority: RuntimeChatAuthority, input: SubmitRuntimeChatRunInput, state: RuntimeDevelopmentWorkspace,
+      thread: RuntimeDevelopmentThread, scope: ResolvedRuntimeChatScope, creation?: CreationContext): Promise<ProjectChatResult<{ requestId: string }>> {
     // 此标记只来自 Main。用写队列内的最新事实保护另一窗口已经提交的内容。
     if (creation?.canStart && !creation.canStart()) return this.fail('thread-busy', 'Project is busy.')
     if (creation && (thread.creationSource.kind !== 'app-command' || thread.chatState.items.length ||
-      thread.projectAppId || authorized.scope.runtimeDefinitionId || !input.modelPick || this.permissionMode() === 'plan')) {
+      thread.projectAppId || scope.runtimeDefinitionId || !input.modelPick || this.permissionMode() === 'plan')) {
       return this.fail('invalid-argument', 'Creation conditions changed.')
     }
     if (!input.text.trim() && !input.attachments?.length) return this.fail('invalid-argument', 'Run text is required.')
@@ -308,7 +357,7 @@ export class RuntimeChatBroker {
       Boolean(effectiveModelPick) &&
       resolveBackendId(thread.chatState.sessionBackendId) !== resolveBackendId(effectiveModelPick?.backendId)
     // A reconnected app keeps its transcript but must not resume a CLI process in the old cwd.
-    const movedApp = authorized.scope.projectAppId && thread.chatState.cwd !== authorized.scope.cwd
+    const movedApp = scope.projectAppId && thread.chatState.cwd !== scope.cwd
     const clearSession = movedApp || backendChanged || (modelChanged && !sameModelTarget(thread.chatState.modelPick, input.modelPick))
     if (clearSession) { try { await this.options.core.resetThread(thread.id) } catch { return this.fail('internal-error', 'Unable to reset the thread.') } }
     const now = this.now(); const attachments = input.attachments?.map((item) => ({ ...item, path: '' }))
@@ -320,7 +369,7 @@ export class RuntimeChatBroker {
       updatedAt: now,
       chatState: {
         ...thread.chatState,
-        cwd: authorized.scope.cwd,
+        cwd: scope.cwd,
         ...(clearSession ? { sessionId: undefined, sessionBackendId: undefined } : {}),
         ...(modelChanged ? { model: input.modelPick!.anthropicModel, modelPick: input.modelPick } : {}),
         items: [...thread.chatState.items, message],
@@ -329,8 +378,9 @@ export class RuntimeChatBroker {
     // 窗口快照隐藏 sessionId。仅主进程能判断恢复，历史候选不能混入正常续聊。
     const history = buildHandoffContext(thread.chatState.items) ?? input.handoffContext?.trim().slice(-12000)
     const effectiveHandoffContext = persisted.chatState.sessionId ? undefined : history
-    await this.options.store.save({ ...state, runtimeDevelopmentThreads: state.runtimeDevelopmentThreads.map((candidate) => candidate.id === thread.id ? persisted : candidate) }, state.runtimeThreadRevision)
-    return this.submitAccepted(authority, authorized.scope, persisted, input.text, attachments, effectiveHandoffContext, now, persisted.chatState.sessionId ? history : undefined, creation ? thread : undefined)
+    const saved = await this.persistForSubmit(authority, state, thread, persisted)
+    if (!saved.ok) return saved
+    return this.submitAccepted(authority, scope, persisted, input.text, attachments, effectiveHandoffContext, now, persisted.chatState.sessionId ? history : undefined, creation ? thread : undefined)
   }
 
   private async submitAccepted(authority: RuntimeChatAuthority, scope: ResolvedRuntimeChatScope, thread: RuntimeDevelopmentThread, text: string, attachments: SubmitRuntimeChatRunInput['attachments'], handoffContext: string | undefined, now: number, retryHandoffContext?: string, beforeCreation?: RuntimeDevelopmentThread): Promise<ProjectChatResult<{ requestId: string }>> {
@@ -405,8 +455,12 @@ export class RuntimeChatBroker {
     return this.options.core.hasActiveRun('runtime', runtimeScopeId, threadId) || this.options.core.hasCurrentPrompt('runtime', runtimeScopeId, threadId)
   }
 
+  private projection() {
+    return this.options.store.current?.() ?? this.options.store.read()
+  }
+
   private snapshot(runtimeScopeId: RuntimeScopeId, resolved: ResolvedRuntimeChatScope): RuntimeChatInternalSnapshot {
-    const state = this.options.store.read(); const sequence = this.sequences.get(runtimeScopeId) ?? 0
+    const state = this.projection(); const sequence = this.sequences.get(runtimeScopeId) ?? 0
     const threads = state.runtimeDevelopmentThreads.filter((thread) => thread.runtimeScopeId === runtimeScopeId && thread.projectAppId === resolved.projectAppId)
     const threadIds = new Set(threads.map((thread) => thread.id))
     return {
@@ -457,7 +511,7 @@ function relativeFileWithin(cwd: string, runtimeRoot: string, relativePath: stri
 }
 
 function runtimeThreadSnapshot(thread: RuntimeDevelopmentThread): RuntimeChatThreadSnapshot {
-  return { id: thread.id, runtimeScopeId: thread.runtimeScopeId, title: thread.title, createdAt: thread.createdAt, updatedAt: thread.updatedAt, pinnedAt: thread.pinnedAt, archivedAt: thread.archivedAt, chatState: { model: thread.chatState.model, modelPick: thread.chatState.modelPick, items: thread.chatState.items.map((item) => projectChatTranscriptItem(item, thread.chatState.modelPick?.backendId ?? 'claude-code')) } }
+  return { id: thread.id, runtimeScopeId: thread.runtimeScopeId, title: thread.title, createdAt: thread.createdAt, updatedAt: thread.updatedAt, pinnedAt: thread.pinnedAt, archivedAt: thread.archivedAt, chatState: { model: thread.chatState.model, modelPick: thread.chatState.modelPick, tasks: projectChatTasks(thread.chatState.tasks), items: thread.chatState.items.map((item) => projectChatTranscriptItem(item, thread.chatState.modelPick?.backendId ?? 'claude-code')) } }
 }
 
 function runtimeRunSnapshot(run: ChatBrokerRun): RuntimeChatRunSnapshot {

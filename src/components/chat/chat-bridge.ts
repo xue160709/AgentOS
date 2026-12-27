@@ -33,6 +33,7 @@ export type ChatBrokerRun = {
   threadId: string
   requestId: string
   phase: ProjectChatRunPhase
+  error?: { code: string }
 }
 
 export type ChatBrokerPrompt = {
@@ -58,7 +59,7 @@ export type ChatBridge = {
   createThread(input: { title: string }): BrokerCall<{ threadId: string }>
   submitRun(input: Omit<SubmitProjectRunInput, 'projectId'>): BrokerCall<{ requestId: string }>
   forkThread(input: ThreadRef & { messageId: string }): BrokerCall<{ threadId: string }>
-  editAndSubmitRun(input: ThreadRef & { messageId: string; text: string; modelPick?: ChatModelPick }): BrokerCall<{ requestId: string }>
+  editAndSubmitRun(input: ThreadRef & Pick<SubmitProjectRunInput, 'expectedBotId'> & { editOrigin?: import('../../chat-preflight').EditOrigin; messageId: string; text: string; modelPick?: ChatModelPick }): BrokerCall<{ requestId: string }>
   setThreadModel(input: ThreadRef & { modelPick: ChatModelPick }): BrokerCall<void>
   markFileDiffReviewed(input: ThreadRef & { changeSetId: string }): BrokerCall<void>
   rewindFileDiff(input: ThreadRef & { changeSetId: string }): BrokerCall<RewindProjectFileDiffResult>

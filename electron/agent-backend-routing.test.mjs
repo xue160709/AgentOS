@@ -1219,3 +1219,118 @@ test('project directory refreshes for fresh and resumed turns and stays out of i
     assert.equal(closed,2)
   }
 })
+
+test('适配器静默结束、抛错或观察器故障都只产生一个终态，忽略晚到和误送的事件', async () => {
+  for (const mode of ['silent','throw','observer','foreign']) {
+    let ctx
+    const h = compactHarness('codex', { onRunTurn(c) {
+      ctx = c
+      if (mode === 'silent') return
+      if (mode === 'throw') throw new Error('failed')
+      if (mode === 'foreign') c.emit({type:'result',requestId:'other',sessionId:'wrong',result:'misrouted'})
+      c.emit({type:'result',requestId:c.requestId,sessionId:'ok',result:'answer'})
+    } }, { observeEvent:()=>{ if (mode === 'observer') throw new Error('broken listener') } })
+    void h.submit('请开始')
+    const request = [...h.runner.activeRequests.values()][0]
+    await request.donePromise
+    ctx.emit({type:'session_start',requestId:ctx.requestId,sessionId:'late'})
+    ctx.emit({type:'result',requestId:ctx.requestId,sessionId:'late',result:'late'})
+    const messages = h.events.filter(e=>['error','cancelled','result'].includes(e.type))
+    assert.deepEqual(messages.map(e => e.type),[mode === 'silent' || mode === 'throw' ? 'error':'result'],mode)
+    assert.ok(h.events.every(e=>e.requestId === ctx.requestId && e.sessionId !== 'late'))
+    const decision = ctx.requestPermission({toolUseId:'late',toolName:'Read',input:{}})
+    assert.equal(h.runner.pendingPermissionRequests.size,0)
+    assert.equal((await decision).behavior,'deny')
+    assert.equal((await ctx.checkRuntimeMutation('Write',{})).allowed,false)
+  }
+})
+
+test('工具撤回已经显示的审批或问题时结束等待，下一项仍可处理', async () => {
+  for (const question of [false,true]) {
+    const controller = new AbortController()
+    let decision
+    const h = compactHarness('claude-code',{async onRunTurn(ctx) {
+      const prompt = {toolName:'Read',toolUseId:'t',input:{},signal:controller.signal}
+      const pending = question ? ctx.requestUserQuestion({...prompt,questions:[]}) : ctx.requestPermission(prompt)
+      controller.abort()
+      assert.equal(h.runner.pendingPermissionRequests.size,0)
+      decision = await pending
+      ctx.emit({type:'result',requestId:ctx.requestId,sessionId:'s',result:'ok'})
+    }})
+    const result = await h.submit('继续')
+    assert.equal(result.type,'result')
+    assert.equal(decision.behavior,'deny')
+    const prompt = h.events.find(e=>e.type === (question?'ask_user_question':'permission_request'))
+    const withdrawn = h.events.find(e=>e.type === 'tool_done' && e.permissionOnly)
+    assert.equal(withdrawn?.permissionRequestId,prompt.permissionRequestId)
+    assert.equal(withdrawn.status,'cancelled')
+  }
+})
+
+test('terminal cleanup failure cannot replace a valid answer or close the same scope twice', async t => {
+  const { awarenessKey } = loadTs(path.resolve(root, 'electron/project-awareness-turn.ts'))
+  let closes=0
+  const h=compactHarness('codex',{onRunTurn(ctx) {
+    ctx.emit({type:'result',requestId:ctx.requestId,result:'保留回答',sessionId:'s'})
+  }},{memoryTurn:async()=>'',awarenessTurn:async()=>({context:'local',close(){closes++;throw Error('cleanup failed')}})})
+  t.after(()=>h.runner.dispose())
+  const event=await h.submit('问题',{projectId:'p',[awarenessKey]:true})
+  assert.equal(event.type,'result')
+  assert.equal(event.result,'保留回答')
+  assert.equal(closes,1)
+})
+
+test('CLI failures keep partial output, suggest a safe next step and omit raw diagnostics', async t => {
+  for (const [id, code, reason, hint] of [
+    ['codex','cli_error','401 Unauthorized',/登录/],
+    ['claude-code','cli_error','Claude Code 提前退出。请在「模型与工具」检查版本和登录状态。',/检查.*版本.*登录状态/],
+    ['claude-code','cli_version_unsupported','unknown option',/更新.*指定新版/],
+    ['antigravity','cli_error','HTTP 429 too many requests',/稍后/],
+    ['deepseek-harness','cli_start_failed','spawn ENOENT',/安装/],
+    ['claude-code','cli_error','No conversation found with session ID old',/会话/],
+    ['codex','cli_error','ETIMEDOUT',/网络/],
+    ['codex','runner_error','unexpected',/已完成的操作/],
+  ]) {
+    const h = compactHarness(id,{onRunTurn(ctx){
+      ctx.emit({type:'assistant_delta',requestId:ctx.requestId,messageId:ctx.assistantMessageId,text:'已经整理的内容'})
+      ctx.emit({type:'error',requestId:ctx.requestId,code,message:reason+' /private/tmp/private-data\nstack line'})
+    }})
+    t.after(()=>h.runner.dispose())
+    const event=await h.submit('原问题')
+    assert.match(event.message,hint)
+    assert.doesNotMatch(event.message,/private-data|stack line/)
+    const chat=h.events.reduce((state,e)=>foldChatRunEvent(state,e),{items:[],sessionId:'old'})
+    assert.match(chat.items.at(-1).content,/已经整理的内容/)
+    assert.match(chat.items.at(-1).content,hint)
+    if (reason.startsWith('No conversation')) assert.equal(chat.sessionId,undefined)
+    assert.equal(h.adapter.calls.length,1)
+  }
+})
+
+test('中英文区分需要更新、意外退出、登录过期和关闭中的修改窗口', () => {
+  const {runFailure,submissionNotice}=loadTs(path.resolve(root,'src/chat-recovery.ts'))
+  for (const locale of ['zh','en']) {
+    const en=locale==='en'
+    const version=runFailure('cli_version_unsupported','unknown option',locale)
+    const early=runFailure('cli_error','请在「模型与工具」检查版本和登录状态。',locale)
+    const login=runFailure('cli_error','401 authentication required',locale)
+    const ending=submissionNotice({code:'thread-busy',message:'Runtime development is ending.'},locale)
+    assert.match(version.message,en?/Update Claude Code/:/更新.*新版/)
+    assert.match(early.message,en?/closed early.*version.*sign-in/:/提前退出.*版本.*登录状态/)
+    assert.match(login.message,en?/Sign in again/:/重新登录/)
+    assert.match(ending.message,en?/reopen the editor/:/重新打开修改窗口/)
+    assert.doesNotMatch(early.message,/Sign in again|重新登录/)
+  }
+})
+
+test('工具未就绪时保留下一步，不把设置术语和本机路径放回提示', () => {
+  const {submissionNotice}=loadTs(path.resolve(root,'src/chat-recovery.ts'))
+  for (const detail of ['invalid SDK profile','工具启动失败，请检查安装位置和权限。','未在 PATH 或常见目录中找到 dsh 可执行文件，请先安装。','协议握手失败 /private/tmp/test']) {
+    for (const locale of ['zh','en']) {
+      const notice=submissionNotice({code:'invalid-argument',message:detail},locale)
+      assert.equal(notice.setup,true)
+      assert.doesNotMatch(notice.message,/SDK|profile|private|PATH|dsh/)
+      assert.match(notice.message,locale==='en'?/installation.*connection/:/检查安装和连接/)
+    }
+  }
+})

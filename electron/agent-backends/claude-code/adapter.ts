@@ -2,7 +2,7 @@ import { canRememberMcpTool, mcpRisk } from '../../../src/mcp-connections'
 import { reportUsage } from '../../activity/usage'
 import { withClaudeModel } from '../model-transport'
 import { cliExtraDirectories } from '../project-directories'
-import { ClaudeAutoUnavailableError, ClaudeCliSession } from './session'
+import { ClaudeAutoUnavailableError, ClaudeCliSession, ClaudeConversationMissingError, ClaudeCodeVersionError } from './session'
 import type { CliMessage, ContextUsage, Permission, PermissionOptions, RewindFilesResult } from './protocol'
 import { resolveConfiguredCliBinary } from '../cli-shared'
 import type { CliAgentBackendConfig } from '../../../src/claude-chat-types'
@@ -249,6 +249,7 @@ export class ClaudeCodeBackendAdapter implements AgentBackendAdapter {
         // 每轮和每次重试都会启动新的 CLI，不沿用上一轮的连接。
         cache.mcpServers = undefined
         let response: ClaudeCliSession | undefined
+        let submitted = false
         try {
           safeConsoleInfo('[ClaudeCodeBackendAdapter] starting CLI query', {
             requestId: context.requestId,
@@ -275,7 +276,7 @@ export class ClaudeCodeBackendAdapter implements AgentBackendAdapter {
             textOnly: context.textOnly, mcp: context.textOnly ? undefined : mcpRuntime, permissionMode, resume: resumeSessionId,
             approve: (name, input, opts) => this.handleCanUseTool(context, activeTurn, name, input, opts),
             hooks: {
-              PreToolUse: input => this.handlePreToolUseHook(context, input),
+              PreToolUse: (input, signal) => this.handlePreToolUseHook(context, input, signal),
               PostToolUse: input => this.handlePostToolUseHook(context, activeTurn, input),
               PostToolUseFailure: input => this.handlePostToolUseFailureHook(context, input),
               PostCompact: input => this.handlePostCompactHook(context, activeTurn, input),
@@ -295,6 +296,8 @@ export class ClaudeCodeBackendAdapter implements AgentBackendAdapter {
               title: '此 Claude Code 会话未提供自动审查，本轮使用「询问」。' })
             continue
           }
+          // 工具执行可能早于首个文本增量，写出正文后绝不重放。
+          submitted = true
           await response.send(buildCliPromptInput(resumeSessionId ? context.prompt : context.freshPrompt ?? context.prompt, attachments), message => {
             if (activeTurn.cancelled || context.abortSignal.aborted) return
             if (message.type === 'result') {
@@ -310,11 +313,8 @@ export class ClaudeCodeBackendAdapter implements AgentBackendAdapter {
         } catch (error) {
           if (
             !activeTurn.cancelled &&
-            isMissingConversationSessionError(error) &&
-            resumeSessionId &&
-            !retriedWithoutResume &&
-            !activeTurn.didEmitText &&
-            !activeTurn.didEmitThinking
+            !submitted && error instanceof ClaudeConversationMissingError &&
+            resumeSessionId && !retriedWithoutResume
           ) {
             safeConsoleWarn('[ClaudeCodeBackendAdapter] session missing, retrying without resume', {
               requestId: context.requestId,
@@ -328,7 +328,7 @@ export class ClaudeCodeBackendAdapter implements AgentBackendAdapter {
           }
 
           if (!activeTurn.cancelled) {
-            const isSessionMissing = isMissingConversationSessionError(error)
+            const isSessionMissing = error instanceof ClaudeConversationMissingError
             if (isSessionMissing) {
               cache.sessionId = undefined
             }
@@ -340,7 +340,7 @@ export class ClaudeCodeBackendAdapter implements AgentBackendAdapter {
             context.emit({
               type: 'error',
               requestId: context.requestId,
-              code: isSessionMissing ? 'session_missing' : 'cli_error',
+              code: isSessionMissing ? 'session_missing' : error instanceof ClaudeCodeVersionError ? 'cli_version_unsupported' : 'cli_error',
               message: error instanceof Error ? error.message : String(error),
             })
           }
@@ -556,6 +556,9 @@ export class ClaudeCodeBackendAdapter implements AgentBackendAdapter {
     }
 
     const mutationCheck = await context.checkRuntimeMutation(toolName, input)
+    if (activeTurn.cancelled || options.signal.aborted || context.abortSignal.aborted) {
+      return { behavior: 'deny', message: 'Request cancelled.', toolUseID: options.toolUseID }
+    }
     if (!mutationCheck.allowed) {
       return {
         behavior: 'deny',
@@ -571,6 +574,7 @@ export class ClaudeCodeBackendAdapter implements AgentBackendAdapter {
         return { behavior: 'allow', updatedInput: input, toolUseID: toolUseId }
       }
       const decision = await context.requestUserQuestion({
+        signal: options.signal,
         toolUseId,
         questions,
         input,
@@ -582,6 +586,7 @@ export class ClaudeCodeBackendAdapter implements AgentBackendAdapter {
 
     const permissionCopy = buildMcpPermissionCopy(toolName, options.title, options.displayName)
     const decision = await context.requestPermission({
+      signal: options.signal,
       toolUseId,
       toolName,
       title: permissionCopy.title,
@@ -598,6 +603,7 @@ export class ClaudeCodeBackendAdapter implements AgentBackendAdapter {
   private async handlePreToolUseHook(
     context: AgentBackendTurnContext,
     input: unknown,
+    signal = context.abortSignal,
   ): Promise<{
     continue: true
     suppressOutput: true
@@ -610,7 +616,7 @@ export class ClaudeCodeBackendAdapter implements AgentBackendAdapter {
     if (isRecord(input) && typeof input.tool_use_id === 'string' && typeof input.tool_name === 'string') {
       const toolInput = isRecord(input.tool_input) ? input.tool_input : {}
       const check = await context.checkRuntimeMutation(input.tool_name, toolInput)
-      if (!check.allowed) {
+      if (!check.allowed || signal.aborted || context.abortSignal.aborted) {
         return {
           continue: true,
           suppressOutput: true,
@@ -643,6 +649,7 @@ export class ClaudeCodeBackendAdapter implements AgentBackendAdapter {
               unknown: '用途未核实',
             }[risk]
             const decision = await context.requestPermission({
+              signal,
               toolUseId: input.tool_use_id,
               toolName: input.tool_name,
               title: name + ' · ' + action,
@@ -651,7 +658,7 @@ export class ClaudeCodeBackendAdapter implements AgentBackendAdapter {
               input: toolInput,
               inputPreview: previewValue(toolInput),
             })
-            allowed = decision.behavior === 'allow' && !context.abortSignal.aborted
+            allowed = decision.behavior === 'allow' && !signal.aborted && !context.abortSignal.aborted
           }
         }
         if (allowed) context.notifyBeforeTool(input.tool_use_id, input.tool_name, toolInput)
@@ -857,19 +864,6 @@ function statusContextUsageFromCli(usage: ContextUsage): ClaudeAgentStatusContex
         }
       : undefined,
   }
-}
-
-export function isMissingConversationSessionError(error: unknown): boolean {
-  const matchText = (text: string) =>
-    /no conversation found with session id|session.*not found|session.*expired|unknown session|thread not found/i.test(text)
-  if (typeof error === 'string') return matchText(error)
-  if (error instanceof Error) {
-    if (matchText(error.message)) return true
-    return isMissingConversationSessionError((error as Error & { cause?: unknown }).cause)
-  }
-  if (!isRecord(error)) return false
-  if (typeof error.message === 'string' && matchText(error.message)) return true
-  return isMissingConversationSessionError(error.cause)
 }
 
 function previewValue(value: unknown): string {

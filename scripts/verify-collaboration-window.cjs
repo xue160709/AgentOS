@@ -157,6 +157,7 @@ const schemes = [
     privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: false, stream: true },
   },
   { scheme: 'agentos', privileges: { standard: true, secure: true } },
+  { scheme: 'agentos-app', privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true, stream: true } },
 ]
 protocol.registerSchemesAsPrivileged(schemes)
 protocol.registerSchemesAsPrivileged = (s) => assert.deepEqual(s, schemes)

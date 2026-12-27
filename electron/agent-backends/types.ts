@@ -24,6 +24,7 @@ import type { AgentModeProjectSettings, AppUiLocale } from '../../src/desktop-ty
 import type { AgentSubagentDefinition } from '../agent-context'
 
 export type AgentBackendPermissionRequest = {
+  signal?: AbortSignal
   toolUseId: string
   toolName: string
   title: string
@@ -44,6 +45,7 @@ export type AgentBackendPermissionDecision =
     }
 
 export type AgentBackendUserQuestionRequest = {
+  signal?: AbortSignal
   toolUseId: string
   questions: ClaudeAskUserQuestion[]
   input: Record<string, unknown>

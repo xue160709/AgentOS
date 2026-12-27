@@ -1,8 +1,10 @@
+import { claudeVersionHint } from '../../../src/chat-recovery'
 import { cliInvocation } from '../cli-env'
+import { isMissingSessionMessage } from '../cli-shared'
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { McpConnection, type ExternalMcp } from '../../mcp-client'
-import { createInterface } from 'node:readline'
+import { closeCliProcess, watchCliProcess } from '../cli-process'
 import type { AgentSubagentDefinition } from '../../agent-context'
 import type { LocalTool, McpRuntimeOptions } from '../../claude-agent-runner/mcp'
 import { localMcp, record, text, type CliMessage, type ContextUsage, type Initialization, type McpStatus,
@@ -20,15 +22,16 @@ type SessionOptions = {
   agents?: Record<string, AgentSubagentDefinition>
   appendSystemPrompt?: string
   mcp?: McpRuntimeOptions
-  hooks?: Record<string, (input: unknown) => Promise<unknown>>
+  hooks?: Record<string, (input: unknown, signal: AbortSignal) => Promise<unknown>>
   approve?: (name: string, input: Record<string, unknown>, options: PermissionOptions) => Promise<Permission>
   nativeSettings?: boolean
   intentOnly?: boolean
   textOnly?: boolean
 }
 type Pending = { subtype: string; resolve(value: unknown): void; reject(error: Error): void; timer: ReturnType<typeof setTimeout> }
-const missing = /no conversation found|session.*(?:not found|expired)|unknown session/i
-const noSession = () => new Error('No conversation found with session ID.')
+export class ClaudeConversationMissingError extends Error {
+  constructor() { super('Claude Code 找不到之前的对话，下一次发送将使用可见历史。') }
+}
 const cancelled = () => new Error('Claude Code 已取消。')
 // Only an explicit refusal during initialize permits a retry in ask mode.
 export class ClaudeAutoUnavailableError extends Error {
@@ -38,7 +41,7 @@ function autoUnavailable(message: string): boolean {
   return /--permission-mode[^\n]{0,100}\bauto\b[^\n]{0,40}(?:invalid|not allowed|unsupported)|\bauto mode (?:is )?(?:not (?:available|supported|enabled)|unavailable|disabled)\b/i.test(message)
 }
 export class ClaudeCodeVersionError extends Error {
-  static readonly hint = '当前 Claude Code 版本不支持所需功能。请在「模型与工具」中更新，或在高级设置中指定新版程序。'
+  static readonly hint = claudeVersionHint
   constructor() {
     super(ClaudeCodeVersionError.hint)
   }
@@ -100,29 +103,26 @@ export class ClaudeCliSession {
     }
     sessions.add(this)
     const child = this.child
-    this.ended = new Promise(resolve => child.once('close', () => {
-      this.stop(this.missingSession ? noSession() : new Error('Claude Code 提前退出。请在「模型与工具」检查版本和登录状态。'))
-      this.cleanup()
-      resolve()
-    }))
-    child.on('error', () => this.stop(new Error('无法启动 Claude Code，请检查安装。')))
-    child.stdin.on('error', () => this.stop(new Error('Claude Code 输入通道已关闭。')))
     let initializing = true
-    const diagnostics = createInterface({ input: child.stderr, crlfDelay: Infinity })
-    diagnostics.on('line', line => {
-      if (missing.test(line)) this.missingSession = true
-      if (initializing && permissionMode === 'auto' && autoUnavailable(line)) {
-        this.stop(new ClaudeAutoUnavailableError())
-      }
-      if (initializing && /^(?:error:\s*)?(?:unknown|unrecognized) option\b/i.test(line.trimStart())) {
-        this.stop(new ClaudeCodeVersionError())
-      }
-    })
-    const lines = createInterface({ input: child.stdout, crlfDelay: Infinity })
-    lines.on('line', line => {
-      if (!line.trim() || this.stopped) return
-      try { this.receive(JSON.parse(line)) }
-      catch { this.stop(new Error('Claude Code 返回了无法解析的消息，请检查版本。')) }
+    this.ended = watchCliProcess(child, {
+      diagnostic: line => {
+        if (!initializing) return
+        if (isMissingSessionMessage(line)) this.missingSession = true
+        if (permissionMode === 'auto' && autoUnavailable(line)) this.stop(new ClaudeAutoUnavailableError())
+        if (/^(?:error:\s*)?(?:unknown|unrecognized) option\b/i.test(line)) this.stop(new ClaudeCodeVersionError())
+      },
+      output: line => {
+        if (this.stopped) return
+        try { this.receive(JSON.parse(line)) }
+        catch { this.stop(new Error('Claude Code 返回了无法解析的消息，请检查版本。')) }
+      },
+      failed: () => {
+        this.stop(new Error('Claude Code 连接中断。请检查工具安装和登录状态。'))
+        void this.close()
+      },
+    }).then(() => {
+      this.stop(this.missingSession ? new ClaudeConversationMissingError() : new Error('Claude Code 提前退出。请在「模型与工具」检查版本和登录状态。'))
+      this.cleanup()
     })
     signal.addEventListener('abort', this.abort, { once: true })
     const hooks = Object.fromEntries(Object.keys(options.hooks ?? {}).map(name => [name, [{ hookCallbackIds: [name] }]]))
@@ -196,7 +196,7 @@ export class ClaudeCliSession {
       else if (pending.subtype === 'initialize' && this.options.permissionMode === 'auto' && autoUnavailable(text(response.error))) {
         pending.reject(new ClaudeAutoUnavailableError())
       }
-      else pending.reject(missing.test(text(response.error)) ? noSession() : new Error('Claude Code 无法完成控制请求。'))
+      else pending.reject(pending.subtype === 'initialize' && isMissingSessionMessage(text(response.error)) ? new ClaudeConversationMissingError() : new Error('Claude Code 无法完成控制请求。'))
       return
     }
     const id = text(frame.request_id)
@@ -210,8 +210,8 @@ export class ClaudeCliSession {
       ).finally(() => this.inbound.delete(id))
       return
     }
-    if (frame.type === 'result' && frame.is_error && missing.test([frame.result, frame.errors].join(' '))) {
-      this.stop(noSession())
+    if (frame.type === 'result' && frame.is_error && isMissingSessionMessage([frame.result, frame.errors].join(' '))) {
+      this.stop(new ClaudeConversationMissingError())
       return
     }
     if (!this.turn) return
@@ -233,7 +233,7 @@ export class ClaudeCliSession {
     if (r.subtype === 'hook_callback') {
       const id = text(r.callback_id)
       const hook = this.options.hooks?.[id]
-      if (hook && Object.hasOwn(this.options.hooks!, id) && record(r.input) && r.input.hook_event_name === id) return hook(r.input)
+      if (hook && Object.hasOwn(this.options.hooks!, id) && record(r.input) && r.input.hook_event_name === id) return hook(r.input, signal)
       throw new Error('Unknown hook')
     }
     if (r.subtype === 'mcp_message') {
@@ -273,9 +273,7 @@ export class ClaudeCliSession {
   }
   private async shutdown() {
     this.stop(cancelled())
-    this.child.stdin.end()
-    const terminate = setTimeout(() => this.child.kill('SIGTERM'), 400)
-    const kill = setTimeout(() => this.child.kill('SIGKILL'), 1800)
-    try { await this.ended; await Promise.all([...this.connections.values()].map(c=>c.close())) } finally { clearTimeout(terminate); clearTimeout(kill) }
+    await closeCliProcess(this.child, this.ended, 400, 1400)
+    await Promise.all([...this.connections.values()].map(c => c.close()))
   }
 }

@@ -123,6 +123,7 @@ test('IPC isolates instance data, concurrent calls and environment; rejects over
         test: process.env.AGENTOS_TEST_KEY, config: process.env.npm_config_project_token }
       if (method === 'error') throw new Error('TOKEN=private-test-value')
       if (method === 'large') return '字'.repeat(500000)
+      if (method === 'boundary') return 'x'.repeat(24 * 1024 * 1024 - 2 + arg)
       if (method === 'wait') { await new Promise(resolve => setTimeout(resolve, arg.wait)); return arg.value }
       if (method === 'write') require('node:fs').writeFileSync(require('node:path').join(process.env.AGENTOS_DATA_DIR, 'state'), arg)
     }`)
@@ -133,7 +134,10 @@ test('IPC isolates instance data, concurrent calls and environment; rejects over
   assert.deepEqual(await backend.call('inspect'), { folders: options.folders, dir: dataDirectory })
   assert.deepEqual(await Promise.all([backend.call('wait', { wait: 50, value: 1 }), backend.call('wait', { wait: 1, value: 2 })]), [1,2])
   await assert.rejects(backend.call('error'), err => /redacted/.test(err.message) && !err.message.includes('private-test-value'))
-  await assert.rejects(backend.call('large'), /1 MB/)
+  assert.equal((await backend.call('large')).length, 500000)
+  // Two quotes are part of the serialized JSON byte count.
+  assert.equal((await backend.call('boundary', 0)).length, 24 * 1024 * 1024 - 2)
+  await assert.rejects(backend.call('boundary', 1), /24 MB/)
   await assert.rejects(backend.call('write', '字'.repeat(500000)), /1 MB/)
   await assert.rejects(backend.call(' '), /方法/)
   assert.equal(await backend.call('write', 'ok'), null)

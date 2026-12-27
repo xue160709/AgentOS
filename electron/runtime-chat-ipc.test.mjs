@@ -121,3 +121,16 @@ test('UX-04 a draft uses only the registered runtime, never the document query, 
   h.broker.developmentGenerationOf = () => 6
   assert.equal((await router.composerDraft(event(7), req)).error.code, 'sender-not-authorized')
 })
+
+test('edit origin crosses Runtime IPC unchanged and malformed origins cannot disable the guard', async()=>{
+  const h=makeHarness()
+  const edit={threadId:'thread',messageId:'q',text:'修改'}
+  const editOrigin={originalText:'原问题',itemCount:2,tailId:'a'}
+  const calls=[]
+  h.broker.editAndSubmitRun=async(_,input)=>{calls.push(input);return ok({requestId:'r'})}
+  assert.ok((await h.router.editAndSubmitRun(event(7),{...edit,editOrigin})).ok)
+  assert.deepEqual(calls[0].editOrigin,editOrigin)
+  for(const bad of [null,{}, {...editOrigin,itemCount:0}, {...editOrigin,tailId:[]},{...editOrigin,extra:1}])
+    assert.equal((await h.router.editAndSubmitRun(event(7),{...edit,editOrigin:bad})).ok,false)
+  assert.equal(calls.length,1)
+})

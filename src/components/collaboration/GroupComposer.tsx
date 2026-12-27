@@ -1,4 +1,4 @@
-import { forwardRef, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react'
+import { forwardRef, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { CliAgentBackendSettings } from '../../claude-chat-types'
 import { isBotHome, type BotProfile } from '../../bot-profiles'
 import {
@@ -10,8 +10,8 @@ import {
 } from '../../group-members'
 import type { CollaborationCommand } from '../../collaboration'
 import { isCompactCommand } from '../../chat-preflight'
-import { declinedInvitation, groupIntent, groupRecipients, redirectsDiscussion } from '../../group-intent'
-import { currentGuests, latestGroup, previousGuests, identity, speakerName, type GroupActivity } from '../../group-chat'
+import { declinedInvitation, discussionRecipients, groupIntent } from '../../group-intent'
+import { currentGuests, latestGroup, previousGuests, identity, speakerName, type GroupActivity, type GroupStart } from '../../group-chat'
 import { familyLink } from '../../thread-family'
 import { modelPickFromRow, modelRowForPick, normalizeModelPick, type ModelPickMenuRow } from '../../model-pick'
 import { agyVariant } from '../../reasoning-effort'
@@ -24,10 +24,11 @@ import { GroupReview, ReinviteGroup } from './GroupReview'
 import './group.css'
 
 export type GroupHandle = {
-  send: (text: string, files: boolean) => Promise<'normal' | 'sent' | 'blocked'>
+  send: (text: string, files: boolean, current?: () => boolean) => Promise<'normal' | 'sent' | 'blocked'>
   open: (mode: 'invite' | 'branch') => void
   branch: (created?: () => void) => Promise<boolean>
   stop: () => Promise<boolean>
+  resetAudience: () => void
 }
 type Props = {
   thread?: ThreadMetadata
@@ -138,6 +139,8 @@ export const GroupComposer = forwardRef<GroupHandle, Props>(function GroupCompos
   }, [text])
   const alive = useRef(true)
   const busy = useRef(false)
+  const pendingRound = useRef<{ key: string; command: GroupStart } | undefined>(undefined)
+  const unusedThread = useRef<string | undefined>(undefined)
   const [pending, setPending] = useState(false)
   const [review, setReview] = useState<'leave' | 'reinvite'>()
   const answerLeave = useRef<((value: boolean) => void) | undefined>(undefined)
@@ -180,19 +183,14 @@ export const GroupComposer = forwardRef<GroupHandle, Props>(function GroupCompos
     return [...unique.values(), ...botPicks]
   }, [catalog, settings, botPicks])
   const guests = rosterOf([...roster, ...(manual ?? [])], host)
-  const parse = (body: string) => {
-    if (isCompactCommand(body)) return
-    const typed = groupIntent(body, candidates, guests, host, prefs)
-    if (!typed && progress && roster.length && redirectsDiscussion(body))
-      return { targets: roster, unresolved: [] }
-    return typed
-  }
-  const recipients = (body: string) => {
-    const request = parse(body)
-    return { request, ...groupRecipients(body, request, isCompactCommand(body) ? [] : manual) }
-  }
+  const recipients = (body: string) => isCompactCommand(body)
+    ? discussionRecipients(body, undefined, [])
+    : discussionRecipients(body, groupIntent(body, candidates, guests, host, prefs), manual, progress ? roster : undefined)
   const { request: intent, targets: selected, unresolved } = recipients(text)
   const visible = rosterOf([...guests, ...selected], host)
+  const audience = JSON.stringify([id, host, guests, selected, manual, unresolved, ended?.round, budget, rounds])
+  const liveAudience = useRef(audience)
+  useLayoutEffect(() => { liveAudience.current = audience }, [audience])
   const toggleBot = (pick: Pick) => {
     if (visible.length >= 3 && !visible.some((p) => sameParticipant(p, pick))) {
       fail(label('groupLimit'))
@@ -220,21 +218,58 @@ export const GroupComposer = forwardRef<GroupHandle, Props>(function GroupCompos
     busy.current = true
     setPending(true)
     fail('')
+    const unconfirmed = command.kind === 'group' ? 'roundUnconfirmed' : 'error'
     try {
       const result = await window.desktop?.collaborate?.(command)
       if (!result?.ok) {
-        if (alive.current) fail(label(result?.error ?? 'error'))
+        if (alive.current) fail(label(result?.error ?? unconfirmed))
         return
       }
       return result.value
     } catch {
-      if (alive.current) fail(label('error'))
+      if (alive.current) fail(label(unconfirmed))
       return
     } finally {
       busy.current = false
       if (alive.current) setPending(false)
     }
   }
+  // A lost receipt can arrive after the group's history has already changed.
+  // Keep both ids and the original reopen marker. Only user choices identify a retry.
+  const startGroup = async (request: Omit<GroupStart, 'kind' | 'threadId' | 'id'>, current?: () => boolean) => {
+    if (busy.current) return
+    const pick = (p: Pick) => [participantKey(p), p.bot?.name, p.backendId, p.providerId, p.anthropicModel, p.reasoningEffort]
+    const key = JSON.stringify([id, request.text, pick(request.host), request.members.map(pick),
+      request.targets.map(pick), request.budget, request.revisions])
+    const retry = pendingRound.current?.key === key ? pendingRound.current.command : undefined
+    let threadId = id ?? retry?.threadId ?? unusedThread.current
+    if (!threadId) {
+      busy.current = true
+      setPending(true)
+      try {
+        threadId = await create()
+        unusedThread.current = threadId
+      } catch {
+        if (alive.current) fail(label('groupCreateFailed'))
+        return
+      } finally {
+        busy.current = false
+        if (alive.current) setPending(false)
+      }
+    }
+    if (!threadId || !alive.current) return
+    if (liveAudience.current !== audience || (current && !current())) {
+      fail(label('groupDraftChanged'))
+      return
+    }
+    const command: GroupStart = retry ?? { ...request, kind: 'group', id: crypto.randomUUID(), threadId }
+    pendingRound.current = { key, command }
+    unusedThread.current = undefined
+    if (!await run(command)) return
+    pendingRound.current = undefined
+    return threadId
+  }
+
   const open = (next: 'branch' | 'invite', p?: Pick) => {
     if (privateChat) return
     if (next === 'invite') previous.current = manual
@@ -291,8 +326,8 @@ export const GroupComposer = forwardRef<GroupHandle, Props>(function GroupCompos
   }
   const reinvite = async (members: Pick[], topic: string) => {
     if (!host || !id || !ended || !topic || !members.length || locked || busy.current) return
-    const result = await run({
-      kind: 'group', threadId: id, id: crypto.randomUUID(), reopenAfter: ended.round, text: topic,
+    const result = await startGroup({
+      reopenAfter: ended.round, text: topic,
       host, members, targets: members, budget, revisions: rounds,
     })
     if (result && alive.current) {
@@ -306,7 +341,9 @@ export const GroupComposer = forwardRef<GroupHandle, Props>(function GroupCompos
     open,
     branch: (created) => branch(host, '', undefined, created),
     stop,
-    async send(body, files) {
+    resetAudience: () => { setManual(undefined); setMode(undefined); fail('') },
+    async send(body, files, current) {
+      if (busy.current) return 'blocked'
       if (privateChat) return 'normal'
       const { request, targets, unresolved, missing } = recipients(body)
       if (manual?.length === 0 || isCompactCommand(body)) {
@@ -359,21 +396,12 @@ export const GroupComposer = forwardRef<GroupHandle, Props>(function GroupCompos
         fail(label('groupLimit'))
         return 'blocked'
       }
-      const threadId = id ?? (await create())
-      if (!threadId || !alive.current) return 'blocked'
-      const result = await run({
-        kind: 'group',
-        threadId,
-        id: crypto.randomUUID(),
-        text: body,
-        host,
-        members,
-        targets,
+      const threadId = await startGroup({
+        text: body, host, members, targets,
         ...(ended ? { reopenAfter: ended.round } : {}),
-        budget,
-        revisions: rounds,
-      })
-      if (!result) return 'blocked'
+        budget, revisions: rounds,
+      }, current)
+      if (!threadId) return 'blocked'
       if (alive.current) {
         setManual(undefined)
         setMode(undefined)

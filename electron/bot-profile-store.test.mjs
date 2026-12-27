@@ -227,3 +227,22 @@ test('AC-BOT-007: a substituted project root and a copied profile file cannot re
   assert.throws(() => command({ kind: 'memories', id: second }))
   assert.deepEqual(store.list().map(bot => bot.id), [id])
 })
+
+test('重复检查助手时不共享可变引用，外部替换、损坏、删除立即生效', t => {
+  const { store, id, file, user } = fixture(t)
+  const copy = store.get(id)
+  copy.name = '临时修改'
+  copy.modelPick.anthropicModel = '临时模型'
+  assert.deepEqual(store.get(id), { ...draft, id, revision:1 })
+  const other = new BotProfileStore(user)
+  other.handle({kind:'save', id, revision:1, draft:{...draft,name:'小禾'}}, {projects:[],threads:[]})
+  assert.equal(store.get(id).name, '小禾')
+  const raw = JSON.parse(readFileSync(file,'utf8'))
+  raw.profile.name = '小思'
+  writeFileSync(file, JSON.stringify(raw))
+  assert.equal(store.get(id).name, '小思')
+  writeFileSync(file,'{')
+  assert.throws(() => store.get(id))
+  rmSync(file)
+  assert.equal(store.get(id), undefined)
+})

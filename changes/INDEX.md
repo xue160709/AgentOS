@@ -2,6 +2,7 @@
 
 | Change ID | 标题 | 状态 | 路径 |
 |---|---|---|---|
+| `chg-20261227-runtime-resilience` | Agent Runtime 容错与性能 | 已归档（delivered · 修订 1 · 开发自检） | [报告](archive/2026/chg-20261227-runtime-resilience/view.html) · [走查表](archive/2026/chg-20261227-runtime-resilience/walkthrough.md) · [实施记录](archive/2026/chg-20261227-runtime-resilience/TODO.md) · [自检](archive/2026/chg-20261227-runtime-resilience/checks.md) |
 | `chg-20261227-page-plugins` | 项目页面插件 | 已归档（verified · 6/6） | [范围](archive/2026/chg-20261227-page-plugins/product.md) · [进度](archive/2026/chg-20261227-page-plugins/TODO.md) |
 | `chg-20261227-omni-discovery` | OmniUI 0.4 与跨页导航 | 已验收 · 修订 1 · 8/8 | [范围](active/chg-20261227-omni-discovery/product.md) · [清单](active/chg-20261227-omni-discovery/TODO.md) · [逐项验收](active/chg-20261227-omni-discovery/verification.md) |
 | `chg-20261227-reader-web` | 阅读首屏与 Web 栏目 | 开发自检 | [范围](active/chg-20261227-reader-web/product.md) · [自检](active/chg-20261227-reader-web/TODO.md) |

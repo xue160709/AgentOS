@@ -2,11 +2,14 @@ import { buildTaskReceipt, parseTaskEnvelope, type AgentOSDeepLink, type TaskEnv
 import { AgentOSTicketClient } from './agentos-ticket-client'
 import { ExternalTaskReceiptStore, type ExternalTaskReceiptRecord } from './external-task-receipt-store'
 import type { WebsiteBindingStore } from './website-binding-store'
-import type { ProjectChatInternalEvent, ProjectChatInternalSnapshot } from '../src/project-chat-contract'
+import type { ProjectChatInternalEvent, ProjectChatRunSnapshot } from '../src/project-chat-contract'
 import type { ProjectChatBroker } from './project-chat-broker'
 
-type TaskBroker = Pick<ProjectChatBroker, 'createThread' | 'submitRun'> & Partial<Pick<ProjectChatBroker, 'getSnapshot'>>
-type Execution = { link: AgentOSDeepLink; bindingId: string; credential: string; envelope: TaskEnvelope; projectId: string; threadId: string; requestId: string; lastStatus?: string; delivery: Promise<void> }
+type TaskBroker = Pick<ProjectChatBroker, 'createThread' | 'submitRun'> & Partial<Pick<ProjectChatBroker, 'getSnapshot'>> & {
+  core?: Pick<ProjectChatBroker['core'], 'projectRun'>
+}
+type ExecutionUpdate = Pick<ProjectChatRunSnapshot, 'phase' | 'error' | 'finalResult'>
+type Execution = { link: AgentOSDeepLink; bindingId: string; credential: string; envelope: TaskEnvelope; projectId: string; threadId: string; requestId: string; lastStatus?: ProjectChatRunSnapshot['phase']; delivery: Promise<void> }
 type Outcome = { status: 'accepted' } | { status: 'rejected'; code: TaskRejectionCode }
 
 /**
@@ -37,17 +40,19 @@ export class AgentOSExternalTaskService {
 
   /** Main-only broker snapshots: callbacks stay on the paired origin's fixed endpoint. */
   observe(event: ProjectChatInternalEvent): void {
-    if (this.disposed) return
-    for (const execution of this.executions.values()) {
-      if (execution.projectId === event.projectId) this.observeExecution(execution, event.snapshot)
+    if (this.disposed || !this.executions.size) return
+    for (const run of event.snapshot.runs) {
+      const execution = this.executions.get(run.requestId)
+      if (execution?.projectId === event.projectId && execution.threadId === run.threadId) {
+        this.observeExecution(execution, run)
+      }
     }
   }
 
-  private observeExecution(execution: Execution, snapshot: ProjectChatInternalSnapshot): void {
-    const run = snapshot.runs.find((run) => run.requestId === execution.requestId)
-    if (!run) return
+  private observeExecution(execution: Execution, run: ExecutionUpdate): void {
+    const last = execution.lastStatus
+    if (this.disposed || last === 'succeeded' || last === 'failed' || last === 'cancelled' || last === run.phase) return
     const status = run.phase === 'succeeded' ? 'completed' : run.phase === 'failed' || run.phase === 'cancelled' ? 'failed' : 'running'
-    if (execution.lastStatus === run.phase) return
     execution.lastStatus = run.phase
     // A transcript message may accumulate commentary and intermediate tool payloads.
     // Only the SDK terminal answer is a website-facing result; progress carries no transcript text.
@@ -68,17 +73,27 @@ export class AgentOSExternalTaskService {
   }
 
   private async watchExecution(link: AgentOSDeepLink, binding: { bindingId: string; projectId: string }, credential: string, envelope: TaskEnvelope, threadId: string, requestId: string): Promise<void> {
-    if (this.disposed || !this.options.broker.getSnapshot || this.executions.has(requestId)) return
-    const execution = { link, bindingId: binding.bindingId, projectId: binding.projectId, credential, envelope, threadId, requestId, delivery: Promise.resolve() }
+    if (this.disposed || !this.options.broker.getSnapshot) return
+    const existing = this.executions.get(requestId)
+    if (existing && (existing.lastStatus !== undefined || existing.projectId !== binding.projectId ||
+      existing.threadId !== threadId || existing.bindingId !== binding.bindingId)) return
+    const execution: Execution = existing ?? { link, bindingId: binding.bindingId, credential, envelope, projectId: binding.projectId, threadId, requestId, delivery: Promise.resolve() }
     this.executions.set(requestId, execution)
-    const snapshot = await this.options.broker.getSnapshot(binding.projectId)
-    if (snapshot.ok) {
-      const value = snapshot.value
-      if (!value.runs.some((run) => run.requestId === requestId)) {
-        // Accepted receipts survive restart, but in-process runs do not. Never leave a replay polling forever.
-        this.observeExecution(execution, { ...value, runs: [{ projectId: binding.projectId, threadId, requestId, phase: 'failed', routeGeneration: value.routeGeneration, startedAt: 0, error: { code: 'internal-error', message: 'Agent OS no longer has this run; it may have been interrupted by a restart.', retryable: false } }] })
-      } else this.observeExecution(execution, value)
-    }
+    // A thread may already show a newer turn by the time acceptance is
+    // acknowledged. Read the exact request before consulting a window snapshot.
+    const recent = this.options.broker.core?.projectRun(binding.projectId, threadId, requestId)
+    if (recent) return this.observeExecution(execution, recent)
+    const snapshot = await this.options.broker.getSnapshot(binding.projectId).catch(() => undefined)
+    // A failed read does not establish interruption. Keep listening and allow
+    // the same accepted task to refresh its status without starting another run.
+    if (!snapshot?.ok || execution.lastStatus !== undefined || this.disposed) return
+    const current = snapshot.value.runs.find(run => run.requestId === requestId && run.threadId === threadId)
+    if (current) return this.observeExecution(execution, current)
+    // Receipts survive a restart, in-process runs do not.
+    this.observeExecution(execution, {
+      phase: 'failed',
+      error: { code: 'internal-error', message: 'Agent OS no longer has this run; it may have been interrupted by a restart.', retryable: false },
+    })
   }
 
   private readonly active = new Map<string, Promise<Outcome>>()
@@ -139,7 +154,12 @@ export class AgentOSExternalTaskService {
     const submitted = await this.options.broker.submitRun({ projectId: binding.projectId, threadId: created.value.threadId, text: envelope.task })
     if (!submitted.ok) return this.reject(link, binding.bindingId, credential, envelope, brokerCode(submitted.error.code))
     await this.options.receipts.transition({ bindingId: binding.bindingId, idempotencyKey: envelope.idempotencyKey, state: 'accepted', requestIdLocal: submitted.value.requestId })
-    await this.options.accepted?.({ projectId: binding.projectId, threadId: created.value.threadId, receivedAt: (this.options.now ?? Date.now)() })
+    try {
+      await this.options.accepted?.({ projectId: binding.projectId, threadId: created.value.threadId, receivedAt: (this.options.now ?? Date.now)() })
+    } catch {
+      // An unread badge is ancillary. The already accepted task still needs its receipt.
+      console.warn('[agentos] 任务已受理，未能刷新未读标记。')
+    }
     const outcome = await this.reply(link, binding.bindingId, credential, envelope, { status: 'accepted' })
     await this.watchExecution(link, binding, credential, envelope, created.value.threadId, submitted.value.requestId)
     return outcome

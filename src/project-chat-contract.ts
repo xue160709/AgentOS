@@ -46,6 +46,7 @@ export type ProjectChatErrorCode =
   | 'receipt-failed'
   | 'credential-storage-unavailable'
   | 'sdk-submit-failed'
+  | 'chat-save-failed'
   | 'runtime-scope-unavailable'
   | 'runtime-scope-stale'
   | 'runtime-root-invalid'
@@ -260,6 +261,8 @@ export type CreateProjectThreadInput =
   | { projectId: string; title: string; source: 'website'; idempotencyKey: string; bindingId: string; receivedAt: number }
 export type CreateProjectThreadResult = { threadId: string; workspaceRevision: number }
 export type SubmitProjectRunInput = {
+  /** Original visible recipient. null means General, omitted for non-UI callers. Never grants access. */
+  expectedBotId?: string | null
   projectId: string
   threadId: string
   text: string
@@ -272,7 +275,7 @@ export type SubmitProjectRunInput = {
 export type SubmitProjectRunResult = { requestId: string }
 export type StartProjectRuntimeChatResult = { threadId: string; requestId: string }
 export type ForkProjectThreadInput = { projectId: string; threadId: string; messageId: string; routeGeneration: number }
-export type EditAndSubmitProjectRunInput = { projectId: string; threadId: string; messageId: string; text: string; modelPick?: ChatModelPick; routeGeneration: number }
+export type EditAndSubmitProjectRunInput = Pick<SubmitProjectRunInput, 'expectedBotId'> & { editOrigin?: import('./chat-preflight').EditOrigin; projectId: string; threadId: string; messageId: string; text: string; modelPick?: ChatModelPick; routeGeneration: number }
 export type ArchiveProjectThreadInput = { projectId: string; threadId: string; routeGeneration: number }
 export type SetProjectThreadPinnedInput = { projectId: string; threadId: string; pinned: boolean; routeGeneration: number }
 export type SetProjectThreadModelInput = { projectId: string; threadId: string; modelPick: ChatModelPick; routeGeneration: number }

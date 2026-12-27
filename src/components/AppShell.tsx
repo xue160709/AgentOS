@@ -351,6 +351,10 @@ export function AppShell() {
     })
   }
   const workspaceSession = workspaceSessionRef.current
+  const flushLegacyWorkspace = useCallback(async () => {
+    if (projectChatReadinessRef.current !== 'legacy') return
+    await workspaceSession.flush()
+  }, [workspaceSession])
   const retryWorkspaceSave = useCallback(async () => {
     setWorkspaceSaveRetrying(true)
     try {
@@ -3500,6 +3504,7 @@ export function AppShell() {
             projectHomeModelPick={projectHomeModelPick}
             projectChatSnapshots={projectChatSnapshotStore}
             projectChatEnabled={projectChatEnabled}
+            flushLegacyWorkspace={projectChatEnabled ? undefined : flushLegacyWorkspace}
             threads={chatWorkspace.threads}
             projects={userProjects}
             projectOrderIds={chatWorkspace.sidebarPrefs.projectOrderIds}

@@ -55,7 +55,9 @@ export function createReceiptLedger() {
       seen.add(id)
       let counts: Tokens | undefined = sample.counts
       if (sample.cumulative) {
-        counters.set(id, sample.counts)
+        // An older sample may arrive after a newer snapshot. It is incomplete
+        // evidence, not a new baseline for the next charge.
+        if (!previous || sample.counts.total >= previous.total) counters.set(id, sample.counts)
         if (!previous && r.resumed && key === root) {
           // 首次看到的续聊总数包含旧轮次。可计入全部时间，不能挪到今天或某条消息。
           session.undated = (session.undated ?? 0) + sample.counts.total

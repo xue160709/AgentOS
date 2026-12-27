@@ -1,0 +1,285 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="change-status" content="delivered">
+<meta name="change-revision" content="1">
+<meta name="change-stage" content="完成">
+<title>出错后怎么继续？ · AgentOS 运行时走查</title>
+<style>
+:root{color-scheme:light;--ink:#172f2c;--copy:#405c58;--soft:#526c67;--paper:#f6f6f1;--white:#fff;--hair:#d3e0da;--accent:#006950;--mint:#deefe7;--warm:#984717;--shadow:0 8px 30px #2947390b;font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif}
+*{box-sizing:border-box}
+html{scroll-padding-top:18px}
+body{margin:0;background:var(--paper);color:var(--ink);font-size:16px;line-height:1.7;text-rendering:optimizeLegibility}
+.wrap{width:min(1130px,91%);margin-inline:auto}
+button,input{font:inherit;color:inherit}
+a{color:var(--accent);text-decoration-thickness:1px;text-underline-offset:.24em;overflow-wrap:anywhere}
+a:hover{color:#033e34}
+button{cursor:pointer;border:0;background:none}
+:focus-visible{outline:3px solid #0877ba;outline-offset:4px;border-radius:5px}
+[hidden]{display:none!important}
+h1,h2,h3,p,figure,dl,dd{margin:0}
+h1,h2,h3{line-height:1.3;text-wrap:balance}
+h1{font-size:clamp(36px,4.75vw,62px);font-weight:700;letter-spacing:-.045em;line-height:1.2}
+h2{font-size:clamp(25px,2.6vw,36px);font-weight:675;letter-spacing:-.03em}
+h3{font-size:21px}
+.mono,.num,.stat strong,.metric td,.date{font-variant-numeric:tabular-nums;font-feature-settings:"tnum"}
+.mast,.bar,.decide,.headrow,.tools,.choices,.pillset,.fine,.preview-name,.cap{display:flex;align-items:center;gap:14px}
+.mast,.bar,.headrow,.fine,.preview-name,.cap{justify-content:space-between}
+.mast{padding:21px 0 19px;border-bottom:1px solid var(--hair);font-size:14px}
+.brand,.status{display:inline-flex;align-items:center;gap:10px}
+.brand{font-weight:700;font-size:18px;letter-spacing:-.04em}
+.brand svg{height:30px;width:30px}
+.brand small{padding-left:12px;border-left:1px solid #b7cbc2;font-size:14px;letter-spacing:0;font-weight:500;color:var(--copy)}
+.date,.muted,.hint,.fine,.cap,.caption{color:var(--soft);font-size:14px}
+nav{display:flex;gap:24px}
+nav a{text-decoration:none;color:var(--copy)}
+nav a:hover{text-decoration:underline}
+.intro{padding:50px 0 35px;display:grid;grid-template-columns:minmax(0,1.5fr) minmax(290px,1fr);align-items:center;gap:48px}
+.label{display:flex;align-items:center;gap:9px;letter-spacing:.07em;color:var(--accent);font-weight:650;font-size:13px;margin:0 0 14px}
+.label:before{content:"";width:26px;height:2px;background:var(--accent)}
+.lead{margin-top:17px;max-width:620px;font-size:17px;line-height:1.85;color:var(--copy)}
+.stat{display:grid;grid-template-columns:1fr 1fr;gap:14px;padding:27px 0;border-block:1px solid #c9d8cf}
+.stat strong{display:block;color:var(--accent);font:600 clamp(33px,3.45vw,48px)/1.13 -apple-system,BlinkMacSystemFont,sans-serif;letter-spacing:-.045em}
+.stat span{display:block;font-size:14px;margin-top:7px;color:var(--copy)}
+.stat .small{grid-column:1/-1;color:var(--soft);margin-top:5px;font-size:13px}
+.decide{padding:14px 20px;border-radius:13px;background:var(--mint);color:#1f5446;gap:19px}
+.decide h2{white-space:nowrap;font-size:15px;letter-spacing:0}
+.decide p{font-size:15px;flex:1}
+.decide a{white-space:nowrap;font-weight:600;font-size:14px}
+section+section{margin-top:50px}
+section+section:not(#help){padding-top:42px;border-top:1px solid #cddbd4}
+.sub{margin-top:10px;color:var(--copy);max-width:830px}
+.choices,.pillset{gap:6px;flex-wrap:wrap}
+.choices{margin:23px 0 14px}
+.choices button,.pillset button,.outlined{font-size:14px;min-height:40px;line-height:1.4;border:1px solid #c7d6d0;border-radius:30px;padding:9px 15px;background:#fff;color:var(--copy);font-weight:550}
+button[aria-pressed=true]{color:white;background:var(--ink);border-color:var(--ink)}
+.choices button:hover:not([aria-pressed=true]),.pillset button:hover:not([aria-pressed=true]),.outlined:hover{background:var(--mint)}
+.scenario{display:grid;grid-template-columns:1.16fr 1fr;gap:20px;padding:22px 26px 22px 34px;border:1px solid #d6e2da;background:#fff;box-shadow:var(--shadow);border-radius:20px;align-items:center}
+.scenario-title{font-size:clamp(24px,2.5vw,30px);margin-bottom:12px}
+.scenario p{max-width:465px;color:var(--copy);font-size:16px}
+.step{font-size:13px;color:var(--accent);font-weight:650;letter-spacing:.07em;margin-bottom:10px}
+.frame{display:flex;align-items:center;justify-content:center;background:#eef2ef;border:1px solid #e2e9e5;border-radius:14px;padding:17px}
+.photo{display:block;padding:0;cursor:zoom-in;border-radius:10px;overflow:hidden;background:white;width:100%}
+.photo img{display:block;width:100%;height:auto}
+.frame .photo{max-width:375px;box-shadow:0 3px 17px #112d2612}
+.frame img{height:auto;aspect-ratio:1.25;object-fit:cover;object-position:center bottom}
+.frame .top{object-position:center top}
+.frame img:hover,.gridshots .photo:hover{filter:brightness(.965)}
+.shotpair,.gridshots{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:20px;margin-top:24px}
+.shotpair figure,.gridshots figure{background:white;border:1px solid var(--hair);border-radius:16px;padding:13px;overflow:hidden}
+figcaption{font-size:15px;color:var(--copy);padding:11px 5px 6px}
+figcaption strong{color:var(--ink)}
+.tag{display:inline-block;color:#096448;font-weight:630;background:var(--mint);padding:3px 10px;font-size:13px;border-radius:6px;margin-right:8px}
+.old{background:#f9e8d9;color:var(--warm)}
+.shotpair .photo,.gridshots .photo{border:1px solid #e4e8e6}
+.shotpair img,.gridshots img{aspect-ratio:1.53;object-fit:contain}
+.headrow{flex-wrap:wrap;gap:12px}
+.headrow>a{font-size:15px}
+.tools{flex-wrap:wrap;gap:12px;margin:25px 0 13px;justify-content:space-between}
+.tools input{background:white;min-width:0;width:234px;max-width:100%;padding:9px 16px;border-radius:10px;border:1px solid #b9ccc2;font-size:15px}
+.tools input::placeholder{color:#667d76}
+.bar{padding:8px 0 10px;font-size:14px}
+.bar button{padding:3px 0;color:var(--accent);font-weight:600}
+.cases{border:1px solid #d3dfd8;border-radius:14px;background:white;overflow:hidden}
+.case + .case{border-top:1px solid #e1e9e3}
+.case summary{list-style:none;display:grid;grid-template-columns:34px 1fr 114px 16px;gap:12px;align-items:center;padding:15px 22px;cursor:pointer;line-height:1.55;outline-offset:-3px}
+.case summary:hover,.case[open]{background:#f1f9f4}
+.case summary::-webkit-details-marker{display:none}
+.num{font:13px ui-monospace,monospace;color:var(--soft)}
+.scope{font-size:13px;color:#497065}
+.case-title{font-weight:560}
+.expand{width:12px;height:12px;position:relative}
+.expand:before,.expand:after{content:"";height:1.5px;width:12px;background:var(--accent);top:5px;left:0;position:absolute}
+.expand:after{transform:rotate(90deg)}
+[open] .expand:after{display:none}
+.case-body{padding:0 54px 20px 68px;color:var(--copy)}
+.case-body .next{color:var(--accent);font-weight:650}
+.case-body p+p{margin-top:7px}
+.hint{font-size:13px;overflow-wrap:anywhere}
+#empty{padding:24px;text-align:center}
+.metrics{margin-top:38px;padding:30px;background:#163f36;color:#fff;border-radius:16px}
+.metrics .muted{color:#cbdfd7;margin-top:12px}
+.metrics a{color:#d5f7e6}
+.metric{width:100%;border-spacing:0;margin:15px 0 2px;table-layout:fixed;font-size:15px;text-align:left}
+.metric td,.metric th{padding:13px 8px;border-bottom:1px solid #ffffff30;vertical-align:middle}
+.metric td{font-size:19px;font-weight:560}
+.metric th{font-weight:450}
+.metric thead th{color:#cfe3dc;font-size:14px}
+.metric th:first-child{width:44%;padding-left:0}
+.metric td:last-child{color:#a1f3c9}
+.limits{display:grid;grid-template-columns:1fr 1fr;gap:30px;margin:22px 0 28px;color:var(--copy)}
+.limits p{padding-left:17px;border-left:3px solid #98c6af}
+.limits p:last-child{border-color:#cea479}
+.limits b{display:block;color:var(--ink);margin-bottom:5px}
+.links{display:flex;gap:13px 24px;flex-wrap:wrap}
+footer{margin-top:44px;padding:22px 0 36px;border-top:1px solid var(--hair)}
+.fine{font-size:13px;gap:15px;flex-wrap:wrap;overflow-wrap:anywhere}
+dialog{border:0;max-width:min(1460px,96vw);max-height:96vh;overflow:auto;padding:13px;background:#fff;color:var(--ink);border-radius:15px;box-shadow:0 20px 110px #092d2440}
+dialog::backdrop{background:#091915b8}
+dialog img{display:block;max-height:80vh;max-width:100%;margin-inline:auto}
+.preview-name{margin-bottom:10px;padding-left:5px;font-size:14px}
+@media(max-width:870px){nav{display:none}.intro{grid-template-columns:1fr;gap:20px;padding:34px 0 22px}.stat{display:flex;align-items:center;gap:30px;padding:18px 0}.stat .small{flex:1}.stat>div{min-width:92px}.decide{flex-wrap:wrap;gap:6px 20px}.decide p{flex:auto}.scenario{padding:20px;grid-template-columns:1fr 1fr;gap:16px}.tools input{width:100%}.shotpair,.gridshots{gap:12px}}
+@media(max-width:630px){body{font-size:15px}.mast{padding-block:15px}.brand small{font-size:12px;padding-left:9px}.brand{font-size:16px;gap:7px}.brand svg{height:24px;width:24px}.date{font-size:12px}.intro{padding-top:28px}.stat{display:grid;grid-template-columns:auto auto;gap:8px 16px}.stat strong{font-size:34px}.lead{font-size:15px;margin-top:13px}.stat .small{margin-top:4px}.decide{padding:13px 15px}.decide p{flex-basis:100%;font-size:14px}.choices button,.pillset button{font-size:13px;padding:7px 11px}.scenario,.shotpair,.gridshots,.limits{grid-template-columns:1fr}.scenario p{font-size:15px}.scenario{padding:18px 14px}.frame{padding:8px}.step{margin-bottom:5px}.shotpair,.gridshots{margin-top:15px}.metrics{padding:20px 14px}.metric,.metric thead th{font-size:13px}.metric td{font-size:14px;padding:9px 4px}.metric th:first-child{width:41%}.case summary{grid-template-columns:23px 1fr 14px;gap:7px;padding:13px}.case-body{padding:0 18px 18px 42px}.scope{display:none}.limits{gap:17px}.cap,.muted{font-size:13px}section+section{margin-top:36px}section+section:not(#help){padding-top:30px}.fine{display:block}.fine .links{margin-top:6px}}
+@media print{.choices,.tools,.bar,nav,.frame,.decide a,dialog{display:none}body{background:#fff}.case,.case-body,.case[hidden],details:not([open])>*:not(summary){display:block!important}.metrics{background:#fff;color:#173e36}.metric td:last-child,.metrics a,.metrics .muted,.metric thead th{color:#173e36}.case,figure,.metrics{break-inside:avoid}.scenario{grid-template-columns:1fr}}
+</style></head>
+<body><div class="wrap">
+<header class="mast">
+<div class="brand"><svg aria-hidden="true" viewBox="0 0 32 32" fill="none"><rect width="32" height="32" rx="9" fill="#10654e"></rect><path d="M8 11.5h16M8 16.2h6.4M8 21.1h4m4.2-1.5 2.6 2.6 5.6-6.1" stroke="white" stroke-linecap="round" stroke-linejoin="round" stroke-width="2"></path></svg>AgentOS <small>运行时走查</small></div>
+<nav aria-label="本页导航"><a href="#help">遇到问题</a><a href="#group">群聊变化</a><a href="#checklist">走查表</a><a href="#results">自检范围</a></nav><span class="date">2026.12.27</span>
+</header>
+<main>
+<div class="intro"><div><p class="label">从第一次提问到重新打开</p><h1>出错后怎么继续？</h1><p class="lead">先看这句话发给了谁、有没有发出去，再决定下一步。即使消息没有回音，也别急着再发一次。</p></div>
+<div class="stat"><div><strong>7</strong><span>条新手使用路径</span></div><div><strong>25</strong><span>项故障检查</span></div><p class="small">覆盖 Claude Code、Codex、Antigravity 和 DeepSeek Harness，以及助手、群聊与多窗口。</p></div></div>
+<section class="decide"><h2>需要你决定什么</h2><p>暂无待决定事项。按已选方式，开发自检完成后直接归档。</p><a href="#checklist">查看走查表 ↓</a></section>
+<section id="help"><h2>你遇到了哪种情况？</h2><p class="sub">选一个相近的情况，点图可看完整窗口。</p>
+<div class="choices" role="group" aria-label="选择当前情况"><button type="button" data-pick="0" aria-pressed="false">还没配好工具</button><button type="button" data-pick="1" aria-pressed="false">上一句还在处理</button><button type="button" data-pick="2" aria-pressed="true">不知道发没发出</button><button type="button" data-pick="3" aria-pressed="false">另一窗口刚回复</button><button type="button" data-pick="4" aria-pressed="false">原消息带附件</button></div>
+<div class="scenario"><div aria-live="polite"><div class="step" id="step">下一步 · 不知道发没发出</div><h3 class="scenario-title" id="action">先核对结果</h3><p id="tip">先看对话记录和已完成的操作。回执丢失时，上一次请求可能已经生效，普通提问不会自动重发。</p></div>
+<div class="frame"><button class="photo" type="button" aria-label="放大当前提示"><img id="example" src="evidence/uncertain.png" alt="底部提醒核对结果，避免重复发送"></button></div></div>
+<noscript><ul><li><a href="evidence/setup.png">还没配好工具</a> · 先去「管理工具」。检查安装和连接，再回来发送。原问题和已选附件留在输入框。</li><li><a href="evidence/busy.png">上一句还在处理</a> · 等答完再发。明确提示这条消息还没发出。可以等上一句结束，也可以主动停止，再决定要不要继续。</li><li><a href="evidence/uncertain.png">不知道发没发出</a> · 先核对结果。先看对话记录和已完成的操作。回执丢失时，上一次请求可能已经生效，普通提问不会自动重发。</li><li><a href="evidence/concurrent.png">另一窗口刚回复</a> · 把修改转到草稿。旧问题还在，另一窗口的新回答也会保留。核对后再决定发不发。</li><li><a href="evidence/files.png">原消息带附件</a> · 重新选择要带的文件。编辑只恢复文字。原附件和资料要再选一次，避免没带文件就发出问题。</li></ul></noscript>
+</section>
+<section id="group"><h2>群里少了一个人，还会照原样发吗？</h2>
+<p class="sub">建群时选了三位助手，一位突然不可用。现在会留下你的问题，等你确认剩下的人。</p>
+<div class="shotpair">
+<figure><button class="photo" type="button" aria-label="放大查看原版群聊名单变化"><img src="evidence/roster-before.png" alt="原版群聊名单变化"></button><figcaption><span class="tag old">修复前</span>列表里仍有两位可用成员，原来选中的人少了一位，仍可直接开始。</figcaption></figure>
+<figure><button class="photo" type="button" aria-label="放大查看成员变化后先确认"><img src="evidence/roster-after.png" alt="成员变化后先确认"></button><figcaption><span class="tag">修复后</span>先核对谁还在。确认名单后再开始，也可以返回重新选人。</figcaption></figure>
+</div>
+<div class="gridshots">
+<figure><button class="photo" type="button" aria-label="放大查看编辑群消息时与现有草稿冲突"><img src="evidence/group-edit.png" alt="编辑群消息时与现有草稿冲突"></button><figcaption><span class="tag">修改旧消息</span>原草稿已经点过其他人。取消会保留两边的文字，主动替换也只会写入草稿。</figcaption></figure>
+<figure><button class="photo" type="button" aria-label="放大查看回执不明时更改群聊名单"><img src="evidence/receipt-change.png" alt="回执不明时更改群聊名单"></button><figcaption><span class="tag">发出后没回音</span>原样重试会核对上次讨论。通过建群窗口换了人或话题后，将另开一群，避免带入上次讨论。</figcaption></figure>
+</div><p class="caption">本地窗口使用演示数据。还可以查看<a href="evidence/receipt-retry.png">原样重试</a>和<a href="evidence/reinvite.png">重新邀请</a>时的界面。</p>
+</section>
+<section id="checklist"><div class="headrow"><h2>逐项走查</h2><a href="walkthrough.md">查看完整 Markdown 表 ↗</a></div>
+<p class="sub">展开一项可看恢复方法、实际检查和对应测试。可以直接搜“草稿”“重试”或工具名。</p>
+<div class="tools"><div class="pillset" role="group" aria-label="按范围筛选"><button type="button" data-mode="0" aria-pressed="true">全部</button><button type="button" data-mode="1" aria-pressed="false">启动与停止</button><button type="button" data-mode="2" aria-pressed="false">会话恢复</button><button type="button" data-mode="3" aria-pressed="false">窗口与审批</button><button type="button" data-mode="4" aria-pressed="false">助手身份</button><button type="button" data-mode="5" aria-pressed="false">群聊</button><button type="button" data-mode="6" aria-pressed="false">保存与重开</button></div><input type="search" id="search" autocomplete="off" placeholder="搜索问题或工具" aria-label="搜索问题或工具"></div>
+<div class="bar"><span id="count" class="muted" role="status">全部 25 项</span><button type="button" id="toggle">展开全部</button></div>
+<div class="cases"><details class="case" data-group="1">
+<summary><span class="num">01</span><span class="case-title">工具路径失效或版本过旧</span><span class="scope">启动与停止</span><span class="expand" aria-hidden="true"></span></summary>
+<div class="case-body"><p class="next">先核对工具和账号，找不到时打开「模型与工具」。</p><p>检查目标　路径失效、握手失败、子进程早退。本轮报错，不替换后端。</p><p>用失效路径、未登录、旧版 Claude 和退出码分别启动。只报本轮原因，提示已区分版本、登录、意外退出和配置。</p><p class="hint">Claude Code、DeepSeek Harness · 技术复查 J1.1　<a href="../../../../electron/agent-backend-routing.test.mjs#L1283">agent-backend-routing:1283,1310,1326</a>　<a href="../../../../electron/claude-agent-runner-executable.test.mjs#L254">claude-agent-runner-executable:254</a></p></div></details>
+<details class="case" data-group="1">
+<summary><span class="num">02</span><span class="case-title">工具突然退出，窗口还在等</span><span class="scope">启动与停止</span><span class="expand" aria-hidden="true"></span></summary>
+<div class="case-body"><p class="next">看到连接断开后可回到该对话继续。</p><p>检查目标　输出断开、继承管道、无响应退出。有限时间内释放请求、计时器与进程。</p><p>让子进程关输出后挂起，或退出时子孙进程仍持有管道。输出断开和退出排空分别设等待上限，最后一条无换行响应也结算。</p><p class="hint">CLI 标准输出与 JSON-RPC · 技术复查 J1.2　<a href="../../../../electron/agent-backends-cli.test.mjs#L228">agent-backends-cli:228,836,935</a>　<a href="../../../../electron/claude-agent-runner-executable.test.mjs#L254">claude-agent-runner-executable:254</a></p></div></details>
+<details class="case" data-group="1">
+<summary><span class="num">03</span><span class="case-title">长回答、分段内容或异常数据</span><span class="scope">启动与停止</span><span class="expand" aria-hidden="true"></span></summary>
+<div class="case-body"><p class="next">分段回答按顺序显示，坏数据有错误提示。</p><p>检查目标　半包、粘包、异常通知、非法帧、长行。合法帧有序，异常隔离，缓冲有界。</p><p>逐段拆字、同包多帧、响应损坏、通知处理抛错、无换行超长行。限长度，诊断只留尾部，不丢前序完整帧。</p><p class="hint">CLI 分行与 JSON-RPC · 技术复查 J1.3　<a href="../../../../electron/agent-backends-cli.test.mjs#L852">agent-backends-cli:852,863,888</a></p></div></details>
+<details class="case" data-group="1">
+<summary><span class="num">04</span><span class="case-title">等我确认时按下停止</span><span class="scope">启动与停止</span><span class="expand" aria-hidden="true"></span></summary>
+<div class="case-body"><p class="next">不想继续时点停止，审批不会一直悬着。</p><p>检查目标　审批中停止、回写阻塞、重复关闭。尽力回传拒绝，关闭有上限。</p><p>审批未答时停止，模拟写端阻塞和多次关闭。能写时先传拒绝，关不掉时回收进程和挂起请求。</p><p class="hint">Codex、Antigravity、DeepSeek Harness · 技术复查 J1.4　<a href="../../../../electron/agent-backends-cli.test.mjs#L393">agent-backends-cli:393,730,863</a>　<a href="../../../../electron/agent-backend-routing.test.mjs#L1248">agent-backend-routing:1248</a></p></div></details>
+<details class="case" data-group="2">
+<summary><span class="num">05</span><span class="case-title">换工具或原来的会话已失效</span><span class="scope">会话恢复</span><span class="expand" aria-hidden="true"></span></summary>
+<div class="case-body"><p class="next">工具不可用时手动选择。需要重接时保留原对话。</p><p>检查目标　四端切换模型、失效的原生会话。选择一致，仅在安全阶段重接一次。</p><p>切换模型、指定错误会话或移除前置条件。仅在发送前明确找不到旧会话时允许一次新建，禁止改用另一个账号或错误会话。</p><p class="hint">Claude Code、Codex、Antigravity、DeepSeek Harness · 技术复查 J2.1　<a href="../../../../electron/agent-backends-cli.test.mjs#L719">agent-backends-cli:719,907,924</a>　<a href="../../../../electron/claude-agent-runner-executable.test.mjs#L195">claude-agent-runner-executable:195</a></p></div></details>
+<details class="case" data-group="2">
+<summary><span class="num">06</span><span class="case-title">工具报错后会不会做第二遍</span><span class="scope">会话恢复</span><span class="expand" aria-hidden="true"></span></summary>
+<div class="case-body"><p class="next">回执不明先核对结果，确认需要再手动发。</p><p>检查目标　已发送后插件、账号或会话错误。正文不自动重放，不重复执行工具。</p><p>在正文提交后返回插件、登录或会话错误。统计发送次数，不因“session”字样再执行一次。</p><p class="hint">Claude Code、Codex、Antigravity、DeepSeek Harness · 技术复查 J2.2　<a href="../../../../electron/agent-backends-cli.test.mjs#L703">agent-backends-cli:703,907</a>　<a href="../../../../electron/claude-agent-runner-executable.test.mjs#L195">claude-agent-runner-executable:195</a></p></div></details>
+<details class="case" data-group="2">
+<summary><span class="num">07</span><span class="case-title">新旧回复同时到达</span><span class="scope">会话恢复</span><span class="expand" aria-hidden="true"></span></summary>
+<div class="case-body"><p class="next">当前回答只出现一次，旧进度不混入新回复。</p><p>检查目标　ACK 同批回包、旧轮次、不同会话。只折叠本轮，保留已知子代理。</p><p>把开始应答与增量装在同一包，穿插旧轮、子代理、工具与阶段说明。先绑定本轮再处理，热读和重开均保留块标识。</p><p class="hint">Codex、DeepSeek Harness · 技术复查 J2.3　<a href="../../../../electron/agent-backends-cli.test.mjs#L769">agent-backends-cli:769,792,873</a>　<a href="../../../../electron/chat-timeline.test.mjs#L288">chat-timeline:288,308</a>　<a href="../../../../electron/chat-workspace-store.test.mjs#L939">chat-workspace-store:939</a></p></div></details>
+<details class="case" data-group="2">
+<summary><span class="num">08</span><span class="case-title">子任务结束后又弹出确认</span><span class="scope">会话恢复</span><span class="expand" aria-hidden="true"></span></summary>
+<div class="case-body"><p class="next">只回答自己这轮看到的确认，过期提示会撤下。</p><p>检查目标　异会话审批、拒绝、无工具文本。不串审批，不开启额外权限。</p><p>并入其他会话请求、子轮结束后再发审批、复用子会话。只接受仍活跃的指定轮次，异会话和已撤销请求拒绝，文本协作不启用工具。</p><p class="hint">Codex、Antigravity、DeepSeek Harness · 技术复查 J2.4　<a href="../../../../electron/agent-backends-cli.test.mjs#L337">agent-backends-cli:337,730,948</a>　<a href="../../../../electron/collaboration.test.mjs#L346">collaboration:346,440</a></p></div></details>
+<details class="case" data-group="2">
+<summary><span class="num">09</span><span class="case-title">回复只到一半，或文件被删除</span><span class="scope">会话恢复</span><span class="expand" aria-hidden="true"></span></summary>
+<div class="case-body"><p class="next">没答完的内容可读，先看已做过什么。</p><p>检查目标　中断、限长、用量、文件删除。部分内容与失败可辨，用量与变更可查。</p><p>模拟输出限长、中断、用量不完整与删除文件。部分回答有失败状态，删除仍可按原路径查看，用量按可用数据记账。</p><p class="hint">Antigravity、CLI 文件变更 · 技术复查 J2.5　<a href="../../../../electron/agent-backends-cli.test.mjs#L808">agent-backends-cli:808,819</a>　<a href="../../../../electron/agent-backend-routing.test.mjs#L1283">agent-backend-routing:1283</a>　<a href="../../../../electron/cli-activity.test.mjs#L653">cli-activity:653</a></p></div></details>
+<details class="case" data-group="3">
+<summary><span class="num">10</span><span class="case-title">连点发送，也在别处提问</span><span class="scope">窗口与审批</span><span class="expand" aria-hidden="true"></span></summary>
+<div class="case-body"><p class="next">本对话在忙时等候或停止，其他对话可用。</p><p>检查目标　同线程连发、异线程并行、运行中停止。一条线程只执行一轮，另一条不受影响。</p><p>同线程连点，另一线程并行，受理前切代，终态落盘时重开。旧回调不能清理新一轮，停止只作用在原目标。</p><p class="hint">技术复查 J3.1　<a href="../../../../electron/chat-broker-core.test.mjs#L26">chat-broker-core:26,50,75</a>　<a href="../../../../electron/project-chat-broker.test.mjs#L1544">project-chat-broker:1544</a>　<a href="../../../../electron/group-threads.test.mjs#L1532">group-threads:1532</a></p></div></details>
+<details class="case" data-group="3">
+<summary><span class="num">11</span><span class="case-title">两份确认同时等待，或切换窗口</span><span class="scope">窗口与审批</span><span class="expand" aria-hidden="true"></span></summary>
+<div class="case-body"><p class="next">按当前弹窗回答或拒绝，其他问题仍留着。</p><p>检查目标　并发审批、问题、切窗与失效回答。仅对应窗口可答，剩余等待状态准确。</p><p>两个待答同时到来，切换窗口、撤回一个并提交旧回答。只有原窗口和存活问题可答，下一项保持可处理。</p><p class="hint">技术复查 J3.2　<a href="../../../../electron/project-chat-broker.test.mjs#L1525">project-chat-broker:1525</a>　<a href="../../../../electron/agent-backend-routing.test.mjs#L1248">agent-backend-routing:1248</a>　<a href="../../../../electron/project-chat-ipc.test.mjs#L994">project-chat-ipc:994</a></p></div></details>
+<details class="case" data-group="3">
+<summary><span class="num">12</span><span class="case-title">任务没回结果，或完成后又来进度</span><span class="scope">窗口与审批</span><span class="expand" aria-hidden="true"></span></summary>
+<div class="case-body"><p class="next">异常结束后可继续提问，不用重启。</p><p>检查目标　适配器无终态、异常、晚到通知。终态唯一，挂起清空，下轮可用。</p><p>让适配器静默返回、观察器抛错、终态后再发消息。合成缺失终态，只通知一次并清理等待项。 外部任务结果按原请求查询，迟到进度和未读更新失败不能覆盖终态。</p><p class="hint">技术复查 J3.3　<a href="../../../../electron/agentos-external-task.test.mjs#L102">agentos-external-task:102,146,161,178,188</a>　<a href="../../../../electron/agent-backend-routing.test.mjs#L1223">agent-backend-routing:1223,1270</a>　<a href="../../../../electron/chat-broker-core.test.mjs#L59">chat-broker-core:59,106</a></p></div></details>
+<details class="case" data-group="3">
+<summary><span class="num">13</span><span class="case-title">最后一次保存失败</span><span class="scope">窗口与审批</span><span class="expand" aria-hidden="true"></span></summary>
+<div class="case-body"><p class="next">保存失败先复制可见内容，检查空间和已完成的操作。</p><p>检查目标　终态写失败、回调抛错。保留错误，释放运行锁、审批与编辑协调器。</p><p>注入保存、暂存和协作回调故障，再提交下一题。释放锁和审批，报告落盘失败，保留可用的内存前缀。</p><p class="hint">技术复查 J3.4　<a href="../../../../electron/project-chat-broker.test.mjs#L1493">project-chat-broker:1493,1566</a>　<a href="../../../../electron/chat-broker-core.test.mjs#L59">chat-broker-core:59,106</a></p></div></details>
+<details class="case" data-group="4">
+<summary><span class="num">14</span><span class="case-title">同名、停用的助手和私聊</span><span class="scope">助手身份</span><span class="expand" aria-hidden="true"></span></summary>
+<div class="case-body"><p class="next">按名字和身份核对助手，停用时重新选。</p><p>检查目标　同名、删除、停用、私聊和项目切换。角色、模型和记忆归属一致。</p><p>同名、归档、替换资料后重开私聊和项目。稳定身份与版本决定归属，私有记忆按助手和项目隔离，未变资料复用。</p><p class="hint">技术复查 J4.1　<a href="../../../../electron/bot-profile-store.test.mjs#L32">bot-profile-store:32,70,231</a>　<a href="../../../../electron/group-threads.test.mjs#L1226">group-threads:1226,1302</a>　<a href="../../../../electron/project-chat-broker.test.mjs#L1360">project-chat-broker:1360</a></p></div></details>
+<details class="case" data-group="4">
+<summary><span class="num">15</span><span class="case-title">编辑时换助手，或另一窗口已回复</span><span class="scope">助手身份</span><span class="expand" aria-hidden="true"></span></summary>
+<div class="case-body"><p class="next">旧问题可修改，记录已变化时可转到草稿。</p><p>检查目标　预检时切换同型号 Bot、编辑重提。不错发，不覆写既有内容。</p><p>登录预检期间改选同模型助手，另一窗口完成一轮后再保存旧编辑。按目标和原始记录重核，保护新回答。补显示的子任务不参与计数。</p><p class="hint">技术复查 J4.2　<a href="../../../../electron/project-chat-broker.test.mjs#L1453">project-chat-broker:1453,1471,1589</a>　<a href="../../../../electron/runtime-chat-broker.test.mjs#L479">runtime-chat-broker:479,500</a>　<a href="../../../../scripts/harness-chat.fixture.jsx">harness-chat.fixture.jsx:plain-question</a></p></div></details>
+<details class="case" data-group="4">
+<summary><span class="num">16</span><span class="case-title">从旧版本恢复助手对话</span><span class="scope">助手身份</span><span class="expand" aria-hidden="true"></span></summary>
+<div class="case-body"><p class="next">旧助手不可用时仍能阅读原文。</p><p>检查目标　旧存档、损坏身份、失效会话标记。保留可见历史，隔离摘要与回滚句柄。</p><p>损坏身份快照、迁移旧存档、切换项目。失效的原生会话、摘要和撤回句柄不随文字迁移。</p><p class="hint">技术复查 J4.3　<a href="../../../../electron/chat-workspace-store.test.mjs#L698">chat-workspace-store:698,727,822</a>　<a href="../../../../electron/project-chat-broker.test.mjs#L1337">project-chat-broker:1337</a></p></div></details>
+<details class="case" data-group="5">
+<summary><span class="num">17</span><span class="case-title">只想问一个人，或有人没答完</span><span class="scope">群聊</span><span class="expand" aria-hidden="true"></span></summary>
+<div class="case-body"><p class="next">点名只问指定的人，失败时只补问缺席者。</p><p>检查目标　并发首答、点名、预算耗尽、部分失败。主持依据公开发言收尾，次数有界。</p><p>并行首轮、单人点名、同名、缺席、预算停止、途中换话题。按明确收件人分派，主持依据已有公开发言收尾。</p><p class="hint">技术复查 J5.1　<a href="../../../../electron/group-threads.test.mjs#L60">group-threads:60,178,463,1483,1561</a></p></div></details>
+<details class="case" data-group="5">
+<summary><span class="num">18</span><span class="case-title">停止讨论，或中途换成员</span><span class="scope">群聊</span><span class="expand" aria-hidden="true"></span></summary>
+<div class="case-body"><p class="next">停下时保留已有发言，少了人先确认名单。</p><p>检查目标　停止、超时、迟到回复、成员变更。旧轮失效，已公开内容保留。</p><p>让迟到回复在停止或成员变更后排队保存。落盘前再核实轮次和成员版本，丢弃过时结果，减少成员需主动确认。</p><p class="hint">技术复查 J5.2　<a href="../../../../electron/group-threads.test.mjs#L230">group-threads:230,253,1277,1509</a>　<a href="../../../../scripts/verify-bot-profiles.cjs">verify-bot-profiles.cjs:changed-roster</a></p></div></details>
+<details class="case" data-group="5">
+<summary><span class="num">19</span><span class="case-title">群聊时想改写旧提问或归档</span><span class="scope">群聊</span><span class="expand" aria-hidden="true"></span></summary>
+<div class="case-body"><p class="next">群聊旧问题先回输入框，原草稿可保留。</p><p>检查目标　群聊期间普通发言、编辑、归档、重定位。不覆盖进行中的讨论，停止可达。</p><p>发言、归档、改写和改模型与讨论抢占同一线程。显式中断按原流程处理，旁路写入被拒绝。编辑不同收件人的文字要求先选择保留或替换。</p><p class="hint">技术复查 J5.3　<a href="../../../../electron/group-threads.test.mjs#L1373">group-threads:1373,1401,1532</a>　<a href="../../../../scripts/verify-bot-profiles.cjs">verify-bot-profiles.cjs:group-edit-keep</a></p></div></details>
+<details class="case" data-group="5">
+<summary><span class="num">20</span><span class="case-title">结束后又私聊，再次邀请成员</span><span class="scope">群聊</span><span class="expand" aria-hidden="true"></span></summary>
+<div class="case-body"><p class="next">结束后只发给当前助手，再邀请时核对共享内容。</p><p>检查目标　旧窗口重开、私聊、压缩、子对话。只共享已确认的有限公开内容。</p><p>旧窗口重开、结束后私聊、分支或压缩、丢回执后原样重试或换人。核对结束标记和新话题，同一请求去重，换名单新开讨论。</p><p class="hint">技术复查 J5.4　<a href="../../../../electron/group-threads.test.mjs#L134">group-threads:134,306,413,443,1495</a>　<a href="../../../../scripts/verify-bot-profiles.cjs">verify-bot-profiles.cjs:receipt-change</a>　<a href="../../../../scripts/harness-chat.fixture.jsx">harness-chat.fixture.jsx:renderHome</a></p></div></details>
+<details class="case" data-group="5">
+<summary><span class="num">21</span><span class="case-title">从应用或旁聊发问，统计写入失败</span><span class="scope">群聊</span><span class="expand" aria-hidden="true"></span></summary>
+<div class="case-body"><p class="next">已有答复仍可阅读，用量写失败不重复提问。</p><p>检查目标　应用讨论、旁聊、协作、用量保存失败。目标归属不变，计量故障不吞有效输出。</p><p>旁聊登记失败、计量写入失败、协作回调抛错。登记失败不启动，计量故障保留有效答复和预算，项目与应用目标保持隔离。</p><p class="hint">技术复查 J5.5　<a href="../../../../electron/collaboration.test.mjs#L290">collaboration:290,423,530</a>　<a href="../../../../electron/project-chat-broker.test.mjs#L1566">project-chat-broker:1566</a>　<a href="../../../../electron/project-chat-ipc.test.mjs#L1050">project-chat-ipc:1050</a></p></div></details>
+<details class="case" data-group="6">
+<summary><span class="num">22</span><span class="case-title">写到一半失败再重开</span><span class="scope">保存与重开</span><span class="expand" aria-hidden="true"></span></summary>
+<div class="case-body"><p class="next">重新打开仍能找到上次保存的内容。</p><p>检查目标　写入中断、双介质失败、重启回读。已提交版本与正文一致。</p><p>正文不可写、SQLite 中途失败、双介质均失败，再冷启动。成功后才替换可恢复版本，单侧可用时回退，双失败不改旧正文。</p><p class="hint">技术复查 J6.1　<a href="../../../../electron/chat-workspace-store.test.mjs#L842">chat-workspace-store:842,876,903,925</a>　<a href="../../../../electron/runtime-development-thread-store.test.mjs#L282">runtime-development-thread-store:282,315</a></p></div></details>
+<details class="case" data-group="6">
+<summary><span class="num">23</span><span class="case-title">新分支或重启后一直显示进行中</span><span class="scope">保存与重开</span><span class="expand" aria-hidden="true"></span></summary>
+<div class="case-body"><p class="next">重启后能看出哪些任务还要继续。</p><p>检查目标　Runtime 流式中断、旧数据与任务恢复。重启无假运行，热读不中断。</p><p>中断流式回答，热读、重开、编辑与分叉。活跃任务热读保留，冷启动清理孤立运行态，分叉不继承后一轮任务。</p><p class="hint">技术复查 J6.2　<a href="../../../../electron/runtime-chat-broker.test.mjs#L500">runtime-chat-broker:500,533</a>　<a href="../../../../electron/runtime-development-thread-store.test.mjs#L375">runtime-development-thread-store:375,397,421</a></p></div></details>
+<details class="case" data-group="6">
+<summary><span class="num">24</span><span class="case-title">长回复边生成边保存</span><span class="scope">保存与重开</span><span class="expand" aria-hidden="true"></span></summary>
+<div class="case-body"><p class="next">长回答仍逐段显示，结束时及时保存。</p><p>检查目标　长串增量和多线程保存。窗口顺序一致，减少重复读取和写盘。</p><p>同一版本链快速注入十段增量后结束，另测多线程交错和刷新失败。合并磁盘工作而保留每次通知，终态立即提交。 旧版兼容模式延迟镜像写入后立即追加问题，写入失败不发出，恢复后只发一次。</p><p class="hint">技术复查 J6.3　<a href="../../../../scripts/verify-bot-profiles.cjs">verify-bot-profiles.cjs:legacy-edit</a>　<a href="../../../../electron/runtime-chat-broker.test.mjs#L448">runtime-chat-broker:448</a>　<a href="../../../../electron/runtime-development-thread-store.test.mjs#L397">runtime-development-thread-store:397</a>　<a href="../../../../electron/chat-workspace-store.test.mjs#L876">chat-workspace-store:876</a>　<a href="../../../../scripts/benchmark-agent-runtime.mjs">benchmark-agent-runtime.mjs:runtime</a></p></div></details>
+<details class="case" data-group="6">
+<summary><span class="num">25</span><span class="case-title">反复打开历史、统计用量、退出应用</span><span class="scope">保存与重开</span><span class="expand" aria-hidden="true"></span></summary>
+<div class="case-body"><p class="next">结束后不会误停下一轮，历史不会重复计量。</p><p>检查目标　多次终态、清理、历史查询和累计用量。已结束请求不可停止，用量去重，历史开销可控。</p><p>结束后再次停止、重开已完成请求、累计计数回退再上升、退出中有后台写。收敛近期结果缓存，维持计数高水位，退出等待有上限。 首次保存不返回时，关闭计时仍生效，另一个存储能保存末事件。</p><p class="hint">技术复查 J6.4　<a href="../../../../electron/shutdown.test.mjs#L13">shutdown:13,26,47</a>　<a href="../../../../electron/project-chat-broker.test.mjs#L1544">project-chat-broker:1544</a>　<a href="../../../../electron/cli-activity.test.mjs#L448">cli-activity:448,653,675</a>　<a href="../../../../scripts/benchmark-agent-runtime.mjs">benchmark-agent-runtime.mjs:history</a></p></div></details></div><div id="empty" hidden>没有找到相符的检查项。<button type="button" id="reset" class="outlined">清空筛选</button></div>
+<div class="metrics"><div class="headrow"><h3>同样的回答，少做了多少重复工作？</h3><a href="checks.md">查看复测方法 ↗</a></div>
+<table class="metric" aria-label="同样的本机离线负载下修复前后的对比"><thead><tr><th scope="col">同一组输入</th><th scope="col">改动前</th><th scope="col">改动后</th></tr></thead><tbody>
+<tr><th scope="row">10 段回复加结束时，保存工作区</th><td>11 次</td><td>1 次</td></tr>
+<tr><th scope="row">发给窗口的状态通知</th><td>11 次</td><td>11 次</td></tr>
+<tr><th scope="row">重复查看助手资料时，重读文件内容</th><td>57 次</td><td>0 次</td></tr>
+<tr><th scope="row">200 条消息的窗口快照</th><td>2.05 MB</td><td>1.04 MB</td></tr>
+<tr><th scope="row">拼出一个 8 MiB 的长消息帧</th><td>778.39 毫秒</td><td>4.97 毫秒</td></tr>
+</tbody></table><p class="muted">本机合成数据复测。消息仍是 200 条，资料仍核对文件版本。长帧耗时取 5 次中位数，只反映本地处理，不代表模型回答速度。<a href="evidence/performance.json">原始记录 ↗</a></p></div>
+</section>
+<section id="results"><h2>哪些情况验证过？</h2><div class="limits"><p><b>开发自检已完成</b>Electron 全量 1,463 项通过。用隔离项目、模拟工具和真实窗口检查首次使用、停下后继续、换人、回执丢失和重开恢复。另有项目应用、资料库、控件与构建检查。</p><p><b>仍需留意</b>尚未组织真人试用，未连接真实模型账号或模拟物理断电。退出最多等异步清理 5 秒，突发中断可能丢失最后一小段。回执不明时先核对操作结果，无法保证所有外部操作只执行一次。</p></div>
+<div class="links"><a href="checks.md">开发自检与复跑</a><a href="PainPoints.md">新手体验记录</a><a href="exploration.md">故障与根因</a><a href="review.md">代码审查</a><a href="evidence/checks.json">检查明细</a></div></section>
+</main><footer class="fine"><span>chg-20261227-runtime-resilience · 修订 1 · 完成 · 已对齐</span><div class="links"><a href="product.md">范围</a><a href="design.md">设计取舍</a><a href="TODO.md">实施记录</a></div></footer>
+</div>
+<dialog id="preview" aria-labelledby="previewTitle"><div class="preview-name"><strong id="previewTitle">窗口截图</strong><button class="outlined" type="button" id="close">关闭</button></div><img id="large" alt=""></dialog>
+<script>
+'use strict';
+const examples=[["还没配好工具","先去「管理工具」","检查安装和连接，再回来发送。原问题和已选附件留在输入框。","setup","底部显示管理工具入口，问题和两份附件仍在"],["上一句还在处理","等答完再发","明确提示这条消息还没发出。可以等上一句结束，也可以主动停止，再决定要不要继续。","busy","底部说明消息没发出，输入框保留要问的话"],["不知道发没发出","先核对结果","先看对话记录和已完成的操作。回执丢失时，上一次请求可能已经生效，普通提问不会自动重发。","uncertain","底部提醒核对结果，避免重复发送"],["另一窗口刚回复","把修改转到草稿","旧问题还在，另一窗口的新回答也会保留。核对后再决定发不发。","concurrent","编辑器保留新文字，提供转到草稿按钮"],["原消息带附件","重新选择要带的文件","编辑只恢复文字。原附件和资料要再选一次，避免没带文件就发出问题。","files","文件提问转入草稿，提醒重新选择附件"]];
+const get=id=>document.getElementById(id);
+const all=sel=>Array.from(document.querySelectorAll(sel));
+const setActive=(sel,el)=>all(sel).forEach(b=>b.setAttribute('aria-pressed',String(el===b)));
+all('[data-pick]').forEach(b=>b.addEventListener('click',()=>{
+ const [label,title,tip,file,alt]=examples[Number(b.dataset.pick)];
+ setActive('[data-pick]',b);get('step').textContent='下一步 · '+label;
+ get('action').textContent=title;get('tip').textContent=tip;
+ const screen=get('example');screen.alt=alt;screen.src='evidence/'+file+'.png';
+ screen.classList.toggle('top',file==='concurrent');
+}));
+const preview=get('preview');
+all('.photo').forEach(b=>b.addEventListener('click',()=>{
+ const img=b.querySelector('img'); get('large').src=img.src;
+ get('previewTitle').textContent=img.alt;get('large').alt=img.alt;preview.showModal();
+}));
+get('close').addEventListener('click',()=>preview.close());
+preview.addEventListener('click',e=>{if(e.target===preview){const r=preview.getBoundingClientRect();if(e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom)preview.close()}});
+const rows=all('.case'),visible=()=>rows.filter(r=>!r.hidden);
+let group='0';
+function syncToggle(){
+ const current=visible();get('toggle').textContent=current.length&&current.every(r=>r.open)?'收起全部':'展开全部';
+ get('toggle').hidden=!current.length;
+}
+function render(){
+ const query=get('search').value.trim().toLowerCase().split(/\s+/);
+ rows.forEach(row=>{row.hidden=(group!=='0'&&row.dataset.group!==group)||!query.every(w=>row.textContent.toLowerCase().includes(w))});
+ const total=visible().length;
+ get('count').textContent=total===rows.length?'全部 '+total+' 项':'显示 '+total+' / '+rows.length+' 项';
+ get('empty').hidden=!!total;document.querySelector('.cases').hidden=!total;syncToggle();
+}
+all('[data-mode]').forEach(b=>b.addEventListener('click',()=>{setActive('[data-mode]',b);group=b.dataset.mode;render()}));
+rows.forEach(r=>r.addEventListener('toggle',syncToggle));
+get('toggle').addEventListener('click',()=>{const current=visible(),open=!current.every(r=>r.open);current.forEach(r=>r.open=open);syncToggle()});
+get('search').addEventListener('input',render);
+get('reset').addEventListener('click',()=>{get('search').value='';document.querySelector('[data-mode="0"]').click();get('search').focus()});
+render();
+</script></body></html>

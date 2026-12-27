@@ -140,6 +140,7 @@ type AppShellWorkspaceProps = {
   /** Broker 快照 seam：传 store 而不是快照对象，避免每条 delta 都换一次 prop。 */
   projectChatSnapshots?: ChatBrokerSnapshotSource
   projectChatEnabled: boolean
+  flushLegacyWorkspace?: () => Promise<void>
   threads: ThreadMetadata[]
   projects: WorkspaceProject[]
   projectOrderIds: readonly string[]
@@ -208,6 +209,7 @@ export function AppShellWorkspace({
   projectHomeModelPick,
   projectChatSnapshots,
   projectChatEnabled,
+  flushLegacyWorkspace,
   threads,
   projects,
   projectOrderIds,
@@ -426,8 +428,15 @@ export function AppShellWorkspace({
     }
     setAgentStatusLoading(true)
     try {
+      // In legacy mode Main must see a newly issued session before accepting
+      // it from the renderer. During a run the runner already owns the handle.
+      const liveLegacyRun = !!flushLegacyWorkspace && activeThreadRunning
+      if (flushLegacyWorkspace && agentStatusRequest.sessionId && !liveLegacyRun) {
+        await flushLegacyWorkspace()
+        if (agentStatusRequestSeqRef.current !== requestSeq) return
+      }
       const [snapshot, agentModeResult] = await Promise.all([
-        getStatus({ ...agentStatusRequest, refresh }),
+        getStatus({ ...agentStatusRequest, ...(liveLegacyRun ? { sessionId: undefined } : {}), refresh }),
         window.desktop?.getAgentModeSettings?.(agentStatusRequest.cwd).catch(() => undefined),
       ])
       if (agentStatusRequestSeqRef.current === requestSeq) {
@@ -440,7 +449,7 @@ export function AppShellWorkspace({
     } finally {
       if (agentStatusRequestSeqRef.current === requestSeq) setAgentStatusLoading(false)
     }
-  }, [agentStatusRequest])
+  }, [agentStatusRequest, activeThreadRunning, flushLegacyWorkspace])
 
   useEffect(() => {
     // Never attribute a previous thread's statistics to a newly selected model.
@@ -849,6 +858,7 @@ export function AppShellWorkspace({
             projectHomeModelPick={projectHomeModelPick}
             projectChatSnapshots={projectChatSnapshots}
             projectChatEnabled={projectChatEnabled}
+            flushLegacyWorkspace={flushLegacyWorkspace}
             agentStatusSnapshot={agentStatusSnapshot}
             threads={threads}
             projects={projects}

@@ -119,28 +119,38 @@ function validateSource(workspace: ChatWorkspaceState | null, id: string, projec
 /** 只由 Electron 主进程使用。一次操作在一个同步事务内完成读、版本比较和原子替换。 */
 export class BotProfileStore {
   private readonly root: string
+  // 群聊每次发言与提交都复核版本。仅缓存公开配置的副本，不保留记忆或工作区。
+  private readonly profiles = new Map<string, { version: string; profile: BotProfile }>()
   constructor(private readonly userData: string) {
     this.root = path.join(userData, 'bots')
   }
 
-  private read(id: string): BotRecord | undefined {
+  private read(id: string): BotRecord | undefined
+  private read(id: string, profileOnly: true): BotProfile | undefined
+  private read(id: string, profileOnly = false): BotRecord | BotProfile | undefined {
     if (!key.safeParse(id).success) throw new Error(invalid)
     return local(() => {
       const dir = path.join(this.root, id)
       if (!checkDirectory(this.root, false) || !checkDirectory(dir, false)) return
       const file = path.join(dir, 'agent.json')
-      const stat = lstatSync(file, { throwIfNoEntry: false })
+      const stat = lstatSync(file, { throwIfNoEntry: false, bigint:true })
       if (!stat) return
-      if (!stat.isFile() || stat.nlink !== 1 || stat.size > maxBytes) throw new Error(storageError)
+      if (!stat.isFile() || stat.nlink !== BigInt(1) || stat.size > maxBytes) throw new Error(storageError)
+      const version = [stat.dev, stat.ino, stat.size, stat.mtimeNs, stat.ctimeNs, stat.mode].join('/')
+      const cached = profileOnly && this.profiles.get(id)
+      if (cached && cached.version === version) return structuredClone(cached.profile)
       const fd = openSync(file, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0))
       try {
-        const opened = fstatSync(fd)
+        const opened = fstatSync(fd, { bigint:true })
         if (stat.ino !== opened.ino || stat.dev !== opened.dev || !opened.isFile()) throw new Error(storageError)
         const data = record.parse(JSON.parse(readFileSync(fd, 'utf8')))
         if (data.profile.id !== id || new Set(data.memories.map(item => item.id)).size !== data.memories.length) {
           throw new Error(storageError)
         }
-        return data
+        if (!profileOnly) return data
+        if (this.profiles.size >= 32) this.profiles.delete(this.profiles.keys().next().value!)
+        this.profiles.set(id, { version, profile: structuredClone(data.profile) })
+        return data.profile
       } finally {
         closeSync(fd)
       }
@@ -164,6 +174,7 @@ export class BotProfileStore {
           closeSync(fd)
         }
         renameSync(temp, path.join(dir, 'agent.json'))
+        this.profiles.delete(data.profile.id)
       } catch (error) {
         try { unlinkSync(temp) } catch { /* 保持原始存储错误。 */ }
         throw error
@@ -186,7 +197,7 @@ export class BotProfileStore {
   }
 
   get(id: string): BotProfile | undefined {
-    return this.read(id)?.profile
+    return this.read(id, true)
   }
 
   workspacePath(id: string): string {

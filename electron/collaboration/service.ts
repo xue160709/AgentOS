@@ -11,7 +11,7 @@ import type {
 } from '../../src/collaboration'
 import type { ChatWorkspaceState, ChatMessageItem } from '../../src/components/types'
 import { sameModelPick } from '../../src/model-pick'
-import { GroupRuntime, type AppGroupGrant } from './group-runtime'
+import { GroupRuntime, type AppGroupGrant, type GroupCommit } from './group-runtime'
 import { branchContext } from './group-context'
 import { parseCommand } from './protocol'
 import { discuss } from './discussion'
@@ -30,7 +30,7 @@ type Host = {
   getBot?: (id: string) => BotProfile | undefined
   workspace: () => ChatWorkspaceState | null
   valid: (pick: ChatModelPick) => boolean
-  commitGroup?: (change: import('../../src/group-chat').GroupChange) => Promise<void>
+  commitGroup?: (change: GroupCommit) => Promise<void>
   detach?: (threadId: string) => Promise<void>
   create: (source: string, seeds: ThreadSeed[]) => Promise<void>
   turn: (request: TextRequest) => Promise<TextReply>

@@ -15,6 +15,13 @@ export function reduceProjectChatEvent(state: ProjectChatFoldState, event: Claud
   return isTerminal(event) ? { chatState, terminalRequestIds: [...state.terminalRequestIds, event.requestId] } : { ...state, chatState }
 }
 
+/** A stopped tool cannot keep working. Preserve unfinished steps for the next turn. */
+export function settleInactiveTasks(tasks: ChatTaskState | undefined): ChatTaskState | undefined {
+  if (!tasks?.items.some(item => item.status === 'in_progress')) return tasks
+  return { ...tasks, items: tasks.items.map(item => item.status === 'in_progress'
+    ? { ...item, status: 'pending', activeForm: undefined } : item) }
+}
+
 export function foldChatRunEvent(prev: ChatState, event: ClaudeChatEvent, context: ChatRunEventFoldContext = {}): ChatState {
   const now = context.now ?? Date.now(), started = context.requestStartedAt ?? now
   if (event.type === 'session_start') return { ...prev, sessionId: event.sessionId, sessionBackendId: event.backendId ?? prev.sessionBackendId ?? 'claude-code', model: event.model || context.fallbackModel || prev.model, cwd: event.cwd }
@@ -26,11 +33,22 @@ export function foldChatRunEvent(prev: ChatState, event: ClaudeChatEvent, contex
     const items = [...prev.items]
     if (index >= 0) {
       const item = items[index] as ChatMessageItem
+      if (event.blockId && item.blockId && event.blockId !== item.blockId) {
+        // A late chunk for an earlier block must not replace the visible answer.
+        const prior = items.findLastIndex(step => step.type === 'commentary' &&
+          step.requestId === event.requestId && step.blockId === event.blockId)
+        const note = items[prior]
+        if (note?.type === 'commentary') {
+          items[prior] = { ...note, content: note.content + event.text }
+          return { ...prev, items }
+        }
+      }
       // 有的 CLI 在多段思考之间复用消息编号。以真实步骤为边界，连续文本增量仍合并。
       const interrupted = index < items.length - 1 && items.slice(index + 1).some(step =>
         (step.type === 'thinking' || step.type === 'tool' || step.type === 'subagent') && step.requestId === event.requestId)
       if (item.content && (interrupted || (event.blockId && item.blockId && item.blockId !== event.blockId))) {
-        items[index] = { type: 'commentary', requestId: event.requestId, id: `note:${event.requestId}:${index}`, content: item.content }
+        items[index] = { type: 'commentary', requestId: event.requestId, id: `note:${event.requestId}:${index}`, content: item.content,
+          ...(item.blockId ? { blockId: item.blockId } : {}) }
       } else {
         const next: ChatMessageItem = { ...item, id: event.messageId, ...(event.blockId ? { blockId: event.blockId } : {}),
           content: item.content + event.text, status: 'streaming', startedAt: item.startedAt ?? started }
@@ -66,6 +84,9 @@ export function foldChatRunEvent(prev: ChatState, event: ClaudeChatEvent, contex
   if (event.type === 'context_compaction') return foldCompaction(prev, event, now)
   if (event.type === 'file_diff') return foldDiff(prev, event)
   if (event.type === 'file_rewind_result') return foldRewind(prev, event)
+  if (isTerminal(event) && prev.tasks && (!prev.tasks.requestId || prev.tasks.requestId === event.requestId)) {
+    prev = { ...prev, tasks: settleInactiveTasks(prev.tasks) }
+  }
   if (event.type === 'result' && event.compactSummary) {
     const items = prev.items.filter(item => !(item.type === 'message' && item.role === 'assistant' &&
       (item.id === 'assistant-' + event.requestId || item.id === context.assistantMessageId) && !item.content.trim()))
@@ -74,7 +95,7 @@ export function foldChatRunEvent(prev: ChatState, event: ClaudeChatEvent, contex
       status: 'done', trigger: 'manual', summary: event.compactSummary,
     }, now)
   }
-  if (event.type === 'result') return { ...prev, sessionId: event.sessionId, items: completeAssistantMessage(prev.items, event.requestId, context.assistantMessageId, event.result, 'done', started, now) }
+  if (event.type === 'result') return { ...prev, sessionId: event.sessionId, items: completeAssistantMessage(finalizeBlock(prev.items, event, context.assistantMessageId), event.requestId, context.assistantMessageId, event.result, 'done', started, now) }
   if (event.type === 'error') { const shouldClearSession = event.code === 'session_missing' || ((event.code === 'cli_error' || event.code === 'sdk_error') && event.message.includes('No conversation found with session ID')); return { ...prev, sessionId: shouldClearSession ? undefined : prev.sessionId, sessionBackendId: shouldClearSession ? undefined : prev.sessionBackendId, items: completeAssistantMessage(prev.items, event.requestId, context.assistantMessageId, event.message, 'error', started, now) } }
   if (event.type === 'cancelled') return { ...prev, items: completeAssistantMessage(prev.items, event.requestId, context.assistantMessageId, context.stoppedBody ?? '', 'cancelled', started, now) }
   return prev
@@ -188,6 +209,29 @@ function foldRewind(prev: ChatState, event: Extract<ClaudeChatEvent, { type: 'fi
   if (index < 0) return prev
   const item = prev.items[index] as ChatFileDiffItem
   return { ...prev, items: replaceAt(prev.items, index, { ...item, status: event.status === 'reverted' ? 'reverted' : 'error', detail: event.detail ?? item.detail }) }
+}
+
+/** Only a backend with an explicit terminal block may re-order streamed text. */
+function finalizeBlock(items: TranscriptItem[], event: Extract<ClaudeChatEvent, { type: 'result' }>, assistantId?: string) {
+  const blockId = event.finalBlockId
+  if (!blockId || !event.result) return items
+  const current = items.findIndex(item => item.type === 'message' && item.role === 'assistant' &&
+    (item.id === 'assistant-' + event.requestId || item.id === assistantId))
+  const message = items[current]
+  if (message?.type !== 'message' || !message.blockId) return items
+  // A tool may split one answer across multiple preview rows. The full terminal
+  // receipt replaces all its fragments, leaving other blocks and tools intact.
+  const belongs = (row: TranscriptItem) => row.type === 'commentary' &&
+    row.requestId === event.requestId && row.blockId === blockId
+  if (message.blockId === blockId) {
+    const next = message.content === event.result ? items : replaceAt(items, current, { ...message, content: event.result })
+    return next.some(belongs) ? next.filter(row => !belongs(row)) : next
+  }
+  if (!items.some(belongs)) return items
+  const next = [...items]
+  next[current] = { type:'commentary', requestId:event.requestId, id:'note:' + event.requestId + ':' + current,
+    content:message.content, blockId:message.blockId }
+  return [...next.filter(row => !belongs(row)), { ...message, blockId, content:event.result }]
 }
 
 function completeAssistantMessage(items: TranscriptItem[], requestId: string, assistantMessageId: string | undefined, fallbackContent: string, status: Exclude<ChatMessageItem['status'], 'streaming'>, startedAt: number, completedAt: number): TranscriptItem[] {
