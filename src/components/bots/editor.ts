@@ -1,4 +1,4 @@
-import { isBotHome, type BotDraft, type BotMemory, type BotProfile, type BotStoreCommand } from '../../bot-profiles'
+import { isInternalHome, type BotDraft, type BotMemory, type BotProfile, type BotStoreCommand } from '../../bot-profiles'
 import type { ChatModelPick } from '../../claude-chat-types'
 import { modelRowForPick, resolveBackendId, type ModelPickMenuRow } from '../../model-pick'
 import type { ThreadMetadata, WorkspaceProject } from '../types'
@@ -51,19 +51,19 @@ export function reviewDraft(suggestion: MemoryDraft | undefined, threads: Thread
   if (!suggestion) return
   const linked = threads.find(t => t.id === suggestion.sourceThreadId)
   const projectId = suggestion.projectId ?? linked?.projectId
-  return { text: suggestion.text, sourceThreadId: suggestion.sourceThreadId, projectId: isBotHome(projectId) ? undefined : projectId }
+  return { text: suggestion.text, sourceThreadId: suggestion.sourceThreadId, projectId: isInternalHome(projectId) ? undefined : projectId }
 }
 
 // 带原始项目的建议不得借“项目切换”写进其他项目，失效时显式提示。
 export function memoryProjects(projects: WorkspaceProject[], sourceProjectId?: string) {
-  return projects.filter(project => !isBotHome(project.id) && !project.pathMissing &&
+  return projects.filter(project => !isInternalHome(project.id) && !project.pathMissing &&
     (!sourceProjectId || project.id === sourceProjectId))
 }
 
 export function memoryCommand(bot: BotProfile, draft: MemoryDraft, projects: WorkspaceProject[]): BotStoreCommand | undefined {
   const text = draft.text.trim()
   const project = projects.find(p => p.id === draft.projectId)
-  if (!text || text.length > 2000 || (draft.projectId && (!project || project.pathMissing || isBotHome(project.id)))) return
+  if (!text || text.length > 2000 || (draft.projectId && (!project || project.pathMissing || isInternalHome(project.id)))) return
   // 确认只适用于用户刚看到的目录。路径和暂停标志留在界面层。
   const needsApproval = needsScopeApproval(draft)
   if (needsApproval && (!project?.path || project.path !== draft.approvedPath)) return

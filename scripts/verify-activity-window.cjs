@@ -158,7 +158,7 @@ app.setPath('userData', profile)
 app.setPath('sessionData', profile)
 app.setPath('home', home)
 process.env.HOME = home
-for (const key of ['CODEX_HOME', 'CLAUDE_CONFIG_DIR', 'DSH_HOME', 'VITE_DEV_SERVER_URL']) delete process.env[key]
+for (const key of ['AGENTOS_HOME', 'CODEX_HOME', 'CLAUDE_CONFIG_DIR', 'DSH_HOME', 'VITE_DEV_SERVER_URL']) delete process.env[key]
 app.commandLine.appendSwitch('disable-background-networking')
 // electron 脚本入口需要在异步加载生产 ESM 之前同步注册协议。
 const privileged = [

@@ -76,10 +76,11 @@ export class ActivityService {
   private pending = new Map<number, { resolve: (value: unknown) => void; reject: () => void }>()
   private readonly ledger: string
   constructor(
-    private readonly dir: string,
+    dir: string,
     private readonly home: string,
     private readonly entry: string,
     private readonly rows: (target?: string) => LocalThread[],
+    private readonly cacheDir = dir,
   ) {
     this.ledger = join(dir, 'token-receipts.jsonl')
   }
@@ -109,7 +110,7 @@ export class ActivityService {
   }
   private start() {
     const worker = new Worker(this.entry, {
-      workerData: { dir: this.dir, home: this.home, ledger: this.ledger },
+      workerData: { dir: this.cacheDir, home: this.home, ledger: this.ledger },
       resourceLimits: { maxYoungGenerationSizeMb: 16, maxOldGenerationSizeMb: 384 },
     })
     this.worker = worker

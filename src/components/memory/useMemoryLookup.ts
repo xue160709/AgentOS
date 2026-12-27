@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import type { MemoryMatches } from '../../memory-contract'
-import { isBotHome } from '../../bot-profiles'
+import { isInternalHome } from '../../bot-profiles'
 import type { WorkspaceProject } from '../types'
 import { call } from './common'
 
@@ -15,7 +15,7 @@ export function useMemoryLookup(
   recentDays?: number,
 ) {
   const roots = source === 'project'
-    ? projects.filter(p => !p.pathMissing && !isBotHome(p.id)).map(p => [p.id, p.path])
+    ? projects.filter(p => !p.pathMissing && !isInternalHome(p.id)).map(p => [p.id, p.path])
     : []
   // 搜索弹层不读取 Bot。用请求自身的来源与目录标识结果，切换后第一帧就隐藏旧摘要。
   const key = !query || source === 'bot' || (source === 'project' && !roots.length)

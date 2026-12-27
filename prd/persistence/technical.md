@@ -1,14 +1,23 @@
 # 持久化技术文档
 
+## 启动与迁移
+
+- [目录解析](../../electron/agent-home-paths.ts)在主进程读取启动环境。默认 `~/.agentos` 导入旧 profile，显式自定义空目录单独开始。`config.json` 预留格式版本。自定义主目录按路径隔离窗口缓存。仅重定向 userData 的测试实例使用旁置目录。
+- [首次导入](../../electron/agent-home.ts)按清单在 `backups/import-<UUID>/` 留下原格式副本。复制时校验文件内容，排除凭据、浏览器数据、旧资料库索引与可再生成的项目进程及依赖。已有同名资料时停止。转换在同一文件系统的临时目录完成。`.home-import.json` 记录待发布目录，重启后按同一批次完成逐项改名。最终生成 `.home-v1.json`，清空聊天时保留。
+- [会话转换](../../electron/agent-home-sessions.ts)在副本中更新 JSON、SQLite 和被引用正文的结构化路径，保留用户文字和外部路径。两类会话共用数据库，复制时携带 WAL，重写路径后检查数据库。未关联正文不加入索引。整体迁移主目录后按完成标记里的旧根更新路径。
+- 主聊天由主进程保存。旧版窗口继续写普通对话的退出快照，Bot、群的私有身份不交给浏览器缓存还原。账号和工具配置继续使用 Electron 的 `userData`。
+
 ## 未发输入和查询范围
 
-`electron/composer-draft-store.ts` 将待写入版本在主进程合并，按窗口类别、项目或工作台及对话标识分开存入 `userData/composer-drafts`。主进程确定归属，正常退出时写完待处理内容。旧版单份草稿按上次选择迁移。`src/components/chat/composer-drafts.ts` 按版本处理切换和回执，重新通过当前窗口的读取接口还原项目引用。
+`electron/composer-draft-store.ts` 将待写入版本在主进程合并，按窗口类别、项目或工作台及对话标识分开存入 `sessions/composer-drafts`。主进程确定归属，正常退出时写完待处理内容。旧版单份草稿按上次选择迁移。`src/components/chat/composer-drafts.ts` 按版本处理切换和回执，重新通过当前窗口的读取接口还原项目引用。
 
 `native/memory/src/desktop/search.rs` 按个人或授权项目检索。`electron/bot-profile-store.ts` 只返回当前范围的记忆，容量以 `canAddMemory` 表示，达到上限仍可编辑和删除已有记录。
 
 ## 配置、工作目录与历史
 
-`electron/bot-profile-store.ts` 在 Electron userData 的 `bots/<UUID>/agent.json` 保存版本化资料和记忆，通过字段校验、版本检查和原子替换写盘。账号凭据由现有工具配置持有。私聊使用 `bot-workspaces/<UUID>/` 作为执行目录。两处都不保存聊天记录。
+`electron/bot-profile-store.ts` 将旧版单文件资料拆成 `bots/<UUID>/agent.json`、`AGENTS.md` 与 `memory/` 内的 `notes.json`，通过 `.pending.json` 恢复中断写入。创建时准备 `skills/` 和 `workspace/`，旧 `bot-workspaces/<UUID>/` 内容转入后者。账号凭据由工具配置持有。
+
+`electron/group-homes.ts` 在工作区保存后及启动时从原线程生成 `groups/<ID>/group.json` 和 `memory/` 内的 `shared.json`。普通群使用请求 UUID，项目群使用项目与线程 ID 的组合摘要。最多保留最近 20 条公开总结和决定，重邀时从新轮次开始。群成员临时调用与用户的持久工作文件隔离。
 
 `chat-workspace-store.ts`、`workspace-mirror-policy.ts` 与 `src/chat-workspace-persistence.ts` 沿用普通聊天路径保存绑定、参与者及公开署名。旧线程无 Bot 元数据时按普通聊天恢复。主进程校验镜像来源和会话归属，写入排队和落盘期间的读取保持当前内存状态。
 
@@ -82,7 +91,7 @@
 
 ## 日志与调试
 
-- SQLite 不可用时应静默 fallback 到 JSON/JSONL，不阻塞主流程。
+- 日常保存支持 SQLite 不可用时使用独立快照。迁移已有 SQLite 库时必须能读取并校验副本，失败时保留原数据并停止切换。
 - 清理工作区数据会取消当前 Agent 请求并移除 workspace artifacts，但不删除 Provider/Agent Mode/桌面偏好。
 - 快照新旧判断优先看 `workspaceRevision`；仅旧快照缺 revision 时使用 `savedAt`、mtime 和嵌套更新时间排查。
 - 搜索结果异常优先看 History Search Index；恢复丢失优先看 Workspace Snapshot Resolution 与 `ChatWorkspaceStore.read`。

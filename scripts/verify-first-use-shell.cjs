@@ -79,7 +79,10 @@ export default function App() {
         id: 'plan', projectId: 'p0', title: '准备投影线', createdAt: now, updatedAt: now,
         chatState: { model: 'sonnet', items: [{ id: 'plan-1', type: 'message', role: 'user', status: 'done', content: '记下会议要求' }] },
       }]
-      fs.writeFileSync(join(profile, 'chat-workspace.json'), json({
+      const sessions = join(home,'.agentos','sessions')
+      const storage = fs.existsSync(join(home,'.agentos','.home-v1.json')) ? sessions : profile
+      fs.writeFileSync(join(storage, 'chat-workspace.json'), json({
+        workspaceRevision: Date.now(),
         activeProjectId: 'p0', projects: rows, threads,
         sidebarPrefs: { collapsed: false, collapsedProjectIds: [], projectOrderIds: rows.map(p => p.id) },
       }))
@@ -155,7 +158,19 @@ async function desktop() {
   }
   const errors = []
   app.on('browser-window-created', (_event, window) => {
-    window.show = window.showInactive = () => {}
+    window.show = window.showInactive = () => {
+      if (phase !== 'navigation' || !window.isModal() || window.getTitle() !== 'AgentOS · 项目应用授权' ||
+          !window.webContents.getURL().startsWith('data:text/html;charset=utf-8,')) return
+      // The navigation fixture has no additional permissions. Check its real review dialog before accepting.
+      void window.webContents.executeJavaScript(`({
+        detail: document.querySelector('main').textContent, extra: document.querySelectorAll('input').length
+      })`).then(async opts => {
+        assert.equal(opts.extra, 0)
+        assert.ok(opts.detail.includes(join(home, 'navigation', '小店海报')))
+        const result = await dialog.showMessageBox(window, opts)
+        if (result.response === 1) await window.webContents.executeJavaScript('document.querySelector("#allow").click()').catch(() => {})
+      }).catch(err => { errors.push(err.message); if (!window.isDestroyed()) window.close() })
+    }
     window.webContents.on('render-process-gone', (_, info) => errors.push(info.reason))
     window.webContents.on('console-message', (_event, level, message) => {
       if (level >= 3) errors.push(message.slice(0, 300))
@@ -315,7 +330,7 @@ async function desktop() {
       await click('.app-thread-select')
       await until(q('#chat-transcript') + '?.innerText.includes("记下会议要求")', 'restored chat after settings')
       const windows = BrowserWindow.getAllWindows().map(w => w.id)
-      await click('.app-sidebar-search')
+      await click('#btn-sidebar-search')
       await change('#app-search-input', 'Runtime')
       await until(q('.app-search-results') + '.innerText.includes("项目界面")', 'old Runtime command')
       await change('#app-search-input', 'BTW')
@@ -330,12 +345,12 @@ async function desktop() {
     } else if (phase === 'restore') {
       await click('[data-project-id="p0"] .app-project-select')
       await until(q('#chat-input') + '?.value==="旧模式的未发草稿" && !' + q('#chat-input') + '.readOnly', 'legacy draft survived restart')
-      assert.deepEqual(JSON.parse(fs.readFileSync(join(profile,'chat-workspace.json'),'utf8')).threads, [])
+      assert.deepEqual(JSON.parse(fs.readFileSync(join(home,'.agentos','sessions','chat-workspace.json'),'utf8')).threads, [])
       console.log('PASS legacy draft survives a cold start without a new message or conversation')
     } else if (phase === 'legacy') {
       await until(q('#chat-input') + ' && !' + q('#chat-input') + '.readOnly', 'editable legacy composer')
       await change('#chat-input', '旧模式的未发草稿')
-      await click('.app-sidebar-search')
+      await click('#btn-sidebar-search')
       await click('.app-search-scopes button:nth-child(2)')
       await change('.app-search-select select','all')
       await change('#app-search-input', '活动安排.md')
@@ -401,7 +416,7 @@ async function desktop() {
       assert.deepEqual(fs.readdirSync(folder), initial)
       assert.equal(fs.readFileSync(join(folder,'活动安排.md'),'utf8'), '投影线 周末茶歇')
       console.log('PASS file review, cancel, confirm, undo through production preload and main')
-      await click('.app-sidebar-search')
+      await click('#btn-sidebar-search')
       await click('.app-search-scopes button:nth-child(2)')
       await change('.app-search-select select','all')
       await change('#app-search-input', '活动安排.md')

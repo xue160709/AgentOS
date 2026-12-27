@@ -1,7 +1,7 @@
 import { isEditOrigin } from '../src/chat-preflight'
 import { effortField, isEffort } from '../src/reasoning-effort'
 import { parseLibraryRefs } from './library/turn'
-import { isBotHome } from '../src/bot-profiles'
+import { isInternalHome } from '../src/bot-profiles'
 import { maxAppText } from '../src/project-app/extensions'
 import { parseDraftRequest, type DraftRequest, type DraftResult } from '../src/composer-draft'
 import { projectCliBackends } from './chat-model-projection'
@@ -88,7 +88,7 @@ export class RendererCapabilityRegistry {
   }
 
   registerProjectWindow(webContentsId: number, projectId: string, routeGeneration: number): RendererCapability | null {
-    if (!isWebContentsId(webContentsId) || !isNonEmptyString(projectId) || isBotHome(projectId.trim()) || !isGeneration(routeGeneration)) return null
+    if (!isWebContentsId(webContentsId) || !isNonEmptyString(projectId) || isInternalHome(projectId.trim()) || !isGeneration(routeGeneration)) return null
     const capability: RendererCapability = { kind: 'project-chat-window', webContentsId, projectId: projectId.trim(), routeGeneration }
     this.capabilities.set(webContentsId, capability)
     return capability
@@ -153,7 +153,7 @@ export type ProjectChatWindowCollaborator = {
 /** Deliberately injected only: M0-05A does not implement filesystem/settings/dialog access. */
 export type ProjectChatScopedReadCollaborator = {
   getModelCatalog?(projectId?: string): Promise<unknown>
-  getAgentContext?(projectId: string, threadId?: string): Promise<unknown>
+  getAgentContext?(projectId: string, threadId?: string, mainWindow?:boolean): Promise<unknown>
   searchProjectFiles?(input: SearchProjectChatFilesInput, onPartial?: () => void): Promise<unknown>
   pickAttachments?(options?: { allowImages?: boolean }): Promise<unknown>
   readProjectAttachments?(input: ReadProjectChatAttachmentsInput): Promise<unknown>
@@ -263,7 +263,7 @@ export function projectSnapshotForRecipient(
     // CLI 原始结果只供主进程交付回执，窗口已从对话记录获得可见正文。
     runs: snapshot.runs.map(({ finalResult: _result, ...status }) => status),
     pendingPrompts: snapshot.pendingPrompts
-      .filter(prompt => !restricted?.has(prompt.threadId) && (mainWindow || !isBotHome(prompt.projectId)))
+      .filter(prompt => !restricted?.has(prompt.threadId) && (mainWindow || !isInternalHome(prompt.projectId)))
       .map((prompt) => ({
         projectId: prompt.projectId,
         threadId: prompt.threadId,
@@ -548,7 +548,7 @@ export function createProjectChatIpcRouter(options: ProjectChatIpcRouterOptions)
       if (!capability.ok) return capability
       if (!projectId) return fail('invalid-argument', 'Project id is required.')
       return call(async () => options.scopedRead?.getAgentContext
-        ? projectAgentContext(await options.scopedRead.getAgentContext(projectId, request?.threadId)) ?? unimplemented<ProjectChatAgentContext>()
+        ? projectAgentContext(await options.scopedRead.getAgentContext(projectId, request?.threadId, capability.value.kind === 'main-window')) ?? unimplemented<ProjectChatAgentContext>()
         : unimplemented<ProjectChatAgentContext>())
     },
     async searchProjectFiles(event: ProjectChatIpcEvent, raw: unknown) {
@@ -838,7 +838,7 @@ export async function runProjectFileSearch(
 ): Promise<ProjectChatResult<ProjectChatFileSearchItem[]> & { partial?: true }> {
   const input = searchProjectFilesInput(raw)
   if (!input) return fail('invalid-argument', 'File search input is invalid.')
-  if (isBotHome(input.projectId)) return fail('sender-not-authorized', 'Sender is not authorized.')
+  if (isInternalHome(input.projectId)) return fail('sender-not-authorized', 'Sender is not authorized.')
   let partial = false
   try {
     const files = search && projectFileSearchItems(await search(input, () => { partial = true }))
@@ -1061,7 +1061,7 @@ function projectApiUsage(raw: unknown): { inputTokens: number; outputTokens: num
 function isString(raw: unknown): raw is string { return typeof raw === 'string' }
 function isBoolean(raw: unknown): raw is boolean { return typeof raw === 'boolean' }
 function stringArray(raw: unknown): raw is string[] { return Array.isArray(raw) && raw.every(isString) }
-function isSource(raw: unknown): raw is 'claude' | 'agents' { return raw === 'claude' || raw === 'agents' }
+function isSource(raw: unknown): raw is 'claude' | 'agents' | 'agentos' { return raw === 'claude' || raw === 'agents' || raw === 'agentos' }
 
 function chatModelPick(raw: unknown): ChatModelPick | null {
   if (!isRecord(raw)) return null

@@ -1,10 +1,12 @@
 import type { ActionExecutionResult, InteractionSnapshot } from '@xue160709/omni-ui-core'
 import type { AppSearchScope, SettingsCategoryId } from '../components/types'
+import { retainsProjectPage } from '../project-app/navigation'
 import { hasUnsettledAutoSave } from '../hooks/auto-save-controller'
 
 type Category = Exclude<SettingsCategoryId, 'weixin'>
 export type NavigationDestination =
   | { kind: 'view'; view: 'docs' | 'library' | 'memory' }
+  | { kind: 'resume' }
   | { kind: 'home'; projectId: string; threadId?: string }
   | { kind: 'settings'; category: Category }
   | { kind: 'search'; scope: AppSearchScope; query?: string }
@@ -48,7 +50,7 @@ function shown(selector: string) {
 
 // Guard before dispatch, including the interval before an auto-save indicator renders.
 // Never extract field values or activate a save, confirmation, or cancel control.
-function blocker(destination: NavigationDestination, settingsOpen: boolean) {
+function blocker(destination: NavigationDestination, settingsOpen: boolean, alreadyThere: boolean) {
   if (destination.kind === 'sidebar') return
   // A failed singleton save must not prevent reopening its page to retry.
   if (hasUnsettledAutoSave(settingsOpen) || document.querySelector(
@@ -57,8 +59,8 @@ function blocker(destination: NavigationDestination, settingsOpen: boolean) {
   )) return 'navigationEdit'
   if (document.querySelector('dialog[open], [role="dialog"][aria-modal="true"]:not(.app-search-panel)') ||
     (destination.kind !== 'search' && document.querySelector('.app-search-panel'))) return 'navigationUnavailable'
-  // 设置和资料库只隐藏项目页面，其余会卸载页面的导航仍保护不可检查的编辑内容。
-  if (destination.kind === 'home' || (destination.kind === 'view' && destination.view !== 'library')) {
+  // 只有卸载项目页面的导航才需要拦截无法检查的网页或写作草稿。
+  if (!alreadyThere && (destination.kind === 'home' || (destination.kind === 'view' && !retainsProjectPage(destination.view)))) {
     // The embedded web view owns its own document. The host cannot inspect or
     // safely flush that document's edits during unmount.
     if (document.querySelector('.project-app-home__web, .project-app-native [data-testid="writing-article"]')) {
@@ -71,16 +73,27 @@ function blocker(destination: NavigationDestination, settingsOpen: boolean) {
   )) return 'navigationUnavailable'
 }
 
+function homeVisible() {
+  return shown('#panel-home') || shown('.project-app-native') || shown('.project-app-home__web[data-state="ready"]')
+}
+
 function arrived(destination: NavigationDestination, source: Page, page: Page, refreshed: boolean) {
   if (!source?.state || !page?.state) return false
   const hash = window.location.hash.replace(/^#\/?/, '')
   const state = page.state
+  if (destination.kind === 'resume') {
+    if (state.activeViewId !== 'home' || (hash && hash !== 'home') ||
+        state.activeProjectId !== source.state.activeProjectId || state.activeThreadId !== source.state.activeThreadId ||
+        state.activeTabId !== source.state.activeTabId) return false
+    if (state.activeTabId) return page.id === 'agentos.page.runtime' && shown('[data-testid="runtime-workspace"]')
+    if (state.activeThreadId) return page.id === 'agentos.page.chat' && shown('#panel-home')
+    return page.id === 'agentos.page.home' && homeVisible()
+  }
   if (destination.kind === 'home') {
     if (state.activeProjectId !== destination.projectId || state.activeThreadId !== destination.threadId ||
       state.activeTabId || state.activeViewId !== 'home' || (hash && hash !== 'home')) return false
     if (destination.threadId) return page.id === 'agentos.page.chat' && shown('#panel-home')
-    return page.id === 'agentos.page.home' && !document.querySelector('.app-main[data-project-subpage]') && (shown('#panel-home') ||
-      shown('.project-app-native') || shown('.project-app-home__web[data-state="ready"]'))
+    return page.id === 'agentos.page.home' && !document.querySelector('.app-main[data-project-subpage]') && homeVisible()
   }
   if (state.activeProjectId !== source.state.activeProjectId || state.activeThreadId !== source.state.activeThreadId) return false
   if (destination.kind === 'settings') {
@@ -129,17 +142,24 @@ export async function navigateAndVerify({
   if (!source?.state?.activeProjectId || signal?.aborted) {
     return { status: 'rejected', reason: t('multimodal.candidateExpired'), code: 'target_changed' }
   }
-  const blocked = blocker(destination, source.state.activeViewId === 'settings')
+  if (destination.kind === 'resume' && !retainsProjectPage(source.state.activeViewId)) {
+    return { status: 'rejected', reason: t('multimodal.navigationUnavailable'), code: 'navigationUnavailable' }
+  }
+  // 已显示的同一首页无需再次选择项目，也不应误报正在编辑。
+  const alreadyThere = arrived(destination, source, source, false)
+  const blocked = blocker(destination, source.state.activeViewId === 'settings', alreadyThere)
   if (blocked) {
     const reason = blocked === 'navigationEdit' ? t('multimodal.navigationEdit') : t('multimodal.navigationUnavailable')
     return { status: 'rejected', reason, code: blocked }
   }
-  if (arrived(destination, source, source, false)) return { status: 'unchanged', reason: message }
+  if (alreadyThere) return { status: 'unchanged', reason: message }
 
+  const retained = destination.kind === 'resume' && document.querySelector('.project-app-home__web, .project-app-native')
   let refreshed = false
   const deadline = performance.now() + timeoutMs
   execute(() => { refreshed = true })
   while (!signal?.aborted && performance.now() < deadline) {
+    if (retained && !retained.isConnected) break
     if (arrived(destination, source, readPage(), refreshed)) return { status: 'changed', message }
     await new Promise(resolve => setTimeout(resolve, 20))
   }

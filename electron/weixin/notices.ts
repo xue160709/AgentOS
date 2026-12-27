@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto'
-import { isBotHome } from '../../src/bot-profiles'
+import { isInternalHome } from '../../src/bot-profiles'
 import type { AnswerProjectPromptInput, ProjectChatInternalEvent, ProjectChatInternalSnapshot, ProjectChatOwnedPromptSnapshot } from '../../src/project-chat-contract'
 import type { HomePluginTaskEvent } from '../../src/desktop-types'
 import type { WxPrefs } from '../../src/weixin'
@@ -18,7 +18,7 @@ function hasBot(value: unknown) {
 
 // 项目标题与提问也可能来自历史 Bot 消息或复制的群聊。找不到原会话时不外发。
 function noticeThread(snapshot: ProjectChatInternalSnapshot, threadId: string) {
-  if (isBotHome(snapshot.projectId) || snapshot.project.id !== snapshot.projectId) return
+  if (isInternalHome(snapshot.projectId) || snapshot.project.id !== snapshot.projectId) return
   const thread = snapshot.threads.find(t => t.id === threadId && t.projectId === snapshot.projectId)
   if (!thread || thread.bot) return
   const privateHistory = thread.chatState.items.some(item => {
@@ -70,7 +70,7 @@ export class Notices {
   }
 
   task({ runtime, task, projectPath, thread }: HomePluginTaskEvent) {
-    if (isBotHome(thread?.projectId) || hasBot(thread)) return
+    if (isInternalHome(thread?.projectId) || hasBot(thread)) return
     if (runtime.status !== 'done' && runtime.status !== 'error') return
     const time = Date.parse(runtime.lastCompletedAt ?? runtime.updatedAt)
     if (!Number.isFinite(time) || time < this.started) return

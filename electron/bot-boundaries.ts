@@ -1,6 +1,7 @@
 import path from 'node:path'
+import { agentHome, insidePath } from './agent-home-paths'
 import { realpathSync } from 'node:fs'
-import { isBotHome } from '../src/bot-profiles'
+import { isInternalHome } from '../src/bot-profiles'
 import type { ChatWorkspaceState } from '../src/components/types'
 import type { ClaudeAgentStatusRequest } from '../src/claude-chat-types'
 import type { WorkspaceCommand } from '../src/workspace-commands'
@@ -25,16 +26,18 @@ export function internalBotPath(userData: string, input?: string) {
   if (!input || !input.trim()) return false
   const root = canonical(userData)
   const file = canonical(input.trim())
+  const home = agentHome()
+  if (insidePath(home,input.trim()) || insidePath(canonical(home),file)) return true
   // The parent contains all profiles. Compare exact path components, including on
   // case-insensitive filesystems, without rejecting neighbouring user folders.
   const insensitive = process.platform === 'win32' || process.platform === 'darwin'
   const rel = path.relative(insensitive ? root.toLowerCase() : root, insensitive ? file.toLowerCase() : file)
   const first = rel.split(path.sep)[0]
-  return !rel || first === 'bots' || first === 'bot-workspaces'
+  return !rel || ['bots','bot-workspaces','groups','library','chat-sessions','runtime-chat-sessions','composer-drafts'].includes(first)
 }
 
 export function forbiddenBotProject(userData: string, command: WorkspaceCommand) {
-  if ('projectId' in command && isBotHome(command.projectId)) return true
+  if ('projectId' in command && isInternalHome(command.projectId)) return true
   if (command.type === 'project.configure') {
     return [...command.paths,command.source,command.collectionRoot].some(file => internalBotPath(userData,file))
   }
@@ -44,7 +47,7 @@ export function forbiddenBotProject(userData: string, command: WorkspaceCommand)
 
 export function botSessionOwner(state: ChatWorkspaceState | null | undefined, id?: string) {
   if (!id?.trim()) return
-  const match = state?.threads.find(t => (t.bot?.active || isBotHome(t.projectId)) && t.chatState.sessionId === id.trim())
+  const match = state?.threads.find(t => (t.bot?.active || isInternalHome(t.projectId)) && t.chatState.sessionId === id.trim())
   return match ? {threadId:match.id, stamp:match.bot?.sessionStamp ?? ''} : undefined
 }
 
@@ -54,7 +57,7 @@ export function guardLegacyBotAccess(userData: string, state: ChatWorkspaceState
   const threadId = payload?.threadId?.trim()
   const target = threadId && state?.threads.find(t => t.id === threadId)
   const sessionId = payload?.sessionId?.trim()
-  if ((target && (target.bot?.active || isBotHome(target.projectId))) || internalBotPath(userData,payload?.cwd) ||
+  if ((target && (target.bot?.active || isInternalHome(target.projectId))) || internalBotPath(userData,payload?.cwd) ||
       botSessionOwner(state,sessionId) || (sessionId && state && (!target || target.chatState.sessionId !== sessionId))) {
     throw new Error('请在主窗口通过项目聊天操作。 / Use project chat in the main window.')
   }

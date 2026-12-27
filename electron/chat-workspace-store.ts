@@ -46,6 +46,7 @@ const SEARCH_SNIPPET_LENGTH = 180
 export type ChatWorkspaceStoreOptions = {
   /** Test seam: shorten the staged-write flush interval. */
   durableFlushDelayMs?: number
+  groups?: import('./group-homes').GroupHomes
 }
 
 type ProjectRow = {
@@ -151,7 +152,7 @@ export class ChatWorkspaceStore {
   private sqliteAvailable: boolean | null = null
   private readonly writes: ChatWriteBuffer<ChatWorkspaceState>
 
-  constructor(userDataPath: string, options: ChatWorkspaceStoreOptions = {}) {
+  constructor(userDataPath: string, private readonly options: ChatWorkspaceStoreOptions = {}) {
     this.filePath = path.join(userDataPath, WORKSPACE_FILE_NAME)
     this.dbPath = path.join(userDataPath, WORKSPACE_DB_NAME)
     this.sessionsDir = path.join(userDataPath, SESSIONS_DIR_NAME)
@@ -251,6 +252,9 @@ export class ChatWorkspaceStore {
     )
     const jsonSaved = await this.saveJsonSnapshot(state, savedAt).catch(() => false)
     if (!databaseSaved && !jsonSaved) throw new Error('workspace-save-failed')
+    // 已提交的消息不能因为派生文件写入失败而重发。下次保存或启动时重建。
+    try { this.options.groups?.sync(state) }
+    catch { console.warn('[home] group projection pending') }
   }
 
   searchChatHistory(projectId: string, query: string, options: ChatHistorySearchOptions = {}): ChatHistorySearchResult {

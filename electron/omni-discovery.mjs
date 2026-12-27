@@ -23,9 +23,13 @@ export function createCatalogReader(root) {
 }
 
 // Require a single explicit navigation request. Never extract quoted commands.
-const zh = /^(?:(?:嗯|呃|那个|麻烦你?|劳驾|请你?|帮我|替我|给我|我想要?|我需要|我要|能不能|能否|可以)[，,\s]*)*(?:带我去|带我到|前往|转到|跳转[到至]|切换[到至]|切到|跳到|回到|返回|进入|打开|显示|查看|看看|看一下|看下|去|调出|唤起)(?:一下)?\s*(.+)$/u
+const zh = /^(?:(?:嗯|呃|那个|麻烦你?|劳驾|请你?|帮我|替我|给我|我想要?|我需要|我要|能不能|能否|可以)[，,\s]*)*(?:带我去|带我到|前往|转到|跳转[到至]|切换[到至]|切到|跳到|回到|返回[到至]?|进入|打开|显示|查看|看看|看一下|看下|去|调出|唤起)(?:一下)?\s*(.+)$/u
 const en = /^(?:(?:please|could you|would you|can you)\s+)*(?:open|go to|take me to|switch to|navigate to|show|view|back to)\s+(?:the\s+)?(.+)$/i
 const compact = text => text.toLowerCase().replace(/\s+/gu, '')
+// 这些名称已经包含动词。只接受完整命令，不能把“打开应用”解析为“返回应用”。
+const commandNames = new Set(navigationRoutes
+  .filter(route => route.action === 'settings.leave' || route.action === 'sidebar.set')
+  .flatMap(route => [route.label, ...route.aliases].map(compact)))
 const correctable = new Set(['settings.general', 'settings.agent', 'settings.website-bindings', 'library'])
 const withoutSurface = name => name.replace(/(?:页面|窗口|界面|页|面板|page|window|screen)$/iu, '').trim()
 function destination(text) {
@@ -36,9 +40,10 @@ function destination(text) {
   }
   if (!text || text.length > 256 || /[\r\n「」『』“”"'‘’：:;；?？/\\]|然后|顺便|接着|同时|别|不要|取消|禁止|发送|输入|提交|删除|归档|保存|执行|为什么|如何|怎么/u.test(text)) return null
   const clean = text.trim().replace(/[。.!！]+$/u, '').replace(/[，,\s]*(?:一下|好吗|谢谢你?|吧|啊|呀)$/u, '').trim()
-  if (/^(?:(?:展开|显示|打开|隐藏|折叠|收起)侧栏|(?:expand|show|open|collapse|hide) sidebar)$/i.test(clean)) return compact(clean)
+  if (commandNames.has(compact(clean))) return compact(clean)
   const match = zh.exec(clean) ?? en.exec(clean)
-  return match ? compact(match[1]) : null
+  const name = match && compact(match[1])
+  return name && !commandNames.has(name) ? name : null
 }
 
 // Local aliases narrow an exact label lookup. Never select the first substring

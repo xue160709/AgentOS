@@ -110,6 +110,8 @@ const desktopAdapter = {
     },
   },
   platform: process.platform,
+  workspaceNamespace: process.argv.find(arg=>/^--agentos-workspace=[a-f0-9]{64}$/.test(arg))?.split('=')[1],
+  legacyChat: process.argv.includes('--agentos-legacy-chat'),
   isDevRuntime: process.env.AGENTOS_DEV_RUNTIME === '1' || Boolean(process.env.VITE_DEV_SERVER_URL),
   windowEffects: {
     macVibrancy: process.platform === 'darwin',
@@ -698,9 +700,10 @@ const claudeChatAdapter: ClaudeChatAPI = {
   },
 }
 
-// Disabled Project Chat v2 bridge. M0-05 is responsible for enabling callers/handlers.
+// 旧版仍使用同一个桥接对象查找文件和保存草稿。能力探测不调用已关闭的聊天通道。
 const projectChatAdapter: ProjectChatAPI = {
   getSnapshot(projectId: string) {
+    if (desktopAdapter.legacyChat) return Promise.reject(new Error('legacy-chat'))
     return ipcRenderer.invoke(PROJECT_CHAT_INVOKE_CHANNELS.getSnapshot, projectId)
   },
   createThread(input: CreateProjectThreadInput) {
@@ -758,9 +761,11 @@ const projectChatAdapter: ProjectChatAPI = {
     return ipcRenderer.invoke(PROJECT_CHAT_INVOKE_CHANNELS.setPermissionMode, mode)
   },
   getModelCatalog() {
+    if (desktopAdapter.legacyChat) return Promise.reject(new Error('legacy-chat'))
     return ipcRenderer.invoke(PROJECT_CHAT_INVOKE_CHANNELS.getModelCatalog)
   },
   getAgentContext(projectId: string, threadId?: string) {
+    if (desktopAdapter.legacyChat) return Promise.reject(new Error('legacy-chat'))
     return ipcRenderer.invoke(PROJECT_CHAT_INVOKE_CHANNELS.getAgentContext, threadId === undefined ? projectId : { projectId, threadId })
   },
   searchProjectFiles(input: SearchProjectChatFilesInput) {

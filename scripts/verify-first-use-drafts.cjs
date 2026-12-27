@@ -309,7 +309,7 @@ async function desktop() {
   }
   const persisted = keys => {
     // Check the private files only after the UI has demonstrated actual recovery.
-    const directory = join(profile, 'composer-drafts')
+    const directory = join(home, '.agentos', 'sessions', 'composer-drafts')
     const entries = fs.readdirSync(directory).map(file => {
       assert.ok(file.endsWith('.json'), 'incomplete draft write')
       const path = join(directory, file)

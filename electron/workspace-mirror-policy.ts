@@ -1,6 +1,6 @@
 import path from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
-import { isBotHome } from '../src/bot-profiles'
+import { isInternalHome } from '../src/bot-profiles'
 import { usesBotHomePath } from '../src/project-path'
 import { isBotThread, normalizeChatWorkspaceState, publicBotThread } from '../src/chat-workspace-persistence'
 import type { ChatWorkspaceState, WorkspaceThread } from '../src/components/types'
@@ -44,19 +44,19 @@ function botMessages(thread: WorkspaceThread) {
  * Bot chat via a whole-workspace write. A broker projection omits private fields
  * (and can redact attachments), so retain the complete committed row in Main. */
 function protectBotRecords(next: ChatWorkspaceState, current: ChatWorkspaceState | null, raw: unknown) {
-  const homes = new Map(current?.projects.filter(p => isBotHome(p.id)).map(p => [p.id, p]))
+  const homes = new Map(current?.projects.filter(p => isInternalHome(p.id)).map(p => [p.id, p]))
   const original = new Map(current?.threads.map(t => [t.id, t]))
   const protectedThreads = current?.threads.filter(isBotThread) ?? []
   const protectedIds = new Set(protectedThreads.map(t => t.id))
   const projects = new Map(next.projects.map(p => [p.id, p]))
   const reject = () => { throw new Error('Workspace Bot data changed') }
   if (projects.size !== next.projects.length) reject()
-  const incomingHomes = new Map(next.projects.filter(p => isBotHome(p.id)).map(p => [p.id, p]))
+  const incomingHomes = new Map(next.projects.filter(p => isInternalHome(p.id)).map(p => [p.id, p]))
   if (!isDeepStrictEqual(homes, incomingHomes)) reject()
   const privateProjects = [...homes.values()]
   const privatePath = (value?: string) => privateProjects.length && value && usesBotHomePath(privateProjects, path.resolve(value))
   for (const project of next.projects) {
-    if (!isBotHome(project.id) && privatePath(project.path)) reject()
+    if (!isInternalHome(project.id) && privatePath(project.path)) reject()
   }
   if (next.runtimeDefinitions.some(definition => privatePath(definition.rootPath))) reject()
 

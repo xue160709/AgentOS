@@ -8,6 +8,7 @@ import {
 } from '@xue160709/omni-ui-react'
 import { useEffect, useLayoutEffect, useMemo, useRef, type RefObject } from 'react'
 
+import { retainsProjectPage } from '../project-app/navigation'
 import { OPEN_AGENT_STATUS_EVENT } from '../app-events'
 import { getSettingsSidebarNav, settingsWorkspaceTitleKey } from '../components/app-shell-constants'
 import type { AppSearchScope, AppViewId, ProjectSkillRunRequest, SettingsCategoryId, WorkspaceProject, ThreadMetadata } from '../components/types'
@@ -34,6 +35,7 @@ import {
   projectSwitchAction,
   settingsDescribeAction,
   searchOpenAction,
+  settingsLeaveAction,
   settingsOpenAction,
   sidebarSetAction,
   sidePanelOpenAction,
@@ -77,6 +79,7 @@ type AgentOsMultimodalRuntimeProps = {
   onToggleThreadPinned: (threadId: string, pinned: boolean) => Promise<boolean>
   onRunProjectSkill: (projectId: string, skill: ProjectSkillRunRequest, preserveComposerDraft?: boolean) => Promise<boolean>
   onNewThread: (projectId: string) => Promise<string | void>
+  onLeaveSettings: () => void
   onOpenSettingsCategory: (category: SettingsCategoryId) => void
   onSetSidebarCollapsed: (collapsed: boolean) => void
   onArchiveThread: (threadId: string) => Promise<boolean>
@@ -100,6 +103,7 @@ export function AgentOsMultimodalRuntime({
   onToggleThreadPinned,
   onRunProjectSkill,
   onNewThread,
+  onLeaveSettings,
   onOpenSettingsCategory,
   onSetSidebarCollapsed,
   onArchiveThread,
@@ -140,12 +144,26 @@ export function AgentOsMultimodalRuntime({
     status: 'rejected', code: 'navigation_unavailable', reason: t('multimodal.navigationUnavailable'),
   })
 
+  const resumeWorkspace = (context: ActionContext) => navigate(
+    context, { kind: 'resume' }, t('multimodal.returnedToApp'),
+    () => activeViewId === 'settings' ? onLeaveSettings() : onNavigateView('home'),
+  )
+  useActionExecutor(settingsLeaveAction, (_, context) =>
+    activeViewId === 'settings' ? resumeWorkspace(context) : unavailable())
+
   useActionExecutor(appNavigateAction, ({ view }, context) => {
     if (view !== 'docs' && view !== 'library' && view !== 'memory' && view !== 'home') return unavailable()
     const message = t('multimodal.openedView', { view: appViewLabel(t, view) })
     if (view !== 'home') return navigate(context, { kind: 'view', view }, message, () => onNavigateView(view))
+    const subpage = document.querySelector('.app-main[data-project-subpage]')
+    const inConversationOrTab = activeThread || context.snapshot.page?.state?.activeTabId
+    // 从覆盖层回到原页面不会卸载它。明确切到项目首页、其他对话或项目仍走切换保护。
+    const returning = context.candidate?.utterance === '回到首页'
+    if (retainsProjectPage(activeViewId) && !inConversationOrTab && (!subpage || returning)) {
+      return resumeWorkspace(context)
+    }
     return navigate(context, { kind: 'home', projectId: activeProject.id }, message, () => {
-      if (activeThread || api.getSnapshot().page?.state?.activeTabId || document.querySelector('.app-main[data-project-subpage]')) {
+      if (inConversationOrTab || subpage) {
         onSelectProject(activeProject.id)
       } else onNavigateView('home')
     })

@@ -18,7 +18,7 @@ const variant = 'gemini-4-neon-high'
 const ids = (process.env.PROJECT_APP_CASES || '0,1,2').split(',').map(Number)
 assert.ok(ids.length && ids.length <= tests.length && ids.every(i=>tests[i]))
 const result = []
-const query = profile => JSON.parse(execFileSync('/usr/bin/sqlite3', ['-readonly','-json',join(profile,'chat-workspace.sqlite'),
+const query = profile => JSON.parse(execFileSync('/usr/bin/sqlite3', ['-readonly','-json',join(profile,'..','home','.agentos','sessions','chat-workspace.sqlite'),
   'SELECT owner_project_id AS projectId, project_app_id AS appId, model, model_pick_json AS pick, message_count AS messages, session_id IS NOT NULL AS hasSession FROM runtime_development_threads ORDER BY created_at'],{encoding:'utf8'}) || '[]')
 run(async ({ profile, write }) => {
   if (!fs.existsSync(root)) fs.mkdirSync(root, { mode:0o700 })

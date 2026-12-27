@@ -12,7 +12,7 @@
 
 ## Bot 与线程导航
 
-`src/components/bots/BotWorkspace.tsx` 协调主窗口资料、切换、对话创建和导航。私聊由主进程分配内部工作区，`BotRail.tsx` 与 `navigation.ts` 按身份分组，项目链接复用原 threadId。`AppShellSidebar.tsx` 和 `AppSearchModal.tsx` 区分项目与私聊来源，`workspace-session.ts` 接收主进程快照并恢复当前选择。内部目录不参与普通项目管理、任务插件和微信通知。
+`src/components/bots/BotWorkspace.tsx` 协调主窗口资料、切换、对话创建和导航。私聊由主进程分配内部工作区，`BotRail.tsx` 与 `navigation.ts` 按身份分组，项目链接复用原 threadId。`AppShellSidebar.tsx` 和 `AppSearchModal.tsx` 区分项目与私聊来源，`workspace-session.ts` 接收主进程快照并恢复当前选择。`bot-home:` 和 `group-home:` 由主进程创建。两类内部目录不参与普通项目管理、任务插件和微信通知。普通群用请求 UUID 定位工作目录和唯一线程，`BotRail.tsx` 展示普通群的原线程。项目群仍从项目树进入。见[资料迁移](../persistence/technical.md#启动与迁移)。
 
 ## 代码入口
 

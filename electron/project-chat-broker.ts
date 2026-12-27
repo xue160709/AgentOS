@@ -15,7 +15,7 @@ import { publicGroup, copiedGroup, groupDelta } from '../src/group-chat'
 import type { GroupCommit } from './collaboration/group-runtime'
 import { familyLink } from '../src/thread-family'
 import {
-  botHomeId, botRef, isBotHome, withoutSessionSecrets,
+  botHomeId, botRef, isInternalHome, isBotHome, isGroupHome, groupHomeId, type NewGroupHome, withoutSessionSecrets,
   type BotBindInput, type BotLocation, type BotNewInput, type BotRef,
 } from '../src/bot-profiles'
 import {
@@ -52,7 +52,7 @@ import {
   type SetProjectThreadModelInput,
   type SetProjectThreadPinnedInput,
 } from '../src/project-chat-contract'
-import type { ChatWorkspaceState, ProjectThreadCreationSource, WorkspaceThread } from '../src/components/types'
+import type { ChatWorkspaceState, ProjectThreadCreationSource, WorkspaceProject, WorkspaceThread } from '../src/components/types'
 import type { RuntimeEditCoordinator, RuntimeEditRunnerHook } from './runtime-edit-coordinator'
 import {
   ChatBrokerCore,
@@ -103,6 +103,7 @@ export type ProjectChatRunContext = {
 export type ProjectChatBrokerOptions = {
   store: ProjectChatBrokerStore
   bots?: BotChatStore
+  groups?: import('./group-homes').GroupHomes
   readProjectDefault?: (rootPath: string) => ChatModelPick | undefined
   groupBusy?: (threadId: string) => boolean
   runner: ProjectChatBrokerRunner
@@ -158,7 +159,7 @@ export class ProjectChatBroker implements ClaudeChatEventSink {
         // The CLI may report a changed cwd. Persist the broker's binding, never a child process's redirect.
         const project = state.projects.find(p => p.id === projectId)
         const stamped = bindAssistantMessages(thread, chatState)
-        const boundState = project && (project.space || isBotHome(project.id))
+        const boundState = project && (project.space || isInternalHome(project.id))
           ? { ...stamped, cwd: project.space ? thread.chatState.cwd || project.path : project.path }
           : stamped
         const next = { ...state, threads: state.threads.map((candidate) => candidate.id === thread.id ? { ...candidate, updatedAt, chatState: boundState } : candidate) }
@@ -230,6 +231,40 @@ export class ProjectChatBroker implements ClaudeChatEventSink {
     })
   }
 
+  /** 普通群和项目群共用线程与群调度。首条请求的 UUID 也用于找回丢失的建群回执。 */
+  private async threadDirectories(project: WorkspaceProject, thread: WorkspaceThread) {
+    if (isGroupHome(project.id) && !this.options.groups?.matches(project)) return null
+    return projectDirectories(project,thread)
+  }
+
+  createGroupHome(input: NewGroupHome): Promise<BotLocation> {
+    return this.core.enqueue(async () => {
+      const groups = this.options.groups
+      if (!groups) throw Error('群聊服务未就绪。')
+      const state = this.options.store.read() ?? emptyBotWorkspace()
+      const id = groupHomeId(input.requestId)
+      const threadId = 'group-thread-' + input.requestId
+      const prior = state.projects.find(p => p.id===id)
+      const existing = state.threads.find(t=>t.id===threadId)
+      if (prior || existing) {
+        if (!prior || !groups.matches(prior) || existing?.projectId !== id || existing.archivedAt) throw Error('群聊已更改，请重新打开。')
+        return {project:prior, threadId}
+      }
+      const modelPick = checkedModelPick(input.modelPick)
+      const issue = this.options.preflight?.({modelPick})
+      if (issue) throw Error(issue)
+      const now = this.now()
+      const project = {id, name:input.title==='New thread' ? 'Group chat' : '普通群聊', path:groups.workspace(id), createdAt:now, updatedAt:now}
+      const thread: WorkspaceThread = { id:threadId, projectId:id, title:input.title, createdAt:now, updatedAt:now,
+        creationSource:{kind:'user'}, chatState:{model:modelPick?.anthropicModel ?? 'Claude Agent',modelPick,cwd:project.path,items:[]} }
+      const saved = await this.saveMutation({...state,projects:[...state.projects,project],threads:[thread,...state.threads],
+        ...(!state.projects.length ? {activeProjectId:id,activeThreadId:threadId} : {}),
+      })
+      this.broadcastSnapshot(saved,id)
+      return {project,threadId}
+    })
+  }
+
   createBotChat(input: BotNewInput): Promise<BotLocation> {
     return this.core.enqueue(async () => {
       const bots = this.options.bots
@@ -269,7 +304,7 @@ export class ProjectChatBroker implements ClaudeChatEventSink {
       const state = this.options.store.read()
       const project = state?.projects.find(p => p.id === input.projectId)
       const thread = state?.threads.find(t => t.projectId === input.projectId && t.id === input.threadId)
-      if (!state || !project || !thread || thread.archivedAt || thread.purpose || thread.creationSource?.kind === 'website') {
+      if (!state || !project || isGroupHome(project.id) || !thread || thread.archivedAt || thread.purpose || thread.creationSource?.kind === 'website') {
         throw new Error('此对话不能切换助手。')
       }
       if (this.threadBusy(project.id, thread.id)) throw new Error('请等待当前回复或讨论结束后再切换助手。')
@@ -308,7 +343,7 @@ export class ProjectChatBroker implements ClaudeChatEventSink {
     return this.core.enqueue(async () => {
       const state = this.options.store.read()
       const project = state?.projects.find((candidate) => candidate.id === input.projectId)
-      if (isBotHome(input.projectId)) return this.fail('invalid-argument', '请从助手入口新建私聊。')
+      if (isInternalHome(input.projectId)) return this.fail('invalid-argument', '请从助手入口新建私聊。')
       if (!state || !project) return this.fail('project-not-found', 'Project not found.')
       if (!allowsChat(project)) return this.fail('invalid-argument', '该项目已关闭添加对话，请在项目设置中开启。')
       if (!await projectDirectories(project)) return this.fail('project-path-missing', threadFolderMissing)
@@ -351,7 +386,7 @@ export class ProjectChatBroker implements ClaudeChatEventSink {
       const project = state?.projects.find(item => item.id === input.projectId)
       if (project && !input.threadId && !allowsChat(project)) throw new Error('该项目已关闭添加对话，请在项目设置中开启。')
       const existing = state?.threads.find(item => item.projectId === input.projectId && item.id === input.threadId)
-      if (!state || !project || isBotHome(project.id) || (input.threadId !== undefined && !existing)
+      if (!state || !project || isInternalHome(project.id) || (input.threadId !== undefined && !existing)
         || existing?.archivedAt || existing?.purpose || existing?.bot || existing?.creationSource.kind === 'website'
         || existing?.chatState.items.some(item => item.type === 'message' && item.group)
         || (existing && (this.threadBusy(project.id, existing.id) || implicitBackendSwitch(existing.chatState, input.modelPick)
@@ -418,15 +453,13 @@ export class ProjectChatBroker implements ClaudeChatEventSink {
     return this.core.enqueue(async () => {
       const state = this.options.store.read()
       const thread = state?.threads.find((t) => t.id === change.threadId && !t.archivedAt && !t.purpose)
-      if (
-        !state ||
-        !thread ||
-        !state.projects.some((p) => p.id === thread.projectId && !p.pathMissing && p.path.trim())
-      )
+      const project = state?.projects.find(p=>p.id===thread?.projectId)
+      if (!state || !thread || !project || project.pathMissing || !project.path.trim())
         throw new Error('unavailable')
       if (this.hasActiveRun(thread.projectId, thread.id) || this.hasCurrentPrompt(thread.projectId, thread.id))
         throw new Error('busy')
-      if (isBotHome(thread.projectId)) throw new Error('unavailable')
+      if (isBotHome(thread.projectId) || (isGroupHome(thread.projectId) &&
+          !this.options.groups?.matches(project))) throw new Error('unavailable')
       const host = change.host as ChatModelPick & { bot?: BotRef }
       if ((change.op === 'append' || change.op === 'exclude') && host.bot?.id !== thread.bot?.active?.id) {
         throw new Error('changed')
@@ -500,13 +533,13 @@ export class ProjectChatBroker implements ClaudeChatEventSink {
     return this.core.enqueue(async () => {
       const state = this.options.store.read()
       const source = state?.threads.find((t) => t.id === sourceId && !t.archivedAt && !t.purpose)
-      if (!state || !source || isBotHome(source.projectId)) throw new Error('unavailable')
+      if (!state || !source || isInternalHome(source.projectId)) throw new Error('unavailable')
       const now = this.now()
       const created: WorkspaceThread[] = []
       for (const seed of seeds) {
         const project = state.projects.find((p) => p.id === seed.projectId)
         if (
-          !project || isBotHome(project.id) || !allowsChat(project) ||
+          !project || isInternalHome(project.id) || !allowsChat(project) ||
           !await projectDirectories(project) ||
           this.options.preflight?.({ modelPick: seed.pick })
         )
@@ -553,7 +586,7 @@ export class ProjectChatBroker implements ClaudeChatEventSink {
     return this.core.enqueue(async () => {
       const state = this.options.store.read()
       const project = state?.projects.find((candidate) => candidate.id === input.projectId)
-      if (isBotHome(input.projectId)) return this.fail('invalid-argument', '请从助手入口新建私聊。')
+      if (isInternalHome(input.projectId)) return this.fail('invalid-argument', '请从助手入口新建私聊。')
       if (!state || !project) return this.fail('project-not-found', 'Project not found.')
       const existing = state.threads.find((candidate) => candidate.id === input.threadId)
       if (existing) {
@@ -574,10 +607,10 @@ export class ProjectChatBroker implements ClaudeChatEventSink {
       const state = this.options.store.read()
       const project = state?.projects.find((candidate) => candidate.id === input.projectId)
       const thread = state?.threads.find((candidate) => candidate.id === input.threadId && candidate.projectId === input.projectId)
-      if (isBotHome(input.projectId)) return this.fail('invalid-argument', '请从助手入口新建私聊。')
+      if (isInternalHome(input.projectId)) return this.fail('invalid-argument', '请从助手入口新建私聊。')
       if (!state || !project) return this.fail('project-not-found', 'Project not found.')
       if (!thread || thread.archivedAt || thread.purpose !== 'task-run' || thread.bot?.active || thread.homePluginSlug !== input.homePluginSlug) return this.fail('thread-not-found', 'Thread not found.')
-      const directories = await projectDirectories(project, thread)
+      const directories = await this.threadDirectories(project,thread)
       if (!directories) return this.fail('project-path-missing', threadFolderMissing)
       if (!input.text.trim()) return this.fail('invalid-argument', 'Run text is required.')
       const unavailable = this.options.preflight?.({ modelPick: thread.chatState.modelPick, text: input.text })
@@ -630,7 +663,7 @@ export class ProjectChatBroker implements ClaudeChatEventSink {
   }
 
   private async prepareRun(input: SubmitProjectRunInput, context: ProjectChatRunContext, target: ReturnType<ProjectChatBroker['runTarget']>) {
-    if ((target.botId || isBotHome(input.projectId)) && context.mainWindow !== true) return '请在主窗口中使用助手。'
+    if ((target.botId || isInternalHome(input.projectId)) && context.mainWindow !== true) return '请在主窗口中使用助手。'
     const { pick } = target
     if (pick?.backendId !== 'deepseek-harness') return
     return this.options.preflight?.({ ...input, modelPick: pick }) ?? await this.options.prepare?.(pick)
@@ -650,7 +683,7 @@ export class ProjectChatBroker implements ClaudeChatEventSink {
       if (!state || !project) return this.fail('project-not-found', 'Project not found.')
       if (!thread || thread.archivedAt) return this.fail('thread-not-found', 'Thread not found.')
       if (!target.matches(thread)) return this.fail('invalid-argument', '助手或模型已变更，消息未发送。请核对后再发送。')
-      const directories = await projectDirectories(project, thread)
+      const directories = await this.threadDirectories(project,thread)
       if (!directories) return this.fail('project-path-missing', threadFolderMissing)
       if (!input.text.trim() && !(input.attachments?.length)) return this.fail('invalid-argument', 'Run text is required.')
       if (this.threadBusy(input.projectId, input.threadId)) return this.fail('thread-busy', 'Thread already has an active run.')
@@ -758,7 +791,7 @@ export class ProjectChatBroker implements ClaudeChatEventSink {
       const project = state?.projects.find(item => item.id === input.projectId)
       const thread = state?.threads.find(item => item.id === input.threadId && item.projectId === input.projectId)
       const stale = this.commandFence(input); if (stale) return stale
-      if (isBotHome(input.projectId)) return this.fail('invalid-argument', '请从助手入口新建私聊。')
+      if (isInternalHome(input.projectId)) return this.fail('invalid-argument', '请从助手入口新建私聊。')
       if (!state || !project) return this.fail('project-not-found', 'Project not found.')
       if (!allowsChat(project)) return this.fail('invalid-argument', '该项目已关闭添加对话，请在项目设置中开启。')
       if (!thread) return this.fail('thread-not-found', 'Thread not found.')
@@ -804,7 +837,7 @@ export class ProjectChatBroker implements ClaudeChatEventSink {
       if (!thread || thread.archivedAt) return this.fail('thread-not-found', 'Thread not found.')
       if (!target.matches(thread)) return this.fail('invalid-argument', '助手或模型已变更，消息未发送。请核对后再发送。')
       if (target.currentEdit && !target.currentEdit.matches(thread.chatState.items)) return this.fail('invalid-argument', changedEditHint)
-      const directories = await projectDirectories(project, thread)
+      const directories = await this.threadDirectories(project,thread)
       if (!directories) return this.fail('project-path-missing', threadFolderMissing)
       if (this.threadBusy(input.projectId, input.threadId)) return this.fail('thread-busy', 'Thread already has an active run.')
       const identity = chatIdentity(this.options.bots, project, thread, input.modelPick, context.mainWindow === true)
@@ -891,6 +924,7 @@ export class ProjectChatBroker implements ClaudeChatEventSink {
     if (!state || !project) return this.fail('project-not-found', 'Project not found.')
     if (!thread || thread.archivedAt) return this.fail('thread-not-found', 'Thread not found.')
     if (this.threadBusy(input.projectId, input.threadId)) return this.fail('thread-busy', 'Thread already has an active run.')
+    if (isGroupHome(project.id) && context.mainWindow !== true) return this.fail('sender-not-authorized','请在主窗口中操作群聊。')
     if (thread.bot?.active || isBotHome(project.id)) {
       if (context.mainWindow !== true) return this.fail('sender-not-authorized', '请在主窗口中使用助手。')
       try {
@@ -934,7 +968,7 @@ export class ProjectChatBroker implements ClaudeChatEventSink {
     const state = this.options.store.read(); const project = state?.projects.find((item) => item.id === input.projectId); const thread = state?.threads.find((item) => item.id === input.threadId && item.projectId === input.projectId); const stale = this.commandFence(input); if (stale) return stale
     if (!state || !project) return this.fail('project-not-found', 'Project not found.')
     if (!thread || thread.archivedAt) return this.fail('thread-not-found', 'Thread not found.')
-    const directories = await projectDirectories(project, thread)
+    const directories = await this.threadDirectories(project,thread)
     if (!directories) return this.fail('project-path-missing', threadFolderMissing)
     if (this.threadBusy(input.projectId, input.threadId)) return this.fail('thread-busy', 'Thread already has an active run.')
     const identity = chatIdentity(this.options.bots, project, thread, thread.chatState.modelPick, context.mainWindow === true)
@@ -945,7 +979,7 @@ export class ProjectChatBroker implements ClaudeChatEventSink {
     const diff = thread.chatState.items.find((item) => item.type === 'file_diff' && item.changeSetId === input.changeSetId)
     if (!diff || diff.type !== 'file_diff' || !diff.checkpointId?.trim()) return this.fail('invalid-argument', 'File diff was not found.')
     if (diff.status === 'reverted') return { ok: true, value: { changeSetId: input.changeSetId, status: 'reverted' } }
-    if (project.space || isBotHome(project.id)) {
+    if (project.space || isInternalHome(project.id)) {
       if (!thread.chatState.sessionId || directories.offlineDirectoryCount) {
         return this.fail('invalid-argument', '项目文件夹已更改或断开，无法安全恢复此前的文件。')
       }
@@ -1093,7 +1127,7 @@ export class ProjectChatBroker implements ClaudeChatEventSink {
     input: { projectId: string; threadId: string }, context: ProjectChatRunContext, resolved?: WorkspaceThread,
   ): boolean {
     if (context.mainWindow === true) return false
-    if (isBotHome(input.projectId)) return true
+    if (isInternalHome(input.projectId)) return true
     const thread = resolved ?? this.workspaceProjection()?.threads.find(t => t.id === input.threadId && t.projectId === input.projectId)
     return !!thread?.bot?.active
   }

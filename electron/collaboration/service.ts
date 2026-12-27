@@ -1,4 +1,4 @@
-import { isBotHome, type BotProfile } from '../../src/bot-profiles'
+import { isInternalHome, isBotHome, type BotProfile } from '../../src/bot-profiles'
 import type { ChatModelPick } from '../../src/claude-chat-types'
 import type {
   Aside,
@@ -379,7 +379,7 @@ export class Collaboration {
     const created: ThreadSeed[] = []
     const seen = new Set([source.threadId])
     const peers = c.targets.map((target, i) => {
-      if (isBotHome(target.projectId)) throw new Error('unavailable')
+      if (isInternalHome(target.projectId)) throw new Error('unavailable')
       if ('threadId' in target) {
         const peer = this.peer(target.threadId)
         if (peer.projectId !== target.projectId || seen.has(peer.threadId)) throw new Error('invalid')

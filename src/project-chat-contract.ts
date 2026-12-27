@@ -356,7 +356,7 @@ export type ProjectChatAgentContext = {
     argumentHint: string
     relativePath: string
     scope: 'user' | 'project'
-    source: 'claude' | 'agents'
+    source: 'claude' | 'agents' | 'agentos'
     native: boolean
   }>
   agents: Array<{
@@ -365,7 +365,7 @@ export type ProjectChatAgentContext = {
     description: string
     relativePath: string
     scope: 'user' | 'project'
-    source: 'claude' | 'agents'
+    source: 'claude' | 'agents' | 'agentos'
     native: boolean
     model?: string
     tools: string[]

@@ -13,6 +13,19 @@ function fixture(t) {
   return { root, revision, host: createOmniDiscovery(root) }
 }
 
+test('AC-03: return verbs include the directional suffix without swallowing the destination', async t => {
+  const { host } = fixture(t)
+  for (const text of ['返回到首页。', '返回至项目首页', '请返回到首页', '回到首页', '返回首页']) {
+    assert.equal(await host.resolve(text, false), 'home', text)
+  }
+  assert.equal(await host.resolve('返回到资料库。', false), 'library')
+  assert.equal(await host.resolve('返回应用。', false), 'settings.leave')
+  for (const text of ['打开应用', '打开返回应用', '不要返回应用', '关闭设置然后打开文档', 'open close settings',
+    '不要返回到首页', '如何返回到首页', '返回到首页然后发消息', '在消息里搜索「返回到首页」']) {
+    assert.ok((await host.resolve(text, false)) == null, text)
+  }
+})
+
 test('AC-04: synthetic navigation pairs, new phrasing and protected payloads', async t => {
   const { host } = fixture(t)
   for (const [original, heard, id] of [

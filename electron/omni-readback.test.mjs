@@ -182,6 +182,7 @@ test('AC-05 blocked navigation does not flush, unmount or discard a pending sett
   })
   t.after(() => controller.dispose({ flushOnDispose: false }))
   controller.scheduleSave('synthetic draft')
+  assert.equal((await host.run({ kind: 'resume' })).code, 'navigationEdit')
   const leave = () => host.run({ kind: 'view', view: 'docs' }, () => {
     controller.dispose()
     host.location.hash = '#docs'
@@ -222,4 +223,48 @@ test('AC-05 invalid, failed and simultaneous controls keep separate, disposable 
   host.dom.clear()
   assert.equal((await host.run({ kind: 'view', view: 'memory' }, undefined, { signal: AbortSignal.abort() })).status, 'rejected')
   assert.equal(host.writes, 0)
+})
+
+test('AC-03/05: returning from settings requires the original conversation or runtime, not just the home hash', async t => {
+  const host = fixture(t)
+  const resume = { kind: 'resume' }
+  assert.equal((await host.run(resume)).status, 'rejected')
+  assert.equal(host.writes, 0)
+  const pair = { activeThreadId: 'thread' }
+  const settings = () => host.page(page('settings.general', pair))
+  settings()
+  host.show('#panel-home')
+  const chat = activeThreadId => page('chat', { activeViewId: 'home', activeThreadId })
+  assert.equal((await host.run(resume, () => host.page(chat('other')), { timeoutMs: 5 })).status, 'unverified')
+  settings()
+  assert.equal((await host.run(resume, () => host.page(chat('thread')))).status, 'changed')
+  host.page(page('settings.general', { activeTabId: 'runtime' }))
+  host.show('[data-testid="runtime-workspace"]')
+  assert.equal((await host.run(resume, () => host.page(page('runtime', {
+    activeViewId: 'home', activeTabId: 'runtime',
+  })))).status, 'changed')
+})
+
+test('AC-05: restoring a hidden page preserves settings drafts and never exempts destructive switches', async t => {
+  const host = fixture(t)
+  const web = '.project-app-home__web'
+  const ready = web + '[data-state="ready"]'
+  host.page(page('settings.general'))
+  host.show(web, { isConnected: true })
+  host.show('.model-account')
+  const resume = { kind: 'resume' }
+  assert.equal((await host.run(resume)).code, 'navigationEdit')
+  host.dom.delete('.model-account')
+  assert.equal((await host.run({ kind: 'home', projectId: 'p2' })).code, 'navigationEdit')
+  assert.equal((await host.run({ kind: 'home', projectId: 'p1', threadId: 't' })).code, 'navigationEdit')
+  assert.equal(host.writes, 0)
+  const show = () => { host.show(ready); host.page(page('home')) }
+  assert.equal((await host.run(resume, show)).status, 'changed')
+  assert.equal((await host.run({ kind: 'home', projectId: 'p1' })).status, 'unchanged')
+  assert.equal(host.writes, 1)
+  host.page(page('settings.general'))
+  assert.equal((await host.run(resume, () => {
+    host.dom.get(web).isConnected = false
+    show()
+  })).status, 'unverified')
 })

@@ -1,7 +1,7 @@
 import { draftSkill } from '../bot-draft-skill'
 import { createHash } from 'node:crypto'
 import { setTimeout as wait } from 'node:timers/promises'
-import { botRef, isBotHome, isBotId, type BotProfile, type BotRef } from '../../src/bot-profiles'
+import { botRef, isInternalHome, isBotId, type BotProfile, type BotRef } from '../../src/bot-profiles'
 import type { ChatModelPick } from '../../src/claude-chat-types'
 import type { ChatWorkspaceState, WorkspaceThread } from '../../src/components/types'
 import { discussionTurns, publicName } from '../../src/discussion-context'
@@ -110,7 +110,7 @@ export class AppChat {
     this.require('agent')
     const state = this.options.workspace()
     const project = state?.projects.find(p => p.id === this.options.projectId)
-    if (!state || !project || isBotHome(project.id) || project.pathMissing || project.path !== this.options.root) this.unavailable()
+    if (!state || !project || isInternalHome(project.id) || project.pathMissing || project.path !== this.options.root) this.unavailable()
     return state
   }
 

@@ -3,7 +3,7 @@
  * Dual-write chat workspace state (localStorage + Electron) with normalization helpers.
  */
 
-import { isBotHome, normalizeBotRef, withoutSessionSecrets, type BotBinding } from './bot-profiles'
+import { isBotHome, isInternalHome, normalizeBotRef, withoutSessionSecrets, type BotBinding } from './bot-profiles'
 import { normalizeProjectSpace } from './project-app/contract'
 import { publicGroup } from './group-chat'
 import { normalizeThreadLinks } from './thread-family'
@@ -51,7 +51,8 @@ import {
 // --- Factories & selectors / 默认值与查询 ---
 
 /** localStorage 主键（桌面端另有 JSON 文件）/ Primary storage key; Electron mirrors JSON file */
-export const CHAT_WORKSPACE_STORAGE_KEY = 'CodeX-UI-Template-chat-workspace-v1'
+const workspaceNamespace = typeof window !== 'undefined' ? window.desktop?.workspaceNamespace : undefined
+export const CHAT_WORKSPACE_STORAGE_KEY = 'CodeX-UI-Template-chat-workspace-v1' + (workspaceNamespace ? ':'+workspaceNamespace : '')
 
 /** 新建空 ChatState / Fresh chat transcript shell */
 export function createEmptyChatState(modelPick?: ChatModelPick): ChatState {
@@ -88,7 +89,7 @@ async function withDeadline<T>(promise: Promise<T>, timeoutMs: number): Promise<
 // --- Persistence IO / 持久化读写 ---
 
 export function isBotThread(thread: WorkspaceThread): boolean {
-  return isBotHome(thread.projectId) || !!thread.bot || thread.chatState.items.some(item => {
+  return isInternalHome(thread.projectId) || !!thread.bot || thread.chatState.items.some(item => {
     if (item.type !== 'message') return false
     if (item.bot) return true
     const g = item.group
@@ -107,7 +108,7 @@ export function publicBotThread(thread: WorkspaceThread): WorkspaceThread {
 }
 
 function hasBotData(state: ChatWorkspaceState): boolean {
-  return state.projects.some(project => isBotHome(project.id)) || state.threads.some(isBotThread)
+  return state.projects.some(project => isInternalHome(project.id)) || state.threads.some(isBotThread)
 }
 
 /** 合并 Electron 与本地缓存加载工作区 / Load workspace preferring Electron then local fallback */
@@ -138,7 +139,7 @@ export async function loadChatWorkspaceState(): Promise<ChatWorkspaceState> {
       const seed = fromLocal?.state ?? createDefaultChatWorkspaceState()
       const finalized = await finalizeChatWorkspaceState(hasBotData(seed) ? {
         ...seed,
-        projects: seed.projects.filter(project => !isBotHome(project.id)),
+        projects: seed.projects.filter(project => !isInternalHome(project.id)),
         threads: seed.threads.filter(thread => !isBotThread(thread)),
       } : seed)
       if (window.desktop.saveChatWorkspace) {
@@ -212,8 +213,10 @@ export async function persistChatWorkspaceState(state: ChatWorkspaceState): Prom
   }
 }
 
-/** 同步写入 renderer 本地快照，用于覆盖退出前主进程 mirror 尚未完成的窗口。 */
+/** 兼容旧窗口的退出保护。由主进程提交的聊天不再复制到浏览器存储。 */
 export function persistChatWorkspaceStateToLocalStorage(state: ChatWorkspaceState): void {
+  if (typeof window !== 'undefined' && window.desktop?.getChatWorkspace &&
+      ((window.projectChat && !window.desktop.legacyChat) || hasBotData(state))) return
   try {
     const toSave = stripLegacyRuntimeFields(stripRuntimeProjectFields(state))
     const payload = {
@@ -373,7 +376,7 @@ export function normalizeChatWorkspaceState(value: unknown): ChatWorkspaceState 
     })
   }
   const projectIds = new Set(projects.map((project) => project.id))
-  const visibleProjectIds = new Set(projects.filter(project => !isBotHome(project.id)).map(project => project.id))
+  const visibleProjectIds = new Set(projects.filter(project => !isInternalHome(project.id)).map(project => project.id))
   const scopedRuntimeDefinitions = runtimeDefinitions.filter((definition) => definition.owner.kind === 'workspace' || visibleProjectIds.has(definition.owner.projectId))
   const threads = normalizeThreadLinks(value.threads.flatMap((thread): WorkspaceThread[] => {
     if (!isRecord(thread) || typeof thread.id !== 'string' || typeof thread.projectId !== 'string') return []
@@ -509,7 +512,7 @@ function normalizeWorkspaceTabs(value: unknown, definitions: Map<string, Runtime
       id: item.id,
       runtimeDefinitionId,
       // Main attaches legacy pages to projects before opening the first window.
-      projectId: typeof item.projectId === 'string' && item.projectId.trim() && !isBotHome(item.projectId.trim()) ? item.projectId.trim() : undefined,
+      projectId: typeof item.projectId === 'string' && item.projectId.trim() && !isInternalHome(item.projectId.trim()) ? item.projectId.trim() : undefined,
       title: typeof item.title === 'string' && item.title.trim() ? item.title.trim() : 'Runtime',
       createdAt: toFiniteNumber(item.createdAt, Date.now()),
       updatedAt: toFiniteNumber(item.updatedAt, Date.now()),
@@ -521,7 +524,7 @@ function normalizeProjectHomeViewModes(value: unknown): Record<string, 'overview
   if (!isRecord(value)) return {}
   const result: Record<string, 'overview' | 'runtime' | `web:${string}`> = {}
   for (const [projectId, mode] of Object.entries(value)) {
-    if (projectId.trim() && !isBotHome(projectId) && (mode === 'overview' || mode === 'runtime' || (typeof mode === 'string' && mode.startsWith('web:')))) result[projectId] = mode as typeof result[string]
+    if (projectId.trim() && !isInternalHome(projectId) && (mode === 'overview' || mode === 'runtime' || (typeof mode === 'string' && mode.startsWith('web:')))) result[projectId] = mode as typeof result[string]
   }
   return result
 }

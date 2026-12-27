@@ -17,7 +17,7 @@ type WorkspaceRows = { projects: readonly WorkspaceProject[]; threads: readonly 
 // A directory entry grants no execution privileges. Only page actions with
 // navigation parameters can continue through the normal local dispatcher.
 const navigationFields = new Map<string, readonly string[]>([
-  ['settings.open', ['category']], ['app.navigate', ['view']], ['search.open', ['scope']],
+  ['settings.leave', []], ['settings.open', ['category']], ['app.navigate', ['view']], ['search.open', ['scope']],
   ['agent-status.open', ['refresh']], ['side-panel.open', ['panel', 'open']], ['sidebar.set', ['collapsed']],
 ])
 

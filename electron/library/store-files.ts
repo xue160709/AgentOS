@@ -1,3 +1,4 @@
+import { protectedHomes, insidePath } from '../agent-home-paths'
 import { createHash, randomUUID } from 'node:crypto'
 import { constants, type BigIntStats } from 'node:fs'
 import { lstat, mkdir, open, opendir, realpath, rename, unlink } from 'node:fs/promises'
@@ -47,7 +48,7 @@ export function absolutePath(input: string) {
 
 function allowed(path: string, protectedDir: string) {
   const root = parse(path).root
-  return path !== root && !inside(protectedDir, path) && relative(root, path).split(sep).every(visible)
+  return path !== root && !protectedHomes().some(dir=>insidePath(dir,path)) && !inside(protectedDir, path) && relative(root, path).split(sep).every(visible)
 }
 
 function matchesPath(canonical: string, path: string) {

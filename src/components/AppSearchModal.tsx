@@ -14,7 +14,7 @@ import type { AgentContextSlashItem, AgentKnowledgeSearchItem, ChatHistorySearch
 import { conversationSource } from './bots/navigation'
 import { useLabels } from './collaboration/labels'
 import { workspaceDestination } from './sidebar-navigation'
-import { isBotHome } from '../bot-profiles'
+import { isInternalHome } from '../bot-profiles'
 import type { MemoryTarget } from '../memory-contract'
 import { useBots } from './bots/BotWorkspace'
 import { useCopy } from './memory/common'
@@ -321,7 +321,7 @@ export function AppSearchModal({
 
     const timer = window.setTimeout(() => {
       searchAgentKnowledge(
-        targetProjects.filter(p => !p.pathMissing && !isBotHome(p.id))
+        targetProjects.filter(p => !p.pathMissing && !isInternalHome(p.id))
           .map((project) => ({ id: project.id, name: project.name, path: project.path })),
         trimmedQuery,
         { kinds: kinds ? [...kinds] : undefined, limit: MAX_SECTION_RESULTS * 4, recentDays },
@@ -376,7 +376,7 @@ export function AppSearchModal({
     if (memorySource === 'bot') return hits
     const seen = new Set<string>()
     for (const note of lookup.matches.items) {
-      const project = targetProjects.find(p => p.id === note.scopeId && !p.pathMissing && !isBotHome(p.id))
+      const project = targetProjects.find(p => p.id === note.scopeId && !p.pathMissing && !isInternalHome(p.id))
       if (memorySource === 'personal' ? !!note.scopeId : !project) continue
       const title = note.title
       const subtitle = [project?.name || label('bank'), label(note.kind), note.archived && label('archived'),
@@ -1065,7 +1065,7 @@ function buildMessageHits({
   recentDays: number | undefined
   t: (path: string, vars?: Record<string, string | number>) => string
 }): SearchHit[] {
-  const owners = new Map(threads.filter(row=>isBotHome(row.projectId)).map(row=>[row.id, conversationSource(row,[],locale).name]))
+  const owners = new Map(threads.filter(row=>isInternalHome(row.projectId)).map(row=>[row.id, conversationSource(row,[],locale).name]))
   return messageItems
     .filter((item) => projectScope === 'all' || item.projectId === activeProject.id)
     .filter((item) => !recentDays || item.updatedAt >= Date.now() - recentDays * 86_400_000)

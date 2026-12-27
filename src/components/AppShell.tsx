@@ -81,7 +81,7 @@ import type {
 } from './types'
 import type { RecentChat } from '../cli-activity'
 import { BotWorkspace } from './bots/BotWorkspace'
-import { isBotHome } from '../bot-profiles'
+import { isInternalHome, isGroupHome } from '../bot-profiles'
 import { LibraryPage } from './library/LibraryPage'
 import { MemoryPage } from './memory/MemoryPage'
 import { AppShellSidebar } from './AppShellSidebar'
@@ -588,15 +588,15 @@ export function AppShell() {
   const activeProject = activeWorkspace.project
   // Global new-chat shortcuts return to the user's last real project after a private chat.
   const lastProjectId = useRef<string | undefined>(undefined)
-  if (activeProject && !isBotHome(activeProject.id)) lastProjectId.current = activeProject.id
+  if (activeProject && !isInternalHome(activeProject.id)) lastProjectId.current = activeProject.id
   const regularProject = useCallback((id: string | undefined) => {
-    if (id && !isBotHome(id)) return id
-    const rows = chatWorkspaceRef.current?.projects.filter(p => !isBotHome(p.id))
+    if (id && !isInternalHome(id)) return id
+    const rows = chatWorkspaceRef.current?.projects.filter(p => !isInternalHome(p.id))
     return rows?.find(p => p.id === lastProjectId.current)?.id ?? rows?.[0]?.id
   }, [])
   const loadedDefault = projectDefault?.id === activeProject?.id && projectDefault?.path === activeProject?.path ? projectDefault : undefined
   const projectDefaultModelPick = loadedDefault?.pick
-  const projectDefaultStatus = !activeProject || isBotHome(activeProject.id) || !window.desktop?.getAgentModeSettings
+  const projectDefaultStatus = !activeProject || isInternalHome(activeProject.id) || !window.desktop?.getAgentModeSettings
     ? undefined : !loadedDefault ? 'loading' : loadedDefault.failed ? 'error' : undefined
   const activeThread = activeWorkspace.thread
   const homePreference = activeProject && !activeProject.space?.home?.enabled
@@ -613,7 +613,7 @@ export function AppShell() {
   const activeWorkspaceRuntimeDevelopment = activeRuntimeDefinition
     ? runtimeDevelopmentStates[workspaceRuntimeScopeId(activeRuntimeDefinition.id)]
     : undefined
-  const activeProjectRuntimeDevelopment = activeProject && !isBotHome(activeProject.id)
+  const activeProjectRuntimeDevelopment = activeProject && !isInternalHome(activeProject.id)
     ? runtimeDevelopmentStates[projectRuntimeScopeId(activeProject.id)]
     : undefined
   const runtimeDetailsTab = chatWorkspace?.workspaceTabs.find((item) => item.id === runtimeDetailsTabId)
@@ -628,7 +628,7 @@ export function AppShell() {
   const wxThreadPick = useThreadChatSelector(activeThread?.id, state => state.modelPick, sameModelPick)
   const wxPick = wxThreadPick ?? projectHomeModelPick
   useEffect(() => {
-    if (activeProject && !activeThread?.bot && !isBotHome(activeProject.id)) void window.weixin?.invoke({ type: 'model', pick: wxPick }).catch(() => {})
+    if (activeProject && !activeThread?.bot && !isInternalHome(activeProject.id)) void window.weixin?.invoke({ type: 'model', pick: wxPick }).catch(() => {})
   }, [activeProject?.id, activeThread?.bot, wxPick, activeViewId, settingsCategory])
   // A linked app never starts the legacy Runtime, even if an old preview preference remains.
   const projectHomeViewMode = !activeWorkspaceTab && homePreference === 'runtime' ? 'runtime' : 'overview'
@@ -1063,7 +1063,7 @@ export function AppShell() {
 
   const loadProjectDefaultModelPick = useCallback(async (project = activeProject) => {
     const request = ++defaultLoad.current
-    if (!project || isBotHome(project.id)) {setProjectDefault(undefined); return}
+    if (!project || isInternalHome(project.id)) {setProjectDefault(undefined); return}
     const result = await window.desktop?.getAgentModeSettings?.(project.path).catch(() => undefined)
     if (request !== defaultLoad.current) return
     if (!result?.ok) {
@@ -1110,7 +1110,7 @@ export function AppShell() {
   }, [activeProject, loadProjectDefaultModelPick])
 
   const projectSkillProjectKey = useMemo(
-    () => chatWorkspace?.projects.filter(p => !isBotHome(p.id)).map((project) => `${project.id}:${project.path}`).join('\n') ?? '',
+    () => chatWorkspace?.projects.filter(p => !isInternalHome(p.id)).map((project) => `${project.id}:${project.path}`).join('\n') ?? '',
     [chatWorkspace?.projects],
   )
 
@@ -1229,7 +1229,8 @@ export function AppShell() {
 
   // Before projectsCleared existed, first launch saved revision 1. Creating and
   // removing a project left a later empty snapshot in those installations.
-  const needsProjectSetup = !!chatWorkspace && !chatWorkspace.projects.length &&
+  const [skipProjectSetup, setSkipProjectSetup] = useState(false)
+  const needsProjectSetup = !skipProjectSetup && !!chatWorkspace && !chatWorkspace.projects.length &&
     !chatWorkspace.sidebarPrefs.projectsCleared && (chatWorkspace.workspaceRevision ?? 0) <= 1
   const initialCatalog = useModelSettings(needsProjectSetup)
   useEffect(() => {
@@ -1331,7 +1332,7 @@ export function AppShell() {
     }
 
     for (const project of chatWorkspace.projects) {
-      if (isBotHome(project.id)) continue
+      if (isInternalHome(project.id)) continue
       const existing = projectSkillStatesRef.current[project.id]
       if (existing?.path === project.path && (existing.loading || existing.loaded)) continue
 
@@ -1868,7 +1869,7 @@ export function AppShell() {
   )
 
   const developProjectApp = useCallback((project: WorkspaceProject, finish = false) => {
-    if (isBotHome(project.id)) return
+    if (isInternalHome(project.id)) return
     if (!project.space?.home?.enabled) {
       setProjectSettings({ project, develop: true })
       return
@@ -2629,7 +2630,7 @@ export function AppShell() {
       if (entry.kind === 'settings' || entry.kind === 'library' || entry.kind === 'memory' || entry.kind === 'weixin') return true
       const workspace = chatWorkspace
       if (!workspace) return false
-      if (entry.kind === 'no-projects') return !workspace.projects.some(project => !isBotHome(project.id))
+      if (entry.kind === 'no-projects') return !workspace.projects.some(project => !isInternalHome(project.id))
       if (entry.kind === 'workspace-tab') {
         return workspace.workspaceTabs.some((tab) => tab.id === entry.tabId)
       }
@@ -2834,13 +2835,13 @@ export function AppShell() {
     if (activeRuntimeDefinition && activeWorkspaceTab) return activeWorkspaceTab.title || activeRuntimeDefinition.name
     if (activeViewId === 'settings') return t(settingsWorkspaceTitleKey(settingsCategory))
     if (activeViewId === 'home') {
-      const projectName = activeProject?.name.trim()
+      const projectName = isGroupHome(activeProject?.id) ? (locale==='en'?'Group chat':'普通群聊') : activeProject?.name.trim()
       const threadTitle = activeThread?.title.trim()
       if (projectName && threadTitle) return `${projectName} · ${threadTitle}`
       if (projectName) return projectName
     }
     return t(VIEW_HEADING_KEYS[activeViewId])
-  }, [activeRuntimeDefinition, activeWorkspaceTab, activeProject?.name, activeThread?.title, activeViewId, settingsCategory, t])
+  }, [activeRuntimeDefinition, activeWorkspaceTab, activeProject?.id, activeProject?.name, activeThread?.title, activeViewId, settingsCategory, t, locale])
 
   // --- Render gates: wait for data; empty workspace CTA; guard missing project / 渲染门控：等待数据；空工作区引导；缺少项目则短路 ---
 
@@ -2862,7 +2863,7 @@ export function AppShell() {
     </div>
   }
 
-  const userProjects = chatWorkspace.projects.filter(p => !isBotHome(p.id))
+  const userProjects = chatWorkspace.projects.filter(p => !isInternalHome(p.id))
   const pairingDialog = <AgentOSPairingDialog pairing={pendingPairing} projects={userProjects} />
   const initialProjectComplete = Boolean(initialProjectPath.trim())
   const initialSetupReady = initialProjectComplete && !initialModelBusy
@@ -3022,6 +3023,9 @@ export function AppShell() {
             <h1>{t('shell.emptyWorkspaceHeading')}</h1>
             <p>{t('shell.emptyWorkspaceBody')}</p>
             <div className="app-shell-empty__shortcuts">
+              {projectChatEnabled && window.botProfiles && <button type="button" className="btn btn-ghost" data-testid="initial-bots"
+                data-mm-label={locale==='en'?'Bots and group chats':'Bot 和群聊'} onClick={()=>setSkipProjectSetup(true)}>
+                {locale==='en'?'Start with bots and groups':'先用 Bot 和群聊'}</button>}
               <button type="button" className="btn btn-ghost" data-mm-label={t('shell.viewMemory')} onClick={() => navigateAppView('memory')}>{t('shell.viewMemory')}</button>
               <button type="button" data-testid="library-nav" className="btn btn-ghost" data-mm-label={t('shell.viewLibrary')} onClick={() => navigateAppView('library')}>{t('shell.viewLibrary')}</button>
             </div>
@@ -3574,7 +3578,7 @@ export function AppShell() {
             onForkThread={forkThreadInProject}
             onCreateProject={createProject}
             onDevelopProjectApp={() => developProjectApp(activeProject)}
-            onOpenProjectInterface={isBotHome(activeProject.id) || activeProject.pathMissing ? undefined : () => {
+            onOpenProjectInterface={isInternalHome(activeProject.id) || activeProject.pathMissing ? undefined : () => {
               if (!activeProject.space?.home?.enabled) applyProjectHomeViewMode(activeProject.id, 'runtime')
               selectProject(activeProject.id)
             }}
@@ -3609,6 +3613,7 @@ export function AppShell() {
             threads={chatWorkspace.threads}
             projectSkills={projectSkillStates[activeProject.id]?.skills ?? []}
             chatRef={chatRef}
+            onLeaveSettings={leaveSettings}
             onNavigateView={navigateAppView}
             onSelectProject={selectProject}
             onSelectThread={selectThread}

@@ -346,6 +346,20 @@ export const threadNewAction = defineAction<EmptyParams>({
   paramsSchema: emptyParamsSchema,
 })
 
+// 与设置侧栏的返回操作相同，只接受本地语音规则，不能由模型指定另一个项目。
+export const settingsLeaveAction = defineAction<EmptyParams>({
+  id: 'settings.leave',
+  title: '返回应用',
+  description: '退出设置，恢复当前项目、对话或已打开的页面。',
+  attachTo: { role: 'page' },
+  executeScope: 'app',
+  risk: 'low',
+  modelCallable: false,
+  voiceCallable: true,
+  availableWhen: ({ target }) => target.state?.activeViewId === 'settings',
+  paramsSchema: emptyParamsSchema,
+})
+
 export const settingsOpenAction = defineAction<SettingsOpenParams>({
   id: 'settings.open',
   title: '打开设置',

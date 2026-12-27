@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
-import { isBotHome } from '../src/bot-profiles'
+import { isInternalHome } from '../src/bot-profiles'
 import type { ChatWorkspaceState, WorkspaceThread } from '../src/components/types'
 import type { Collaboration } from './collaboration/service'
 import { openTurnCli } from './library/cli'
@@ -41,7 +41,7 @@ export async function projectAwareness(input: Input, host: Host) {
   const current = () => {
     const state = host.workspace()
     if (closed || signal.aborted || !state) throw Error('expired')
-    const projects = state.projects.filter(p => !isBotHome(p.id))
+    const projects = state.projects.filter(p => !isInternalHome(p.id))
     const source = projects.find(p => p.id === projectId && !p.pathMissing)
     const origin = state.threads.find(t => t.id === thread && t.projectId === projectId && ordinary(t))
     if (!source || !origin) throw Error('unavailable')

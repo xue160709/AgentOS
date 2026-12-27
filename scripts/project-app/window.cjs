@@ -13,7 +13,7 @@ const base = resume ? fs.realpathSync(resume) : fs.mkdtempSync(join(tmpdir(), 'p
 if (resume) {
   assert.ok(base.startsWith(join(fs.realpathSync(tmpdir()),'project-app-window-')) && !base.slice(fs.realpathSync(tmpdir()).length+1).includes('/'))
   assert.equal(fs.realpathSync(join(base,'profile')),join(base,'profile'))
-  assert.ok(fs.existsSync(join(base,'profile','chat-workspace.sqlite')))
+  assert.ok(fs.existsSync(join(base,'home','.agentos','sessions','chat-workspace.sqlite')))
 }
 const profile = join(base, 'profile')
 const home = join(base, 'home')
@@ -65,7 +65,7 @@ app.setPath('userData', profile)
 app.setPath('sessionData', profile)
 app.setPath('home', home)
 if (!realAI) process.env.HOME = home
-for (const key of ['CODEX_HOME','CLAUDE_CONFIG_DIR','DSH_HOME','VITE_DEV_SERVER_URL']) delete process.env[key]
+for (const key of ['AGENTOS_HOME','CODEX_HOME','CLAUDE_CONFIG_DIR','DSH_HOME','VITE_DEV_SERVER_URL']) delete process.env[key]
 const schemes = [
   { scheme: 'agentos-static', privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: false, stream: true } },
   { scheme: 'agentos', privileges: { standard: true, secure: true } },

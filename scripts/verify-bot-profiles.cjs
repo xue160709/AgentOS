@@ -36,7 +36,9 @@ const caseLabel = 'Bot profiles · production Electron, isolated local CLI doubl
 // --first-use runs only the offline UX-07/08 journey with fresh settings.
 const firstUseOnly = process.argv.includes('--first-use') || process.argv[2] === 'first-use'
 const legacyOnly = process.argv.includes('--legacy-edit') || process.argv[2]==='legacy-edit'
-const phases = legacyOnly ? ['legacy-edit'] : (process.argv.includes('--draft-only') || process.argv[2]==='draft') ? ['draft'] : firstUseOnly ? ['first-use'] : ['create','restore','group']
+const homeChecks = process.argv.includes('--agent-home') || process.argv[2]?.startsWith('home-')
+const emptyHome = process.argv.includes('--empty-home') || process.argv[2]?.startsWith('empty-')
+const phases = emptyHome ? ['empty-first','empty-reopen'] : homeChecks ? ['home-migrate','home-reopen','home-isolated','home-clear','home-cleared'] : legacyOnly ? ['legacy-edit'] : (process.argv.includes('--draft-only') || process.argv[2]==='draft') ? ['draft'] : firstUseOnly ? ['first-use'] : ['create','restore','group']
 
 // This runs in a temporary executable, never as a replacement for an installed CLI.
 // Only record known fixture markers, not prompts or credentials.
@@ -130,11 +132,39 @@ function seed(dir) {
     ...threads[0],id:'t1',projectId:'p1',title:otherConversation,
     chatState:{...threads[0].chatState,sessionId:'old-client',items:[msg('user','Client question'),msg('assistant','Client answer')]},
   })
+  if (homeChecks) {
+    const first=randomUUID(),second=randomUUID()
+    const users=[{id:first,name:firstName},{id:second,name:secondName}]
+    const host=threads[0].chatState.modelPick
+    for(const bot of users){
+      const folder=join(dir,'profile','bots',bot.id)
+      fs.mkdirSync(folder,{recursive:true})
+      write(join(folder,'agent.json'),{version:1,profile:{...bot,role:'研究',revision:4,
+        instructions:bot.id===first?instruction:secondInstruction},memories:bot.id===first?[{id:randomUUID(),text:globalNote,updatedAt:now}]:[]})
+    }
+    const path=join(dir,'profile','bot-workspaces',first)
+    fs.mkdirSync(path,{recursive:true})
+    fs.writeFileSync(join(path,'keep.txt'),'my file')
+    const projectId='bot-home:'+first
+    projects.push({id:projectId,path,name:firstName,createdAt:now,updatedAt:now})
+    threads.push({id:'old-private',projectId,title:'Old private',createdAt:now,updatedAt:now,
+      bot:{active:users[0],participants:[users[0]]},
+      chatState:{model:models.codex,modelPick:host,cwd:path,items:[msg('user',privatePrompt),msg('assistant','Old private answer')]}})
+    const members=users.map(bot=>({...host,bot}))
+    const group={host,members,round:randomUUID(),through:0}
+    threads[0].bot={participants:users}
+    threads[0].chatState.items.push(
+      {...msg('user','Old public question'),id:'group-start',group:{...group,kind:'request'}},
+      {...msg('assistant','Old public reply'),id:'group-reply',group:{...group,kind:'answer',speaker:members[0]}},
+      {...msg('assistant','Old public conclusion'),id:'group-end',group:{...group,kind:'summary',speaker:host,outcome:'done'}})
+    write(join(dir,'created.json'),{first,second})
+  }
   // The first-use fixture also checks two accounts offering the same CLI model.
   write(join(dir,'profile','agent-mode-settings.json'),{
     projects:Object.fromEntries(projects.map(p=>[p.path,{projectModelPick:firstUseOnly && p.id==='p2'
       ? {...threads[0].chatState.modelPick,providerId:'retired-account'} : threads[0].chatState.modelPick}])),
   })
+  if(emptyHome) return
   write(join(dir,'profile','chat-workspace.json'),{
     activeProjectId:'p0',activeThreadId:'t0',projects,threads,
     sidebarPrefs:{collapsed:false,collapsedProjectIds:[],projectOrderIds:projects.map(p=>p.id)},
@@ -191,6 +221,7 @@ function runDesktop() {
       env:{
         HOME:home,TMPDIR:join(dir,'tmp'),PATH:[dir,dirname(process.execPath),'/usr/bin','/bin'].join(':'),
         LANG:'en_US.UTF-8',BOT_EVIDENCE:out,BOT_RUN_KEY:key,
+        ...(phase==='home-isolated' ? {AGENTOS_HOME:join(home,'alternate')} : {}),
         ...(legacyOnly ? {AGENTOS_PROJECT_CHAT_BROKER_V2:'0'} : {}),
         ...(process.env.DISPLAY?{DISPLAY:process.env.DISPLAY}:{}),
       },
@@ -329,7 +360,9 @@ async function inElectron() {
     win.webContents.on('console-message',(_e,l,m)=>{if(l>=3)errors.push(m.slice(0,220))})
     win.setContentSize(1280,850)
     nativeTheme.themeSource='light'
-    await ready('#chat-input')
+    if(phase==='empty-first') await press('initial-bots')
+    else if(phase==='home-isolated'||phase==='home-cleared') await ready(by('initial-bots'))
+    else await ready('#chat-input')
     await wait(legacyOnly ? '!!window.claudeChat && !!window.desktop' : '!!window.projectChat && !!window.desktop')
   }
   const has=selector=>js(visible(selector))
@@ -662,12 +695,13 @@ async function inElectron() {
     for(const token of [globalNote,localNote,instruction,secondInstruction,explicitNote]){
       assert.ok(!json(state.threads).includes(token),'private marker leaked into shared history')
     }
-    const bots=join(profile,'bots')
+    const bots=join(home,'.agentos','bots')
     assert.ok(fs.existsSync(join(bots,first,'agent.json')))
     for(const file of fs.readdirSync(bots,{recursive:true})){
       const path=join(bots,file)
       if(!fs.statSync(path).isFile())continue
-      assert.equal(file.split('/').at(-1),'agent.json','unexpected file in profile storage: '+file)
+      if (/[/\\](workspace|skills)[/\\]/.test(file)) continue
+      assert.ok(['agent.json','AGENTS.md','notes.json'].includes(file.split(/[/\\]/).at(-1)),'unexpected file in profile storage: '+file)
       const record=fs.readFileSync(path,'utf8')
       assert.ok(!record.includes(privatePrompt)&&!record.includes('Existing answer')&&!record.includes('sessionId'))
     }
@@ -1226,9 +1260,150 @@ async function inElectron() {
     pass('Ordinary edit through the project bridge replaces the original answer and starts exactly one request')
   }
 
+  async function homeJourney() {
+    const personal=join(home,'.agentos'), saved=join(dir,'created.json')
+    const {first,second,groupId,backup}=read(saved)
+    const receipt=read(join(personal,'.home-v1.json'))
+    const bot=join(personal,'bots',first)
+    assert.equal(fs.readFileSync(join(bot,'workspace','keep.txt'),'utf8'),'my file')
+    assert.equal(read(join(profile,'bots',first,'agent.json')).version,1)
+    assert.equal(read(join(bot,'agent.json')).version,2)
+    assert.equal((await profileFor(first)).instructions,instruction)
+    assert.equal((await memories(first))[0].text,globalNote)
+    if(phase==='home-cleared'){
+      const state=await workspace()
+      assert.ok(!state?.threads.length&&!state?.projects.length)
+      assert.equal(receipt.backup,backup)
+      assert.ok(fs.existsSync(join(personal,'backups',backup,'chat-workspace.json')))
+      assert.equal(read(join(profile,'chat-workspace.json')).threads.length,3)
+      pass('Clear followed by cold restart never reimports retained legacy data, profiles and backups remain intact')
+      return
+    }
+    assert.equal((await thread('old-private')).chatState.items[0].content,privatePrompt)
+    assert.equal((await groupHistory('t0'))[2].content,'Old public conclusion')
+    const groupRoot=join(personal,'groups')
+    const archived=fs.readdirSync(groupRoot).find(id=>id.startsWith('project-'))
+    assert.equal(read(join(groupRoot,archived,'group.json')).threadId,'t0')
+    assert.equal(read(join(groupRoot,archived,'memory','shared.json'))[0].text,'Old public conclusion')
+    if(phase==='home-clear'){
+      const folder=join(groupRoot,(await thread(groupId)).projectId.slice('group-home:'.length))
+      assert.equal((await workspace()).threads.length,4)
+      const keep=join(folder,'workspace','keep.txt')
+      fs.writeFileSync(keep,'retained data')
+      await js('window.desktop.clearChatWorkspaceData()')
+      await js('localStorage.removeItem("CodeX-UI-Template-chat-workspace-v1")')
+      await session.defaultSession.flushStorageData()
+      assert.ok(!fs.existsSync(join(folder,'group.json')))
+      assert.ok(!fs.existsSync(join(folder,'memory','shared.json')))
+      assert.equal(fs.readFileSync(keep,'utf8'),'retained data')
+      pass('Clearing sessions preserves user files and removes derived group records')
+      return
+    }
+    if(phase==='home-migrate'){
+      await wait('document.body.innerText.includes("Old public conclusion")','existing group in renderer')
+      await snap('migrated-group')
+      await submit('@'+firstName+' 继续上次的讨论。')
+      await groupDone('t0',3)
+      markerChecks(calls().at(-1),{kind:'guest',first:true})
+      pass('Old group reopens and addresses one original member without private notes')
+      await expanded(first,'bot-thread-old-private')
+      await press('bot-thread-old-private')
+      await wait('document.body.innerText.includes("Old private answer")','old private thread')
+      const reply=await turn('再检查一条材料','old-private')
+      assert.ok(reply.global && reply.first && !reply.second)
+      await snap('migrated-private')
+      pass('Old private thread continues with original Bot, private memory and files')
+      await press('bot-create-group')
+      await set('bot-group-project','')
+      await press('bot-group-member-'+first)
+      await press('bot-group-member-'+second)
+      await set('bot-group-text','普通群聊的独立议题')
+      await wait('!'+q(by('bot-group-start'))+'.disabled','ordinary group ready')
+      await snap('standalone-draft')
+      const before=calls().length
+      dropReceipt=true
+      await press('bot-group-start')
+      await ready('dialog[open] [role=alert]')
+      await press('bot-group-start')
+      await wait('!'+q(by('bot-group-start')),'accepted after lost response')
+      const groups=(await workspace()).threads.filter(t=>t.projectId.startsWith('group-home:'))
+      assert.equal(groups.length,1)
+      const id=groups[0].id
+      await groupDone(id)
+      await checkGroup(id,before,first,second)
+      await ready(by('bot-thread-'+id))
+      await snap('standalone-thread')
+      write(saved,{first,second,groupId:id,backup:receipt.backup})
+      pass('Standalone group uses a single history, including after retry')
+    }else{
+      assert.equal(receipt.backup,backup)
+      assert.equal((await workspace()).threads.length,4)
+      assert.ok((await thread('old-private')).chatState.items.some(x=>x.content==='再检查一条材料'))
+      const folder=join(groupRoot,(await thread(groupId)).projectId.slice('group-home:'.length))
+      assert.ok(fs.statSync(join(folder,'workspace')).isDirectory())
+      assert.equal(read(join(folder,'group.json')).threadId,groupId)
+      assert.equal(read(join(folder,'memory','shared.json')).length,1)
+      await press('bot-thread-'+groupId)
+      await wait('document.body.innerText.includes("普通群聊的独立议题")','standalone group after restart')
+      await submit('@'+secondName+' 继续讨论。')
+      await groupDone(groupId,5)
+      markerChecks(calls().at(-1),{kind:'guest',second:true})
+      await openProject(conversation)
+      await wait('document.body.innerText.includes("继续上次的讨论。")','retained original group replies')
+      await snap('reopened-project-group')
+      await js('localStorage.setItem("CodeX-UI-Template-chat-workspace-v1",'+json(json(read(join(profile,'chat-workspace.json'))))+')')
+      await session.defaultSession.flushStorageData()
+      pass('Cold restart keeps both groups, routes to original members and preserves old and new messages')
+    }
+  }
+
   try {
     await load()
-    if (phase==='legacy-edit') {
+    if (emptyHome) {
+      const file=join(dir,'empty-group.json')
+      if(phase==='empty-first'){
+        await press('bot-create-group')
+        await ready(by('bot-group-project'))
+        assert.equal(await value(by('bot-group-project')),'')
+        const add=async (name,instructions)=>(await bridge({kind:'save',draft:{name,instructions,role:'研究'}})).savedId
+        const first=await add(firstName,instruction)
+        const second=await add(secondName,secondInstruction)
+        await click('dialog[open] header button')
+        await press('bot-create-group')
+        for(const bot of [first,second]) await press('bot-group-member-'+bot)
+        await set('bot-group-text','从空白开始')
+        await wait('!'+q(by('bot-group-start'))+'.disabled','ready without a project')
+        await press('bot-group-start')
+        await wait('!'+q(by('bot-group-start')),'created without project')
+        const state=await workspace()
+        assert.deepEqual([state.projects.length,state.threads.length],[1,1])
+        const id=state.threads[0].id
+        assert.ok(state.projects[0].id.startsWith('group-home:'))
+        await groupDone(id)
+        await checkGroup(id,0,first,second)
+        await snap('ordinary-no-project')
+        write(file,{id})
+        pass('A first group is usable with no project or prior workspace')
+      }else{
+        const {id}=read(file)
+        await press('bot-thread-'+id)
+        await wait('document.body.innerText.includes("从空白开始")','first group is restored')
+        await submit('@'+firstName+' 再讨论一轮')
+        await groupDone(id,5)
+        assert.equal((await workspace()).threads.length,1)
+        pass('New group is accessible after restart without adding a project')
+      }
+    }
+    else if(phase==='home-isolated'){
+      assert.match(await js('window.desktop.workspaceNamespace'),/^[a-f0-9]{64}$/)
+      assert.equal((await profiles()).length,0)
+      assert.equal((await workspace())?.threads.length??0,0)
+      assert.ok(fs.existsSync(join(home,'alternate','.home-v1.json')))
+      assert.equal(read(join(home,'.agentos','sessions','chat-workspace.json')).threads.length,4)
+      pass('Explicit empty root does not inherit the main profile, legacy data or browser mirror')
+    }
+    else if (homeChecks) await homeJourney()
+    else if (phase==='legacy-edit') {
       await wait('document.body.innerText.includes("Existing answer")')
       await click('[data-transcript-item-id="user"] [aria-label="编辑消息"]')
       const draft='旧窗口里的修改'

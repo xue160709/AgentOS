@@ -125,7 +125,7 @@ test('AC-02: every reviewed navigation name reaches one stable ID via the deskto
       const key = name.toLowerCase().replace(/\s+/gu, '')
       assert.ok(!names.has(key), 'duplicate route or alias: ' + name)
       names.add(key)
-      const prefix = route.action === 'sidebar.set' ? '' : /\p{Script=Han}/u.test(name) ? '打开' : 'open '
+      const prefix = ['sidebar.set', 'settings.leave'].includes(route.action) ? '' : /\p{Script=Han}/u.test(name) ? '打开' : 'open '
       assert.equal(await host.resolve(prefix + name, false), route.id, name)
     }
   }

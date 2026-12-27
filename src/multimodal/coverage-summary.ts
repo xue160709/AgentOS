@@ -2,13 +2,13 @@
 export const OMNI_CONTROL_COVERAGE = {
   "tsxFileCount": 112,
   "nativeControls": {
-    "total": 709,
-    "covered": 709,
+    "total": 714,
+    "covered": 714,
     "missing": 0
   },
   "customInteractiveControls": {
-    "total": 153,
-    "covered": 153,
+    "total": 155,
+    "covered": 155,
     "missing": 0
   },
   "manualOnlyScenarioCount": 9

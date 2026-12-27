@@ -1,3 +1,4 @@
+import { protectedHomes, insidePath } from '../agent-home-paths'
 import { execFile, spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { constants, type Stats } from 'node:fs'
@@ -52,7 +53,7 @@ function visible(name: string) {
 // 用户可能关联整个个人目录。宿主会话、授权记录和项目应用源码始终不属于文件 SDK。
 function blockedPath(path: string, protectedRoot: string) {
   const name = resolve(path).normalize().toLowerCase()
-  return privateRoots.test(name) || name === protectedRoot || name.startsWith(protectedRoot + sep)
+  return protectedHomes().some(dir=>insidePath(dir,path)) || privateRoots.test(name) || name === protectedRoot || name.startsWith(protectedRoot + sep)
 }
 function relative(value: unknown, directory = false) {
   if (directory && (value === undefined || value === '.' || value === '')) return ''

@@ -1,8 +1,15 @@
 // Public directory and renderer share these reviewed destinations. Aliases and
 // executor parameters stay local. A match is never an authorization.
+export const settingsReturnCommands = Object.freeze([
+  '返回应用', '回到应用', '返回到应用', '退出设置', '关闭设置', '返回主应用', '返回主窗口',
+  'back to app', 'back to the app', 'return to app', 'close settings', 'exit settings',
+])
+
 export const navigationRoutes = Object.freeze([
   { id: 'home', label: '首页', path: '/home', aliases: ['项目首页', '主页', '主页面', 'home', 'project home'],
     action: 'app.navigate', params: { view: 'home' } },
+  { id: 'settings.leave', label: settingsReturnCommands[0], aliases: settingsReturnCommands.slice(1),
+    action: 'settings.leave', params: {} },
   { id: 'settings.general', label: '模型设置', path: '/settings/general',
     aliases: ['设置', '全局设置', '模型与工具', '模型与工具设置', 'settings', 'model settings', 'models & tools', 'general settings'],
     action: 'settings.open', params: { category: 'general' } },

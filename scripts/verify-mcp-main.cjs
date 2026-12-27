@@ -66,7 +66,7 @@ process.env.HOME = home
 process.env.npm_config_offline = 'true'
 for (const name of Object.keys(process.env))
   if (
-    /^(CODEX_HOME|CLAUDE_CONFIG_DIR|DSH_HOME|VITE_DEV_SERVER_URL|ANTHROPIC_.*|CLAUDE_CODE_.*|.*API_KEY|.*_TOKEN)$/.test(
+    /^(AGENTOS_HOME|CODEX_HOME|CLAUDE_CONFIG_DIR|DSH_HOME|VITE_DEV_SERVER_URL|ANTHROPIC_.*|CLAUDE_CODE_.*|.*API_KEY|.*_TOKEN)$/.test(
       name,
     )
   )

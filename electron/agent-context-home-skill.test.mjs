@@ -8,6 +8,8 @@ import { build } from 'esbuild'
 
 test('external projects discover and expand the bundled data-card skill', async () => {
   const temporary = await mkdtemp(path.join(os.tmpdir(), 'agentos-skill-test-'))
+  const home = process.env.AGENTOS_HOME
+  process.env.AGENTOS_HOME = path.join(temporary,'empty-profile')
   try {
     const output = path.join(temporary, 'agent-context.mjs')
     await build({ entryPoints: ['electron/agent-context.ts'], outfile: output, bundle: true, platform: 'node', format: 'esm', packages: 'external', logLevel: 'silent' })
@@ -22,6 +24,8 @@ test('external projects discover and expand the bundled data-card skill', async 
     assert.match(prompt, /Required Role Loop/)
     assert.ok(prompt.includes(skill.path), 'the agent receives a usable absolute source path')
   } finally {
+    if (home===undefined) delete process.env.AGENTOS_HOME
+    else process.env.AGENTOS_HOME=home
     await rm(temporary, { recursive: true, force: true })
   }
 })
@@ -58,4 +62,55 @@ test('discoverAgentContext ignores .agent, .cursor, and AGENT.md while reading .
   } finally {
     await rm(temporary, { recursive: true, force: true })
   }
+})
+
+test('AgentOS home skills resolve by project and active Bot, without scanning sibling Bots or inherited private files',async t=>{
+  const {symlink}=await import('node:fs/promises')
+  const base=await mkdtemp(path.join(os.tmpdir(),'agentos-skills-'))
+  const home=path.join(base,'my agent home')
+  const old=process.env.AGENTOS_HOME
+  process.env.AGENTOS_HOME=home
+  t.after(async()=>{
+    if(old===undefined) delete process.env.AGENTOS_HOME
+    else process.env.AGENTOS_HOME=old
+    await rm(base,{recursive:true,force:true})
+  })
+  const output=path.join(base,'agent-context.mjs')
+  await build({entryPoints:['electron/agent-context.ts'],outfile:output,bundle:true,platform:'node',format:'esm',packages:'external',logLevel:'silent'})
+  const {discoverAgentContext,resolvePromptWithContext,buildRuntimeContext}=await import(pathToFileURL(output).href)
+  const project=path.join(base,'project')
+  const alice=path.join(home,'bots','alice')
+  const bob=path.join(home,'bots','bob')
+  const work=path.join(alice,'workspace')
+  for(const dir of [work,project])await mkdir(dir,{recursive:true})
+  const put=async(root,name,body)=>{
+    const dir=path.join(root,'skills',name)
+    await mkdir(dir,{recursive:true})
+    await writeFile(path.join(dir,'SKILL.md'),'---\nname: '+name+'\ndescription: local\n---\n'+body)
+  }
+  await put(home,'acme-review','PERSONAL REVIEW')
+  await put(home,'agentos-memory','MEMORY SKILL')
+  await put(alice,'acme-review','ALICE ONLY')
+  await put(bob,'acme-review','BOB ONLY')
+  await put(bob,'hidden-from-alice','BOB ONLY')
+  await writeFile(path.join(home,'AGENTS.md'),'GLOBAL USER RULE')
+  await writeFile(path.join(alice,'AGENTS.md'),'NOT AN INHERITED RULE')
+  await symlink(path.join(bob,'skills','hidden-from-alice'),path.join(alice,'skills','leak'),'junction')
+  const expand=async(root,botId)=>{
+    const result=await discoverAgentContext(root,{botId,skipMemory:!!botId})
+    assert.equal(result.ok,true)
+    assert.equal(result.skills.filter(s=>s.command==='acme-review').length,1)
+    if(botId!=='bob')assert.ok(!result.skills.some(s=>s.command==='hidden-from-alice'))
+    if(botId)assert.ok(!result.skills.some(s=>s.command==='agentos-memory'))
+    return resolvePromptWithContext('/acme-review my notes',result)
+  }
+  assert.match(await expand(project),/PERSONAL REVIEW/)
+  assert.match(await expand(work,'alice'),/ALICE ONLY/)
+  assert.match(await expand(project,'bob'),/BOB ONLY/)
+  assert.match(await expand(project,'../bob'),/PERSONAL REVIEW/)
+  const runtime=await buildRuntimeContext(work,undefined,'zh',false,true,'alice')
+  assert.match(runtime.appendSystemPrompt,/GLOBAL USER RULE/)
+  assert.doesNotMatch(runtime.appendSystemPrompt,/NOT AN INHERITED RULE|BOB ONLY/)
+  await put(path.join(project,'.agents'),'acme-review','PROJECT REVIEW')
+  assert.match(await expand(project,'alice'),/PROJECT REVIEW/)
 })

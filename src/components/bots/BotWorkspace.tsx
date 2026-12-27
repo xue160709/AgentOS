@@ -1,5 +1,5 @@
 import { createContext, lazy, Suspense, useContext, useEffect, useRef, useState, type ReactNode, type RefObject } from 'react'
-import { isBotHome, type BotProfile, type BotCommand, type BotLocation } from '../../bot-profiles'
+import { isInternalHome, type BotProfile, type BotCommand, type BotLocation } from '../../bot-profiles'
 import type { ChatModelPick } from '../../claude-chat-types'
 import type { ProjectChatSnapshot } from '../../project-chat-contract'
 import { useI18n } from '../../i18n/i18n'
@@ -130,10 +130,10 @@ export function BotWorkspace({ enabled, settingsOpen, workspace, chatRef, intent
       select(threadId)
     } else requestAnimationFrame(() => void chatRef.current?.focusComposer())
   })
-  const projects = workspace.projects.filter(p => !isBotHome(p.id))
+  const projects = workspace.projects.filter(p => !isInternalHome(p.id))
   const groupProject = projects.find(p=>p.id===workspace.activeProjectId && !p.pathMissing) ?? projects.find(p=>!p.pathMissing)
-  const newGroup = groupProject && window.desktop?.collaborate ? (bot?:string) =>
-    setGroup(draft => draft ? {...draft, paused:false} : {bot, projectId:groupProject.id}) : undefined
+  const newGroup = window.desktop?.collaborate ? (bot?:string) =>
+    setGroup(draft => draft ? {...draft, paused:false} : {bot, projectId:groupProject?.id ?? ''}) : undefined
   return <Context.Provider value={{profiles, workspace, pending, loaded, chat, bind, select, newGroup, open: (value = {}) => setPanel(value)}}>
     {children}
     {group && <Suspense fallback={null}>
@@ -141,6 +141,7 @@ export function BotWorkspace({ enabled, settingsOpen, workspace, chatRef, intent
         suspended={!!group.paused || settingsOpen || !!panel} onPause={pauseGroup} onProfiles={setProfiles}
         onClose={()=>setGroup(undefined)}
         onAdd={()=>setPanel({initialTab:'new'})}
+        onLocation={onLocation}
         onCreated={async (projectId,threadId)=>{
           const snapshot = await refresh(projectId)
           setGroup(undefined)

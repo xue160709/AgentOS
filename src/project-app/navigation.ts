@@ -2,6 +2,11 @@ export type NavigationItem = { id: string; label: string; icon?: 'book' | 'calen
 export type NavigationPreferences = { showInNavigation?: boolean; allowNewChat?: boolean }
 type Project = { space?: NavigationPreferences & { home?: { appId: string } } }
 
+// 这些内置视图只覆盖当前工作区，不关闭已加载的项目页面。
+export function retainsProjectPage(view: unknown) {
+  return view === 'settings' || view === 'library' || view === 'docs' || view === 'memory'
+}
+
 export function allowsChat(project: Project) {
   return project.space?.allowNewChat ?? true
 }

@@ -7,7 +7,7 @@ import fs from 'node:fs/promises'
 import { lstatSync, realpathSync } from 'node:fs'
 import path from 'node:path'
 import { randomUUID } from 'node:crypto'
-import { isBotHome } from '../src/bot-profiles'
+import { isInternalHome } from '../src/bot-profiles'
 import { resolveProjectPath } from './project-path'
 import type { ClaudeChatEvent } from '../src/claude-chat-types'
 import type { ChatWorkspaceState, WorkspaceProject } from '../src/components/types'
@@ -120,7 +120,7 @@ export class TaskHomePluginManager {
 
   private rememberBotHomes(workspace: ChatWorkspaceState | null) {
     for (const project of workspace?.projects ?? []) {
-      if (!isBotHome(project.id) || !project.path) continue
+      if (!isInternalHome(project.id) || !project.path) continue
       const root = resolveProjectPath(project.path)
       if (!root) continue
       this.botHomes.add(root)
@@ -144,7 +144,7 @@ export class TaskHomePluginManager {
   }
 
   private isPrivateTask(projectPath: string, slug?: string, projectId?: string): boolean {
-    if (isBotHome(projectId) || isBotHome(projectPath.trim())) return true
+    if (isInternalHome(projectId) || isInternalHome(projectPath.trim())) return true
     if (!this.botHomes.size) return false
     const root = resolveProjectPath(projectPath)
     const plugins = path.join(root, HOME_PLUGIN_ROOT_DIR)
@@ -787,7 +787,7 @@ export class TaskHomePluginManager {
   }
 
   private async flushRuntime(record: ManagedTaskRecord, threadSeed?: HomePluginTaskEvent['thread']): Promise<void> {
-    if (isBotHome(record.projectId) || this.isPrivatePath(record.runtimePath)) return
+    if (isInternalHome(record.projectId) || this.isPrivatePath(record.runtimePath)) return
     record.runtime.updatedAt = new Date().toISOString()
     await writeJson(record.runtimePath, record.runtime)
     this.emitTaskEvent(record, threadSeed)

@@ -225,7 +225,7 @@ export type ClaudePermissionResponsePayload =
 export type AgentContextScope = 'user' | 'project'
 
 /** 上下文来源标记（CLI 目录约定）/ Context origin marker for CLI directories */
-export type AgentContextSource = 'claude' | 'agents'
+export type AgentContextSource = 'claude' | 'agents' | 'agentos'
 
 /** Slash 命令种类：技能或命令 / Slash entry kind: skill or command */
 export type AgentContextSlashKind = 'skill' | 'command'

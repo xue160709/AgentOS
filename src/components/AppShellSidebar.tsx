@@ -1295,10 +1295,10 @@ export function AppShellSidebar({
                     <IconInline name="weixin" /><span>{t('wx.title')}</span>
                   </button>}
                 </nav>
-                {projects.length > 0 && <section className="sidebar-action-group" aria-labelledby="sidebar-chats">
+                {(projects.length > 0 || (typeof window!=='undefined' && window.botProfiles)) && <section className="sidebar-action-group" aria-labelledby="sidebar-chats">
                   <h2 className="app-sidebar-section-label" id="sidebar-chats">{t('sidebar.chatsSection')}</h2>
                   <div className="sidebar-action-pair">
-                    <SemanticButton
+                    {projects.length > 0 && <SemanticButton
                       type="button"
                       className="app-sidebar-new-thread"
                       id="btn-sidebar-new-thread"
@@ -1315,7 +1315,7 @@ export function AppShellSidebar({
                     >
                       <IconInline name="message" />
                       <span>{t('sidebar.newThread')}</span>
-                    </SemanticButton>
+                    </SemanticButton>}
                     <NewGroupChatButton />
                   </div>
                 </section>}

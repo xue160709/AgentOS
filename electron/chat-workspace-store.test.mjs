@@ -702,6 +702,29 @@ test('AC-BOT-004/009 broker projection updates identity even on deferred deltas 
   assert.deepEqual(chat.chatState.items[1].bot, previousBot)
 })
 
+test('workspace browser mirror is limited to ordinary chats in the isolated legacy window', t => {
+  const prior = ['window','localStorage'].map(name => [name,Object.getOwnPropertyDescriptor(globalThis,name)])
+  t.after(() => {
+    for (const [name,descriptor] of prior) {
+      if (descriptor) Object.defineProperty(globalThis,name,descriptor)
+      else delete globalThis[name]
+    }
+  })
+  const saved = new Map()
+  const desktop = { workspaceNamespace:'alternate', getChatWorkspace:async()=>null, legacyChat:false }
+  Object.defineProperty(globalThis,'window',{configurable:true,value:{desktop,projectChat:{}}})
+  Object.defineProperty(globalThis,'localStorage',{configurable:true,value:saved})
+  saved.setItem = saved.set.bind(saved)
+  const {persistChatWorkspaceStateToLocalStorage:persist} = loadTsModule(resolve(testDir,'../src/chat-workspace-persistence.ts'))
+  persist(createWorkspaceState())
+  assert.equal(saved.size,0)
+  desktop.legacyChat = true
+  persist(botWorkspace())
+  assert.equal(saved.size,0)
+  persist(createWorkspaceState())
+  assert.deepEqual([...saved.keys()],['CodeX-UI-Template-chat-workspace-v1:alternate'])
+})
+
 test('AC-BOT-007/009 a newer renderer cache cannot erase Main identities or install private homes on a fresh workspace', async (t) => {
   const { loadChatWorkspaceState } = loadTsModule(resolve(testDir, '../src/chat-workspace-persistence.ts'))
   const saved = []

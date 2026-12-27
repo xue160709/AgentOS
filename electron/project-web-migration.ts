@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import fs from 'node:fs/promises'
 import path from 'node:path'
-import { isBotHome } from '../src/bot-profiles'
+import { isInternalHome } from '../src/bot-profiles'
 import type { ChatWorkspaceState } from '../src/components/types'
 import { withNextWorkspaceRevision, workspaceRevisionOf } from '../src/workspace-snapshot-resolution'
 import type { ChatWorkspaceStore } from './chat-workspace-store'
@@ -17,7 +17,7 @@ export async function projectWebPages(state: ChatWorkspaceState): Promise<ChatWo
   const modes = { ...state.projectHomeViewModes }
   const order = [...state.sidebarPrefs.projectOrderIds]
   const canonical = (p: string) => fs.realpath(p).catch(() => path.resolve(p))
-  const roots = new Map(await Promise.all(projects.filter(p => !isBotHome(p.id)).map(async p => [p.id, await canonical(p.path)] as const)))
+  const roots = new Map(await Promise.all(projects.filter(p => !isInternalHome(p.id)).map(async p => [p.id, await canonical(p.path)] as const)))
   for (const d of definitions) {
     const root = await canonical(d.rootPath)
     const pages = tabs.filter(t => t.runtimeDefinitionId === d.id)

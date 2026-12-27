@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { Archive, BookOpen, Bot, Check, ChevronDown, ChevronRight, CornerDownRight, MessageSquare, Pin, PinOff, Plus, UsersRound } from 'lucide-react'
-import { botHomeId, isBotHome, type BotRef } from '../../bot-profiles'
+import { botHomeId, isBotHome, isGroupHome, type BotRef } from '../../bot-profiles'
 import { useI18n } from '../../i18n/i18n'
 import type { ThreadMetadata } from '../types'
 import { useThreadChatSelector } from '../chat/thread-chat-state-store'
@@ -68,7 +68,30 @@ export function BotRail({active, onArchive, confirming, onPin}: Props) {
     }
   }
   const add = name('添加 Bot','Add bot')
-  return <section className="bot-rail" aria-label={name('我的 Bot','My bots')}>
+  const groups = threads.filter(row=>isGroupHome(row.projectId) && !row.archivedAt)
+    .sort((a,b)=>(b.pinnedAt ?? 0)-(a.pinnedAt ?? 0) || b.updatedAt-a.updatedAt)
+  const chatRow = (row:ThreadMetadata) => {
+    const yes = row.id === confirming
+    const archive = yes ? name('确认归档','Confirm archive') : name('归档','Archive')
+    const pin = row.pinnedAt ? name('取消置顶','Unpin') : name('置顶','Pin')
+    return <div key={row.id} className={'bot-rail-line bot-private' + (row.id === active ? ' is-active' : '')}>
+      <button data-testid={'bot-thread-'+row.id} type="button" className="bot-rail-name" title={row.title}
+        aria-current={row.id===active?'page':undefined} data-mm-label={row.title} onClick={() => bots.select(row.id)}>
+        {row.pinnedAt ? <Pin size={13}/> : isGroupHome(row.projectId) ? <UsersRound size={14}/> : <MessageSquare size={13}/>}<span>{row.title}</span>
+      </button>
+      <button type="button" className="bot-rail-icon" data-mm-label={pin} title={pin} aria-label={pin}
+        onClick={() => onPin(row.id)}>{row.pinnedAt ? <PinOff size={13}/> : <Pin size={13}/>}</button>
+      <button type="button" className={'bot-rail-icon' + (yes?' confirm':'')} title={archive} aria-label={archive}
+        data-mm-label={archive} data-testid={'bot-archive-thread-'+row.id} onClick={() => onArchive(row)}>
+        {yes ? <Check size={14}/> : <Archive size={13}/>}
+      </button>
+    </div>
+  }
+  return <>{groups.length>0 && <section className="bot-rail" aria-label={name('普通群聊','Group chats')}>
+    <h2 className="app-sidebar-section-label">{name('普通群聊','Group chats')}</h2>
+    {groups.map(chatRow)}
+  </section>}
+  <section className="bot-rail"  aria-label={name('我的 Bot','My bots')}>
     <div className="app-sidebar-section-heading">
       <h2 className="app-sidebar-section-label">{name('我的 Bot','My bots')}</h2>
       <button className="app-sidebar-section-action" type="button" data-testid="bot-rail-add" data-mm-label={add}
@@ -97,23 +120,7 @@ export function BotRail({active, onArchive, confirming, onPin}: Props) {
             aria-label={start} title={start} disabled={bots.pending} onClick={() => bots.chat(id)}><Plus size={16}/></button>}
         </div>
         {open && <div className="bot-rail-history">
-          {history.map(row => {
-            const yes = row.id === confirming
-            const archive = yes ? name('确认归档','Confirm archive') : name('归档','Archive')
-            const pin = row.pinnedAt ? name('取消置顶','Unpin') : name('置顶','Pin')
-            return <div key={row.id} className={'bot-rail-line bot-private' + (row.id === active ? ' is-active' : '')}>
-              <button data-testid={'bot-thread-'+row.id} type="button" className="bot-rail-name" title={row.title}
-                aria-current={row.id===active?'page':undefined} data-mm-label={row.title} onClick={() => bots.select(row.id)}>
-                {row.pinnedAt ? <Pin size={13}/> : <MessageSquare size={13}/>}<span>{row.title}</span>
-              </button>
-              <button type="button" className="bot-rail-icon" data-mm-label={pin} title={pin} aria-label={pin}
-                onClick={() => onPin(row.id)}>{row.pinnedAt ? <PinOff size={13}/> : <Pin size={13}/>}</button>
-              <button type="button" className={'bot-rail-icon' + (yes?' confirm':'')} title={archive} aria-label={archive}
-                data-mm-label={archive} data-testid={'bot-archive-thread-'+row.id} onClick={() => onArchive(row)}>
-                {yes ? <Check size={14}/> : <Archive size={13}/>}
-              </button>
-            </div>
-          })}
+          {history.map(chatRow)}
           {links.length > 0 && <>
             <button type="button" className="bot-rail-link" data-testid={'bot-related-'+id} aria-expanded={related === id}
               data-mm-label={name('参与的项目对话','Project chats')} onClick={() => setRelated(related===id ? undefined : id)}>
@@ -128,5 +135,5 @@ export function BotRail({active, onArchive, confirming, onPin}: Props) {
         </div>}
       </div>
     })}
-  </section>
+  </section></>
 }

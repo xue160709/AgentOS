@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="change-status" content="delivered">
+<meta name="change-revision" content="1">
+<meta name="change-stage" content="完成">
+<title>AgentOS · 个人主目录与历史迁移</title>
+<style>
+:root{color-scheme:light dark;--bg:#faf9f5;--ink:#1c2724;--muted:#56645f;--accent:#006950;--rule:#c6d0c9;--tint:#e8f1eb;--paper:#fff}
+@media(prefers-color-scheme:dark){:root{--bg:#141a18;--ink:#f0f4f1;--muted:#b0c0b9;--accent:#8ae2c7;--rule:#384942;--tint:#1e322c;--paper:#1a2320}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.75 -apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif}
+main{max-width:920px;padding:48px 6vw 38px;margin:auto}header,footer,.line{display:flex;gap:14px;flex-wrap:wrap;align-items:baseline;justify-content:space-between}
+header,footer,.id,figcaption,small{font-size:14px;color:var(--muted)}header{border-bottom:2px solid var(--ink);padding-bottom:16px;letter-spacing:.08em}
+h1{font-size:clamp(35px,6vw,59px);line-height:1.25;letter-spacing:-.04em;margin:38px 0 18px}h2{font-size:24px;line-height:1.5;margin:0 0 12px}h3{margin:0 0 6px;font-size:17px}p{margin:6px 0 12px}
+a{color:var(--accent);text-decoration-thickness:1px;text-underline-offset:4px}code,.id{font: .93em/1.55 ui-monospace,monospace;overflow-wrap:anywhere}
+strong,code,header b{color:var(--accent)}section{border-bottom:1px solid var(--rule);padding:28px 0 24px}
+section:first-of-type{border-top:0;background:var(--tint);padding:22px 26px;border-left:4px solid var(--accent);border-bottom:0;margin:27px 0 8px}
+section:first-of-type h2{font-size:17px}section:first-of-type p{margin:0}
+figure{margin:18px 0 6px}figcaption{margin-top:10px}.branch{border-left:1px solid var(--rule);margin:12px 0 0 7px;padding:0 0 0 23px}.branch li{list-style:none;padding:6px 0;position:relative;display:grid;grid-template-columns:158px 1fr;gap:8px}.branch li:before{content:"";position:absolute;top:18px;left:-24px;width:15px;border-top:1px solid var(--rule)}
+.cards{display:grid;grid-template-columns:1fr 1fr;gap:25px}.cards article{border-top:2px solid var(--accent);padding:12px 0 0}.cards p{font-size:15px}
+nav{display:flex;flex-wrap:wrap;gap:9px 22px}footer{padding:22px 0 5px}footer .id{width:100%}
+@media(max-width:650px){main{padding:24px 6vw}.cards{grid-template-columns:1fr;gap:15px}.branch li{grid-template-columns:1fr;gap:1px}.line{gap:3px}section:first-of-type{padding:17px}section{padding:22px 0}}
+</style>
+</head>
+<body>
+<main>
+<header><b>AgentOS</b><span>本机数据 · 2026 年 12 月 27 日</span></header>
+<h1>你的 Bot 和聊天记录<br>都有了固定位置</h1>
+<p>个人资料现在集中在 <code>~/.agentos/</code>。新建 Bot 时就会建好专属文件夹。旧项目沿用原来的路径。</p>
+<section>
+<h2>需要你决定什么</h2>
+<p><strong>已按确认的范围完成，无需再做选择。</strong> 本机数据已迁移并回读，原件和备份均保留。开发自检通过，未替换已安装的应用。</p>
+</section>
+<section>
+<h2>要解决什么问题</h2>
+<p>以前，工作文件、聊天记录和桌面应用数据混在一起，备份时很难判断该保留哪些内容。想让几位 Bot 讨论一个独立问题，也得先指定项目。</p>
+</section>
+<section>
+<h2>现在怎么用</h2>
+<figure>
+<code>~/.agentos/</code>
+<ul class="branch">
+<li><code>skills/ · memory/</code><span>个人技能和记忆，保留已经修改的技能文件。</span></li>
+<li><code>bots/</code><span>每位 Bot 独立保存身份、工作指令、记忆、技能和文件。</span></li>
+<li><code>groups/</code><span>保存群成员与公开结论。普通群有独立工作目录，项目群留在原项目下。</span></li>
+<li><code>sessions/</code><span>按原对话继续聊天，历史和草稿随个人目录保存。</span></li>
+<li><code>backups/</code><span>保留迁移前的原格式副本。</span></li>
+</ul>
+<figcaption>项目源码、外部资料和登录凭据保留原位置。</figcaption>
+</figure>
+</section>
+<section>
+<h2>哪些内容已经核对</h2>
+<div class="cards">
+<article><h3>本机数据</h3><p>1 个项目、3 条开发会话已恢复。572 个记录项的标识与文本一致。备份逐项核验了 1,208 个文件。另有 93 份未关联的正文原样保留，没有重新加入聊天列表。</p></article>
+<article><h3>旧版样本</h3><p>当前配置没有已登记的 Bot 或普通会话。用两位旧版 Bot、原私聊和项目群验证了重开与点名续聊，也验证了无项目建群、重试去重和记忆隔离。测试使用本地模拟模型。</p></article>
+</div>
+<nav aria-label="测试样本截图"><a href="evidence/screens.html#private">原私聊续聊</a><a href="evidence/screens.html#project-group">项目群重开</a><a href="evidence/screens.html#group">普通群讨论</a></nav>
+</section>
+<section>
+<h2>备份和切换时要注意什么</h2>
+<p>退出应用后，复制整个个人目录，包含隐藏文件。可以用 <code>AGENTOS_HOME</code> 指向副本的绝对路径。指向全新的自定义目录会单独开始。</p>
+<p>旧版应用仍使用原目录。切换后请避免来回使用两个版本，旧版产生的新记录不会自动合并。</p>
+<small>本次为开发自检。未做发布安装、正式独立验收或真实模型调用。</small>
+</section>
+<footer><span class="id">chg-20261227-agentos-home · revision 1</span><span>完成 · 用户已确认方案</span><nav aria-label="关联文档"><a href="product.md">范围</a><a href="design.md">设计</a><a href="TODO.md">自检记录</a></nav></footer>
+</main>
+</body>
+</html>

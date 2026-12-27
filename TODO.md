@@ -7,6 +7,8 @@
 
 ## §1 项目概览
 
+- [x] [AgentOS 个人主目录与旧数据迁移](changes/archive/2026/chg-20261227-agentos-home/TODO.md) · 新建 Bot 自动建立文件夹，普通群可独立创建。旧数据迁移、重开和续聊开发自检通过。[报告](changes/archive/2026/chg-20261227-agentos-home/view.html)
+
 - [x] [侧栏搜索左侧打开语音指令，修复本机听写助手启动失败](changes/archive/2026/chg-20261227-sidebar-voice/TODO.md) · 61 项回归通过，原生助手已返回 ready。
 
 - [x] [一次选目录识别项目应用](changes/archive/2026/chg-20261227-project-app-picker/TODO.md) · 单个预选，多个按名称点选，支持外部导入。

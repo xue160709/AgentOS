@@ -148,7 +148,7 @@ test('Desktop seam contract drives preload forwarding and main registration', ()
   const registrationSource = `${main}\n${appUpdater}`
   const eventProducerSource = `${main}\n${appUpdater}\n${speechRecognition}`
 
-  assert.deepEqual(DESKTOP_STATIC_CAPABILITIES, ['platform', 'isDevRuntime', 'windowEffects'])
+  assert.deepEqual(DESKTOP_STATIC_CAPABILITIES, ['platform', 'workspaceNamespace', 'legacyChat', 'isDevRuntime', 'windowEffects'])
   assert.equal(DESKTOP_INVOKE_CHANNELS.getAppVersion, DESKTOP_INVOKE_CHANNELS.getAppUpdaterState)
   for (const key of ['createWorkspaceTab','openWorkspaceTab','closeWorkspaceTab','renameWorkspaceTab']) {
     assert.equal(DESKTOP_INVOKE_CHANNELS[key], undefined)
@@ -253,7 +253,7 @@ test('migrated pages follow project selection and native preview visibility', ()
 test('migration completes before shell access and page recovery keeps its busy guard', () => {
   const main = readFileSync(resolve(root, 'electron/main.ts'), 'utf8')
   const appShell = readFileSync(resolve(root, 'src/components/AppShell.tsx'), 'utf8')
-  assert.match(main, /await migrateProjectWebPages\(chatWorkspaceStore, userDataPath\)[\s\S]*ipcMain.handle\(DESKTOP_INVOKE_CHANNELS.inspectRuntimeDirectory/)
+  assert.match(main, /personal = prepareAgentHome\([\s\S]*await migrateProjectWebPages\(chatWorkspaceStore, personal\.backups\)[\s\S]*ipcMain.handle\(DESKTOP_INVOKE_CHANNELS.inspectRuntimeDirectory/)
   const busy = appShell.slice(appShell.indexOf('const busyDialog'), appShell.indexOf('const inspectLocalApp'))
   assert.match(busy, /if \(localAppBusyRef.current\) return/)
   assert.match(busy, /catch [\s\S]*setLocalAppDialogError[\s\S]*finally [\s\S]*setLocalAppDialogBusy\(false\)/)

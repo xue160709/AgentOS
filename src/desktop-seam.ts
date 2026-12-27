@@ -4,13 +4,15 @@
 
 import type { DesktopAPI } from './desktop-api'
 
-type DesktopStaticCapability = Extract<keyof DesktopAPI, 'platform' | 'isDevRuntime' | 'windowEffects'>
+type DesktopStaticCapability = Extract<keyof DesktopAPI, 'platform' | 'workspaceNamespace' | 'legacyChat' | 'isDevRuntime' | 'windowEffects'>
 type DesktopCallableCapability = Exclude<keyof DesktopAPI, DesktopStaticCapability>
 type DesktopEventCapability = Extract<DesktopCallableCapability, `on${string}`>
 type DesktopInvokeCapability = Exclude<DesktopCallableCapability, DesktopEventCapability>
 
 export const DESKTOP_STATIC_CAPABILITIES = [
   'platform',
+  'workspaceNamespace',
+  'legacyChat',
   'isDevRuntime',
   'windowEffects',
 ] as const satisfies readonly DesktopStaticCapability[]

@@ -6,7 +6,8 @@ import { importTranspiledTsProject } from './omni-audit-utils.mjs'
 
 const root = resolve(import.meta.dirname, '..')
 const { createAssistantRequest, bridgeOptions } = await importTranspiledTsProject(
-  root, 'src/multimodal/ai-bridge.ts', ['src/multimodal/actions.ts', 'src/multimodal/config.ts', 'src/multimodal/voice-routing.ts'],
+  root, 'src/multimodal/ai-bridge.ts', ['src/multimodal/actions.ts', 'src/multimodal/config.ts',
+    'src/multimodal/catalog-routes.mjs', 'src/multimodal/voice-routing.ts'],
 )
 const { mapBridgeReceipt, mapSubmitResult } = await importTranspiledTsProject(root, 'src/multimodal/voice-result.ts')
 const t = (key) => key

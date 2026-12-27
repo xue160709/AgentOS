@@ -16,6 +16,9 @@ const botId = z.string().refine(isBotId)
 const start = z.object({
   kind: z.literal('new'), botId, title: z.string().trim().min(1).max(100), modelPick: pick.optional(),
 }).strict()
+const newGroup = z.object({
+  kind:z.literal('new-group'), requestId:z.string().uuidv4(), title:z.string().trim().min(1).max(100), modelPick:pick,
+}).strict()
 const bind = z.object({
   kind: z.literal('bind'), botId: botId.optional(), projectId: id, threadId: id,
   routeGeneration: z.number().int().nonnegative().safe(), modelPick: pick.optional(),
@@ -25,20 +28,20 @@ const bind = z.object({
 export async function dispatchBotCommand(
   raw: unknown,
   store: Pick<BotProfileStore, 'handle' | 'list'>,
-  broker: Pick<ProjectChatBroker, 'bindBot' | 'createBotChat'> | null,
+  broker: Pick<ProjectChatBroker, 'bindBot' | 'createBotChat' | 'createGroupHome'> | null,
   workspace: ChatWorkspaceState | null,
   preflight: ChatPreflight,
 ): Promise<BotResponse> {
   const invalid = 'Bot 请求无效。Invalid bot request.'
   try {
     if (!raw || typeof raw !== 'object' || !('kind' in raw)) return { ok: false, message: invalid }
-    if (raw.kind === 'bind' || raw.kind === 'new') {
+    if (raw.kind === 'bind' || raw.kind === 'new' || raw.kind === 'new-group') {
       if (!broker) return { ok: false, message: '聊天服务未就绪。Chat service unavailable.' }
-      const parsed = z.discriminatedUnion('kind', [start, bind]).safeParse(raw)
+      const parsed = z.discriminatedUnion('kind', [start, bind, newGroup]).safeParse(raw)
       if (!parsed.success) return { ok: false, message: invalid }
       const command = parsed.data
-      if (command.kind === 'new') {
-        const location = await broker.createBotChat(command)
+      if (command.kind !== 'bind') {
+        const location = command.kind === 'new' ? await broker.createBotChat(command) : await broker.createGroupHome(command)
         return { ok: true, value: { profiles: store.list(), location } }
       }
       await broker.bindBot(command)

@@ -1,3 +1,5 @@
+import { agentHome, insidePath } from './agent-home-paths'
+import { isBotId } from '../src/bot-profiles'
 import { chatDraftPrompt } from './bot-draft-skill'
 /**
  * 扫描 `.claude`/`.agents` 目录，组装技能、子 Agent 与指令上下文。
@@ -31,6 +33,7 @@ type ContextSourceRoot = {
   directory: string
   scope: AgentContextScope
   source: AgentContextSource
+  bot?:boolean
   projectRoot: string
 }
 
@@ -55,6 +58,8 @@ type RuntimeContext = {
 }
 
 type DiscoverAgentContextOptions = {
+  botId?:string
+  skipMemory?:boolean
   agentModeEnabled?: boolean
 }
 
@@ -99,13 +104,19 @@ export async function discoverAgentContext(
       return { ok: false, rootPath: resolvedRootPath, message: '当前项目路径不是文件夹' }
     }
 
-    const sourceRoots = await collectContextSourceRoots(resolvedRootPath)
+    const sourceRoots = await collectContextSourceRoots(resolvedRootPath,options.botId)
     const skills: AgentContextSlashItem[] = []
     const agents: AgentContextAgentItem[] = []
     const instructionFiles: AgentInstructionFile[] = []
 
     for (const sourceRoot of sourceRoots) {
       skills.push(...(await readSkillItems(sourceRoot)))
+      if (sourceRoot.bot) continue
+      if (sourceRoot.source==='agentos') {
+        const instructions = path.join(sourceRoot.directory,'AGENTS.md')
+        if (await ownedFile(instructions)) await pushInstructionFile(instructionFiles,instructions,sourceRoot,'AGENTS.md')
+        continue
+      }
       skills.push(...(await readCommandItems(sourceRoot)))
       agents.push(...(await readAgentItems(sourceRoot)))
       instructionFiles.push(...(await readInstructionFiles(sourceRoot, options)))
@@ -114,7 +125,8 @@ export async function discoverAgentContext(
     return {
       ok: true,
       rootPath: resolvedRootPath,
-      skills: sortSlashItems(dedupeSlashItems(skills)),
+      skills: sortSlashItems(dedupeSlashItems(skills)).filter(item =>
+        !options.skipMemory || !/^(?:agentos-memory|userbank)$/i.test(item.command)),
       agents: sortAgentItems(dedupeAgentItems(agents)),
       instructionFiles: sortInstructionFiles(dedupeInstructionFiles(instructionFiles)),
     }
@@ -136,9 +148,10 @@ export async function buildRuntimeContext(
   uiLocale: AppUiLocale = 'zh',
   allowChatHtml = false,
   skipMemory = false,
+  botId?:string,
 ): Promise<RuntimeContext> {
   const catalogResult = await discoverAgentContext(rootPath, {
-    agentModeEnabled: agentModeSettings?.enabled,
+    agentModeEnabled: agentModeSettings?.enabled, botId, skipMemory,
   })
   const catalog: AgentContextCatalog =
     catalogResult.ok
@@ -154,7 +167,6 @@ export async function buildRuntimeContext(
   if (skipMemory) {
     catalog.instructionFiles = catalog.instructionFiles.filter(file =>
       !/(^|[\\/])memory\.md$|(^|[\\/])memory[\\/](?:daily[\\/])?\d{4}-\d{2}-\d{2}\.md$/i.test(file.path))
-    catalog.skills = catalog.skills.filter(skill => !/^(?:agentos-memory|userbank)$/i.test(skill.command))
   }
   return {
     catalog,
@@ -593,8 +605,15 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null
 }
 
-async function collectContextSourceRoots(projectRoot: string): Promise<ContextSourceRoot[]> {
+async function collectContextSourceRoots(projectRoot: string, botId?:string): Promise<ContextSourceRoot[]> {
   const roots: ContextSourceRoot[] = []
+  const home = agentHome()
+  // 角色技能只由主进程的当前身份选择，不能从项目路径推导身份，不能扫描其他角色。
+  if (isBotId(botId)) {
+    const directory = path.join(home,'bots',botId)
+    if (await ownDirectory(home,directory)) roots.push({directory,projectRoot,scope:'user',source:'agentos',bot:true})
+  }
+  if (await ownDirectory(home,home)) roots.push({directory:home,projectRoot,scope:'user',source:'agentos'})
   const projectAncestors = await collectProjectAncestors(projectRoot)
   const userSourceDirectoryPaths = new Set<string>()
   for (const source of SOURCE_DIRECTORIES) {
@@ -615,6 +634,8 @@ async function collectContextSourceRoots(projectRoot: string): Promise<ContextSo
   ]
   const seenBundledDirectories = new Set<string>()
   for (const bundledAgentsDirectory of bundledAgentsDirectories) {
+    const installed = path.join(home,'skills','a2ui-project-home-panel')
+    if (await ownDirectory(home,installed) && await ownedFile(path.join(installed,'SKILL.md'))) break
     const bundledRoot = path.dirname(bundledAgentsDirectory)
     if (projectAncestors.includes(bundledRoot) || seenBundledDirectories.has(bundledAgentsDirectory)) continue
     seenBundledDirectories.add(bundledAgentsDirectory)
@@ -648,12 +669,27 @@ function normalizeFilesystemPath(value: string): string {
   return path.resolve(value)
 }
 
+async function ownedFile(file:string) {
+  try {
+    const stat = await fs.lstat(file)
+    return stat.isFile() && stat.nlink===1
+  } catch { return false }
+}
+
+async function ownDirectory(home:string, directory:string) {
+  try {
+    if (!(await fs.lstat(home)).isDirectory()) return false
+    const base = await fs.realpath(home)
+    return await fs.realpath(directory) === path.join(base,path.relative(home,directory))
+  } catch { return false }
+}
+
 async function collectProjectAncestors(projectRoot: string): Promise<string[]> {
   const roots: string[] = []
   let current = projectRoot
   for (let depth = 0; depth < MAX_CONTEXT_ROOT_ANCESTORS; depth += 1) {
     roots.push(current)
-    if (await exists(path.join(current, '.git'))) break
+    if (insidePath(agentHome(),current) || await exists(path.join(current, '.git'))) break
     const parent = path.dirname(current)
     if (parent === current) break
     current = parent
@@ -663,19 +699,23 @@ async function collectProjectAncestors(projectRoot: string): Promise<string[]> {
 
 async function readSkillItems(sourceRoot: ContextSourceRoot): Promise<AgentContextSlashItem[]> {
   const skillsDirectory = path.join(sourceRoot.directory, 'skills')
+  const own = sourceRoot.source==='agentos'
+  if (own && !await ownDirectory(agentHome(),skillsDirectory)) return []
   const entries = await safeReadDir(skillsDirectory)
   const items: AgentContextSlashItem[] = []
 
   for (const entry of entries) {
     const entryPath = path.join(skillsDirectory, entry.name)
+    if (own && entry.isSymbolicLink()) continue
     if (await isDirectoryLikeDirent(entry, entryPath)) {
       const skillPath = path.join(entryPath, 'SKILL.md')
-      if (!(await exists(skillPath))) continue
+      if (!(own ? await ownedFile(skillPath) : await exists(skillPath))) continue
       items.push(await createSlashItem(skillPath, sourceRoot, 'skill', entry.name))
       continue
     }
 
     if ((await isFileLikeDirent(entry, entryPath)) && entry.name.toLowerCase().endsWith('.md')) {
+      if (own && !await ownedFile(entryPath)) continue
       items.push(await createSlashItem(entryPath, sourceRoot, 'skill', path.basename(entry.name, path.extname(entry.name))))
     }
   }
@@ -1097,8 +1137,10 @@ function parseSlashInvocation(prompt: string): { command: string; argumentsText:
 function dedupeSlashItems(items: AgentContextSlashItem[]): AgentContextSlashItem[] {
   const seen = new Set<string>()
   const output: AgentContextSlashItem[] = []
-  for (const item of items) {
-    const key = `${item.source}:${item.scope}:${item.command}:${item.path}`
+  const managed = new Set(items.filter(item=>item.source==='agentos').map(item=>item.command))
+  for (const item of sortSlashItems(items)) {
+    // 对新目录与其他来源重名的指令按项目、当前 Bot、个人、兼容目录的顺序选择。
+    const key = managed.has(item.command) ? item.command : [item.source,item.scope,item.command,item.path].join(':')
     if (seen.has(key)) continue
     seen.add(key)
     output.push(item)
@@ -1132,6 +1174,7 @@ function sortSlashItems(items: AgentContextSlashItem[]): AgentContextSlashItem[]
     (a, b) =>
       scopeRank(a.scope) - scopeRank(b.scope) ||
       sourceRank(a.source) - sourceRank(b.source) ||
+      Number(b.relativePath.startsWith('.agentos/bot/')) - Number(a.relativePath.startsWith('.agentos/bot/')) ||
       a.command.localeCompare(b.command) ||
       a.relativePath.localeCompare(b.relativePath),
   )
@@ -1161,6 +1204,7 @@ function scopeRank(scope: AgentContextScope): number {
 }
 
 function sourceRank(source: AgentContextSource): number {
+  if (source === 'agentos') return -1
   if (source === 'claude') return 0
   return 1
 }
@@ -1192,6 +1236,9 @@ function normalizeQuery(value: string): string {
 }
 
 function formatContextRelativePath(filePath: string, sourceRoot: ContextSourceRoot): string {
+  if (sourceRoot.source === 'agentos') {
+    return (sourceRoot.bot ? '.agentos/bot/' : '.agentos/') + normalizeRelativePath(path.relative(sourceRoot.directory,filePath))
+  }
   if (sourceRoot.scope === 'user') {
     const relative = path.relative(os.homedir(), filePath)
     return relative === '..' || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative)

@@ -139,8 +139,8 @@ function setup({base,home,profile,root,write,errors,dialogs}, mode, codexHome) {
     fs.writeFileSync(join(bin,'npm'), '#!/usr/bin/env node\n' + [
       'const fs=require("node:fs"), assert=require("node:assert/strict")',
       'const target=process.env.npm_config_cache',
-      'assert.ok(process.cwd().startsWith('+json(temp+'/profile/project-apps/')+'))',
-      'assert.ok(target.startsWith('+json(temp+'/profile/project-apps/')+'))',
+      'assert.ok(process.cwd().startsWith('+json(temp+'/home/.agentos/projects/project-apps/')+'))',
+      'assert.ok(target.startsWith('+json(temp+'/home/.agentos/projects/project-apps/')+'))',
       'assert.ok(process.argv.includes("ci") && process.argv.includes("--ignore-scripts"))',
       'fs.cpSync('+json(resolve(cache,'_cacache'))+',target+"/_cacache",{recursive:true})',
       'process.argv.push("--offline")',

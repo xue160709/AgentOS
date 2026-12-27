@@ -44,7 +44,7 @@ type Props = {
   focus: () => void
   locked: boolean
 }
-const memoryKey = 'agentos.group.model-aliases.v1'
+const memoryKey = 'agentos.group.model-aliases.v1' + (typeof window!=='undefined' && window.desktop?.workspaceNamespace ? ':'+window.desktop.workspaceNamespace : '')
 function preferences(): Record<string, string> {
   try {
     const data = JSON.parse(localStorage.getItem(memoryKey) ?? '{}')

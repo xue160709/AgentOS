@@ -23,7 +23,7 @@ export type BotChatStore = {
 // This key is local to Main. IPC cannot supply it and JSON cannot persist it.
 // The runner removes the symbol before handing the ordinary payload to an adapter.
 export const botTurnKey = Symbol('bot-turn')
-export type BotTurnPayload = { [botTurnKey]?: { instructions: string; memory: string; stamp: string } }
+export type BotTurnPayload = { [botTurnKey]?: { id?:string; instructions: string; memory: string; stamp: string } }
 export const scopedDigestKey = Symbol('scoped-handoff')
 export type ScopedDigestPayload = { [scopedDigestKey]?: string }
 export const botRewindKey = Symbol('bot-rewind')
@@ -108,7 +108,7 @@ export function chatIdentity(
         binding: { ...thread.bot, active, participants: botParticipants(thread.bot, [active]), sessionStamp },
         reset: thread.bot?.sessionStamp !== sessionStamp
           && !!(thread.bot?.sessionStamp || thread.chatState.sessionId || thread.chatState.items.some(privateDigest)),
-        payload: { [botTurnKey]: { stamp: sessionStamp, instructions: context.instructions, memory: privateAudience ? '' : context.memory } },
+        payload: { [botTurnKey]: { id:current.id, stamp: sessionStamp, instructions: context.instructions, memory: privateAudience ? '' : context.memory } },
       },
     }
   } catch {

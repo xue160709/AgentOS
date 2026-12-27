@@ -7,6 +7,7 @@ import { createTranslator, importTranspiledTsProject, readJson } from './omni-au
 const CONFIG_ENTRY = 'src/multimodal/config.ts'
 const CONFIG_DEPENDENCIES = [
   'src/multimodal/actions.ts',
+  'src/multimodal/catalog-routes.mjs',
 ]
 
 export const OMNI_ANSWER_AUDIT_CASES = [

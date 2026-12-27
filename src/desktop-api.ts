@@ -164,6 +164,8 @@ export type DesktopAPI = import('./collaboration').CollaborationAPI & import('./
   onActivityChanged?: (callback: () => void) => () => void
   library: import('./library-contract').LibraryApi
   platform: NodeJS.Platform
+  workspaceNamespace?:string
+  legacyChat?: boolean
   isDevRuntime?: boolean
   windowEffects?: {
     macVibrancy: boolean

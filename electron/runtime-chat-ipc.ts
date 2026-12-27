@@ -304,7 +304,7 @@ function rendererEntryKey(raw: unknown): string | null { if (typeof raw !== 'str
 function record(raw: unknown): raw is Record<string, unknown> { return raw !== null && typeof raw === 'object' && !Array.isArray(raw) }
 function string(raw: unknown): raw is string { return typeof raw === 'string' && raw.trim().length > 0 }
 function strings(raw: unknown): string[] { return Array.isArray(raw) ? raw.filter((item): item is string => typeof item === 'string') : [] }
-function agentSource(raw: unknown): raw is 'claude' | 'agents' { return raw === 'claude' || raw === 'agents' }
+function agentSource(raw: unknown): raw is 'claude' | 'agents' | 'agentos' { return raw === 'claude' || raw === 'agents' || raw === 'agentos' }
 function exact(raw: unknown, keys: string[]): raw is Record<string, unknown> { return record(raw) && Object.keys(raw).length === keys.length && keys.every((key) => key in raw) }
 function exactOptional(raw: unknown, required: string[], optional: string[]): raw is Record<string, unknown> { return record(raw) && required.every((key) => key in raw) && Object.keys(raw).every((key) => required.includes(key) || optional.includes(key)) }
 function isPositiveInteger(raw: unknown): raw is number { return typeof raw === 'number' && Number.isSafeInteger(raw) && raw > 0 }

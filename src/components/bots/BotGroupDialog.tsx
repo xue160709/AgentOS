@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { Check, X } from 'lucide-react'
-import type { BotProfile } from '../../bot-profiles'
+import type { BotProfile, BotLocation } from '../../bot-profiles'
 import type { WorkspaceProject } from '../types'
 import type { ChatModelPick } from '../../claude-chat-types'
 import { groupBotPicks } from '../../group-members'
@@ -21,18 +21,19 @@ type Props = {
   onProfiles: (profiles: BotProfile[]) => void
   onClose: () => void
   onAdd: () => void
+  onLocation: (location:BotLocation) => void
   onCreated: (projectId:string, threadId:string) => Promise<void>
 }
 
 // A new group starts with an explicit, public first message. Never copy a private
 // conversation, its host session, or its unsent draft into this project thread.
-export function BotGroupDialog({ profiles, projects, initialProjectId, initialBot, suspended, onPause, onProfiles, onClose, onAdd, onCreated }: Props) {
+export function BotGroupDialog({ profiles, projects, initialProjectId, initialBot, suspended, onPause, onProfiles, onClose, onAdd, onLocation, onCreated }: Props) {
   const {locale, t} = useI18n()
   const tr = (zh:string, en:string) => locale === 'en' ? en : zh
   const label = useLabels()
   const dialog = useRef<HTMLDialogElement>(null)
   const inFlight = useRef(false)
-  const created = useRef<{projectId:string; threadId:string} | undefined>(undefined)
+  const created = useRef<{projectId:string; threadId:string; destination:string; moderator:string} | undefined>(undefined)
   // The user may see a lost response after the main process accepted the round.
   // Keep the round id for an unchanged retry. A changed question or roster is a new request.
   const attempt = useRef<{key:string; id:string} | undefined>(undefined)
@@ -40,6 +41,7 @@ export function BotGroupDialog({ profiles, projects, initialProjectId, initialBo
   const [busy,setBusy] = useState(false)
   const [error,setError] = useState('')
   const [projectId,chooseProject] = useState(initialProjectId)
+  const standalone = projectId===''
   const project = projects.find(p => p.id===projectId && !p.pathMissing)
   const [choices,choose] = useState(initialBot ? [initialBot] : [])
   const [text,setText] = useState('')
@@ -62,9 +64,11 @@ export function BotGroupDialog({ profiles, projects, initialProjectId, initialBo
   const rosterChanged = selected.length !== choices.length
   const guestNames = active.filter(p => selected.includes(p.id)).map(p => p.name).join(locale === 'en' ? ', ' : '、')
   const key = JSON.stringify([projectId, text.trim(), host, members])
-  const needsNewThread = !!unconfirmed && key !== unconfirmed
+  const moderator = JSON.stringify(host)
+  const needsNewThread = (!!unconfirmed && key !== unconfirmed) ||
+    (standalone && !!created.current && created.current.moderator!==moderator)
   const keepLabel = tr('只邀请这两位','Keep these two guests')
-  const valid = !rosterChanged && !suspended && !failed && !checking && !!project && hostReady &&
+  const valid = !rosterChanged && !suspended && !failed && !checking && (standalone || !!project) && hostReady &&
     selected.length >= 2 && selected.length <= 3 && members.length === selected.length &&
     members.every(p=>modelRowForPick(catalog?.rows ?? [],p)) && !!text.trim()
   useEffect(() => {
@@ -79,21 +83,21 @@ export function BotGroupDialog({ profiles, projects, initialProjectId, initialBo
     setLoading(true)
     setFailed(false)
     if (suspended) return
-    if (!project) { setLoading(false); return }
+    if (!standalone && !project) { setLoading(false); return }
     Promise.all([
-      window.desktop?.getAgentModeSettings?.(project.path),
+      project ? window.desktop?.getAgentModeSettings?.(project.path) : undefined,
       window.claudeChat?.getSettings?.(),
       window.claudeChat?.getBackendSettings?.(),
       window.botProfiles?.invoke({kind:'list'}),
     ]).then(([local,settings,cli,bots]) => {
       if (ignore) return
-      if (!local?.ok || !settings || !cli || !bots?.ok) { setFailed(true); return }
+      if ((project && !local?.ok) || !settings || !cli || !bots?.ok) { setFailed(true); return }
       onProfiles(bots.value.profiles)
-      setPreferred(local.settings.projectModelPick ??
+      setPreferred((local?.ok ? local.settings.projectModelPick : undefined) ??
         resolveEffectiveModelPick(settings.settings, undefined, cli))
     }).catch(()=>{ if (!ignore) setFailed(true) }).finally(()=>{ if (!ignore) setLoading(false) })
     return () => { ignore=true }
-  }, [project?.id,project?.path,suspended,onProfiles,version])
+  }, [project?.id,project?.path,standalone,suspended,onProfiles,version])
   const start = async (event: FormEvent) => {
     event.preventDefault()
     if (inFlight.current || !host || !valid || discard) return
@@ -102,15 +106,26 @@ export function BotGroupDialog({ profiles, projects, initialProjectId, initialBo
     setError('')
     let dispatching = false
     try {
-      if (needsNewThread || !created.current || created.current.projectId!==projectId) {
-        const result = await window.projectChat?.createThread({projectId, title:t('thread.newThreadTitle'),source:'user'})
-        if (!result?.ok) { setError(result?.error.message ?? t('chat.errorGeneric')); return }
-        created.current = {projectId,threadId:result.value.threadId}
-        attempt.current = undefined
+      if (attempt.current?.key !== key) attempt.current = { key, id: crypto.randomUUID() }
+      if (needsNewThread || !created.current || created.current.destination!==projectId) {
+        if (standalone) {
+          const result = await window.botProfiles?.invoke({kind:'new-group', requestId:attempt.current.id,
+            title:t('thread.newThreadTitle'), modelPick:host})
+          if (!result?.ok || !result.value.location) {
+            setError(result && !result.ok ? result.message : t('chat.errorGeneric'))
+            return
+          }
+          const location = result.value.location
+          onLocation(location)
+          created.current = {projectId:location.project.id,threadId:location.threadId,destination:projectId,moderator}
+        } else {
+          const result = await window.projectChat?.createThread({projectId, title:t('thread.newThreadTitle'),source:'user'})
+          if (!result?.ok) { setError(result?.error.message ?? t('chat.errorGeneric')); return }
+          created.current = {projectId,threadId:result.value.threadId,destination:projectId,moderator}
+        }
         setUnconfirmed(undefined)
       }
       const {threadId} = created.current
-      if (attempt.current?.key !== key) attempt.current = { key, id: crypto.randomUUID() }
       dispatching = true
       const result = await window.desktop?.collaborate?.({
         kind:'group', id:attempt.current.id, threadId, text:text.trim(), host, members, targets:members,
@@ -118,7 +133,7 @@ export function BotGroupDialog({ profiles, projects, initialProjectId, initialBo
       })
       if (!result) { setUnconfirmed(key); return }
       if (!result.ok) { setError(label(result.error)); return }
-      await onCreated(projectId,threadId)
+      await onCreated(created.current.projectId,threadId)
       setUnconfirmed(undefined)
     } catch {
       if (dispatching) setUnconfirmed(key)
@@ -143,14 +158,15 @@ export function BotGroupDialog({ profiles, projects, initialProjectId, initialBo
         <button type="button" className="btn btn-toolbar" disabled={busy} data-mm-label={pause} aria-label={pause} title={pause} onClick={close}><X size={16}/></button>
       </header>
       <p>{tr('通用助手主持讨论。只分享这次群聊的消息，不带入私聊和 Bot 记忆。','General moderates. Only messages in this group are shared. Private chats and bot memories stay out.')}</p>
-      <label>{tr('保存到项目','Save in project')}
+      <label>{tr('群聊位置','Chat location')}
         <select data-testid="bot-group-project" data-mm-label={tr('群聊项目','Group project')} value={projectId} disabled={busy}
           onChange={e=>{chooseProject(e.target.value); chooseHost(undefined); setError('')}}>
-          {!project && <option value={projectId} disabled>{tr('项目不可用，请重新选择','Project unavailable. Choose another project.')}</option>}
+          <option value="">{tr('普通群聊（不关联项目）','Group chat without a project')}</option>
+          {!standalone && !project && <option value={projectId} disabled>{tr('项目不可用，请重新选择','Project unavailable. Choose another project.')}</option>}
           {projects.map(p=><option key={p.id} value={p.id} disabled={p.pathMissing}>{p.name}</option>)}
         </select>
       </label>
-      {project && <details open={!checking && (!hostReady || failed)}>
+      {(standalone || project) && <details open={!checking && (!hostReady || failed)}>
         <summary data-mm-label={tr('主持模型','Moderator model')}>
           {tr('主持模型','Moderator model')} · {checking ? label('loading') : host
             ? [backendDisplayName(host.backendId), host.anthropicModel].join(' · ') : t('chat.chooseModel')}

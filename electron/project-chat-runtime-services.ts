@@ -1,3 +1,6 @@
+import { BOT_HOME_PREFIX, GROUP_HOME_PREFIX, isBotHome, isInternalHome, isBotId } from '../src/bot-profiles'
+import { agentHome } from './agent-home-paths'
+import { lstatSync } from 'node:fs'
 import { projectAppCatalog } from '../src/project-app/catalog'
 import { publicModels } from '../src/shared-models'
 import { folderLabel } from '../src/project-folder-files'
@@ -38,7 +41,7 @@ export type ProjectChatScopedReadOptions = {
   readProjectDefault?: (rootPath: string) => ChatModelPick | undefined
   getBackendCapabilities?: () => Partial<Record<AgentBackendId, AgentBackendCapabilities>>
   runner: Pick<ProjectChatRunnerLike, 'getStatus'>
-  discoverAgentContext(rootPath: string): Promise<unknown>
+  discoverAgentContext(rootPath: string, options?:{botId?:string; skipMemory?:boolean}): Promise<unknown>
   searchProjectFiles(rootPath: string, query: string): Promise<unknown>
   pickAttachments(allowImages: boolean): Promise<unknown>
   readAttachments(filePaths: string[], allowImages: boolean): Promise<unknown>
@@ -47,12 +50,25 @@ export type ProjectChatScopedReadOptions = {
 
 type ProjectFileServices = Pick<ProjectChatScopedReadOptions, 'workspace' | 'searchProjectFiles' | 'realpath'>
 
+// 内部目录没有普通项目的文件夹授权。搜索、上下文和附件都要重新确认归属。
+function matchesInternalFolder(projectId:string, directory:string) {
+  const bot = isBotHome(projectId)
+  const id = projectId.slice((bot ? BOT_HOME_PREFIX : GROUP_HOME_PREFIX).length)
+  if (!isBotId(id)) return false
+  const root = agentHome()
+  const store = path.join(root,bot ? 'bots':'groups')
+  const folder = path.join(store,id)
+  return directory===path.join(folder,'workspace') &&
+    [root,store,folder,directory].every(dir=>lstatSync(dir,{throwIfNoEntry:false})?.isDirectory())
+}
+
 // Broker and legacy lookups must derive folder access from the
 // current workspace and recheck the binding after asynchronous reads.
 function createProjectFileAccess(options: ProjectFileServices) {
   const projectPath = (projectId: string, allowSecondary = false) => {
     const state = options.workspace.read()
     const project = state?.projects.find((item) => item.id === projectId)
+    if (project && isInternalHome(projectId) && (project.space || !matchesInternalFolder(projectId,project.path))) return null
     return state && project && (!project.pathMissing || (allowSecondary && project.space)) && project.path.trim() ? { state, project, path: project.path } : null
   }
   const fileScope = (projectId: string) => {
@@ -133,7 +149,9 @@ export function createProjectChatScopedReadCollaborator(options: ProjectChatScop
     if (folders && (folders[0]?.path !== resolved.path || !folders.some(folder => folder.path === cwd))) {
       throw new Error('project-folder-unavailable')
     }
-    return { thread, cwd, folders, key: JSON.stringify([resolved.path, folders, cwd]) }
+    const botId = thread?.bot?.active?.id
+    const discussion = thread?.chatState.items.some(item=>item.type==='message' && !!item.group)
+    return { thread, cwd, folders, botId, discussion, key: JSON.stringify([resolved.path, folders, cwd, botId, discussion]) }
   }
   const conversationScope = async (projectId: string, threadId?: string) => {
     const initial = conversation(projectId, threadId)
@@ -160,9 +178,11 @@ export function createProjectChatScopedReadCollaborator(options: ProjectChatScop
         ...(backendCapabilities ? { backendCapabilities } : {}),
       }
     },
-    async getAgentContext(projectId: string, threadId?: string): Promise<ProjectChatAgentContext> {
+    async getAgentContext(projectId: string, threadId?: string, mainWindow=false): Promise<ProjectChatAgentContext> {
       const scope = await conversationScope(projectId, threadId)
-      const context = await options.discoverAgentContext(scope.cwd)
+      const context = await options.discoverAgentContext(scope.cwd, {
+        botId: mainWindow && !scope.discussion ? scope.botId : undefined, skipMemory:!!scope.botId || !!scope.discussion,
+      })
       await scope.check()
       return projectContext(context)
     },
@@ -318,6 +338,6 @@ function projectFiles(raw: unknown, onPartial?: () => void): ProjectChatFileSear
 }
 function record(value: unknown): value is Record<string, unknown> { return value !== null && typeof value === 'object' && !Array.isArray(value) }
 function strings(value: Record<string, unknown>, keys: string[]): value is Record<string, string> { return keys.every((key) => typeof value[key] === 'string') }
-function source(value: unknown): value is 'claude' | 'agents' { return value === 'claude' || value === 'agents' }
+function source(value: unknown): value is 'claude' | 'agents' | 'agentos' { return value === 'claude' || value === 'agents' || value === 'agentos' }
 function isSelection(value: unknown): value is RawAttachmentSelection { return record(value) && Array.isArray(value.attachments) && Array.isArray(value.skipped) }
 function safeName(value: unknown): string { return record(value) && typeof value.name === 'string' ? projectChatBasename(value.name) ?? 'Attachment' : 'Attachment' }

@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef } from 'react'
 import { BookOpen, Bot, Brain, Check, ChevronDown, MessageSquare, Plus, SlidersHorizontal, UsersRound } from 'lucide-react'
-import { isBotHome, type BotRef } from '../../bot-profiles'
+import { isInternalHome, type BotRef } from '../../bot-profiles'
 import type { ChatModelPick } from '../../claude-chat-types'
 import { modelRowForPick, type ModelPickMenuRow } from '../../model-pick'
 import { useI18n } from '../../i18n/i18n'
@@ -104,7 +104,7 @@ export function BotRemember({ item }: { item: ChatMessageItem }) {
   return <button type="button" className={'chat-message-action' + (proposal?' bot-proposal':'')}
     title={label} aria-label={label} data-mm-label={label} data-testid={'bot-remember-'+item.id}
     onClick={() => bots.open({initialId:owner.id, initialTab:'memory',
-      suggestion:{text,sourceThreadId:activeThreadId,projectId:isBotHome(activeProjectId) ? undefined : activeProjectId}})}>
+      suggestion:{text,sourceThreadId:activeThreadId,projectId:isInternalHome(activeProjectId) ? undefined : activeProjectId}})}>
     <Brain size={14} />{proposal && <span>{label}</span>}
   </button>
 }

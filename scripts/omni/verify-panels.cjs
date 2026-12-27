@@ -34,6 +34,31 @@ exports.verify = async ({
   // must not be treated as a request for the default settings screen.
   assert.equal(dev, false)
   assert.equal(await js(main, '!!window.desktop.isDevRuntime'), false)
+  const activeChat = () => js(main, 'document.querySelector(".app-thread-row.is-active .app-thread-title")?.textContent')
+  const previousChat = await activeChat()
+  assert.ok(previousChat)
+  const openSettings = async () => {
+    assert.equal((await setup('打开模型与工具', 'auto')).status, 'success')
+    assert.equal(await hash(), '#settings/general')
+    assert.equal(await count(main, '#btn-settings-back-app'), 1)
+  }
+  const restored = async () => {
+    assert.equal(await hash(), initial)
+    assert.equal(await count(main, '#btn-settings-back-app'), 0)
+    assert.equal(await count(main, '#panel-home:not([hidden])'), 1)
+    assert.equal(await activeChat(), previousChat)
+    assert.equal(prompts.length + operations.length + chat.length, 0)
+  }
+  await openSettings()
+  assert.equal((await setup('返回应用。', 'auto')).status, 'success')
+  await restored()
+  await openSettings()
+  const beforeReturn = (await events()).length
+  await check('settings.leave', '返回应用', async () => {
+    await restored()
+    const hits = (await events()).slice(beforeReturn).filter(e => e.kind === 'hashchange' && e.hash === initial)
+    return { activationCount: hits.length, assertion: '从设置返回原对话，路径只切换一次，无模型调用或消息发送' }
+  })
   for (const text of ['把微信设置打开', '打开微信设置页面？', '帮我打开微信设置好不好', '打开项目设置']) {
     const reply = await setup(text, 'auto')
     assert.equal(reply.status, 'unsupported')

@@ -203,7 +203,7 @@ function run(singlePhase) {
     const after = hashes()
     // Search metadata can be rebuilt. Ensure this storage scope contains neither
     // original file copies nor readable excerpts, independently of the UI.
-    const library = join(dir, 'profile', 'library')
+    const library = join(home, '.agentos', 'library')
     if (fs.existsSync(library)) {
       const files = fs.readdirSync(library, { recursive: true }).map(file => join(library, file))
         .filter(file => fs.statSync(file).isFile())

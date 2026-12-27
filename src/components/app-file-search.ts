@@ -1,4 +1,4 @@
-import { isBotHome } from '../bot-profiles'
+import { isInternalHome } from '../bot-profiles'
 import type { ProjectFileSearchItem, ProjectFileSearchResult } from '../claude-chat-types'
 import { projectContent, type ProjectContent } from '../project-content'
 import { folderLabel, sourcePath } from '../project-folder-files'
@@ -58,7 +58,7 @@ export async function searchFileProjects(
   content: Pick<ProjectContent, 'search'> = projectContent,
   directory?: FileDirectoryScope,
 ): Promise<FileSearchPage | undefined> {
-  const targets = projects.filter(project => project.id.trim() && !isBotHome(project.id)
+  const targets = projects.filter(project => project.id.trim() && !isInternalHome(project.id)
     && (!directory || (project.id === directory.projectId && fileProjectKey(project) === directory.projectKey)))
   if (directory && !targets.length) return signal.aborted ? undefined : { items: [], incomplete: [directory.projectName] }
   const term = directory ? directory.queryPrefix + query : query

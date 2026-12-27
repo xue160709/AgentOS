@@ -1,4 +1,4 @@
-import { isBotHome } from '../bot-profiles'
+import { isBotHome, isInternalHome } from '../bot-profiles'
 import { LibraryPage } from './library/LibraryPage'
 import { libraryThreadAllowed } from './chat/composer-references'
 import { MemoryPage } from './memory/MemoryPage'
@@ -48,7 +48,7 @@ import { AppFileTreePane, type AppFileTreePaneHandle } from './AppFileTreePane'
 const AppSearchModal = lazy(async () => ({ default: (await import('./AppSearchModal')).AppSearchModal }))
 import { workspaceMedia } from '../workspace-media'
 import { AppWorkspaceSidePanel, type OpenMedia, type WorkspaceSidePanelTab } from './AppWorkspaceSidePanel'
-import { allowsChat } from '../project-app/navigation'
+import { allowsChat, retainsProjectPage } from '../project-app/navigation'
 import { ProjectAppHome } from '../project-app/ProjectAppHome'
 import { projectSurface } from './project-surface'
 import { ChatPage, type ChatPageHandle } from './chat/ChatPage'
@@ -330,16 +330,16 @@ export function AppShellWorkspace({
     surface !== 'app' && !inGroupChat && libraryThreadAllowed(activeProject.id, activeThread)
   const showConversationFlow = surface === 'chat'
   const showProjectApp = surface === 'app' && activeViewId === 'home' && !activeWorkspaceTab && !recent
-  // 打开设置和资料库时保留原项目页面，避免销毁网页表单或写作草稿。
+  // 打开内置视图时保留原项目页面，避免销毁网页表单或写作草稿。
   // 只有实际显示过的同一页面可保留，直接启动到设置时不启动项目应用。
   const surfaceKey = JSON.stringify([activeProject.id, pageTarget?.page.key, pageTarget?.url, pageTarget?.item ?? navigationId])
   const mountedSurface = useRef<string | undefined>(undefined)
-  const retainProjectApp = (activeViewId === 'settings' || activeViewId === 'library') &&
+  const retainProjectApp = retainsProjectPage(activeViewId) &&
     surface === 'app' && !activeWorkspaceTab && !recent && mountedSurface.current === surfaceKey
   useLayoutEffect(() => {
     mountedSurface.current = showProjectApp || retainProjectApp ? surfaceKey : undefined
   }, [showProjectApp, retainProjectApp, surfaceKey])
-  const privateChat = isBotHome(activeProject.id)
+  const privateChat = isInternalHome(activeProject.id)
   const showAgentModeToolbar = !privateChat && activeViewId === 'home' && !showConversationFlow
   const showAgentStatusToolbar = !privateChat && activeViewId !== 'memory' && activeViewId !== 'library' && activeViewId !== 'weixin' && (activeViewId !== 'home' || showConversationFlow)
   const isRuntimeActive = Boolean(!recent && activeWorkspaceTab && activeRuntimeDefinition && activeViewId === 'home')
@@ -644,7 +644,7 @@ export function AppShellWorkspace({
   const openSearchFileResult = useCallback(
     (item: ProjectFileSearchItem, projectId = activeProject.id, findQuery?: string) => {
       const target = projects.find(project => project.id === projectId)
-      if (!target || isBotHome(target.id)) return
+      if (!target || isInternalHome(target.id)) return
       setPendingFile({ item, owner: fileProjectKey(target), findQuery })
       if (target.id !== activeProject.id || activeViewId !== 'home' || recent || isRuntimeActive) onSelectProject(target.id)
     },
@@ -880,7 +880,7 @@ export function AppShellWorkspace({
               setPrefill({threadId:activeThread.id,tab:'team',text:'',target:{threadId:target.id,projectId:target.projectId}})
               setSidePanel({open:true,tab:'team'})
             }:undefined}
-            allowGroup={canDiscuss || !!(!privateChat && !activeThread && window.desktop?.collaborate && !recent && !isRuntimeActive && activeViewId==='home' && !activeProject.pathMissing)}
+            allowGroup={canDiscuss || (privateChat && !isBotHome(activeProject.id) && !!activeThread && !!window.desktop?.collaborate) || !!(!privateChat && !activeThread && window.desktop?.collaborate && !recent && !isRuntimeActive && activeViewId==='home' && !activeProject.pathMissing)}
             onOpenAside={canDiscuss && activeThread ? (text) => {
               if (text) {
                 const question = [drafts.current.get(activeThread.id)?.question, text].filter(Boolean).join('\n')

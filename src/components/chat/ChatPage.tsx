@@ -9,7 +9,7 @@ import { useBots } from '../bots/BotWorkspace'
 import { groupBotPicks, groupHost } from '../../group-members'
 import { lastGroup } from '../../group-chat'
 import type { LibraryRef } from '../../library-contract'
-import { isBotHome } from '../../bot-profiles'
+import { isBotHome, isGroupHome } from '../../bot-profiles'
 import { GroupComposer, type GroupHandle } from '../collaboration/GroupComposer'
 import { agyVariant, availableEfforts, effortField, type ReasoningEffort } from '../../reasoning-effort'
 import {
@@ -898,7 +898,7 @@ export const ChatPage = forwardRef<ChatPageHandle, ChatPageProps>(function ChatP
   // Hide the previous catalog on the first render after a switch, before the
   // new effect runs. Paths are never included in the project-chat IPC request.
   const contextKey = JSON.stringify([activeProject.id, activeProject.path, activeProject.pathMissing,
-    activeProject.space?.folders, contextThreadId, storedCwd, projectChatEnabled])
+    activeProject.space?.folders, contextThreadId, activeBot?.id, storedCwd, projectChatEnabled])
   const agentContext = contextReply?.key === contextKey ? contextReply.catalog : null
 
   // --- Effects: desktop IPC & settings sync / 副作用：桌面 IPC 与设置 ---
@@ -3232,7 +3232,7 @@ export const ChatPage = forwardRef<ChatPageHandle, ChatPageProps>(function ChatP
     <Composer
       blockAddReason={blockAdd}
       fixedBotModel={Boolean(profile?.modelPick || appFollowup?.send)}
-      botControls={botEnabled && !activeThread?.purpose && activeThread?.creationSource.kind !== 'website' && homeComposerMode==='normal'
+      botControls={botEnabled && !isGroupHome(activeProject.id) && !activeThread?.purpose && activeThread?.creationSource.kind !== 'website' && homeComposerMode==='normal'
         ? <BotPicker key={activeThread?.id ?? activeProject.id} active={activeBot} changed={changedBotModel} models={modelMenuRows} privateChat={privateChat}
             pick={boundPick ?? (currentRow ? modelPickFromRow(currentRow) : undefined)} locked={pickerLocked || !!submitBlockedReason}
             reset={() => { setPendingBackend(undefined); setPickerError(''); setSubmitError(''); setModelPickerOpen(false); setHandoffPending(false) }} />

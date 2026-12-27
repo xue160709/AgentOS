@@ -1,0 +1,186 @@
+{
+  "verification": "development self-check",
+  "implementationSnapshot": "c477aa49b47b5d90a2a46a1237e5ab470e4f748f4b3a20deeef7a548e716bbcb",
+  "baseCommit": "73d00e233c022a900e526023470f72d5ab17e1b9",
+  "liveImport": {
+    "projects": 1,
+    "threads": 0,
+    "runtime": 3,
+    "items": 572,
+    "bots": 0,
+    "projectFiles": 1106,
+    "filesChecked": 1208,
+    "rollouts": 96,
+    "referenced": 3,
+    "retainedUnlinked": 93,
+    "skills": [
+      "agentos-memory",
+      "bot-draft",
+      "a2ui-project-home-panel"
+    ],
+    "quickCheck": true,
+    "sourceUnchanged": true,
+    "memoryUnchanged": true,
+    "activePaths": true,
+    "messageIdentityAndText": true,
+    "backupIdentical": true,
+    "privateDirectories": true
+  },
+  "isolatedSqliteRecovery": {
+    "sqliteAndRolloutsOnly": true,
+    "projects": 1,
+    "referenced": 3,
+    "developmentThreads": 3,
+    "ordinaryThreads": 0,
+    "identitiesAndTextMatched": true
+  },
+  "regression": {
+    "tests": 936,
+    "passCount": 936,
+    "failed": 0,
+    "skipped": 0
+  },
+  "build": {
+    "dist-electron/main.js": "8383d4b5447d913ccf6e6e5463cf1903a1b34df1ded9a934b4f3b2d9806809ef",
+    "dist-electron/preload.mjs": "17dddb24f140dd8d4ae43e25fba66bfc3dc5afc1fcece544fd5ab965d95bd0b8",
+    "dist/index.html": "8a7831b1169d1fdd4a4c207a81d22c7951cbe2042ddae1c37ac75219a1db65fc"
+  },
+  "botFixtures": "Isolated Electron processes with offline local CLI doubles",
+  "phases": [
+    {
+      "phase": "home-migrate",
+      "status": "passed",
+      "checks": [
+        "Old group reopens and addresses one original member without private notes",
+        "Old private thread continues with original Bot, private memory and files",
+        "Standalone group uses a single history, including after retry"
+      ]
+    },
+    {
+      "phase": "home-reopen",
+      "status": "passed",
+      "checks": [
+        "Cold restart keeps both groups, routes to original members and preserves old and new messages"
+      ]
+    },
+    {
+      "phase": "home-isolated",
+      "status": "passed",
+      "checks": [
+        "Explicit empty root does not inherit the main profile, legacy data or browser mirror"
+      ]
+    },
+    {
+      "phase": "home-clear",
+      "status": "passed",
+      "checks": [
+        "Clearing sessions preserves user files and removes derived group records"
+      ]
+    },
+    {
+      "phase": "home-cleared",
+      "status": "passed",
+      "checks": [
+        "Clear followed by cold restart never reimports retained legacy data, profiles and backups remain intact"
+      ]
+    },
+    {
+      "phase": "empty-first",
+      "status": "passed",
+      "checks": [
+        "A first group is usable with no project or prior workspace"
+      ]
+    },
+    {
+      "phase": "empty-reopen",
+      "status": "passed",
+      "checks": [
+        "New group is accessible after restart without adding a project"
+      ]
+    },
+    {
+      "phase": "create",
+      "status": "passed",
+      "checks": [
+        "AC-BOT-007 · untrusted renderer and malformed memory ID rejected",
+        "AC-BOT-010 · adding a bot from the empty group dialog preserves the selected destination and draft",
+        "AC-1 · model draft fills editable fields",
+        "AC-BOT-001/002/006 · configured two CLIs, copied an independent role, rejected duplicate name, saved scoped notes",
+        "AC-BOT-003/005 · empty private chat reused, two histories with independent drafts, no duplicate project row or project memory",
+        "AC-BOT-004/005 · project draft and history retained, related link resolves one thread, busy switch blocked, effective role and session reset checked at CLI",
+        "AC-BOT-006 · explicit memory confirmation, cross-role, cross-project and private memory isolation",
+        "AC-BOT-008 · same-model guests, distinct public speakers, user-directed single turn, stop, no private memory in CLI input"
+      ]
+    },
+    {
+      "phase": "restore",
+      "status": "passed",
+      "checks": [
+        "AC-BOT-001/007/008/009 · cold restart restored profiles, ordinary history, recent/search and group attribution without a second chat store",
+        "AC-BOT-002/010 · narrow English manager and picker reachable, unsaved edits discarded, unavailable tool blocks chat and save",
+        "AC-BOT-006 · scoped note survives restart, editable and removable without deleting source chat",
+        "AC-BOT-009 · archive retains private history, refuses new runs and can be reversed",
+        "AC-BOT-002/005/008 · changed fixed model blocks stale send, applies explicitly, and leaves old group bylines intact",
+        "AC-BOT-004 · move a project-home draft exactly once to the first project thread, without a private copy",
+        "AC-BOT-003/009 · confirm archive for both private chats, return to an ordinary project, then create one usable fresh chat"
+      ]
+    },
+    {
+      "phase": "group",
+      "status": "passed",
+      "checks": [
+        "AC-BOT-008 · sidebar cancellation has no side effects, one new project discussion runs with a general host and two distinct same-model bots, no private memory"
+      ]
+    },
+    {
+      "phase": "first-use",
+      "status": "passed",
+      "checks": [
+        "UX-07 · disabled project and manual selections or a missing account block fallback, even to the same model",
+        "UX-08 · losing one of three guests keeps the draft and needs explicit confirmation before sending",
+        "UX-07 · setup, cancel, add bot, pause, discard, missing guest, double submit and retry after a lost receipt",
+        "UX-08 · editing a group request never merges two recipients, cancellation keeps both drafts, explicit replacement does not send",
+        "UX-08 · cancellation, recipient after opening again, one assistant request and isolated reinvitation",
+        "UX-08 · a changed roster after a lost receipt starts a separate discussion without the old topic",
+        "Ordinary edit through the project bridge replaces the original answer and starts exactly one request"
+      ]
+    }
+  ],
+  "additionalChecks": {
+    "firstUseShell": [
+      "PASS cold start, configuration round trip, browse with no model",
+      "PASS project rename before/after creation failure, local error and page switch",
+      "PASS file review, cancel, confirm, undo through production preload and main",
+      "PASS find and open files in their owning project",
+      "PASS 20 registered project entries, current project rediscovery, old aliases without execution",
+      "PASS controlled runtime replies: permissions, one retry clears error, busy opens the matching task",
+      "PASS legacy file lookup by project, duplicate directory names, local preview text find",
+      "PASS legacy draft survives a cold start without a new message or conversation"
+    ],
+    "draftColdStarts": 6,
+    "libraryColdStarts": 4,
+    "collaboration": {
+      "fixture": "local CLI doubles",
+      "mainRunning": true,
+      "followup": true,
+      "draftPreserved": true,
+      "promotion": true,
+      "continued": true,
+      "mail": true,
+      "unread": true,
+      "createdRecipient": true,
+      "help": true,
+      "manualStop": true,
+      "clear": true,
+      "team": true,
+      "narrowEnglish": true,
+      "foreignDenied": true,
+      "errors": []
+    }
+  },
+  "screenshots": {
+    "group.png": "122b1e4bfddd44bcaf9afb3ce78a3a4abe30467c181dd136e4e6eb9133a4a948",
+    "private.png": "96458406a3ae6b7e8887e72bdca6b4f0dda68f14a5cc1eb42825f109f8b28c25",
+    "project-group.png": "f1bb81aed3758929a76c4cc9c8ca14413ab69847bfe26b6d2cbc5960a2865444"
+  }
+}

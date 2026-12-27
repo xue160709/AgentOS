@@ -118,8 +118,8 @@ write(path.join(profile, 'agent-backend-settings.json'), { version: 1, backends:
   codex: { enabled: !empty, executablePath: cli, models: ['gpt-5.4'], defaultModel: 'gpt-5.4' },
 } })
 const now = Date.now()
-const workspaceFile = path.join(profile, 'chat-workspace.json')
-if (!revisit && !empty) write(workspaceFile, {
+const workspaceFile = path.join(home, '.agentos', 'sessions', 'chat-workspace.json')
+if (!revisit && !empty) write(path.join(profile,'chat-workspace.json'), {
   activeProjectId: 'p1', activeThreadId: 'home',
   projects: [{ id: 'p1', name: '示例项目', path: project, createdAt: now, updatedAt: now }],
   threads: [{ id: 'home', projectId: 'p1', title: '原有普通对话', createdAt: now, updatedAt: now,
@@ -146,7 +146,7 @@ process.env.HOME = home
 process.chdir(home)
 process.env.npm_config_offline = 'true'
 process.env.npm_config_audit = 'false'
-for (const key of ['CODEX_HOME', 'CLAUDE_CONFIG_DIR', 'DSH_HOME', 'VITE_DEV_SERVER_URL']) delete process.env[key]
+for (const key of ['AGENTOS_HOME', 'CODEX_HOME', 'CLAUDE_CONFIG_DIR', 'DSH_HOME', 'VITE_DEV_SERVER_URL']) delete process.env[key]
 app.commandLine.appendSwitch('disable-background-networking')
 const privileged = [
   { scheme: 'agentos-static', privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: false, stream: true } },

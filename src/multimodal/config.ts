@@ -16,6 +16,7 @@ import {
   projectSwitchAction,
   settingsDescribeAction,
   searchOpenAction,
+  settingsLeaveAction,
   settingsOpenAction,
   sidebarSetAction,
   sidePanelOpenAction,
@@ -28,6 +29,7 @@ import {
   threadPinAction,
   threadSwitchAction,
 } from './actions'
+import { settingsReturnCommands } from './catalog-routes.mjs'
 
 export const agentOsMultimodalConfig = defineMultimodalConfig({
   rules: [
@@ -199,6 +201,12 @@ export const agentOsMultimodalConfig = defineMultimodalConfig({
       target: 'page.current',
       actionId: systemOpenUrlAction.id,
       params: { url: 'https://www.google.com/' },
+    },
+    {
+      id: 'settings.leave',
+      patterns: [...settingsReturnCommands],
+      target: 'page.current',
+      actionId: settingsLeaveAction.id,
     },
     {
       id: 'settings.open.general',

@@ -16,7 +16,13 @@ Codex 新会话有查阅范围时登记 [agentos_library](../../electron/agent-b
 
 [应用讨论](../../electron/project-app/discussion.ts)要求 `agent` 和 `group`。主持使用项目模型或选定 Bot，候选为 2 至 12 位不同且获准的 Bot，排除主持。主持选择 2 至 3 位参与。默认预算 50,000 tokens，另可指定 120,000 或 250,000。选人、执行和点名都要复核名单，不把无法验证的结果改为全员执行。点名走原群聊中的单个目标。任务使用讨论公开上下文，不新增常驻记忆。
 
+## 个人指令和技能
+
+`electron/agent-context.ts` 发现个人主目录中的 `AGENTS.md` 和 `skills/<名称>/SKILL.md`。同名命令依次优先使用项目、当前 Bot、个人和其他兼容来源。Bot 身份由主进程核实，工作目录不会把父级或其他 Bot 的指令当作项目指令。群内临时发言仍走受限文字调用，不加载 Bot 私有记忆或工作文件。`electron/home-skills.ts` 只更新内容仍与上次安装一致的内置文件。
+
 ## 恢复原文和群聊边界
+
+独立建群由 `ProjectChatBroker.createGroupHome` 使用请求 UUID 创建内部工作区及唯一线程。重复请求核对原目录和线程归属。项目群继续使用选中的项目。两类群共用原有的公开轮次和历史，`groups/` 里的资料与公开结论由[持久化模块](../persistence/technical.md#配置工作目录与历史)生成。
 
 `FailedPromptRecovery.tsx` 只向当前编辑器提交用户确认的恢复方式，发送仍经过统一提交入口。`BotGroupDialog.tsx` 和 `BotWorkspace.tsx` 在当前窗口保存待发讨论，返回时按项目、成员与完整的模型引用重新核对。`electron/collaboration/group-runtime.ts` 及 `group-context.ts` 区分讨论状态与下一轮接收者，重新邀请仍走现有公开上下文和权限检查。
 

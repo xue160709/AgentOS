@@ -1,4 +1,4 @@
-import { isBotHome } from '../../bot-profiles'
+import { isInternalHome } from '../../bot-profiles'
 import { useEffect, useRef, useState } from 'react'
 import type { ChatModelPick } from '../../claude-chat-types'
 import type { CollaborationView } from '../../collaboration'
@@ -240,8 +240,8 @@ export function CollaborationPanel({
           <DiscussionForm
             {...editProps}
             projectId={thread.projectId}
-            projects={projects.filter((p) => !isBotHome(p.id))}
-            threads={threads.filter((t) => !isBotHome(t.projectId))}
+            projects={projects.filter((p) => !isInternalHome(p.id))}
+            threads={threads.filter((t) => !isInternalHome(t.projectId))}
             start={start}
           />
         ) : (

@@ -20,7 +20,7 @@ await build({
   },
   outfile: bundle, bundle: true, platform: 'node', format: 'esm',
 })
-const { ProjectAppEngine, prepareProjectSpace, AppReleases, snapshotApp, pageFoldersGranted } = await import(pathToFileURL(bundle).href)
+const { ProjectAppEngine, prepareProjectSpace, sameProjectSpace, AppReleases, snapshotApp, pageFoldersGranted } = await import(pathToFileURL(bundle).href)
 await buildProjectAppRuntime(process.cwd()).writeBundle({ dir: temp })
 const component = title => `import { Page } from '@agentos/ui'
 export default function App() { return <Page title=${JSON.stringify(title)} /> }`
@@ -33,6 +33,15 @@ const failure = (result, pattern) => {
   assert.equal(result.ok, false)
   assert.match(result.message, pattern)
 }
+
+test('renaming a legacy project without a page survives JSON workspace readback', () => {
+  const folder = mkdtempSync(join(temp, 'legacy-'))
+  const space = prepareProjectSpace({
+    type: 'project.configure', projectId: 'old', name: 'renamed', paths: [folder], home: 'default',
+    showInNavigation: false, allowNewChat: true,
+  }, { id: 'old', path: folder, name: 'original' })
+  assert.ok(sameProjectSpace(space, JSON.parse(JSON.stringify(space))))
+})
 
 function fixture(t, legacy = false) {
   const directory = mkdtempSync(join(temp, '本地项目 '))

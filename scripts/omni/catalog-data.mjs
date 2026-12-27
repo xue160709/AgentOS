@@ -8,6 +8,7 @@ const descriptions = {
   library: '浏览本地资料库中的分组和文档。文档内容和可用来源只在当前授权范围内显示。',
   memory: '在本机查看和管理可用记忆。记录内容、个人画像和来源按当前权限显示。',
   weixin: '查看微信聊天。打开页面可能发起登录，请使用应用中的微信入口。',
+  'settings.leave': '从设置返回应用，恢复原来的项目页面、对话或本地应用。不会自动保存或丢弃编辑。',
   'settings.general': '查看模型与工具的连接状态，管理可用的模型服务和命令行工具。打开设置不会切换当前对话使用的模型。',
   'settings.mcp': '查看工具连接（MCP）及其状态。切换当前项目使用的服务需要另行确认。',
   'settings.agent': '查看当前项目的 Agent 模式，设置项目使用的用户背景与智能体身份。',
@@ -37,6 +38,7 @@ const controls = {
 }
 
 const conditions = {
+  'settings.leave': '当前位于设置，且没有待处理的编辑或保存',
   'settings.developer': '当前构建或桌面环境已开启开发者设置',
   'agent-status': '当前工作区可显示智能体状态',
   'side-panel.files': '可显示项目文件面板的工作区',

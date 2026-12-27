@@ -1,11 +1,12 @@
 import { createHash, randomUUID } from 'node:crypto'
 import {
-  closeSync, constants, fstatSync, fsyncSync, lstatSync, mkdirSync, openSync, readFileSync, readdirSync,
-  realpathSync, renameSync, unlinkSync, writeFileSync,
+  closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, readFileSync, readdirSync,
+  realpathSync, unlinkSync,
 } from 'node:fs'
 import path from 'node:path'
+import { writePrivateFile } from './agent-home-paths'
 import { z } from 'zod'
-import { botHomeId, botMemoryView, isBotHome, type BotMemory, type BotProfile, type BotStoreResult } from '../src/bot-profiles'
+import { botHomeId, botMemoryView, isBotHome, isInternalHome, type BotMemory, type BotProfile, type BotStoreResult } from '../src/bot-profiles'
 import { CLI_AGENT_BACKEND_IDS } from '../src/claude-chat-types'
 import { effortLevels } from '../src/reasoning-effort'
 import type { ChatWorkspaceState, WorkspaceProject } from '../src/components/types'
@@ -59,7 +60,7 @@ function digest(value: unknown) {
 
 // 项目 ID 可能在重定位后保留；根目录变化或路径离线时不把旧范围自动授予新目录。
 function projectKey(project: WorkspaceProject): string | undefined {
-  if (isBotHome(project.id) || project.pathMissing || !path.isAbsolute(project.path)) return
+  if (isInternalHome(project.id) || project.pathMissing || !path.isAbsolute(project.path)) return
   try {
     return digest([project.id, realpathSync(project.path)])
   } catch {
@@ -80,6 +81,17 @@ function checkDirectory(dir: string, create: boolean) {
   }
   if (info && !info.isDirectory()) throw new Error(storageError)
   return !!info
+}
+
+function readPrivate(file:string) {
+  const stat = lstatSync(file)
+  if (!stat.isFile() || stat.nlink!==1 || stat.size>maxBytes) throw new Error(storageError)
+  const fd = openSync(file,constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0))
+  try {
+    const opened = fstatSync(fd)
+    if (stat.ino!==opened.ino || stat.dev!==opened.dev || !opened.isFile()) throw new Error(storageError)
+    return readFileSync(fd,'utf8')
+  } finally { closeSync(fd) }
 }
 
 function publicNotes(entry: BotRecord, workspace: ChatWorkspaceState | null, view?: string) {
@@ -121,8 +133,8 @@ export class BotProfileStore {
   private readonly root: string
   // 群聊每次发言与提交都复核版本。仅缓存公开配置的副本，不保留记忆或工作区。
   private readonly profiles = new Map<string, { version: string; profile: BotProfile }>()
-  constructor(private readonly userData: string) {
-    this.root = path.join(userData, 'bots')
+  constructor(home: string) {
+    this.root = path.join(home, 'bots')
   }
 
   private read(id: string): BotRecord | undefined
@@ -132,29 +144,71 @@ export class BotProfileStore {
     return local(() => {
       const dir = path.join(this.root, id)
       if (!checkDirectory(this.root, false) || !checkDirectory(dir, false)) return
+      const journal = path.join(dir,'.pending.json')
+      if (lstatSync(journal,{throwIfNoEntry:false})) {
+        const pending = record.parse(JSON.parse(readPrivate(journal)))
+        if (pending.profile.id !== id) throw new Error(storageError)
+        this.publish(dir,pending)
+      }
       const file = path.join(dir, 'agent.json')
-      const stat = lstatSync(file, { throwIfNoEntry: false, bigint:true })
-      if (!stat) return
-      if (!stat.isFile() || stat.nlink !== BigInt(1) || stat.size > maxBytes) throw new Error(storageError)
-      const version = [stat.dev, stat.ino, stat.size, stat.mtimeNs, stat.ctimeNs, stat.mode].join('/')
+      if (!lstatSync(file,{throwIfNoEntry:false})) return
+      const instructions = path.join(dir,'AGENTS.md')
+      const notes = path.join(dir,'memory','notes.json')
+      const split = checkDirectory(path.dirname(notes),false)
+      const version = [file,instructions,...(split ? [notes] : [])].map(file=>{
+        const stat = lstatSync(file, {throwIfNoEntry:false,bigint:true})
+        if (!stat) return ''
+        if (!stat.isFile() || stat.nlink !== BigInt(1) || stat.size>maxBytes) throw new Error(storageError)
+        return [stat.dev,stat.ino,stat.size,stat.mtimeNs,stat.ctimeNs,stat.mode].join('/')
+      }).join(':')
       const cached = profileOnly && this.profiles.get(id)
       if (cached && cached.version === version) return structuredClone(cached.profile)
-      const fd = openSync(file, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0))
-      try {
-        const opened = fstatSync(fd, { bigint:true })
-        if (stat.ino !== opened.ino || stat.dev !== opened.dev || !opened.isFile()) throw new Error(storageError)
-        const data = record.parse(JSON.parse(readFileSync(fd, 'utf8')))
-        if (data.profile.id !== id || new Set(data.memories.map(item => item.id)).size !== data.memories.length) {
-          throw new Error(storageError)
-        }
-        if (!profileOnly) return data
-        if (this.profiles.size >= 32) this.profiles.delete(this.profiles.keys().next().value!)
-        this.profiles.set(id, { version, profile: structuredClone(data.profile) })
-        return data.profile
-      } finally {
-        closeSync(fd)
+      const raw = JSON.parse(readPrivate(file))
+      if (raw?.version === 2) {
+        if (!split) throw new Error(storageError)
+        raw.version = 1
+        raw.profile.instructions = readPrivate(instructions)
+        raw.memories = JSON.parse(readPrivate(notes))
       }
+      const data = record.parse(raw)
+      if (data.profile.id !== id || new Set(data.memories.map(item => item.id)).size !== data.memories.length) {
+        throw new Error(storageError)
+      }
+      if (!profileOnly) return data
+      if (this.profiles.size >= 32) this.profiles.delete(this.profiles.keys().next().value!)
+      this.profiles.set(id, { version, profile: structuredClone(data.profile) })
+      return data.profile
     })
+  }
+
+  // 只在离线迁移副本中拆分 v1。备份中的原资料保持可由旧版读取。
+  upgradeLegacy() {
+    for (const id of readdirSync(this.root)) {
+      if (!key.safeParse(id).success || !checkDirectory(path.join(this.root,id),false)) continue
+      const dir = path.join(this.root,id)
+      if (!lstatSync(path.join(dir,'agent.json'),{throwIfNoEntry:false})) continue
+      let data:BotRecord|undefined
+      try { data = this.read(id) } catch {
+        // 沿用旧版的单档案容错，原文件保留，其他 Bot 和历史仍能打开。
+        console.warn('[home] unreadable Bot profile preserved')
+        continue
+      }
+      if (data && JSON.parse(readPrivate(path.join(dir,'agent.json'))).version===1) {
+        if (['AGENTS.md','memory/notes.json'].some(name=>lstatSync(path.join(dir,name),{throwIfNoEntry:false}))) throw Error('bot-target-conflict')
+        this.write(data)
+      }
+    }
+  }
+
+  // 一份预写记录覆盖三份文件，最后发布新版本号。崩溃后读取前先完成同一次提交。
+  private publish(dir:string, data:BotRecord) {
+    const {instructions,...metadata} = data.profile
+    checkDirectory(path.join(dir,'memory'),true)
+    writePrivateFile(path.join(dir,'AGENTS.md'),instructions)
+    writePrivateFile(path.join(dir,'memory','notes.json'),JSON.stringify(data.memories,null,2))
+    writePrivateFile(path.join(dir,'agent.json'),JSON.stringify({version:2,profile:metadata},null,2))
+    unlinkSync(path.join(dir,'.pending.json'))
+    this.profiles.delete(data.profile.id)
   }
 
   private write(data: BotRecord) {
@@ -164,21 +218,9 @@ export class BotProfileStore {
       const dir = path.join(this.root, data.profile.id)
       checkDirectory(this.root, true)
       checkDirectory(dir, true)
-      const temp = path.join(dir, '.' + randomUUID() + '.tmp')
-      const fd = openSync(temp, 'wx', 0o600)
-      try {
-        try {
-          writeFileSync(fd, json)
-          fsyncSync(fd)
-        } finally {
-          closeSync(fd)
-        }
-        renameSync(temp, path.join(dir, 'agent.json'))
-        this.profiles.delete(data.profile.id)
-      } catch (error) {
-        try { unlinkSync(temp) } catch { /* 保持原始存储错误。 */ }
-        throw error
-      }
+      for (const name of ['skills','memory','workspace']) checkDirectory(path.join(dir,name),true)
+      writePrivateFile(path.join(dir,'.pending.json'),json)
+      this.publish(dir,data)
     })
   }
 
@@ -204,9 +246,7 @@ export class BotProfileStore {
     const bot = this.get(id)
     if (!bot || bot.archived) throw new Error(unavailable)
     return local(() => {
-      const root = path.join(this.userData, 'bot-workspaces')
-      const cwd = path.join(root, id)
-      checkDirectory(root, true)
+      const cwd = path.join(this.root,id,'workspace')
       checkDirectory(cwd, true)
       return cwd
     })

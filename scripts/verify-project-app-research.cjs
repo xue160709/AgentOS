@@ -73,7 +73,7 @@ run(async env => { fixture = setup(env, mode, codexHome) }, async env => {
     await click('#btn-send',chat)
   }
   const storagePath = () => {
-    const dir=join(profile,'project-apps')
+    const dir=join(profile,'..','home','.agentos','projects','project-apps')
     const apps=fs.readdirSync(dir).filter(id=>fs.existsSync(join(dir,id,'state.json')))
     assert.equal(apps.length,1)
     return join(dir,apps[0],'data','project-storage.json')

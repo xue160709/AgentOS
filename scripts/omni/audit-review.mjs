@@ -23,8 +23,9 @@ const bindings = {
     fa739e966251737d: 'chat.bots',         // BotManageButton
     aeb3762e7d92c23d: 'chat.group',        // NewGroupChatButton
     '0e5dc49bd4e87557': 'search.all',      // onOpenSearch -> scope 'all'
+    b8c2d06cae773658: 'settings.leave',  // onLeaveSettings -> restore the original workspace
     '4770d65f28499486': 'settings.general', // footer -> onOpenSettingsCategory('general')
-    d1522c92b3b11af0: 'help.project.switch', // onSelectProject(project.id)
+    f8f8cb4fb1e981c9: 'help.project.switch', // onSelectProject(project.id)
     '2c80b86440a2d17b': 'help.thread.switch', // onSelectThread(thread.id)
     '71556d930416d54d': 'help.thread.pin', // onToggleThreadPinned(thread.id)
     '0afbc9f7ae6fd392': 'help.thread.archive', // requestArchive(thread, 'button')
@@ -46,8 +47,8 @@ const bindings = {
     '37a7c29737014721': 'help.mcp.toggle', // enabled override for a named server
   },
   'project-app/PagePlugins': {
-    '54b4944040b45c0b': 'project.pages', // discover only: expand, or select the page
-    e878e809879ad1c5: 'project.pages',  // discover only: select a registered child
+    'd4149bc6b51baf43': 'project.pages', // discover only: expand, or select the page
+    '363f8f49721213bc': 'project.pages',  // discover only: select a registered child
   },
 }
 
@@ -56,7 +57,7 @@ const bindings = {
 // (including event expressions and occurrence count). An edit or an added
 // declaration requires re-review. No group can grant a feature binding.
 const reviews = [
-  ['shell', '769521de9d651b02', 'AppShell AppShellSidebar AppShellWorkspace AppAgentStatusPopover AgentModeControls AgentModeMenu AgentModeDialog AgentOSPairingDialog',
+  ['shell', '6a2d55fcdfd576ea', 'AppShell AppShellSidebar AppShellWorkspace AppAgentStatusPopover AgentModeControls AgentModeMenu AgentModeDialog AgentOSPairingDialog',
     '工作区的初始化、窗口、弹层和条件切换依赖现场状态，不能等同于固定目的地',
     '保留原控件。单独核对分支、项目、编辑状态及切换副作用'],
   ['search', 'fd5de9b049ce7d57', 'activity RecentChats AppSearchModal setting/TokenUsageSection',
@@ -65,7 +66,7 @@ const reviews = [
   ['files', 'e7cf3cab68b6b35c', 'AppFileTreePane AppWorkspaceSidePanel ProjectFilePreviewOverlay SideBrowser SideMedia SideTerminal WorkspaceFileActions',
     '工作区标签、文件或媒体操作依赖当前面板、路径或进程',
     '保留原面板操作，按当前项目重新核对进程或资源授权'],
-  ['projects', '14e090d641d17d88', 'ProjectSettingsDialog project-app/BackgroundRuns project-app/ChatPanel project-app/NativeControls project-app/PagePlugins project-app/ProjectAppHome',
+  ['projects', '5986b30d38f3f1f1', 'ProjectSettingsDialog project-app/BackgroundRuns project-app/ChatPanel project-app/NativeControls project-app/PagePlugins project-app/ProjectAppHome',
     '项目页面或运行任务由当前项目及插件提供，静态说明不授予执行权',
     '在对应项目内操作，核对页面授权、任务状态及写入后果'],
   // Confirming the remaining guests only changes the draft. Dispatch still
@@ -92,7 +93,7 @@ const reviews = [
   ['settings', 'b364e8fd6465ed01', 'SaveStatusIndicator setting/AgentBackendsSettingsPage setting/AppUpdateSection setting/ClaudeAgentSettingsPage setting/CliBackendSettingsPanel setting/DeveloperSettingsPage setting/McpConnectionForm setting/McpSettingsPage setting/ModelAccountForm setting/ProjectSkillsSettingsPage setting/WebsiteBindingsSettingsPage WeixinPage',
     '账户、配置、更新或连接操作可能打开子流程或改变已保存状态，与打开设置页不同',
     '保留原有设置流程。写入需要独立参数、权限、确认和读回'],
-  ['voice', 'f8d7cce181743c79', 'live/LivePanel voice-main voice-quick-actions',
+  ['voice', '7e9db3279bafcadb', 'live/LivePanel voice-main voice-quick-actions',
     '录音、会话、输入和确认由本地窗口管理，不能让语音指令批准自身',
     '使用绑定本轮窗口和请求的原始控件'],
 ]

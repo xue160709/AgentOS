@@ -68,7 +68,7 @@ run(async ({base,profile,write}) => {
   assert.ok(match)
   const pid=Number(match[1])
   assert.notEqual(pid,process.pid)
-  const apps=join(profile,'project-apps')
+  const apps=join(profile,'..','home','.agentos','projects','project-apps')
   const data=join(apps,fs.readdirSync(apps)[0],'data')
   assert.equal(fs.readFileSync(join(data,'probe.txt'),'utf8'),'ready')
   await snap('01-node')

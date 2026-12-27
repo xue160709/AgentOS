@@ -601,6 +601,7 @@ export class AgentRunner {
             activeRequest.cwd, agentModeSettings, this.options.resolveUiLocale(),
             !activeRequest.runtimeRoot && !activeRequest.promptMode,
             skipMemory || !!bot,
+            discussion ? undefined : bot?.id,
           )
       this.captureHostContextCatalog(threadState, runtimeContext.catalog)
 

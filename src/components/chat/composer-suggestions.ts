@@ -225,6 +225,7 @@ function formatContextScope(scope: 'user' | 'project', t: (path: string, vars?: 
 }
 
 function formatContextSource(source: AgentContextSource): string {
+  if (source === 'agentos') return '.agentos'
   if (source === 'claude') return '.claude'
   return '.agents'
 }

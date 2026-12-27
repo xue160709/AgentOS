@@ -92,7 +92,7 @@ export function PageRow({
       <div className="sidebar-page-row" data-active={selected && (!children || !expanded || !active?.item)}>
         {editing ? (
           <input
-            className="sidebar-page-name" autoFocus maxLength={80} defaultValue={name}
+            className="sidebar-page-name" data-mm-sensitive="true" data-mm-ignore="true" autoFocus maxLength={80} defaultValue={name}
             aria-label={en ? 'Sidebar name' : '侧栏显示名'}
             onFocus={event => event.currentTarget.select()}
             onBlur={event => { if (!skipBlur.current) save(event.currentTarget.value) }}

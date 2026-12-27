@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { isBotHome } from '../bot-profiles'
+import { isInternalHome } from '../bot-profiles'
 import { useI18n } from '../i18n/i18n'
 import type { WorkspaceProject } from './types'
 
@@ -27,7 +27,7 @@ export function useWorkspaceAgentMode(project: WorkspaceProject): WorkspaceAgent
     const failed = (message?: string) => {
       if (sequence.current === request) setState({ key, enabled: false, todoEnabled: false, error: message || t('workspace.agentModeUnavailable') })
     }
-    if (isBotHome(project.id) || !get) failed()
+    if (isInternalHome(project.id) || !get) failed()
     else void get(project.id, locale).then(result => {
       if (!result.ok) return failed(result.message)
       if (sequence.current === request) setState({ key, enabled: result.enabled, todoEnabled: result.todoEnabled })

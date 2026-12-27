@@ -1,7 +1,7 @@
 import type { ClaudeChatAttachment } from '../../claude-chat-types'
 import type { DraftReference } from '../../composer-draft'
 import type { LibraryMention, LibraryRef } from '../../library-contract'
-import { isBotHome } from '../../bot-profiles'
+import { isInternalHome } from '../../bot-profiles'
 import type { ProjectChatAttachment } from '../../project-chat-contract'
 import { sourcePath } from '../../project-folder-files'
 import { HANDOFF_MAX_CHARS, HANDOFF_MAX_MESSAGES } from '../../chat-handoff'
@@ -17,7 +17,7 @@ export function draftReference(file: ClaudeChatAttachment): DraftReference {
 
 // 这里只控制主窗口展示。IPC 与运行时仍会分别复核来源、当前项目和本轮权限。
 export function libraryThreadAllowed(projectId: string, thread?: ThreadMetadata) {
-  if (!projectId || isBotHome(projectId)) return false
+  if (!projectId || isInternalHome(projectId)) return false
   if (!thread) return true
   const source = thread.creationSource
   return thread.projectId === projectId && !thread.bot && !thread.purpose && !thread.archivedAt

@@ -1,8 +1,12 @@
+import { prepareAgentHome, type AgentHome } from './agent-home'
+import { privateDirectory, selectAgentHome, startupHome } from './agent-home-paths'
+import { installHomeSkills } from './home-skills'
+import { GroupHomes } from './group-homes'
 import { projectAwareness } from './project-awareness'
 import { draftSkill } from './bot-draft-skill'
 import { parseDraft, type BotSuggestion } from '../src/bot-draft'
 import { migrateProjectWebPages } from './project-web-migration'
-import { BOT_CHANNEL, isBotHome } from '../src/bot-profiles'
+import { BOT_CHANNEL, isInternalHome } from '../src/bot-profiles'
 import { BotProfileStore } from './bot-profile-store'
 import { dispatchBotCommand } from './bot-commands'
 import { botSessionOwner, forbiddenBotProject, guardLegacyBotAccess, internalBotPath } from './bot-boundaries'
@@ -241,6 +245,8 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url))
 // │ │ └── preload.mjs
 // │
 process.env.APP_ROOT = path.join(__dirname, '..')
+// 主目录只接受启动环境。项目 .env 不能指定个人资料位置。
+const configuredHome = process.env.AGENTOS_HOME ?? ''
 loadMainProcessEnv(process.env.APP_ROOT)
 // Finder/Dock 启动的 release 版只继承 /usr/bin:/bin:/usr/sbin:/sbin；补上 node/npm 常见安装目录，
 // 否则 Runtime 的 npm 子进程会 spawn ENOENT。
@@ -292,8 +298,8 @@ let openProjectChat: ((id: string, threadId?: string) => Promise<void>) | undefi
 delete process.env.AGENTOS_WRITING_PUBLISHING_JSON
 let registry: PageRegistry | undefined
 function pageRegistry() {
-  return registry ??= new PageRegistry(path.join(app.getPath('userData'),'project-pages.json'),
-    ()=>(chatWorkspaceStore?.current() ?? chatWorkspaceStore?.read())?.projects.filter(p=>!isBotHome(p.id))??[])
+  return registry ??= new PageRegistry(path.join(personal.projects,'project-pages.json'),
+    ()=>(chatWorkspaceStore?.current() ?? chatWorkspaceStore?.read())?.projects.filter(p=>!isInternalHome(p.id))??[])
 }
 let projectChatCompositionDispose: (() => void) | null = null
 let composerDraftStore: ComposerDraftStore | undefined
@@ -527,6 +533,10 @@ function createWindow() {
     title: APP_NAME,
     webPreferences: {
       preload: path.join(__dirname, 'preload.mjs'),
+      additionalArguments: [
+        ...(cacheNamespace ? ['--agentos-workspace='+cacheNamespace] : []),
+        ...(PROJECT_CHAT_BROKER_V2_ENABLED ? [] : ['--agentos-legacy-chat']),
+      ],
       webviewTag: true,
       devTools: isDevRuntime,
     },
@@ -892,6 +902,9 @@ async function runAttachmentThumbnailMigration(): Promise<void> {
   }
 }
 
+let personal:AgentHome
+let groupHomes:GroupHomes
+let cacheNamespace = ''
 let botStore: BotProfileStore
 let collaboration: Collaboration | undefined
 function collaborationService() {
@@ -900,7 +913,7 @@ function collaborationService() {
   if (!broker || !runner) throw new Error('unavailable')
   return collaboration ??= new Collaboration({
     getBot: id => botStore.get(id),
-    dir: app.getPath('userData'),
+    dir: personal.sessions,
     workspace: () => chatWorkspaceStore?.current() ?? chatWorkspaceStore?.read() ?? null,
     valid: modelPick => !preflightChat({modelPick, text:'discussion'}),
     create: (source,seeds) => broker.createDiscussionThreads(source,seeds),
@@ -928,11 +941,11 @@ function projectApps() {
     run: request => textTurn(getClaudeAgentRunner().getRegistry(), row => activityService().record(row), request),
   })
   return projectAppEngine ??= new ProjectAppEngine({
-    base: path.join(app.getPath('userData'), 'project-apps'), protectedRoot: app.getPath('userData'),
+    base: path.join(personal.projects, 'project-apps'), protectedRoot: app.getPath('userData'),
     runtime: app.isPackaged ? path.join(process.resourcesPath, 'project-app')
       : path.join(MAIN_DIST, 'project-app'),
     theme: () => nativeTheme.shouldUseDarkColors ? 'dark' : 'light',
-    locale, project: id => id.startsWith('page:') ? pageRegistry().resolve(id) : isBotHome(id) ? undefined : (chatWorkspaceStore?.current() ?? chatWorkspaceStore?.read())?.projects.find(p => p.id === id),
+    locale, project: id => id.startsWith('page:') ? pageRegistry().resolve(id) : isInternalHome(id) ? undefined : (chatWorkspaceStore?.current() ?? chatWorkspaceStore?.read())?.projects.find(p => p.id === id),
     notice: event => {
       if (win && !win.isDestroyed()) win.webContents.send(DESKTOP_EVENT_CHANNELS.onProjectAppNotice, event)
     },
@@ -1017,9 +1030,10 @@ function projectApps() {
 }
 
 function activityService() {
-  return activity ??= new ActivityService(app.getPath('userData'), app.getPath('home'), path.join(__dirname,'activity-worker.js'),
+  return activity ??= new ActivityService(personal.sessions, app.getPath('home'), path.join(__dirname,'activity-worker.js'),
     target => workspaceRows(chatWorkspaceStore?.current() ?? chatWorkspaceStore?.read() ?? null,
-      (runtimeDevelopmentThreadStore?.current() ?? runtimeDevelopmentThreadStore?.read())?.runtimeDevelopmentThreads ?? [], target))
+      (runtimeDevelopmentThreadStore?.current() ?? runtimeDevelopmentThreadStore?.read())?.runtimeDevelopmentThreads ?? [], target),
+    cacheNamespace ? privateDirectory(path.join(app.getPath('userData'),'activity-'+cacheNamespace)) : app.getPath('userData'))
 }
 
 function recordActivity(receipt: Receipt) {
@@ -1047,7 +1061,7 @@ async function projectComposerDraft(
     (request.threadId && !snapshot.threads.some(row => row.projectId === projectId && row.id === request.threadId))) {
     return { ok: false, error: { code: 'thread-not-found', message: 'Draft target is unavailable.', retryable: false } }
   }
-  const drafts = composerDraftStore ??= new ComposerDraftStore(app.getPath('userData'))
+  const drafts = composerDraftStore ??= new ComposerDraftStore(personal.sessions)
   return { ok: true, value: await drafts.request([kind, projectId], request) }
 }
 
@@ -1145,7 +1159,7 @@ function initializeAgentOSExternalTasks(): void {
   })
   agentOSPairingService ??= new AgentOSPairingService({
     tickets: new AgentOSTicketClient(createAgentOSTicketTransport()), bindings: websiteBindingStore,
-    projects: async () => chatWorkspaceStore?.read()?.projects.filter(p => !isBotHome(p.id)).map((project) => ({ id: project.id, pathMissing: project.pathMissing })) ?? [],
+    projects: async () => chatWorkspaceStore?.read()?.projects.filter(p => !isInternalHome(p.id)).map((project) => ({ id: project.id, pathMissing: project.pathMissing })) ?? [],
     publish: (pairing) => {
       if (pairing) showMainWindow()
       if (win && !win.isDestroyed()) win.webContents.send('project-chat:event', { type: 'agentos-pairing', pairing })
@@ -1170,7 +1184,7 @@ function installProjectChatProductionComposition(): void {
   const readProjectDefault = (rootPath: string) => getAgentModeSettingsStore().getProjectModelPick(rootPath)
   const broker = new ProjectChatBroker({
     readProjectDefault,
-    bots: botStore,
+    bots: botStore, groups: groupHomes,
     groupBusy: threadId => collaboration?.isGroupBusy(threadId) ?? false,
     preflight: preflightChat, prepare: prepareChat,
     store: workspace,
@@ -1180,7 +1194,7 @@ function installProjectChatProductionComposition(): void {
     promptOwnerCandidates: input => {
       const candidates = presence.ownerCandidates(input)
       const thread = workspace.current()?.threads.find(row => row.id === input.threadId)
-      if (!isBotHome(input.projectId) && !thread?.bot?.active) return candidates
+      if (!isInternalHome(input.projectId) && !thread?.bot?.active) return candidates
       return mainWindow.isDestroyed() ? [] : candidates.filter(id => id === mainWindow.webContents.id)
     },
     broadcast: (event) => {
@@ -1196,7 +1210,7 @@ function installProjectChatProductionComposition(): void {
       sendProjectFilesChanged({ rootPath: projectRoot })
     },
   })
-  const runtimeStore = new RuntimeDevelopmentThreadStore(app.getPath('userData'))
+  const runtimeStore = new RuntimeDevelopmentThreadStore(personal.sessions)
   runtimeDevelopmentThreadStore = runtimeStore
   let runtimeBridge: RuntimeDevelopmentRuntimeBridge | null = null
   const runtimeCoordinator = new RuntimeDevelopmentCoordinator({
@@ -1276,15 +1290,15 @@ function installProjectChatProductionComposition(): void {
     readAttachments: (files, images) => readChatAttachments(files, images, true), realpath: (input) => fs.realpath(input),
   })
   const rendererEntry = VITE_DEV_SERVER_URL ?? pathToFileURL(path.join(RENDERER_DIST, 'index.html')).toString()
-  const drafts = composerDraftStore ??= new ComposerDraftStore(app.getPath('userData'))
-  const viewStateStore = new ProjectChatViewStateStore({ userDataPath: app.getPath('userData') })
+  const drafts = composerDraftStore ??= new ComposerDraftStore(personal.sessions)
+  const viewStateStore = new ProjectChatViewStateStore({ userDataPath: personal.sessions })
   const readProjectChatView = async (projectId: string) => {
     const state = await viewStateStore.get(projectId)
     return drafts.migrateLegacy(['project-chat-window', projectId], state,
       () => viewStateStore.save({ projectId, patch: { draft: '', selectedThreadId: state.selectedThreadId } }))
   }
   const runtimeViewStateStore = new RuntimeDevelopmentViewStateStore({
-    userDataPath: app.getPath('userData'),
+    userDataPath: personal.sessions,
     projectAppId: scope => resolveRuntimeChatScope(scope)?.projectAppId,
     threadBelongsToScope: (runtimeScopeId, threadId) => runtimeStore.read().runtimeDevelopmentThreads.some((thread) =>
       thread.runtimeScopeId === runtimeScopeId && thread.id === threadId && thread.projectAppId === resolveRuntimeChatScope(runtimeScopeId)?.projectAppId),
@@ -1586,37 +1600,34 @@ async function clearChatWorkspaceData(userDataPath: string): Promise<void> {
     /* ignore */
   }
 
-      await localAppRuntimeManager?.stopAll('user')
-      await localAppPreviewManager?.closeAll()
-      projectRuntimeHosts.clear()
-
-      composerDraftStore?.flush()
-      await removeWorkspaceArtifacts(userDataPath)
+  await localAppRuntimeManager?.stopAll('user')
+  await localAppPreviewManager?.closeAll()
+  projectRuntimeHosts.clear()
+  collaboration?.close()
+  collaboration = undefined
+  composerDraftStore?.flush()
+  await chatWorkspaceStore?.flushPending()
+  await runtimeDevelopmentThreadStore?.flushPending()
+  await removeWorkspaceArtifacts(userDataPath)
+  groupHomes.clear()
+  chatWorkspaceStore?.read()
+  runtimeDevelopmentThreadStore?.read()
   await taskHomePluginManager?.refreshFromWorkspace()
 }
 
 async function clearClaudeAgentSettingsData(userDataPath: string): Promise<void> {
-  await removeIfExists(path.join(userDataPath, 'claude-agent-settings.json'))
+  await fs.rm(path.join(userDataPath, 'claude-agent-settings.json'),{force:true}).catch(() => undefined)
 }
 
-async function removeWorkspaceArtifacts(userDataPath: string): Promise<void> {
-  await Promise.all([
-    removeIfExists(path.join(userDataPath, 'composer-drafts')),
-    removeIfExists(path.join(userDataPath, 'chat-workspace.json')),
-    removeIfExists(path.join(userDataPath, 'chat-workspace.sqlite')),
-    removeIfExists(path.join(userDataPath, 'chat-workspace.sqlite-wal')),
-    removeIfExists(path.join(userDataPath, 'chat-workspace.sqlite-shm')),
-    removeIfExists(path.join(userDataPath, 'chat-workspace.sqlite-journal')),
-    removeIfExists(path.join(userDataPath, 'chat-sessions')),
-  ])
-}
-
-async function removeIfExists(targetPath: string): Promise<void> {
-  try {
-    await fs.rm(targetPath, { recursive: true, force: true })
-  } catch {
-    /* ignore */
-  }
+async function removeWorkspaceArtifacts(sessions: string): Promise<void> {
+  // 仅清除当前个人目录的可重置会话。保留迁移标记、备份、Bot 及群工作文件。
+  const files = [
+    'composer-drafts', 'chat-workspace.json', 'chat-workspace.sqlite', 'chat-workspace.sqlite-wal',
+    'chat-workspace.sqlite-shm', 'chat-workspace.sqlite-journal', 'chat-sessions', 'runtime-chat-sessions',
+    'runtime-development-workspace.json', 'thread-collaboration-v1.json', 'project-chat-view-state.json',
+    'runtime-development-view-state.json',
+  ]
+  await Promise.all(files.map(file=>fs.rm(path.join(sessions,file),{recursive:true,force:true})))
 }
 
 function sendTaskHomePluginEvent(event: HomePluginTaskEvent): void {
@@ -2068,13 +2079,37 @@ if (gotSingleInstanceLock) {
     installApplicationMenu({ isDev: isDevRuntime })
     applyDockBranding()
     const userDataPath = app.getPath('userData')
+    const home = app.getPath('home')
+    const resources = app.isPackaged ? process.resourcesPath : path.join(__dirname,'..')
+    try {
+      const {root,importLegacy,isolateCache} = startupHome(home,userDataPath,app.getPath('appData'),configuredHome)
+      // 用户主动选择空白资料目录时，不能把另一个环境的历史和窗口缓存写进去。
+      personal = prepareAgentHome(root,userDataPath,importLegacy)
+      selectAgentHome(root,userDataPath)
+      if (isolateCache) cacheNamespace = createHash('sha256').update(root).digest('hex')
+      groupHomes = new GroupHomes(root)
+      botStore = new BotProfileStore(root)
+      chatWorkspaceStore = new ChatWorkspaceStore(personal.sessions,{groups:groupHomes})
+      await migrateProjectWebPages(chatWorkspaceStore, personal.backups)
+      const current = chatWorkspaceStore.current() ?? chatWorkspaceStore.read()
+      try { groupHomes.sync(current) } catch { console.warn('[home] group projection pending') }
+      installHomeSkills(root,resources,memoryPaths(resources,app.isPackaged,home,root))
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code
+      const reason = code==='ENOSPC' ? '磁盘空间不足。' :
+        error instanceof Error && error.message.startsWith('home-target-conflict') ? '目标目录已有同名资料，未覆盖。' :
+        '请检查目录权限、历史文件完整性和 AGENTOS_HOME 设置。'
+      dialog.showErrorBox('AgentOS 个人目录未就绪', reason+'\n旧版资料仍保留在原处。请先备份并检查，再重新启动。\nOriginal data retained. Check the data folder and restart.')
+      app.exit(1)
+      return
+    }
     desktopPreferencesStore = new DesktopPreferencesStore(userDataPath)
     const weixin = new WeixinService({
       ...encryptedAccount(path.join(userDataPath, 'weixin.bin')),
       choose: (screen, signal) => chooseFiles(win!, screen, signal),
       saveFile: (name, read, signal) => saveFile(win!, name, read, signal),
       async respond(input, signal) {
-        if (!projectChatBroker || !win || win.isDestroyed() || isBotHome(input.projectId)) return false
+        if (!projectChatBroker || !win || win.isDestroyed() || isInternalHome(input.projectId)) return false
         const owner = win.webContents.id
         const snapshot = await projectChatBroker.getSnapshot(input.projectId)
         if (signal.aborted || !weixinChannel?.notices?.questionsEnabled || !snapshot.ok ||
@@ -2119,13 +2154,10 @@ if (gotSingleInstanceLock) {
     agentModeSettingsStore = new AgentModeSettingsStore(userDataPath, safeStorage)
     mcpService = new McpService(agentModeSettingsStore,url=>shell.openExternal(url))
     app.once('will-quit',()=>mcpService.close())
-    botStore = new BotProfileStore(userDataPath)
-    chatWorkspaceStore = new ChatWorkspaceStore(userDataPath)
-    await migrateProjectWebPages(chatWorkspaceStore, userDataPath)
     const libraryEntry = VITE_DEV_SERVER_URL ?? pathToFileURL(path.join(RENDERER_DIST, 'index.html')).href
-    const currentLibrary = library = new LibraryService(path.join(userDataPath, 'library'), () => {
+    const currentLibrary = library = new LibraryService(personal.library, () => {
       const workspace = getChatWorkspaceStore()
-      return (workspace.current() ?? workspace.read())?.projects.filter(p => !p.pathMissing && !isBotHome(p.id)) ?? []
+      return (workspace.current() ?? workspace.read())?.projects.filter(p => !p.pathMissing && !isInternalHome(p.id)) ?? []
     }, () => {
       if (win && !win.isDestroyed()) win.webContents.send('library:changed')
     }, async (names,signal) => {
@@ -2145,10 +2177,10 @@ if (gotSingleInstanceLock) {
       dispatchLibrary(currentLibrary, win, libraryEntry, event, op, arg, extra, refs))
     app.once('will-quit', () => currentLibrary.close())
     agentMemory = new MemoryService(
-      memoryPaths(app.isPackaged ? process.resourcesPath : app.getAppPath(), app.isPackaged),
+      memoryPaths(resources, app.isPackaged, home, personal.root),
       () => {
         const workspace = getChatWorkspaceStore()
-        return (workspace.current() ?? workspace.read())?.projects.filter(p => !p.pathMissing && !isBotHome(p.id)).map(p => ({
+        return (workspace.current() ?? workspace.read())?.projects.filter(p => !p.pathMissing && !isInternalHome(p.id)).map(p => ({
           id: p.id, name: p.name, root: p.path, additional: p.space?.folders.slice(1).map(f => f.path) ?? [],
         })) ?? []
       },
@@ -2486,7 +2518,7 @@ if (gotSingleInstanceLock) {
       requireMainDocument(event)
       const state = botWorkspace()
       const thread = state?.threads.find(t => t.id === payload?.threadId?.trim())
-      if (thread?.bot?.active || isBotHome(thread?.projectId)) {
+      if (thread?.bot?.active || isInternalHome(thread?.projectId)) {
         // A health check may inspect the bound tool, never accept a caller's session or location.
         const status = await getClaudeAgentRunner().getStatus({
           threadId: thread?.id, modelPick: thread?.chatState.modelPick, refresh: payload?.refresh,
@@ -2601,7 +2633,7 @@ if (gotSingleInstanceLock) {
       const controller = new AbortController()
       drafting.set(id, controller)
       try {
-        const project = getChatWorkspaceStore().current()?.projects.find(p => p.id === projectId && !isBotHome(p.id))
+        const project = getChatWorkspaceStore().current()?.projects.find(p => p.id === projectId && !isInternalHome(p.id))
         const pick = resolveEffectiveModelPick(getClaudeAgentSettingsStore().getSnapshot().settings,
           project ? getAgentModeSettingsStore().getProjectModelPick(project.path) : undefined,
           withCliInstallationStatus(getAgentBackendSettingsStore().load({ forEditing:true })))
@@ -2659,7 +2691,7 @@ if (gotSingleInstanceLock) {
       requireMainDocument(event)
       return runChatWorkspaceOperation(async () => {
         const checked = validatedWorkspaceMirror(state, getChatWorkspaceStore().read())
-        if (checked.projects.some(p => !isBotHome(p.id) && internalBotPath(userDataPath, p.path))) {
+        if (checked.projects.some(p => !isInternalHome(p.id) && internalBotPath(userDataPath, p.path))) {
           throw new Error('Internal Bot directory cannot be selected as a project.')
         }
         const saved = await getChatWorkspaceStore().save(checked)
@@ -3368,7 +3400,7 @@ if (gotSingleInstanceLock) {
     ipcMain.handle(DESKTOP_INVOKE_CHANNELS.clearChatWorkspaceData, event => {
       requireMainDocument(event)
       return runChatWorkspaceOperation(async () => {
-        await clearChatWorkspaceData(userDataPath)
+        await clearChatWorkspaceData(personal.sessions)
         await getRuntimePreviewLayoutStore().clear()
       })
     })
@@ -3384,7 +3416,7 @@ if (gotSingleInstanceLock) {
     ipcMain.handle(DESKTOP_INVOKE_CHANNELS.discoverProjectApps, ({ sender }, folder: unknown) => {
       if (typeof folder !== 'string' || internalBotPath(userDataPath, folder)) throw Error('Invalid folder')
       const known = pickedFolders.get(sender)?.has(folder) || chatWorkspaceStore?.current()?.projects.some(p =>
-        !isBotHome(p.id) && (p.path === folder || p.space?.folders.some(f => f.path === folder)))
+        !isInternalHome(p.id) && (p.path === folder || p.space?.folders.some(f => f.path === folder)))
       if (!known) throw Error('Select a project folder first')
       return discoverProjectApps(folder)
     })
@@ -3477,7 +3509,7 @@ if (gotSingleInstanceLock) {
         const normalizedProjectId = typeof projectId === 'string' ? projectId : ''
         const normalizedQuery = typeof query === 'string' ? query : ''
         const ordinary = getChatWorkspaceStore().searchChatHistory(normalizedProjectId, normalizedQuery, normalizedOptions)
-        if (!ordinary.ok || isBotHome(normalizedProjectId)) return ordinary
+        if (!ordinary.ok || isInternalHome(normalizedProjectId)) return ordinary
         const runtime = runtimeDevelopmentThreadStore?.search(
           normalizedQuery,
           {
@@ -3516,7 +3548,7 @@ if (gotSingleInstanceLock) {
             const id = typeof project.id === 'string' ? project.id : ''
             const name = typeof project.name === 'string' ? project.name : ''
             const projectPath = typeof project.path === 'string' ? project.path : ''
-            return id && projectPath && !isBotHome(id) && !internalBotPath(userDataPath,projectPath)
+            return id && projectPath && !isInternalHome(id) && !internalBotPath(userDataPath,projectPath)
               ? [{ id, name: name || id, path: projectPath }] : []
           })
         : []
@@ -3580,7 +3612,7 @@ if (gotSingleInstanceLock) {
     const agentModeRoot = (id: string) => {
       const store = getChatWorkspaceStore()
       const project = (store.current() ?? store.read())?.projects.find(item => item.id === id)
-      if (!project || project.pathMissing || isBotHome(id) || internalBotPath(userDataPath, project.path)) return
+      if (!project || project.pathMissing || isInternalHome(id) || internalBotPath(userDataPath, project.path)) return
       return resolveProjectPath(project.path)
     }
     const agentFiles = new AgentModeFileService(getAgentModeSettingsStore(), agentModeRoot)

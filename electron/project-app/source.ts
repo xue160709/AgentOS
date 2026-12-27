@@ -264,7 +264,7 @@ function prepareBinding(command: ConfigureProject, old?: WorkspaceProject): Proj
   if (!folders.length) throw new Error('至少保留一个文件夹')
   if (command.home === 'detach') return { folders }
   const home = previous?.home
-  if (command.home === 'default') return { folders, home: home && { ...home, enabled: false } }
+  if (command.home === 'default') return home ? { folders, home: { ...home, enabled: false } } : { folders }
   if (command.home === 'use') {
     if (!home) throw new Error('项目尚未绑定应用')
     return { folders, home: { ...home, enabled: true } }

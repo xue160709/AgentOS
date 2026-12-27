@@ -22,7 +22,7 @@ const library = { actionId: 'app.navigate', params: { view: 'library' } }
 
 // Real renderer session, configured actions and Core dispatch. The directory,
 // IPC endpoints and business writes use isolated fixtures.
-function fixture(t, lookup = () => library) {
+function fixture(t, lookup = () => library, activeViewId = 'home') {
   const writes = [], receipts = [], lookups = [], chats = [], fallbacks = []
   const previous = globalThis.window
   let turn, revision = 1, scope = 'original', backend = 'fixture', cssChanged = false
@@ -34,7 +34,7 @@ function fixture(t, lookup = () => library) {
   }]))
   const source = createInteractionSnapshot({
     page: { id: 'root', type: 'page', role: 'page', title: '首页', state: {
-      activeProjectId: 'p', activeViewId: 'home', activeThreadId: threads[0].id,
+      activeProjectId: 'p', activeViewId, activeThreadId: threads[0].id,
     } },
     visibleObjects: threads.map(({ title, id, projectId }, i) => ({
       id: 'row-' + i, type: 'group', role: 'list_item', label: title, entity: { type: 'thread', id },
@@ -152,7 +152,7 @@ test('AC-03: descriptions are inert, never replayed as navigation or user conten
   assert.deepEqual(host.chats, [])
 })
 
-function directoryFixture(t) {
+function directoryFixture(t, activeViewId) {
   const directory = mkdtempSync(resolve(tmpdir(), 'agentos-omni-session-'))
   t.after(() => rmSync(directory, { recursive: true, force: true }))
   buildCatalog(directory)
@@ -163,7 +163,7 @@ function directoryFixture(t) {
     if (typeof match !== 'string') return match
     const route = navigationRoutes.find(item => item.id === match)
     return { actionId: route.action, params: { ...route.params } }
-  })
+  }, activeViewId)
 }
 
 test('AC-03: every public capability can be explained without issuing a command or a search', async t => {
@@ -182,22 +182,53 @@ test('AC-03: every public capability can be explained without issuing a command 
   assert.deepEqual(host.writes.map(item => item.params.query), ['支持哪些范围', '全局搜索支持哪些范围'])
 })
 
-test('AC-03: the real session dispatches each reviewed bilingual navigation name exactly once', async t => {
-  const host = directoryFixture(t)
-  for (const route of navigationRoutes) {
-    for (const term of [route.label, ...route.aliases]) {
-      const prefix = route.action === 'sidebar.set' ? '' : /\p{Script=Han}/u.test(term) ? '打开' : 'open '
-      const before = host.writes.length
-      const result = await host.submit(prefix + term, { mode: 'auto' })
-      assert.equal(result.status, 'success', term)
-      assert.equal(host.writes.length, before + 1, term)
-      assert.equal(host.writes.at(-1).actionId, route.action, term)
-      assert.deepEqual({ ...host.writes.at(-1).params }, { type: route.action, ...route.params }, term)
-    }
+test('AC-03: settings returns are local page commands, including typed and Live input', async t => {
+  const host = fixture(t, () => undefined, 'settings')
+  for (const text of ['返回应用。', '返回到应用', '回到应用', '退出设置', '关闭设置', 'Back to app']) {
+    const result = await host.submit(text, { mode: 'auto' })
+    assert.equal(result.status, 'success', text)
+    assert.equal(host.writes.at(-1).actionId, 'settings.leave')
   }
-  assert.deepEqual(host.fallbacks, [])
-  assert.deepEqual(host.chats, [])
+  host.session.captureLive('live-return')
+  assert.equal((await host.submit('返回应用。', { live: true, captureId: 'live-return' })).status, 'success')
+  assert.equal(host.writes.length, 7)
+  assert.deepEqual([host.chats, host.fallbacks], [[], []])
+  for (const text of ['先别返回应用', '不要关闭设置', '如何返回应用', '返回应用然后删除对话']) {
+    await host.submit(text)
+    assert.equal(host.writes.length, 7, text)
+  }
+  await host.submit('返回应用', { mode: 'chat' })
+  assert.deepEqual(host.chats, ['返回应用'])
+  assert.equal(host.writes.length, 7)
 })
+
+test('AC-03: returning from outside settings never changes the current page or starts a model', async t => {
+  const host = directoryFixture(t, 'home')
+  const result = await host.submit('返回应用。', { mode: 'auto' })
+  assert.equal(result.status, 'unsupported')
+  assert.equal(result.message, 'multimodal.navigationUnavailable')
+  assert.deepEqual([host.writes, host.fallbacks, host.chats], [[], [], []])
+})
+
+for (const view of ['home', 'settings']) {
+  test('AC-03: each reviewed bilingual navigation name dispatches once from ' + view, async t => {
+    const host = directoryFixture(t, view)
+    for (const route of navigationRoutes) {
+      if ((route.action === 'settings.leave') !== (view === 'settings')) continue
+      for (const term of [route.label, ...route.aliases]) {
+        const prefix = ['sidebar.set', 'settings.leave'].includes(route.action) ? '' : /\p{Script=Han}/u.test(term) ? '打开' : 'open '
+        const before = host.writes.length
+        const result = await host.submit(prefix + term, { mode: 'auto' })
+        assert.equal(result.status, 'success', term)
+        assert.equal(host.writes.length, before + 1, term)
+        assert.equal(host.writes.at(-1).actionId, route.action, term)
+        assert.deepEqual({ ...host.writes.at(-1).params }, { type: route.action, ...route.params }, term)
+      }
+    }
+    assert.deepEqual(host.fallbacks, [])
+    assert.deepEqual(host.chats, [])
+  })
+}
 
 test('AC-03/04: manual-only pages, literal fragments and repeated names never become auto tasks', async t => {
   const host = directoryFixture(t)

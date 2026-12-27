@@ -41,7 +41,7 @@ async function fixture(root) {
   const { VoiceCommandSession } = await load('voice-session', ['config', 'ai-bridge', 'catalog-routes.mjs', 'voice-selection',
     'voice-routing', 'voice-targets', 'actions', 'voice-result', '../model-pick', '../reasoning-effort', '../shared-models', '../claude-chat-types'])
   const { previewCommand } = await load('voice-preview', ['actions', 'voice-targets', '../model-pick', '../reasoning-effort', '../shared-models', '../claude-chat-types'])
-  const { agentOsMultimodalConfig: config } = await load('config', ['actions'])
+  const { agentOsMultimodalConfig: config } = await load('config', ['actions', 'catalog-routes.mjs'])
   const actions = await load('actions')
   const t = createTranslator(readJson(root, 'src/locales/zh.json'))
   const resolvers = [createConfiguredRuleResolver({ rules: config.rules }), ruleResolver].map(adaptLegacyIntentResolver)

@@ -18,7 +18,7 @@ const object = (v: unknown): v is Record<string, unknown> => !!v && typeof v ===
 const executable = (name: string) => name + (process.platform === 'win32' ? '.exe' : '')
 export type Install = { cli: string; desktop: string; skill: string; home: string; bank: string }
 
-export function memoryPaths(root: string, packaged: boolean, home = os.homedir()): Install {
+export function memoryPaths(root: string, packaged: boolean, home = os.homedir(), personalRoot = path.join(home,'.agentos')): Install {
   const dir = packaged ? path.join(root, 'memory') : path.join(root, 'native', 'memory')
   const bin = packaged ? dir : path.join(dir, 'target', 'debug')
   return {
@@ -26,7 +26,7 @@ export function memoryPaths(root: string, packaged: boolean, home = os.homedir()
     desktop: path.join(bin, executable('agentos-memory-desktop')),
     skill: packaged ? path.join(dir, 'skill') : path.join(dir, 'target/userbank-core/skill'),
     home,
-    bank: path.join(home, '.agentos/memory'),
+    bank: path.join(personalRoot,'memory'),
   }
 }
 
@@ -99,13 +99,21 @@ function quote(p: string) {
   }
   return "'" + p.replaceAll("'", "'\\''") + "'"
 }
+export function memoryCommand(paths: Install) {
+  const cli = quote(paths.cli)
+  if (paths.bank === path.join(paths.home,'.agentos','memory')) return cli
+  const bank = quote(paths.bank)
+  return process.platform === 'win32'
+    ? 'set "AGENTOS_MEMORY_HOME=' + bank.slice(1,-1) + '" && ' + cli
+    : 'AGENTOS_MEMORY_HOME=' + bank + ' ' + cli
+}
 function destinations(paths: Install, name: ClientName) {
   const home = paths.home
   const custom = home === os.homedir()
   const claude = (custom && process.env.CLAUDE_CONFIG_DIR) || path.join(home, '.claude')
   const codex = (custom && process.env.CODEX_HOME) || path.join(home, '.codex')
   const agy = path.join(home, '.gemini', 'config')
-  const cli = quote(paths.cli)
+  const cli = memoryCommand(paths)
   if (name === 'dsh') {
     // DSH discovers skills by directory. No Claude-style settings file or hooks.
     const dir = path.join((custom && process.env.DSH_HOME) || path.join(home, '.dsh'), 'skills', marker)
@@ -212,7 +220,7 @@ async function inspect(paths: Install, name: ClientName) {
     ? path.dirname(path.dirname(spec.file))
     : paths.home
   const skillRoot = path.relative(paths.home, spec.dir).startsWith('..') ? settingsRoot : paths.home
-  await guardParents(receipt, paths.home)
+  await guardParents(receipt, path.dirname(paths.bank))
   await guardParents(spec.file, settingsRoot)
   const original = name === 'dsh' ? undefined : await read(spec.file)
   const raw = await read(receipt)
@@ -225,7 +233,7 @@ async function inspect(paths: Install, name: ClientName) {
       await guardParents(file, skillRoot)
       const old = await read(file)
       const source = (await fs.readFile(path.join(paths.skill, target), 'utf8')).replaceAll('{{CLI}}', () =>
-        quote(paths.cli),
+        memoryCommand(paths),
       )
       const owned =
         old !== undefined &&
@@ -339,8 +347,9 @@ export class MemoryService {
   private prepare() {
     return this.ready ??= (async () => {
       const p = this.paths
-      await guardParents(path.join(p.bank, 'agentos.json'), p.home)
-      if (await read(path.join(p.home, '.agentos', '.memory-initialized')) === undefined &&
+      await guardParents(path.join(p.bank, 'agentos.json'), path.dirname(p.bank))
+      if (p.bank===path.join(p.home,'.agentos','memory') &&
+          await read(path.join(path.dirname(p.bank), '.memory-initialized')) === undefined &&
           await read(path.join(p.home, '.userbank', 'agentos.json')) !== undefined) {
         await invoke(p, p.cli, ['memory', 'init'], {}, p.home, 15000)
       }
@@ -422,7 +431,7 @@ export class MemoryService {
         sections.push(grant.personal === true ? '个人记忆允许直接写入，遗忘须本人确认。' : '个人记忆未授权直接写入，只可提出建议。')
         const guide = await read(path.join(p.skill, 'SKILL.md'))
         if (guide)
-          sections.push(guide.replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n/, '').replaceAll('{{CLI}}', () => quote(p.cli)))
+          sections.push(guide.replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n/, '').replaceAll('{{CLI}}', () => memoryCommand(p)))
         if (/整理.{0,8}记忆|记忆.{0,8}整理|organize (?:my )?memories/i.test(t.prompt ?? '')) {
           const details = await read(path.join(p.skill, 'references', 'organize.md'))
           if (details) sections.push(details)
@@ -441,7 +450,7 @@ export class MemoryService {
     if (op === 'memory_isolate_thread') {
       if (typeof raw.thread !== 'string') throw Error('请选择对话')
       const file = this.modeFile(raw.thread)
-      await guardParents(file, paths.home)
+      await guardParents(file, path.dirname(paths.bank))
       await replaceFile(file, await read(file), 'off\n')
       return true
     }

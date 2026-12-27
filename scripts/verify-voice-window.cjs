@@ -1120,8 +1120,13 @@ async function run() {
   }
   if (liveChecks) {
     await require('./verify-live-window.cjs').verify({ main, voice, js, value, count, body, click, setValue,
-      capture, until, wait, pass, chat, commands, liveFixture,
-      empty: () => { workspace = { ...workspace, activeProjectId: '', activeThreadId: '', projects: [], threads: [] } },
+      capture, until, wait, pass, chat, commands, prompts, liveFixture,
+      empty: () => {
+        const fresh = load('src/chat-workspace-persistence.ts').createDefaultChatWorkspaceState()
+        // 正常路径覆盖首次启动，兼容路径覆盖移除最后一个项目后保留全局导航。
+        workspace = broker ? fresh : { ...fresh, workspaceRevision: 2, sidebarPrefs: { ...fresh.sidebarPrefs, projectsCleared: true } }
+        return { firstRun: broker }
+      },
     })
     assert.deepEqual(failures, [])
     return

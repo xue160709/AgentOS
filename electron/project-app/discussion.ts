@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { botRef, isBotHome, isBotId, normalizeBotRef, type BotProfile } from '../../src/bot-profiles'
+import { botRef, isInternalHome, isBotId, normalizeBotRef, type BotProfile } from '../../src/bot-profiles'
 import type { ChatModelPick } from '../../src/claude-chat-types'
 import { isCompactCommand } from '../../src/chat-preflight'
 import type { ChatMessageItem, ChatWorkspaceState } from '../../src/components/types'
@@ -85,7 +85,7 @@ export class AppDiscussion {
     const { projectId, getBot } = this.opts
     const project = this.opts.workspace()?.projects.find(p => p.id === projectId && !p.pathMissing)
     const broker = this.opts.broker()
-    if (!broker || !project || isBotHome(projectId)) throw new Error(unavailable)
+    if (!broker || !project || isInternalHome(projectId)) throw new Error(unavailable)
     const text = typeof input.text === 'string' ? input.text.trim() : ''
     const budget = input.budget ?? 50000
     if (input.kind !== 'group' || !text || text.length > 6000 || isCompactCommand(text) || input.tools ||

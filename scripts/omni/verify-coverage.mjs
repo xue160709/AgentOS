@@ -13,7 +13,7 @@ const evidence = folder + run + '.json'
 const initial = prepareAudit()
 const samples = []
 const reports = {}
-const counts = { regression: 79, workspace: 10, decisions: 5, panels: 5, developer: 1 }
+const counts = { regression: 79, workspace: 10, decisions: 5, panels: 6, developer: 1 }
 let production
 for (const [group, expected] of Object.entries(counts)) {
   const label = run + '-' + group

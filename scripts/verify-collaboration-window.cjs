@@ -150,7 +150,7 @@ if (process.env.COLLAB_HEADLESS === '1') {
   })
 }
 process.env.HOME = home
-for (const key of ['CODEX_HOME', 'CLAUDE_CONFIG_DIR', 'DSH_HOME', 'VITE_DEV_SERVER_URL']) delete process.env[key]
+for (const key of ['AGENTOS_HOME', 'CODEX_HOME', 'CLAUDE_CONFIG_DIR', 'DSH_HOME', 'VITE_DEV_SERVER_URL']) delete process.env[key]
 const schemes = [
   {
     scheme: 'agentos-static',
@@ -442,9 +442,9 @@ async function run() {
     ),
   )
   foreign.destroy()
-  assert.ok(existsSync(join(profile, 'thread-collaboration-v1.json')))
+  assert.ok(existsSync(join(home, '.agentos', 'sessions', 'thread-collaboration-v1.json')))
   assert.doesNotMatch(
-    readFileSync(join(profile, 'thread-collaboration-v1.json'), 'utf8'),
+    readFileSync(join(home, '.agentos', 'sessions', 'thread-collaboration-v1.json'), 'utf8'),
     /Original draft|Answer two|original-0/,
   )
   assert.equal(errors.length, 0)

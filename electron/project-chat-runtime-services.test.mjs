@@ -228,6 +228,10 @@ test('AC-PAPP-003 real slash and @agent suggestions follow the thread rather tha
   const { build } = await import('esbuild')
   const { pathToFileURL } = await import('node:url')
   const temp = await realpath(await mkdtemp(resolve(tmpdir(), 'agentos-project-context-')))
+  const home = process.env.AGENTOS_HOME
+  process.env.AGENTOS_HOME = resolve(temp,'empty-profile')
+  t.after(()=>{ if (home===undefined) delete process.env.AGENTOS_HOME
+    else process.env.AGENTOS_HOME=home })
   const originalHome = process.env.HOME
   t.after(async () => {
     if (originalHome === undefined) delete process.env.HOME

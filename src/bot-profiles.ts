@@ -21,7 +21,7 @@ export type BotMemory = {
 }
 export type BotMemoryView = 'general' | 'paused' | `project:${string}`
 export function botMemoryView(projectId?: string): BotMemoryView {
-  return projectId && !isBotHome(projectId) ? `project:${projectId}` : 'general'
+  return projectId && !isInternalHome(projectId) ? `project:${projectId}` : 'general'
 }
 export type BotBinding = {
   active?: BotRef
@@ -46,8 +46,9 @@ export type BotBindInput = {
   modelPick?: ChatModelPick
 }
 export type BotNewInput = { botId: string; title: string; modelPick?: ChatModelPick }
+export type NewGroupHome = { kind:'new-group'; requestId:string; title:string; modelPick:ChatModelPick }
 export type BotLocation = { project: WorkspaceProject; threadId: string }
-export type BotCommand = BotStoreCommand | ({kind:'bind'} & BotBindInput) | ({kind:'new'} & BotNewInput)
+export type BotCommand = BotStoreCommand | NewGroupHome | ({kind:'bind'} & BotBindInput) | ({kind:'new'} & BotNewInput)
 export type BotResponse = {ok:true; value: BotStoreResult & {location?:BotLocation}} | {ok:false; message:string}
 export interface BotBridge {
   invoke(command:BotCommand): Promise<BotResponse>
@@ -58,6 +59,10 @@ export interface BotBridge {
 declare global { interface Window { botProfiles?: BotBridge } }
 
 export const BOT_CHANNEL = 'agentos:bot-profiles'
+export const GROUP_HOME_PREFIX = 'group-home:'
+export function groupHomeId(id:string) { return GROUP_HOME_PREFIX + id }
+export function isGroupHome(projectId?:string) { return !!projectId?.startsWith(GROUP_HOME_PREFIX) }
+export function isInternalHome(projectId?:string) { return isGroupHome(projectId) || isBotHome(projectId) }
 export const BOT_HOME_PREFIX = 'bot-home:'
 export function botHomeId(id: string) { return BOT_HOME_PREFIX + id }
 export function isBotHome(projectId?: string) { return !!projectId?.startsWith(BOT_HOME_PREFIX) }

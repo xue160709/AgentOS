@@ -66,7 +66,7 @@ module.exports = async function checkWriting({mm,tap,see,shown,inPage,fill,expec
   await wait(()=>js('!document.querySelector(".wr-link-form")'),'escape link')
   await pause(120)
   assert.ok(!await inPage('!!document.querySelector(".wr-host-header,.wr-paging,.wr-host-history")'))
-  const withReport = fs.existsSync(join(profile,'project-apps','shared-references','project-storage.json'))
+  const withReport = fs.existsSync(join(profile,'..','home','.agentos','projects','project-apps','shared-references','project-storage.json'))
   if (scope.split(',').includes('reports')) assert.ok(withReport,'report should reach writing')
   if(withReport) {
     await tap(mm('写作素材与引用'))

@@ -13,7 +13,7 @@
  * its own store, so a redacted renderer projection can never be written back.
  */
 
-import { isBotHome } from './bot-profiles'
+import { isInternalHome } from './bot-profiles'
 import { usesBotHomePath } from './project-path'
 import type { ChatWorkspaceState, ProjectHomeViewMode, WorkspaceMetadataState, WorkspaceProject } from './components/types'
 
@@ -87,7 +87,7 @@ function readId(value: unknown, label: string): { ok: true; value: string } | { 
 }
 
 function targetsBotHome(command: { projectId?: unknown; targetProjectId?: unknown }) {
-  return [command.projectId, command.targetProjectId].some(id => typeof id === 'string' && isBotHome(id.trim()))
+  return [command.projectId, command.targetProjectId].some(id => typeof id === 'string' && isInternalHome(id.trim()))
 }
 
 /**
@@ -224,7 +224,7 @@ export function orderedWorkspaceProjectIds(
   projects: readonly WorkspaceProject[],
   persistedOrder: readonly string[],
 ): string[] {
-  const visible = projects.filter(project => !isBotHome(project.id))
+  const visible = projects.filter(project => !isInternalHome(project.id))
   const projectIds = new Set(visible.map((project) => project.id))
   const ordered = persistedOrder.filter((id) => projectIds.has(id))
   const orderedSet = new Set(ordered)
@@ -244,7 +244,7 @@ export function createWorkspaceProject<S extends WorkspaceMetadataState>(
   state: S,
   now: number,
 ): S {
-  if (isBotHome(input.id) || usesBotHomePath(state.projects, input.path) ||
+  if (isInternalHome(input.id) || usesBotHomePath(state.projects, input.path) ||
       state.projects.some((project) => project.id === input.id)) return state
   const project: WorkspaceProject = {
     id: input.id,
@@ -266,7 +266,7 @@ export function createWorkspaceProject<S extends WorkspaceMetadataState>(
 }
 
 export function removeWorkspaceProject<S extends WorkspaceMetadataState>(state: S, projectId: string): S {
-  if (isBotHome(projectId)) return state
+  if (isInternalHome(projectId)) return state
   if (!state.projects.some((project) => project.id === projectId)) return state
   const projects = state.projects.filter((project) => project.id !== projectId)
   const projectHomeViewModes = { ...(state.projectHomeViewModes ?? {}) }
@@ -282,11 +282,11 @@ export function removeWorkspaceProject<S extends WorkspaceMetadataState>(state: 
       (definition) => !removed.has(definition.id) && (definition.owner?.kind !== 'project' || definition.owner.projectId !== projectId),
     ),
     projectHomeViewModes,
-    activeProjectId: state.activeProjectId === projectId ? projects.find(project => !isBotHome(project.id))?.id ?? '' : state.activeProjectId,
+    activeProjectId: state.activeProjectId === projectId ? projects.find(project => !isInternalHome(project.id))?.id ?? '' : state.activeProjectId,
     activeThreadId: state.activeProjectId === projectId ? '' : state.activeThreadId,
     sidebarPrefs: {
       ...state.sidebarPrefs,
-      ...(!projects.some(project => !isBotHome(project.id)) ? { projectsCleared: true } : {}),
+      ...(!projects.some(project => !isInternalHome(project.id)) ? { projectsCleared: true } : {}),
       collapsedProjectIds: state.sidebarPrefs.collapsedProjectIds.filter((id) => id !== projectId),
       projectOrderIds: state.sidebarPrefs.projectOrderIds.filter((id) => id !== projectId),
     },
@@ -299,7 +299,7 @@ export function relocateWorkspaceProject<S extends WorkspaceMetadataState>(
   path: string,
   now: number,
 ): S {
-  if (isBotHome(projectId) || usesBotHomePath(state.projects, path)) return state
+  if (isInternalHome(projectId) || usesBotHomePath(state.projects, path)) return state
   let changed = false
   const projects = state.projects.map((project) => {
     if (project.id !== projectId) return project
@@ -319,7 +319,7 @@ export function setWorkspaceProjectPinned<S extends WorkspaceMetadataState>(
   pinned: boolean,
   now: number,
 ): S {
-  if (isBotHome(projectId)) return state
+  if (isInternalHome(projectId)) return state
   const target = state.projects.find((project) => project.id === projectId)
   if (!target) return state
   if (Boolean(target.pinnedAt) === pinned) return state
@@ -342,7 +342,7 @@ export function reorderWorkspaceProject<S extends WorkspaceMetadataState>(
   targetProjectId: string,
   position: 'before' | 'after',
 ): S {
-  if (isBotHome(projectId) || isBotHome(targetProjectId) || projectId === targetProjectId) return state
+  if (isInternalHome(projectId) || isInternalHome(targetProjectId) || projectId === targetProjectId) return state
   const projectIds = new Set(state.projects.map((project) => project.id))
   if (!projectIds.has(projectId) || !projectIds.has(targetProjectId)) return state
   const currentOrder = orderedWorkspaceProjectIds(state.projects, state.sidebarPrefs.projectOrderIds)
@@ -363,7 +363,7 @@ export function setWorkspacePreferences(
     projectHomeViewModes?: Record<string, ProjectHomeViewMode>
   },
 ): ChatWorkspaceState {
-  const projectIds = new Set(state.projects.filter(project => !isBotHome(project.id)).map((project) => project.id))
+  const projectIds = new Set(state.projects.filter(project => !isInternalHome(project.id)).map((project) => project.id))
   const sidebarPrefs = {
     ...state.sidebarPrefs,
     collapsed: patch.sidebarCollapsed ?? state.sidebarPrefs.collapsed,
@@ -398,7 +398,7 @@ export function applyWorkspaceCommand(
     const space = context.preparedSpace
     if (!space?.folders.length) return invalid('目录尚未验证')
     const projectId = command.projectId ?? context.createProjectId()
-    if (isBotHome(projectId)) return invalid('助手私聊不支持项目管理')
+    if (isInternalHome(projectId)) return invalid('助手私聊不支持项目管理')
     const old = state.projects.find(p => p.id === projectId)
     if (command.projectId && !old) return { ok: false, code: 'project-missing', message: '项目不存在' }
     if (!command.projectId && old) return invalid('项目标识冲突')
@@ -525,7 +525,7 @@ export function workspaceCommandApplied(
     case 'preferences.set': {
       if (command.sidebarCollapsed !== undefined && persisted.sidebarPrefs.collapsed !== command.sidebarCollapsed) return false
       if (command.projectHomeViewModes) {
-        const known = new Set(persisted.projects.filter(project => !isBotHome(project.id)).map((project) => project.id))
+        const known = new Set(persisted.projects.filter(project => !isInternalHome(project.id)).map((project) => project.id))
         for (const [id, mode] of Object.entries(command.projectHomeViewModes)) {
           if (known.has(id) && persisted.projectHomeViewModes?.[id] !== mode) return false
         }

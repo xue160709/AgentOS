@@ -203,7 +203,7 @@ run(async ({ base, profile, write }) => {
   assert.notEqual(second.webContents.session, firstSession)
   record('unmount and remount with fresh browser partition and retained project data')
 
-  const apps = join(profile, 'project-apps')
+  const apps = join(profile,'..','home','.agentos','projects','project-apps')
   const roots = fs.readdirSync(apps).filter(id => fs.existsSync(join(apps, id, 'state.json')))
   assert.equal(roots.length, 1)
   const state = () => JSON.parse(read(join(apps, roots[0], 'state.json')))

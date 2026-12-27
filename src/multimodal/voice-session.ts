@@ -109,7 +109,7 @@ function localFocus() {
 type VoiceOrigin = { id: string; revision: number; scope: string; focus?: object; contextToken?: string; backend?: string }
 
 function navigationSubject(text: string) {
-  return /^(?:(?:请你?|帮我|我想要?|麻烦你?)[，,\s]*)*(?:打开|切换[到至]?|切到|前往|转到|去|来到|进入|回到|返回|带我去|带我到|跳转[到至]|跳到|查看|展开|收起|隐藏|关闭|显示|调出来?|唤起|看看|看一下|看下|(?:open|go to|take me to|switch to|navigate to|show|view|expand|collapse|close|hide|back to|go home)\b)\s*(.*)$/i.exec(text)?.[1]
+  return /^(?:(?:请你?|帮我|我想要?|麻烦你?)[，,\s]*)*(?:打开|切换[到至]?|切到|前往|转到|去|来到|进入|回到|返回[到至]?|退出|带我去|带我到|跳转[到至]|跳到|查看|展开|收起|隐藏|关闭|显示|调出来?|唤起|看看|看一下|看下|(?:open|go to|take me to|switch to|navigate to|show|view|expand|collapse|close|hide|back to|return to|exit|go home)\b)\s*(.*)$/i.exec(text)?.[1]
 }
 
 function isNavigationPhrase(text: string) {
@@ -429,6 +429,9 @@ export class VoiceCommandSession {
     if (id !== this.active) return
     if (resolution.actionId?.startsWith('task-card.') && snapshot.page?.state?.activeViewId !== 'home') {
       return this.fail(id, t('multimodal.taskCardUnavailable'))
+    }
+    if (resolution.actionId === 'settings.leave' && snapshot.page?.state?.activeViewId !== 'settings') {
+      return this.fail(id, t('multimodal.navigationUnavailable'), 'unsupported')
     }
     if (!this.matchesOrigin(api.getSnapshot()) || !allowed(resolution, snapshot) || scopeOf(snapshot, targets) !== scopeOf(api.getSnapshot(), targets)) {
       return this.fail(id, t('multimodal.candidateExpired'))
