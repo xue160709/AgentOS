@@ -25,3 +25,27 @@
 - 分支 feature/weixin 以 origin/main 6c2edf0 为基线。基线实际 333 个原生控件，新增 15 个。分支为 62 个 TSX 文件，348 个原生、66 个自定义交互控件，缺口均为 0。基线的 RecentChats 动态翻译前缀误报单独修复。复用群聊分支 8883e43 的四个 CLI 纯文本调用依赖，没有合入群聊页面。
 - 分支生产构建以隔离目录启动 Electron，模拟微信和系统对话框，观察两个入口共用一次扫码、前进后退、导航隐藏恢复、登录后模型、文件与文本消息、定时汇总设置。没有使用真实微信账号。
 - 分支代码提交 c951f32。node --test --test-concurrency=1 electron/*.test.mjs 共 691/691 通过，无跳过。npm run typecheck、node_modules/.bin/vite build 与 git diff --check 通过。上述均为开发自检。实际账号绑定、跨重启凭证恢复、真实 CLI 对话和手机送达不在本次验证内。
+
+## 微信主 Agent · 2026-12-27
+
+验收使用隔离仓库的固定快照 `c6843539ed9597dee495babf626ef2d87dd8f633`，基线 `4f1a2befd1616fe4cd891917e170b482776d055e`。快照未写入用户分支。场景定义见 [ExampleMapping](ExampleMapping.md)。原先纯文本、手动附件、通知和单选的约束在主 Agent 关闭时保留。
+
+### 开发自检
+
+- `cargo build --offline --locked --manifest-path native/memory/Cargo.toml --bin agentos-memory-desktop` 退出 0。共享标记缺失时不使用搜索结果，私有版本不交给模型。
+- `WX_RENDER_PDF=1 node --test --test-concurrency=3 electron/weixin*.test.mjs electron/library-*.test.mjs electron/project-awareness.test.mjs electron/project-chat-broker.test.mjs electron/project-app-discussion.test.mjs native/memory/tests/desktop.test.mjs` 在允许临时套接字的环境退出 0，198/198。首次受限环境中资料库 CLI 与跨项目通信相关 12 项失败，解除本地套接字限制后复跑通过。
+- 在 `integrations/Video2PDF` 执行 `/opt/homebrew/bin/python3.14 -B -m unittest discover` 退出 0，43/43。工程独立的 .venv-pdf 安装 WeasyPrint 70，环境不入库。
+- 首轮发现口语「我的一个想法」错分为任务及 macOS 临时路径导致技能漏查，修复后对应场景通过。
+
+### 独立验收
+
+- AC-WX-01 至 15 PASS。独立线程在固定快照执行 `WX_RENDER_PDF=1 node --test --test-name-pattern='AC-WX-' electron/weixin-assistant.test.mjs electron/library-service.test.mjs native/memory/tests/desktop.test.mjs` 退出 0，[14 个测试](assistant-evidence/tests.txt)覆盖 15 个场景，零跳过。
+- AC-WX-16 PASS。隔离 Electron 加载实际 WeixinPage、样式及模拟 window.weixin，鼠标点击核对[默认关闭](assistant-evidence/before.png)、[开启](assistant-evidence/after.png)、保留既有 tasks 设置、收件箱按钮请求和再次关闭，退出 0。[交互记录](assistant-evidence/report.json)
+- PDF 用 pdftotext 核对中文正文。视频用生成的 MP4 和本地字幕，替换下载与付费模型，跳过二次视觉校对。网页用模拟 HTTPS 响应与模拟译文。项目 Broker、群聊编排、记忆原生程序、资料库授权、FFmpeg 抽帧和 PDF 导出使用实际实现。
+- 未操作真实微信、线上视频平台或付费账号。未验证真实手机送达、原生分享卡片、登录受限网页、真实模型意图准确率、实际 ASR、Finder 打开或安装发行版。没有修改 newAgentOS 和原 Video2PDF 项目。
+
+- 最终复核：`npm run typecheck`、`node_modules/.bin/vite build`、`git diff --check` 均退出 0。验收快照变更的 52 个文件与当前实现逐字节一致。
+
+### 后续增量 · /new
+
+AC-WX-17、18 为新增开发回归，不计入前述 16 项独立验收。模拟本人手机来信、重复投递、普通与主 Agent 上下文切换、桌面输入、迟到回复和并发视频任务。`WX_RENDER_PDF=1 node --test electron/weixin*.test.mjs` 退出 0，30/30，通过类型检查与 git diff --check。未接真实微信。

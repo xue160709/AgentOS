@@ -5,6 +5,8 @@ use serde_json::{json, Value};
 pub fn lookup(bank: &Store, access: &Access, input: &Value) -> Result<Value> {
     let query = text(input, "query")?.to_lowercase();
     let terms: Vec<_> = query.split_whitespace().collect();
+    // The phone agent is a model caller, never the owner's private desktop search.
+    let assistant = input["sharedOnly"].as_bool().unwrap_or(false);
     let archived = input["includeArchived"].as_bool().unwrap_or(false);
     let since = input["since"].as_i64().unwrap_or_default();
     let mut matches = Vec::new();
@@ -13,6 +15,9 @@ pub fn lookup(bank: &Store, access: &Access, input: &Value) -> Result<Value> {
     let mut collect = |store: &Store, id: Option<&str>| -> Result<bool> {
         let (records, errors) = store.all()?;
         for card in records {
+            if assistant && card.status != "shared" {
+                continue;
+            }
             let is_archived = card.status == "archived";
             if !(matches!(card.status.as_str(), "private" | "shared") || (archived && is_archived))
             {
@@ -27,7 +32,12 @@ pub fn lookup(bank: &Store, access: &Access, input: &Value) -> Result<Value> {
             let note = card.content;
             let title = note.title.to_lowercase();
             let content = format!("{} {} {}", title, note.body, note.project).to_lowercase();
-            if terms.iter().all(|term| content.contains(term)) {
+            if terms.iter().all(|term| content.contains(term))
+                || (assistant && !title.is_empty() && query.contains(&title))
+                || (assistant
+                    && id.is_some()
+                    && matches!(title.as_str(), "项目定位" | "项目职责" | "项目能力"))
+            {
                 let mut hit = json!({
                     "id": card.id, "kind": note.kind, "title": note.title,
                     "snippet": note.body.chars().take(140).collect::<String>(),
@@ -43,6 +53,9 @@ pub fn lookup(bank: &Store, access: &Access, input: &Value) -> Result<Value> {
     };
     match text(input, "source")? {
         "personal" => {
+            if assistant && !access.personal {
+                return Err("个人记忆未授权".into());
+            }
             connected = true;
             partial = collect(bank, None)?;
         }
@@ -67,5 +80,9 @@ pub fn lookup(bank: &Store, access: &Access, input: &Value) -> Result<Value> {
     }
     matches.sort_by_key(|m| std::cmp::Reverse((m.0, m.1, m.2)));
     let items: Vec<_> = matches.into_iter().take(32).map(|m| m.3).collect();
-    Ok(json!({ "items": items, "partial": partial, "connected": connected }))
+    let mut response = json!({ "items": items, "partial": partial, "connected": connected });
+    if assistant {
+        response["sharedOnly"] = json!(true);
+    }
+    Ok(response)
 }

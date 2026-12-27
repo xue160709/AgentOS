@@ -381,6 +381,25 @@ export class MemoryService {
     if (!Array.isArray(grants) || !grants.some((row) => object(row) && row.id === id)) return
     await this.action('memory_access', { id, enabled: false })
   }
+  async assistantRecall(query:string, ids:string[]) {
+    if (process.env.AGENTOS_MEMORY_DISABLED || !query.trim()) return []
+    await this.prepare()
+    const raw = await read(path.join(this.paths.bank, 'agentos.json'))
+    if (!raw) return []
+    const grants = parse(raw)
+    const selected = ids.filter(id=>Array.isArray(grants.projects) && grants.projects.some(p=>object(p) && p.id===id))
+    const search = async (source:'personal'|'project',projectIds:string[]) => {
+      const keywords = query.replace(/^(?:请|帮我|查看|搜索|我的|记忆|查询|[：:\s])+/,'').trim() || query
+      const result = await this.action('memory_search',{source,projectIds,query:keywords.slice(0,512),sharedOnly:true}) as MemoryMatches & {sharedOnly?:boolean}
+      if (!result.sharedOnly) return []
+      return result.items.slice(0,6).map(({title,snippet,scopeId})=>({title,snippet:snippet.slice(0,360),scopeId}))
+    }
+    return (await Promise.all([
+      grants.personal===true ? search('personal',[]) : [],
+      selected.length ? search('project',selected) : [],
+    ])).flat()
+  }
+
   async turn(t: MemoryTurn): Promise<string> {
     const p = this.paths
     if (process.env.AGENTOS_MEMORY_DISABLED || (await this.isolated(t.thread))) return ''
@@ -477,7 +496,7 @@ export class MemoryService {
       if (source === 'project' && (!selected.length || !(await read(path.join(paths.bank, 'agentos.json'))))) {
         return { items: [], partial: false, connected: false } satisfies MemoryMatches
       }
-      input = { source, query: query.trim(), projects: selected, includeArchived: !!includeArchived,
+      input = { source, query: query.trim(), projects: selected, sharedOnly:raw.sharedOnly===true, includeArchived: !!includeArchived,
         since: recentDays ? Date.now() - recentDays * 86_400_000 : 0 }
     }
     if (op === 'memory_access') {

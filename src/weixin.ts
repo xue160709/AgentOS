@@ -1,6 +1,6 @@
 import type { ChatModelPick } from './claude-chat-types'
 
-export type WxPrefs = { tasks?: boolean; questions?: boolean; daily?: boolean; time?: string }
+export type WxPrefs = { assistantMode?: boolean; tasks?: boolean; questions?: boolean; daily?: boolean; time?: string }
 export type WxFile = { id: string; name: string }
 export type WxLine = { role: 'phone' | 'desktop' | 'assistant' | 'outbound' | 'notice'; files?: WxFile[]; text: string; failed?: 'delivery' | 'model' }
 export type WxState = {
@@ -14,7 +14,7 @@ export type WxState = {
   busy?: boolean
   lines: WxLine[]
 }
-export type WxAction = { type: 'read' | 'login' | 'refresh' | 'logout' } |
+export type WxAction = { type: 'inbox' | 'read' | 'login' | 'refresh' | 'logout' } |
   { type: 'push'; text: string } | { type: 'files' | 'screenshot' } |
   { type: 'save'; id: string } | { type: 'prefs'; prefs: WxPrefs } |
   { type: 'model'; pick?: ChatModelPick } | { type: 'pin' | 'send'; text: string }

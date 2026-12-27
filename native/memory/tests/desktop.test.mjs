@@ -912,3 +912,19 @@ test('migration rejects links without creating a partial bank', {skip:process.pl
   assert.match(cli(['init'],undefined,undefined,false), /链接/)
   assert.equal(existsSync(paths.bank),false)
 })
+
+test('AC-WX-13: assistant recall returns only confirmed shared revisions for authorized roots', async t=>{
+  const {service,enable,change,projects}=fixture(t)
+  await enable()
+  await enable('A')
+  const content={kind:'note',title:'微信记录',body:'公开约定',project:''}
+  await change('create',{},{content,shared:true})
+  await change('create',{scopeId:'A'},{content:{...content,body:'项目约定'},shared:true})
+  await change('create',{scopeId:'A'},{content:{...content,body:'仅本人'},shared:false})
+  const read=()=>service.assistantRecall('我的记忆 微信记录',['A','B'])
+  assert.deepEqual((await read()).map(r=>r.snippet).sort(),['公开约定','项目约定'].sort())
+  await enable('',false)
+  assert.deepEqual((await read()).map(r=>r.snippet),['项目约定'])
+  projects[0].root=projects[1].root
+  assert.deepEqual(await read(),[])
+})

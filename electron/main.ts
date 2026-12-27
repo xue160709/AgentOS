@@ -1,5 +1,6 @@
 import { prepareAgentHome, type AgentHome } from './agent-home'
-import { privateDirectory, selectAgentHome, startupHome } from './agent-home-paths'
+import { workspaceAssistant } from './weixin/workspace'
+import { agentHome, privateDirectory, selectAgentHome, startupHome } from './agent-home-paths'
 import { installHomeSkills } from './home-skills'
 import { GroupHomes } from './group-homes'
 import { projectAwareness } from './project-awareness'
@@ -2105,6 +2106,17 @@ if (gotSingleInstanceLock) {
     }
     desktopPreferencesStore = new DesktopPreferencesStore(userDataPath)
     const weixin = new WeixinService({
+      assistant: workspaceAssistant({
+        home:agentHome(), engine:path.join(resources,'integrations','Video2PDF'),
+        workspace:()=>chatWorkspaceStore?.current() ?? chatWorkspaceStore?.read(),
+        broker:()=>projectChatBroker, library:()=>library, memory:()=>agentMemory,
+        bots:()=>botStore.list(), getBot:id=>botStore.get(id), collaboration:collaborationService,
+        model:root=>resolveEffectiveModelPick(getClaudeAgentSettingsStore().getSnapshot().settings,
+          getAgentModeSettingsStore().getProjectModelPick(root),
+          withCliInstallationStatus(getAgentBackendSettingsStore().load({forEditing:true}))),
+        valid:modelPick=>!preflightChat({modelPick,text:'discussion'}),
+        turn:request=>textTurn(getClaudeAgentRunner().getRegistry(),r=>activityService().record(r),request),
+      }),
       ...encryptedAccount(path.join(userDataPath, 'weixin.bin')),
       choose: (screen, signal) => chooseFiles(win!, screen, signal),
       saveFile: (name, read, signal) => saveFile(win!, name, read, signal),
@@ -2134,6 +2146,13 @@ if (gotSingleInstanceLock) {
     app.once('before-quit', () => weixin.stop())
     ipcMain.handle('weixin:action', (event, action) => {
       if (!win || win.isDestroyed() || event.sender !== win.webContents || event.senderFrame !== win.webContents.mainFrame) throw Error('Denied')
+      if (action?.type === 'inbox') {
+        const folder = privateDirectory(path.join(agentHome(),'微信收件箱'))
+        return shell.openPath(folder).then(error => {
+          if (error) throw Error('inbox')
+          return weixin.handle({type:'read'})
+        })
+      }
       return weixin.handle(action)
     })
     claudeAgentSettingsStore = new ClaudeAgentSettingsStore(userDataPath, {

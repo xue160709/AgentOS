@@ -1,0 +1,28 @@
+*{box-sizing:border-box}
+body{margin:0;background:#f4f5f0;color:#152f34;font:16px/1.75 -apple-system,"PingFang SC",sans-serif}
+main{width:min(880px,94%);margin:27px auto 70px;overflow-wrap:anywhere}
+.intro{border-top:6px solid #156a61;padding:26px 12px 10px}
+details{margin:16px 0 8px;padding:10px 16px;border-left:3px solid #97b7b0;background:#eaf0eb;font-size:15px}
+summary{cursor:pointer;color:#185c55}
+.description{white-space:pre-wrap}
+h1{font:700 clamp(23px,4vw,34px)/1.4 "Songti SC",serif;margin:.35em 0}
+small,footer{color:#53686c;font-size:14px}
+nav{position:sticky;top:0;z-index:2;background:#f4f5f0;padding:12px 0;display:flex;gap:6px;flex-wrap:wrap;border-bottom:1px solid #d6dfde}
+button{border:1px solid #c4d3d0;background:white;border-radius:5px;padding:7px 12px;cursor:pointer;color:#175b55;font-size:14px}
+button[aria-pressed=true]{background:#155a53;color:white;border-color:#155a53}
+input{flex:1;min-width:172px;color:#152f34;background:#fff;border:1px solid #bbcfca;border-radius:5px;padding:8px 12px;font-size:14px}
+article{background:white;border:1px solid #d6dfde;border-radius:8px;margin:16px 0;padding:clamp(15px,4vw,32px);scroll-margin:115px}
+header{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+a{color:#0f675e;text-decoration:none;font:600 16px monospace}
+dl{display:grid;grid-template-columns:56px 1fr;row-gap:10px}
+dt{color:#617478;font-size:14px}
+dd{margin:0}
+dd:last-child{color:#0a5b50;font-weight:600}
+section{border-top:1px solid #deebe9;padding:16px 0 6px}
+section p{margin:5px 0}
+span{background:#e6f4ef;color:#165c51;font-size:13px;padding:5px 8px;border-radius:5px;margin-right:5px}
+span.check{background:#fff0d6;color:#77450b}
+span.manual,span.protected{background:#ecf0fa;color:#304e7a}
+img{display:block;max-width:100%;margin:12px auto;border-radius:4px}
+footer{text-align:center;margin:30px auto}
+@media print{nav{display:none}article{break-inside:avoid}}

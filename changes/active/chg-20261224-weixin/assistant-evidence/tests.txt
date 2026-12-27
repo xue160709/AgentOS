@@ -1,0 +1,22 @@
+✔ AC-WX-09 · global WeChat library access excludes manual and project-only groups, rechecks revocation (337.794042ms)
+✔ AC-WX-01/02 · owner poll, replay, active video, concurrent note, progress, PDF upload and original context (128.200125ms)
+✔ AC-WX-03 · independent quote, idea linked to project, no execution, offline history (32.938334ms)
+✔ AC-WX-04 · real broker accepts only confirmed target, only final result delivered, single use (525.420166ms)
+✔ AC-WX-05 · real moderated discussion with fixture model returns public conclusion only (70.384167ms)
+✔ AC-WX-06 · skill and memory routing, target replacement and cancellation fail closed (11.493ms)
+✔ AC-WX-07 · article text excludes navigation and scripts, refuses non-public hosts (8.502542ms)
+✔ AC-WX-08 · real bundled PDF renderer and isolated output (2443.494459ms)
+✔ AC-WX-10 · interrupted delivery retries only generated PDF, no repeated conversion (10.270541ms)
+✔ AC-WX-11 · disable discards late delivery and blocks quoted instructions (1.97525ms)
+✔ AC-WX-12 · synthetic MP4 through bundled pipeline, offline downloader and model, real frames and PDF (4168.841209ms)
+✔ AC-WX-14 · composite research queries only the selected library after confirmation (4.221208ms)
+✔ AC-WX-15 · offline HTTPS article capture and translated PDF, including text after URL (3857.542625ms)
+✔ AC-WX-13: assistant recall returns only confirmed shared revisions for authorized roots (698.44525ms)
+ℹ tests 14
+ℹ suites 0
+ℹ pass 14
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 11820.286792

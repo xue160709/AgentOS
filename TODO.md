@@ -129,7 +129,7 @@
 
 - [x] 四工具列表直显连接与账号状态、Codex 与 Antigravity 型号发现。独立验收通过。[界面](changes/archive/2026/chg-20261224-cli-account/view.html) · [验收](changes/archive/2026/chg-20261224-cli-account/verification.md)
 
-- [~] [微信聊天](changes/active/chg-20261224-weixin/TODO.md) 全局扫码、当前 CLI 对话、主动发文字与附件、任务通知、日报和单选答题已自检。6 项回归已修复，微信分支 691 项通过，待真实账号联调。
+- [~] [微信聊天](changes/active/chg-20261224-weixin/TODO.md) 微信主 Agent 已接项目、共享记忆、授权资料、任务与群聊，内置 Video2PDF。[16 项独立模拟验收通过](changes/active/chg-20261224-weixin/verification.md)，待真实账号联调。
 
 - [x] 四工具多版本发现、原渠道更新与下载恢复。5 项独立验收通过。[界面](changes/archive/2026/chg-20261224-cli-discovery/view.html) · [验收](changes/archive/2026/chg-20261224-cli-discovery/verification.md)
 

@@ -1,0 +1,25 @@
+@page {size:A4; margin:20mm 21mm;
+ @bottom-left {content:"阅读笔记";font:9pt "PingFang SC",sans-serif;color:#50847e}
+ @bottom-right {content:counter(page);font:10pt monospace;color:#50847e}}
+body{max-width:168mm;margin:auto;font:12pt/1.85 "PingFang SC","Heiti SC",sans-serif;color:#192f39;overflow-wrap:anywhere}
+header{border-top:5pt solid #18685f;padding-top:6mm;color:#18685f;font:bold 10pt monospace;letter-spacing:2px}
+h1,h2,h3,h4{font-family:"Songti SC",serif;line-height:1.35;break-after:avoid}
+h1{font-size:26pt;margin:6mm 0 4mm}
+h2{font-size:19pt;margin:8mm 0 4mm}
+a,.time,strong{color:#18685f;text-decoration:none}
+.time{font:10pt monospace}
+img{display:block;max-width:100%;max-height:138mm;object-fit:contain;margin:auto}
+p{margin:3mm 0;orphans:2;widows:2}
+li{margin:1mm 0;break-inside:avoid}
+li a{font-size:11pt}
+table{border-collapse:collapse;width:100%;font-size:10pt}
+th,td{border:1px solid #c0d3cf;text-align:left;padding:1.5mm}
+th{background:#edf6f3}
+tr{break-inside:avoid}
+pre{white-space:pre-wrap;font-size:10pt}
+blockquote{border-left:3px solid #18685f;margin-left:0;padding-left:5mm}
+.brief h1{font-size:22pt;margin:3mm 0}
+.brief h2{font-size:16pt;margin:5mm 0 3mm}
+.brief{font-size:11pt;line-height:1.65}
+.brief img{max-height:57mm}
+@media screen{body{padding:3vw}}

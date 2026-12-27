@@ -1,4 +1,7 @@
 import test from 'node:test'
+import { mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import assert from 'node:assert/strict'
 import { buildSync } from 'esbuild'
 import { setTimeout as delay } from 'node:timers/promises'
@@ -381,4 +384,73 @@ test('dynamic WeChat labels resolve in Chinese and English', async () => {
     const { wx } = JSON.parse(await readFile(new URL('../src/locales/'+locale+'.json', import.meta.url),'utf8'))
     for (const key of labels) assert.ok(wx[key]?.trim(), locale+'.wx.'+key)
   }
+})
+
+test('AC-WX-17 · /new starts a fresh chat without sending the command to a model or erasing visible history', async t=>{
+  const prompts=[], sent=[]
+  const line=(id,text)=>({...msg,message_id:id,context_token:id,item_list:[{type:1,text_item:{text}}]})
+  const reset=line('reset','  /new  ')
+  let batch=[line('before','上一段'),reset,reset,line('after','新话题'),line('more','介绍 /new 命令')]
+  const f=fixture(t,async(url,opts)=>{
+    if(url.endsWith('getconfig'))return json({})
+    if(url.endsWith('sendmessage')){sent.push(JSON.parse(opts.body).msg);return json({ret:0})}
+    if(!batch)return pending(opts.signal)
+    const msgs=batch;batch=null;return json({msgs})
+  },account(),async(_,prompt)=>{prompts.push(prompt);return '答复'+prompts.length})
+  f.action('read')
+  await until(()=>sent.length===4)
+  assert.deepEqual(prompts,['User: 上一段','User: 新话题','User: 新话题\nAssistant: 答复2\nUser: 介绍 /new 命令'])
+  assert.equal(sent[1].context_token,'reset')
+  assert.match(sent[1].item_list[0].text_item.text,/已新建对话/)
+  assert.ok(f.action('read').lines.some(l=>l.text==='上一段'))
+  f.action('send',{text:'/new'})
+  f.action('send',{text:'桌面新话题'})
+  await until(()=>prompts.length===4)
+  assert.equal(prompts.at(-1),'User: 桌面新话题')
+  assert.equal(sent.length,4)
+})
+
+test('AC-WX-18 · assistant phone /new isolates late chat answers and keeps a running task',async t=>{
+  const sent=[],history=[]
+  let deliver,finishChat,finishVideo
+  const home=await mkdtemp(join(tmpdir(),'wx-new-'))
+  t.after(()=>rm(home,{recursive:true,force:true}))
+  const assistant={home,projects:()=>[],catalog:async()=>'',link:()=>new Promise(r=>finishVideo=r)}
+  const f=fixture(t,async(url,opts)=>{
+    if(url.endsWith('sendmessage')){sent.push(JSON.parse(opts.body).msg.item_list[0].text_item.text);return json({ret:0})}
+    if(url.endsWith('getupdates'))return new Promise((resolve,reject)=>{
+      deliver=resolve
+      opts.signal.addEventListener('abort',()=>reject(opts.signal.reason),{once:true})
+    })
+    return pending(opts.signal)
+  },{...account(),prefs:{assistantMode:true}},async(_,prompt)=>{
+    if(prompt.startsWith('只分类'))return '{"kind":"chat"}'
+    const input=JSON.parse(prompt.slice(prompt.indexOf('{')))
+    history.push(input.history)
+    if(input.text==='慢回复')return new Promise(r=>finishChat=r)
+    return '答复'+input.text
+  },{assistant})
+  f.action('read')
+  let seq=0
+  async function phone(text){
+    await until(()=>!!deliver)
+    const respond=deliver;deliver=undefined
+    respond(json({msgs:[{...msg,message_id:String(++seq),item_list:[{type:1,text_item:{text}}]}]}))
+  }
+  await phone('旧话题')
+  await until(()=>sent.some(s=>s.includes('答复旧话题')))
+  await phone('慢回复')
+  await until(()=>!!finishChat)
+  await phone('https://youtu.be/test')
+  await until(()=>!!finishVideo)
+  await phone('/new')
+  await until(()=>sent.some(s=>s.includes('已新建对话')))
+  finishChat('不应串入新对话')
+  finishVideo({text:'视频任务完成'})
+  await until(()=>sent.some(s=>s.includes('视频任务完成')))
+  await phone('新话题')
+  await until(()=>sent.some(s=>s.includes('答复新话题')))
+  assert.deepEqual(history,[[],['旧话题','答复旧话题'],[]])
+  assert.doesNotMatch(sent.join(''),/不应串入新对话/)
+  assert.equal(f.saved().jobs.length,4)
 })

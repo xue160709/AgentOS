@@ -99,7 +99,7 @@ export function WeixinPage({ settings = false }: { settings?: boolean }) {
       {online && <section className="settings-section">
         <h2 className="settings-section-heading">{t('wx.pushSettings')}</h2>
         <div className="settings-group">
-          {(['tasks','questions','daily'] as const).map(key => <label key={key} className="settings-switch-row">
+          {(['assistantMode','tasks','questions','daily'] as const).map(key => <label key={key} className="settings-switch-row">
             <span className="settings-field-row__meta"><span className="settings-field-row__label">{t(`wx.${key}`)}</span>
               <span className="settings-field-row__hint">{t(`wx.${key}Hint`)}</span></span>
             <span className="settings-switch-control">
@@ -114,6 +114,7 @@ export function WeixinPage({ settings = false }: { settings?: boolean }) {
             }} />
           </label>}
         </div>
+        <button type="button" className="btn btn-ghost" data-mm-label={t('wx.inbox')} onClick={()=>void act({type:'inbox'})}>{t('wx.inbox')}</button>
         {feedback}
         <p className="settings-lede">{t('wx.limit')}</p>
       </section>}

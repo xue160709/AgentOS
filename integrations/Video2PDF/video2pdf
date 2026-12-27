@@ -1,0 +1,6 @@
+#!/bin/sh
+python=python3
+if [ -z "$VIRTUAL_ENV" ] && [ -x /opt/homebrew/bin/python3.14 ]; then
+    python=/opt/homebrew/bin/python3.14
+fi
+exec "$python" "$(dirname "$0")/pipeline.py" "$@"

@@ -236,6 +236,22 @@ export class LibraryService {
     return projectKey(p)
   }
 
+  // No implicit project or manual references for a global owner query.
+  async sharedTurn(prompt:string, signal:AbortSignal) {
+    if (signal.aborted || declinesLibrary(prompt)) return
+    const catalog = await this.catalog()
+    if (!catalog.enabled) return
+    const revision = this.store.accessRevision
+    return beginConsultation({projectId:'',cwd:'',backend:'codex',thread:'weixin',request:'lookup',prompt,signal},
+      {...catalog,groups:catalog.groups.filter(g=>g.access==='all')}, '', {
+        check: async () => {
+          if (signal.aborted || this.closed || revision !== this.store.accessRevision) throw denied()
+        },
+        active:this.active, load:doc=>this.load(doc),
+        rank:(docs,q,limit)=>this.index?.rank(docs,q,limit) ?? Promise.resolve([]),
+      })
+  }
+
   async turn(input: Parameters<LibraryTurn>[0]) {
     if (input.signal.aborted || declinesLibrary(input.prompt)) return
     // 包括首次扫盘与权限核验。慢磁盘不能让普通聊天一直等待，超时后作废迟到的查阅请求。

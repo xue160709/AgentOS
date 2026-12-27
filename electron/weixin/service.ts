@@ -1,4 +1,5 @@
-import { randomUUID } from 'node:crypto'
+import { Assistant, type AssistantHost, type History } from './assistant'
+import { createHash, randomUUID } from 'node:crypto'
 import { setTimeout as delay } from 'node:timers/promises'
 import type { ChatModelPick } from '../../src/claude-chat-types'
 import type { WxAction, WxLine, WxState } from '../../src/weixin'
@@ -10,8 +11,9 @@ import { apiGetFetch, getConfig, sendTyping, apiPostFetch, getUpdates, sendMessa
 import { MessageItemType, MessageState, MessageType, type WeixinMessage } from './tencent/types'
 
 const origin = 'https://ilinkai.weixin.qq.com'
-export type Account = NoticeData & { context?: string; baseUrl: string; token: string; owner: string; cursor: string; seen: string[] }
+export type Account = NoticeData & History & { assistantHome?: string; context?: string; baseUrl: string; token: string; owner: string; cursor: string; seen: string[] }
 type Host = {
+  assistant?: AssistantHost
   choose?(screenshot: boolean, signal: AbortSignal): Promise<SelectedFile[]>
   saveFile?(name: string, read: () => Promise<Buffer>, signal: AbortSignal): Promise<boolean>
   respond?(input: AnswerProjectPromptInput, signal: AbortSignal): Promise<boolean>
@@ -36,6 +38,8 @@ export class WeixinService {
   private code = ''
   private queue = Promise.resolve()
   private preferred?: ChatModelPick
+  private assistant?: Assistant
+  private conversationStart?: WxLine
   private account?: Account
   private attachments = new Map<string, Attachment>()
   private timer?: NodeJS.Timeout
@@ -51,6 +55,9 @@ export class WeixinService {
   }
 
   stop() {
+    this.assistant?.stop()
+    this.assistant = undefined
+    this.conversationStart = undefined
     this.notices?.clearQuestions()
     clearInterval(this.timer)
     this.notices = undefined
@@ -84,10 +91,13 @@ export class WeixinService {
         const account = this.account
         if (!account) throw Error()
         const { tasks, daily, questions, time } = action.prefs
-        const next = { tasks: tasks === true, daily: daily === true, questions: questions === true,
+        const next = { assistantMode: action.prefs.assistantMode === true, tasks: tasks === true, daily: daily === true, questions: questions === true,
           time: time && /^([01]\d|2[0-3]):[0-5]\d$/.test(time) ? time : '20:00' }
-        this.host.save({ ...account, prefs: next })
+        const assistantHome = this.assistantHome()
+        this.host.save({ ...account, assistantHome, prefs: next })
+        account.assistantHome = assistantHome
         account.prefs = next
+        this.configureAssistant(account)
         if (!next.questions) this.notices?.clearQuestions()
         this.update({ prefs: next, feedback: undefined })
         break
@@ -173,9 +183,31 @@ export class WeixinService {
     } catch { if (!signal.aborted) this.update({ status: 'error', qr: undefined }) }
   }
 
+  private assistantHome() {
+    const home = this.host.assistant?.home
+    return home && createHash('sha256').update(home).digest('hex')
+  }
+
+  private configureAssistant(account: Account) {
+    if (!account.prefs?.assistantMode) {
+      this.assistant?.stop()
+      this.assistant = undefined
+    } else if (this.host.assistant) {
+      this.assistant ??= new Assistant(this.host.assistant, account, () => {
+        if (this.account !== account) throw Error('expired')
+        this.host.save(account)
+      })
+    }
+  }
+
   private connect(account: Account) {
     account.baseUrl = trustedOrigin(account.baseUrl)
+    if (account.assistantHome && account.assistantHome !== this.assistantHome()) {
+      account.prefs = {...account.prefs,assistantMode:false}
+      delete account.jobs
+    }
     this.account = account
+    this.configureAssistant(account)
     this.code = ''
     this.update({ status: 'online', qr: undefined, canPush: !!account.context, prefs: account.prefs ?? {}, feedback: undefined })
     const signal = this.controller.signal
@@ -326,6 +358,17 @@ export class WeixinService {
     const preferred = this.preferred
     this.queue = this.queue.then(async () => {
       if (signal.aborted) return
+      if (text === '/new' && !files?.length) {
+        this.assistant?.newConversation()
+        const notice: WxLine = { role: 'notice', text: '已新建对话。之前的聊天不会带入，已启动的任务继续运行。' }
+        this.conversationStart = notice
+        if (context) {
+          try { await this.serial(() => this.pushText(account, notice.text, signal, context)) }
+          catch { notice.failed = 'delivery' }
+        }
+        if (!signal.aborted) this.append(notice)
+        return
+      }
       const choice = context ? await this.notices?.respond(text) : undefined
       if (signal.aborted) return
       if (choice) {
@@ -335,13 +378,42 @@ export class WeixinService {
         return
       }
       this.append({ role: context ? 'phone' : 'desktop', text, files })
+      const assistant = this.assistant
+      if (context && assistant) {
+        const ask = async (prompt:string, current:AbortSignal) => {
+          const pick = this.host.resolve(preferred)
+          if (!pick) throw Error('model')
+          return this.host.answer(pick,prompt,current)
+        }
+        const delivery = AbortSignal.any([signal,assistant.signal])
+        void assistant.receive(text,ask,(result,file)=>this.serial(async ()=>{
+          const check = () => {
+            if (signal.aborted || this.assistant !== assistant || account !== this.account) throw Error('expired')
+          }
+          check()
+          if (file) {
+            const item = await upload(file,account.owner,{baseUrl:account.baseUrl,token:account.token,abortSignal:delivery})
+            check()
+            await this.post(account,item,delivery,context)
+            check()
+            this.append({role:'outbound',text:file.name})
+          }
+          await this.pushText(account,result,delivery,context)
+          check()
+          this.append({role:'notice',text:result})
+        })).catch(()=>{if (this.assistant === assistant) this.update({feedback:'failure'})})
+        return
+      }
       this.update({ busy:true })
       const reply: WxLine = { role:'assistant', text:'' }
       const typing = context ? this.typing(account, context, signal).catch(()=>undefined) : undefined
       try {
         const pick = this.host.resolve(preferred)
         if (!pick) throw Error()
-        const prompt = this.state.lines.filter(m => !m.failed && m.text && m.role !== 'notice' && m.role !== 'outbound')
+        // Keep the visible transcript and attachment handles. Once the divider scrolls
+        // out of the bounded log, every remaining line belongs to the current chat.
+        const start = this.conversationStart ? this.state.lines.lastIndexOf(this.conversationStart) + 1 : 0
+        const prompt = this.state.lines.slice(start).filter(m => !m.failed && m.text && m.role !== 'notice' && m.role !== 'outbound')
           .slice(-15).map(m => (m.role === 'assistant' ? 'Assistant: ' : 'User: ') + m.text).join('\n').slice(-24000)
         reply.text = await this.host.answer(pick, prompt, signal)
         if (!reply.text.trim()) throw Error()
