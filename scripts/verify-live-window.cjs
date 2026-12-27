@@ -35,6 +35,16 @@ exports.bindChat = ({ ipcMain, channel, chat, getWorkspace, routeGeneration, pub
   return content => { assert.ok(complete, 'expected submission via Project Chat'); complete(content) }
 }
 
+// Pause one IPC path without slowing the network, the window or the audio clock.
+function pausePoint() {
+  let pending, resume
+  return {
+    hold() { pending = new Promise(resolve => { resume = resolve }) },
+    release() { resume(); pending = undefined },
+    wait() { return pending },
+  }
+}
+
 exports.fixture = ({ load, profile, adapter, events, gate, speech, commands, main, panel, renderer }) => {
   const { LiveController } = load('electron/live/controller.ts')
   const { LiveKeyStore } = load('electron/live/key-store.ts')
@@ -45,6 +55,7 @@ exports.fixture = ({ load, profile, adapter, events, gate, speech, commands, mai
     encryptString: s => Buffer.from(s).reverse(), decryptString: b => Buffer.from(b).reverse().toString(),
   })
   const sockets = []
+  const dispatch = pausePoint()
   const controller = new LiveController(keys, {
     busy: () => speech.occupied,
     emit: e => { if (!panel()?.isDestroyed()) panel().webContents.send(events.onGeminiLiveEvent, e) },
@@ -52,7 +63,10 @@ exports.fixture = ({ load, profile, adapter, events, gate, speech, commands, mai
     submit: request => {
       if (!gate.begin(request.id, request.mode === 'command' ? { utterance: request.utterance, verbatim: false } : undefined)) return false
       commands.push(request)
-      main().webContents.send(events.onVoiceCommandRequest, request)
+      const send = () => main().webContents.send(events.onVoiceCommandRequest, request)
+      const barrier = dispatch.wait()
+      if (barrier) void barrier.then(send)
+      else send()
       return true
     },
     abandon: id => gate.abandonDecision(id),
@@ -88,8 +102,16 @@ exports.fixture = ({ load, profile, adapter, events, gate, speech, commands, mai
       main().webContents.send(events.onGeminiLiveRequest, { type: 'settings' })
     },
   }))
+  // 只延迟回执，隔离桌面 IPC 拥堵与 Gemini 服务断线。
+  const sendAudio = adapter.sendGeminiLiveAudio
+  const audioAck = pausePoint()
+  adapter.sendGeminiLiveAudio = (...args) => { sendAudio(...args); return audioAck.wait() }
   const web = { opens: 0, closes: 0, visible: false }
   adapter.projectApp = (_, command) => {
+    if (command.op === 'pages.list') return { ok: true, value: [{
+      owner: 'p1', key: 'page:retained', id: 'retained', name: '后台页面', root: 'retained',
+      disabled: false, external: false, version: '1',
+    }] }
     if (command.op === 'open') {
       web.opens++
       return { ok: true, mount: { session: 'fixture-web', manifest: { api: 2, mode: 'web', permissions: [] } } }
@@ -101,10 +123,10 @@ exports.fixture = ({ load, profile, adapter, events, gate, speech, commands, mai
     }
     return { ok: true }
   }
-  return { file, sockets, controller, web }
+  return { file, sockets, controller, web, audioAck, dispatch }
 }
 
-exports.verify = async ({ main, voice, js, value, count, body, click, setValue, capture, until, wait, pass, chat, commands, liveFixture, empty }) => {
+exports.verify = async ({ main, voice, js, value, count, body, click, setValue, capture, until, wait, pass, chat, commands, prompts, liveFixture, empty }) => {
   const { sockets, controller, file } = liveFixture
   // The start button is already mounted while the local key check is pending.
   const tap = name => click(voice, selector(name) + (name === 'live-start' ? ':enabled' : ''))
@@ -225,30 +247,72 @@ exports.verify = async ({ main, voice, js, value, count, body, click, setValue, 
   const { web } = liveFixture
   await until(() => web.visible, 'project web surface')
   const original = { ...web }
-  for (const [id, text, hash, panel] of [
-    ['settings', '打开设置页', '#settings/general', '#panel-settings [data-testid="settings-model-provider-list"]'],
-    ['library', '打开资料库。', '#library', '[data-testid="library-page"] .lib-layout'],
-  ]) {
+  const initialPrompts = prompts.length
+  const navigate = async (id, text, hash, panel) => {
+    const before = commands.length
+    const start = performance.now()
     session.tool('execute_ui_command', id, text)
     await until(() => session.reply(id), id + ' automatic UI receipt')
-    assert.equal(session.reply(id).status, 'success', JSON.stringify(session.reply(id)))
+    const reply = session.reply(id)
+    console.log('Live navigation', id, reply.status, Math.round(performance.now() - start), 'ms')
+    assert.equal(reply.status, 'success', id + ' ' + JSON.stringify(reply))
+    assert.equal(commands.length, before + 1)
+    assert.equal(prompts.length, initialPrompts, id + ' must not launch a second model')
     assert.equal(await js(main, 'location.hash'), hash)
     assert.ok(await count(main, panel))
-    await until(() => !web.visible, 'web surface hidden')
-    assert.equal(web.closes, original.closes)
     assert.equal(await count(voice, selector('live-review')), 0)
   }
-  pass('Live opens settings and library without a confirmation click')
-  await js(main, 'location.hash = "home"')
-  await until(async () => !(await count(main, '[data-testid="library-page"]')), 'return from library')
-  await until(() => web.visible, 'same web surface restored')
-  assert.deepEqual(web, original)
+  const settingsPanel = '#panel-settings [data-testid="settings-model-provider-list"]'
+  for (const [id, text, hash, panel, back] of [
+    ['settings', '打开设置页', '#settings/general', settingsPanel, '返回到首页。'],
+    ['models', '打开模型与工具', '#settings/general', settingsPanel, '返回应用。'],
+    ['docs', '打开文档', '#docs', '#panel-docs', '回到首页'],
+    ['memory', '打开记忆', '#memory', '[data-testid="memory-page"]', '回到首页'],
+    ['library', '打开资料库。', '#library', '[data-testid="library-page"] .lib-layout', '回到首页'],
+  ]) {
+    await navigate(id, text, hash, panel)
+    await until(() => !web.visible, 'web surface hidden')
+    assert.equal(web.closes, original.closes)
+    await navigate(id + '-return', back, '', '.project-app-home__web[data-state="ready"]')
+    await until(() => web.visible, 'same web surface restored')
+    assert.deepEqual(web, original)
+  }
+  pass('Live returns from settings and library to the same project page without a second model or a remount')
+  await click(main, '[data-testid="page-plugin-retained"]')
+  await until(() => web.opens > original.opens && web.visible, 'other page already active')
+  const retained = { ...web }
+  await navigate('cover', '打开设置', '#settings/general', settingsPanel)
+  await navigate('uncover', '返回到首页。', '', '.project-app-home__web[data-state="ready"]')
+  await until(() => web.visible, 'same underlying page visible')
+  assert.deepEqual(web, retained)
+  assert.ok(await count(main, '[data-testid="page-plugin-retained"][aria-current="page"]'))
   await js(main, 'Array.from(document.querySelectorAll(".app-thread-select")).find(button => button.innerText.includes("日报")).click()')
-  await until(() => web.closes > original.closes, 'leave project web surface')
+  await until(() => web.closes > retained.closes, 'leave project web surface')
   await wait(350)
+  await navigate('chat-settings', '打开设置', '#settings/general', settingsPanel)
+  await navigate('chat-return', '返回应用', '', '#panel-home:not([hidden])')
+  assert.match(await js(main, 'document.querySelector(".app-thread-row.is-active .app-thread-select").innerText'), /日报/)
+  assert.equal(chat.length, 0)
+  pass('Live restores a retained page or a chat without selecting another target')
+  await wait(350)
+  liveFixture.dispatch.hold()
+  session.receive({ serverContent: { inputTranscription: { text: '收起侧栏。' } } })
   session.tool('execute_ui_command', 'sidebar', '收起侧栏')
+  await until(async () => (await body(voice)).includes('等待主窗口回复'), 'inline wait status')
+  assert.match(await js(voice, 'document.querySelector("[data-testid=live-input-caption]").innerText'), /收起侧栏/)
+  assert.equal(await count(voice, '.live-dots'), 1)
+  await setValue(voice, selector('live-text'), '下一句草稿')
+  assert.equal(await count(voice, 'form button[type=submit]:disabled'), 1)
+  await js(voice, 'document.querySelector("form").requestSubmit()')
+  await capture(voice, '06-waiting')
+  liveFixture.dispatch.release()
   await until(() => session.reply('sidebar'), 'UI receipt')
   assert.equal(session.reply('sidebar').status, 'success')
+  await until(() => count(voice, 'form button[type=submit]:enabled'), 'next message enabled after receipt')
+  assert.equal(await value(voice, selector('live-text')), '下一句草稿')
+  assert.equal(session.sent.some(msg => msg.realtimeInput?.text === '下一句草稿'), false)
+  await setValue(voice, selector('live-text'), '')
+  pass('Live keeps the caption, waveform and unsent draft during a delayed UI command')
   await until(() => count(main, '.is-sidebar-collapsed'), 'side bar collapsed')
   await wait(650) // 持久化侧栏偏好后再捕获下一次命令的页面版本。
   session.tool('dispatch_agent_task', 'stale', '这条不能执行')
@@ -316,6 +380,23 @@ exports.verify = async ({ main, voice, js, value, count, body, click, setValue, 
   await tracksStopped()
   await tap('live-start')
   await ready()
+  const slow = sockets.at(-1)
+  const firstFrame = slow.audioCount()
+  liveFixture.audioAck.hold()
+  await until(() => slow.audioCount() >= firstFrame + 12 || !controller.active, 'delayed audio IPC')
+  await wait(320)
+  assert.equal(slow.audioCount(), firstFrame + 12, 'bounded IPC requests while acknowledgments are held')
+  liveFixture.audioAck.release()
+  assert.equal(controller.active, true, 'a short IPC pause must not end a healthy call')
+  await until(() => slow.audioCount() >= firstFrame + 22, 'audio continues after short pause')
+  assert.equal(sockets.at(-1), slow)
+  liveFixture.audioAck.hold()
+  await until(async () => (await body(voice)).includes('桌面应用未能及时处理音频'), 'local overload is not reported as a network failure')
+  await tracksStopped()
+  liveFixture.audioAck.release()
+  await tap('live-start')
+  await ready()
+  pass('Live survives a short IPC pause, distinguishes sustained overload and retries manually')
   await js(main, 'location.hash = "settings/skills"')
   await until(() => count(main, field), 'settings reopened')
   await until(() => count(main, selector('gemini-live-remove')), 'key present after remount')
@@ -326,17 +407,19 @@ exports.verify = async ({ main, voice, js, value, count, body, click, setValue, 
   await tracksStopped()
   await see('live-settings')
   pass('AC-LIVE-04 hide, permission denial, late permission, network retry and key revocation')
-  empty()
   await js(main, 'localStorage.clear(); location.hash = "home"')
+  const { firstRun } = empty()
   main.reload()
-  await until(() => count(main, '.app-shell-empty__flow'), 'no-project onboarding')
+  const emptyPage = firstRun ? '.app-shell-empty__flow' : selector('project-list-empty')
+  await until(() => count(main, emptyPage), 'workspace without a project')
   await tap('live-settings')
-  await until(() => count(main, field), 'settings with no project')
-  await capture(main, '07-first-run')
+  await until(() => count(main, (firstRun ? '.live-first-run ' : '#panel-settings ') + field), 'settings with no project')
+  assert.equal(await js(main, 'location.hash'), '#settings/skills')
+  await capture(main, firstRun ? '07-first-run' : '07-projects-cleared')
   await setValue(main, field, sample)
   await setting('save')
   await until(() => fs.existsSync(file), 'saved with no project')
-  pass('AC-LIVE-01/02 configure before the first project')
+  pass(firstRun ? 'AC-LIVE-01/02 configure before the first project' : 'AC-LIVE-01/02 configure after removing the last project')
   const { nativeTheme } = require('electron')
   nativeTheme.themeSource = 'dark'
   await js(voice, 'localStorage.setItem("CodeX-UI-Template-locale-v1", "en")')

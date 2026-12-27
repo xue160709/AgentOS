@@ -1,7 +1,7 @@
 /** 密钥只单向写入主进程，读取接口不返回密文、尾号或原始错误。 */
 export type LiveKeyStatus = { configured: boolean; error?: 'storage' | 'invalid' | 'unavailable' }
 export type LiveFailure = 'missing' | 'invalid' | 'storage' | 'busy' | 'network' | 'timeout'
-  | 'quota' | 'protocol' | 'audio' | 'denied' | 'unavailable' | 'changed' | 'expired'
+  | 'audioBacklog' | 'congested' | 'service' | 'quota' | 'protocol' | 'audio' | 'denied' | 'unavailable' | 'changed' | 'expired'
 
 export type LiveAction = 'execute_ui_command' | 'dispatch_agent_task'
 export type LiveExcerpt = 'get_conversation_summary' | 'get_task_result'

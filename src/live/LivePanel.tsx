@@ -54,7 +54,8 @@ export function LivePanel({ exit }: { exit: () => void }) {
   const { phase, proposal, decision, executing, context } = state
   const idle = phase === 'idle'
   const ready = phase === 'listening'
-  const pending = !!(proposal || decision || executing)
+  const reviewing = !!(proposal || decision)
+  const notice = executing ? label('waiting') : state.notice
   const share = proposal?.tool === 'get_task_result' || proposal?.tool === 'get_conversation_summary'
   const error = settingsError ? 'unavailable' : key?.error || (!key?.configured && key ? 'missing' : state.error)
   const status = !ready ? phase : state.muted ? 'muted' : state.playing ? 'playing' : 'listening'
@@ -65,8 +66,8 @@ export function LivePanel({ exit }: { exit: () => void }) {
   }, [idle])
   useEffect(() => {
     const box = transcript.current
-    if (box && !pending) box.scrollTop = box.scrollHeight
-  }, [state.input, state.output, state.notice, pending])
+    if (box && !reviewing) box.scrollTop = box.scrollHeight
+  }, [state.input, state.output, notice, reviewing])
   const actions = <>
     {ready && <button type="button" className="live-btn" onClick={mute} aria-pressed={!!state.muted}
       data-testid="live-mute" data-mm-label={label(state.muted ? 'unmute' : 'mute')}>
@@ -87,7 +88,7 @@ export function LivePanel({ exit }: { exit: () => void }) {
       <strong>Gemini Live</strong>
       {!idle && indicator}
       <span className="live-spacer" />
-      {ready && !pending && <button type="button" className="live-btn" data-mm-label={label('collapse')}
+      {ready && !reviewing && <button type="button" className="live-btn" data-mm-label={label('collapse')}
         data-testid="live-collapse" onClick={() => compact(true)}>{label('collapse')}</button>}
       <button className="voice-window__ghost" type="button" aria-label={label('close')} data-mm-label={label('close')}
         onClick={() => { finish(); window.close() }}>×</button>
@@ -122,17 +123,17 @@ export function LivePanel({ exit }: { exit: () => void }) {
       {context && !proposal && <div className="live-target" title={[context.project, context.thread, context.backend].join(' · ')}>
         {context.project ? [context.project, context.thread, context.backend, label('phase.' + context.phase)].filter(Boolean).join(' · ') : label('changed')}
       </div>}
-      {!pending && <VoiceDots active={ready && (!state.muted || !!state.playing)} level={level} />}
+      {!reviewing && <VoiceDots active={ready && (!state.muted || !!state.playing)} level={level} />}
       <section className="live-body" ref={transcript}>
         {proposal ? <div className="live-review" data-testid="live-review">
           <strong>{label(proposal.tool)}</strong>
           <small>{proposal.target}</small>
           <p>{proposal.content}</p>
-        </div> : decision ? <p>{decision.message}</p> : executing ? <p>{label('waiting')}</p> : <>
-          {ready && !state.input && !state.output && !state.notice && <p className="live-empty">{label(state.muted ? 'muted' : 'say')}</p>}
+        </div> : decision ? <p>{decision.message}</p> : <>
+          {ready && !state.input && !state.output && !notice && <p className="live-empty">{label(state.muted ? 'muted' : 'say')}</p>}
           {state.input && <p data-testid="live-input-caption"><b>{label('you')}</b> {state.input}</p>}
           {state.output && <p data-testid="live-output-caption"><b>Gemini</b> {state.output}</p>}
-          {state.notice && <p className="live-notice" role="status">{state.notice}</p>}
+          {notice && <p className="live-notice" role="status">{notice}</p>}
         </>}
       </section>
       {proposal && <div className="live-decisions">
@@ -149,15 +150,15 @@ export function LivePanel({ exit }: { exit: () => void }) {
               key={item.id} onClick={() => void respond('choose', item.id)}>{item.label}</button>)}
       </div>}
       <footer className="live-actions">
-        {ready && !pending && <form onSubmit={event => {
+        {ready && !reviewing && <form onSubmit={event => {
           event.preventDefault()
-          if (!text.trim()) return
+          if (executing || !text.trim()) return
           type(text)
           setText('')
         }}>
           <input aria-label={label('type')} data-mm-label={label('type')} data-mm-sensitive="true" placeholder={label('type')} value={text}
             maxLength={4096} onChange={event => setText(event.target.value)} data-testid="live-text" />
-          <button type="submit" disabled={!text.trim()} data-mm-label={label('send')} aria-label={label('send')}><IconInline name="send" /></button>
+          <button type="submit" disabled={executing || !text.trim()} data-mm-label={label('send')} aria-label={label('send')}><IconInline name="send" /></button>
         </form>}
         {actions}
       </footer>

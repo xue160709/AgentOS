@@ -66,6 +66,7 @@ function failure(code: number, detail = ''): LiveFailure {
   if ([401, 403].includes(code) || /api.?key|permission|unauthenticated|denied/i.test(detail)) return 'invalid'
   if (/session.*(limit|time|expir)/i.test(detail)) return 'expired'
   if ([400, 404, 1003, 1007, 1008].includes(code)) return 'protocol'
+  if ((code >= 500 && code < 600) || [1011, 1012, 1013].includes(code)) return 'service'
   return 'network'
 }
 
@@ -111,7 +112,8 @@ export class LiveTransport {
   private send(body: object) {
     if (this.closed) return
     try {
-      if (this.socket.readyState !== WebSocket.OPEN || this.socket.bufferedAmount > 128 * 1024) throw new Error()
+      if (this.socket.readyState !== WebSocket.OPEN) return this.callbacks.fail('network')
+      if (this.socket.bufferedAmount > 128 * 1024) return this.callbacks.fail('congested')
       this.socket.send(JSON.stringify(body))
     } catch {
       this.callbacks.fail('network')

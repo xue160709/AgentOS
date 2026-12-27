@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import type { VoiceCommandExecutionResult } from '../desktop-types'
 import { getInitialLocale } from '../i18n/i18n'
 import { LiveAudio } from './audio'
+import { LiveAudioUplink } from './audio-uplink'
 import type { LiveControl, LiveEvent, LiveFailure, LiveKeyStatus } from './contract'
 
 type Call = {
@@ -10,7 +11,7 @@ type Call = {
   ready: boolean
   muted: boolean
   nextTurn: boolean
-  pending: number
+  uplink: LiveAudioUplink
   request?: string
   timer?: number
 }
@@ -47,6 +48,7 @@ export function useLiveCall() {
     current.current = undefined
     if (call) {
       window.clearTimeout(call.timer)
+      call.uplink.close()
       call.audio.close()
       if (notify) void window.desktop?.controlGeminiLive?.({ type: 'stop', id: call.id }).catch(() => {})
     }
@@ -68,18 +70,18 @@ export function useLiveCall() {
     if (current.current) return
     const id = crypto.randomUUID()
     try {
+      const send = window.desktop?.sendGeminiLiveAudio
+      if (!send) return finish('unavailable')
+      const uplink = new LiveAudioUplink(pcm => send(id, pcm), error => {
+        if (current.current?.id === id) finish(error)
+      })
       const audio = new LiveAudio(pcm => {
         const active = current.current
-        if (!active || active.id !== id || !active.ready || active.muted) return
-        const send = window.desktop?.sendGeminiLiveAudio
-        if (!send || active.pending >= 12) return finish('network')
-        active.pending++
-        void send(id, pcm).catch(() => { if (current.current === active) finish('network') })
-          .finally(() => { active.pending-- })
+        if (active?.id === id && active.ready && !active.muted) uplink.push(pcm)
       }, playing => {
         if (current.current?.id === id) patch({ playing })
       }, error => { if (current.current?.id === id) finish(error) })
-      current.current = { id, audio, ready: false, muted: false, pending: 0, nextTurn: true }
+      current.current = { id, audio, ready: false, muted: false, uplink, nextTurn: true }
       setState({ phase: 'connecting' })
       control({ type: 'start', workspace, language: getInitialLocale() })
     } catch { finish('audio') }
@@ -163,6 +165,7 @@ export function useLiveCall() {
     const call = current.current
     if (!call?.ready) return
     call.muted = !call.muted
+    if (call.muted) call.uplink.clear()
     call.audio.mute(call.muted)
     patch({ muted: call.muted })
     control({ type: 'mute', muted: call.muted })

@@ -234,9 +234,11 @@ test('AC-LIVE-04: fail closed on auth, rate, server, protocol, expiry and transp
   for (const [trigger, expected] of [
     ...[401, 403, 429, 500].map(code => [
       ws => ws.emit('unexpected-response', {}, { statusCode: code, destroy() {} }),
-      code === 429 ? 'quota' : code === 500 ? 'network' : 'invalid',
+      code === 429 ? 'quota' : code === 500 ? 'service' : 'invalid',
     ]),
     [ws => ws.emit('error', Error(key)), 'network'],
+    [ws => ws.emit('close', 1006, Buffer.from(key)), 'network'],
+    [ws => ws.emit('close', 1011, Buffer.from(key)), 'service'],
     [ws => ws.emit('message', Buffer.from(key)), 'protocol'],
     [ws => ws.packet({ setupComplete: {}, goAway: {} }), 'expired'],
     [ws => ws.emit('close', 1008, Buffer.from('invalid api key ' + key)), 'invalid'],
@@ -266,7 +268,7 @@ test('AC-LIVE-04: setup timeout, broken heartbeat and backpressure release the s
   slow.socket.packet({ setupComplete: {} })
   slow.socket.bufferedAmount = 1024 * 1024
   slow.socket.packet({ toolCall: { functionCalls: [{ id: '0', name: 'unknown' }] } })
-  assert.equal(events.at(-1).error, 'network')
+  assert.equal(events.at(-1).error, 'congested')
 })
 
 test('AC-LIVE-05: only the latest exchange, never attachments, old replies, tool logs or hidden thoughts', () => {
@@ -389,4 +391,50 @@ test('Live UI commands execute once in the authorized project and bot counts nev
   socket.tool('get_bot_count', 'missing')
   answer({})
   assert.deepEqual(result(), { error: 'unavailable' })
+})
+
+test('AC-LIVE-04: slow IPC preserves frame order, never replays on mute or hangup, and bounds buffered audio', async () => {
+  const { LiveAudioUplink } = load('../src/live/audio-uplink.ts')
+  const sent = [], acks = [], errors = []
+  const create = () => new LiveAudioUplink(pcm => {
+    sent.push(new Uint8Array(pcm)[0])
+    return new Promise((resolve, reject) => acks.push({ resolve, reject }))
+  }, reason => errors.push(reason))
+  const frames = (uplink, count) => {
+    for (let i = 0; i < count; i++) uplink.push(Uint8Array.of(i).buffer)
+  }
+  const flush = async () => {
+    while (acks.length) {
+      acks.pop().resolve()
+      await Promise.resolve()
+    }
+  }
+  const live = create()
+  frames(live, 30)
+  assert.equal(sent.length, 12)
+  await flush()
+  assert.deepEqual(sent, Array.from({length: 30}, (_, i) => i))
+  sent.length = 0
+  frames(live, 20)
+  live.clear()
+  await flush()
+  assert.equal(sent.length, 12)
+  live.push(Uint8Array.of(100).buffer)
+  assert.equal(sent.at(-1), 100)
+  live.close()
+  acks.pop().reject(Error('old request'))
+  await Promise.resolve()
+  assert.deepEqual(errors, [])
+  sent.length = 0
+  const blocked = create()
+  frames(blocked, 100)
+  assert.deepEqual(errors, ['audioBacklog'])
+  await flush()
+  assert.equal(sent.length, 12)
+  const lost = create()
+  frames(lost, 20)
+  acks.pop().reject(Error('local IPC channel closed'))
+  await flush()
+  assert.deepEqual(errors, ['audioBacklog', 'unavailable'])
+  assert.equal(sent.length, 24)
 })
