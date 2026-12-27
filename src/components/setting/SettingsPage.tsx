@@ -20,16 +20,22 @@ import type { AgentSettingsPanelId, SettingsCategoryId, WorkspaceProject } from 
 export { AgentBackendsSettingsPage, ProjectSkillsSettingsPage }
 
 type SettingsPageProps = {
-  mcpAgentStatus: ClaudeAgentStatusSnapshot | null
-  onTryMcp: (prompt:string)=>void
   hidden: boolean
   settingsCategory: SettingsCategoryId
-  activeProject: WorkspaceProject
   projects: WorkspaceProject[]
   showProjectSkillsInSidebar: boolean
   onShowProjectSkillsInSidebarChange: (enabled: boolean) => void
+} & ({
+  activeProject: WorkspaceProject
+  mcpAgentStatus: ClaudeAgentStatusSnapshot | null
+  onTryMcp: (prompt: string) => void
   onOpenAgentSettings: (panel: AgentSettingsPanelId) => void
-}
+} | {
+  activeProject?: undefined
+  mcpAgentStatus?: never
+  onTryMcp?: never
+  onOpenAgentSettings?: never
+})
 
 /** `#settings/<category>` 容器 / Host for hash-routed settings sections */
 export function SettingsPage({
@@ -45,6 +51,7 @@ export function SettingsPage({
     return null
   }
 
+  if (!activeProject && (settingsCategory === 'agent' || settingsCategory === 'mcp')) return null
   if (settingsCategory === 'weixin') return <WeixinPage settings />
   if (settingsCategory === 'skills') {
     return (
@@ -55,7 +62,7 @@ export function SettingsPage({
     )
   }
 
-  if (settingsCategory === 'agent') {
+  if (settingsCategory === 'agent' && activeProject) {
     return <AgentModeSettingsPage key={activeProject.path} project={activeProject} />
   }
 
@@ -63,7 +70,7 @@ export function SettingsPage({
     return <WebsiteBindingsSettingsPage projects={projects} />
   }
 
-  if (settingsCategory === 'mcp') {
+  if (settingsCategory === 'mcp' && activeProject) {
     return <GlobalMcpSettingsPage key={activeProject.path} projects={projects} agentStatus={mcpAgentStatus} onTryMcp={onTryMcp} activeProject={activeProject} onOpenAgentSettings={onOpenAgentSettings} />
   }
 

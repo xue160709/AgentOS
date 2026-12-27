@@ -204,8 +204,7 @@ function setup({base,home,profile,root,write,errors,dialogs}, mode, codexHome) {
         bots.push(result.value.savedId)
       }
       if (!live) write(join(bin,'bots.json'), bots)
-      decisions.push(o=>o.message.includes('允许此版本') && o.detail.includes(source))
-      decisions.push(o=>o.message.includes('完整 Node.js') && o.detail.includes(source) &&
+      decisions.push(o=>o.message.includes('允许此版本') && o.message.includes('完整 Node.js') && o.detail.includes(source) &&
         o.detail.includes('其他目录') && original===read(join(source,'server/index.ts')))
       await create(name,[folder],'import',folder)
       return bots

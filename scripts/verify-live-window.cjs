@@ -50,7 +50,7 @@ exports.fixture = ({ load, profile, adapter, events, gate, speech, commands, mai
     emit: e => { if (!panel()?.isDestroyed()) panel().webContents.send(events.onGeminiLiveEvent, e) },
     inspect: request => main().webContents.send(events.onGeminiLiveRequest, request),
     submit: request => {
-      if (!gate.begin(request.id)) return false
+      if (!gate.begin(request.id, request.mode === 'command' ? { utterance: request.utterance, verbatim: false } : undefined)) return false
       commands.push(request)
       main().webContents.send(events.onVoiceCommandRequest, request)
       return true
@@ -88,7 +88,20 @@ exports.fixture = ({ load, profile, adapter, events, gate, speech, commands, mai
       main().webContents.send(events.onGeminiLiveRequest, { type: 'settings' })
     },
   }))
-  return { file, sockets, controller }
+  const web = { opens: 0, closes: 0, visible: false }
+  adapter.projectApp = (_, command) => {
+    if (command.op === 'open') {
+      web.opens++
+      return { ok: true, mount: { session: 'fixture-web', manifest: { api: 2, mode: 'web', permissions: [] } } }
+    }
+    if (command.op === 'close') web.closes++
+    if (command.op === 'web') {
+      web.visible = !!command.bounds
+      if (web.visible) main().webContents.send(events.onProjectAppNotice, { webReady: command.session })
+    }
+    return { ok: true }
+  }
+  return { file, sockets, controller, web }
 }
 
 exports.verify = async ({ main, voice, js, value, count, body, click, setValue, capture, until, wait, pass, chat, commands, liveFixture, empty }) => {
@@ -187,11 +200,14 @@ exports.verify = async ({ main, voice, js, value, count, body, click, setValue, 
   await ready()
   await until(async () => (await body(voice)).includes('项目甲'), 'project consent')
   const session = sockets.at(-1)
-  assert.equal(session.sent[0].setup.tools[0].functionDeclarations.length, 6)
+  assert.equal(session.sent[0].setup.tools[0].functionDeclarations.length, 7)
   session.tool('get_current_context', 'context')
   await until(() => session.reply('context'), 'context reply')
   assert.equal(session.reply('context').project, '项目甲')
   assert.ok(!('projectId' in session.reply('context')))
+  session.tool('get_bot_count', 'bots')
+  await until(() => session.reply('bots'), 'Bot counts')
+  assert.deepEqual(session.reply('bots'), { active: 2, archived: 1 })
   session.tool('get_conversation_summary', 'summary')
   await see('live-review')
   assert.equal(session.reply('summary'), undefined)
@@ -205,8 +221,32 @@ exports.verify = async ({ main, voice, js, value, count, body, click, setValue, 
   assert.equal(commands.length, 0)
   pass('AC-LIVE-05 project context, explicit excerpt consent and remote cancellation')
   await until(() => count(main, 'textarea.chat-input'), 'active chat')
+  await click(main, '.app-project-row[data-project-id="p1"] .app-project-select')
+  const { web } = liveFixture
+  await until(() => web.visible, 'project web surface')
+  const original = { ...web }
+  for (const [id, text, hash, panel] of [
+    ['settings', '打开设置页', '#settings/general', '#panel-settings [data-testid="settings-model-provider-list"]'],
+    ['library', '打开资料库。', '#library', '[data-testid="library-page"] .lib-layout'],
+  ]) {
+    session.tool('execute_ui_command', id, text)
+    await until(() => session.reply(id), id + ' automatic UI receipt')
+    assert.equal(session.reply(id).status, 'success', JSON.stringify(session.reply(id)))
+    assert.equal(await js(main, 'location.hash'), hash)
+    assert.ok(await count(main, panel))
+    await until(() => !web.visible, 'web surface hidden')
+    assert.equal(web.closes, original.closes)
+    assert.equal(await count(voice, selector('live-review')), 0)
+  }
+  pass('Live opens settings and library without a confirmation click')
+  await js(main, 'location.hash = "home"')
+  await until(async () => !(await count(main, '[data-testid="library-page"]')), 'return from library')
+  await until(() => web.visible, 'same web surface restored')
+  assert.deepEqual(web, original)
+  await js(main, 'Array.from(document.querySelectorAll(".app-thread-select")).find(button => button.innerText.includes("日报")).click()')
+  await until(() => web.closes > original.closes, 'leave project web surface')
+  await wait(350)
   session.tool('execute_ui_command', 'sidebar', '收起侧栏')
-  await tap('live-approve')
   await until(() => session.reply('sidebar'), 'UI receipt')
   assert.equal(session.reply('sidebar').status, 'success')
   await until(() => count(main, '.is-sidebar-collapsed'), 'side bar collapsed')
@@ -235,7 +275,7 @@ exports.verify = async ({ main, voice, js, value, count, body, click, setValue, 
   await wait(120)
   assert.equal(chat.length, 1)
   assert.equal(await count(voice, selector('live-review')), 0)
-  pass('AC-LIVE-06 confirmed OmniUI action and selected Agent task, no duplicate dispatch')
+  pass('AC-LIVE-06 automatic OmniUI action and selected Agent task, no duplicate dispatch')
   if (liveFixture.complete) liveFixture.complete('仅供核对的测试结果')
   else main.webContents.send('claude-chat:event', {
     type: 'result', threadId: chat[0].threadId, requestId: 'fixture-request-1',

@@ -1,4 +1,5 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState, type MouseEvent } from 'react'
+import { FileText, Layers, MoreHorizontal } from 'lucide-react'
 import type { PageCommand, PageTarget, ProjectPage } from './pages'
 import { IconInline } from '../icon-inline'
 import type { WorkspaceProject } from '../components/types'
@@ -37,41 +38,105 @@ export function usePages(projects?: readonly WorkspaceProject[]) {
 }
 
 export function PageRow({
-  page,
-  open,
-  active,
-  title,
+  page, open, active, title, en, onMenu,
 }: {
   page: ProjectPage
   open: (t: PageTarget) => void
   active?: PageTarget
   title: string
+  en: boolean
+  onMenu: (event: MouseEvent<HTMLButtonElement>, actions: {
+    rename: () => void
+    reset?: () => void
+  }) => void
 }) {
   const [expanded, toggle] = useState(false)
+  const storageKey = 'agentos.sidebar.pageName.' + page.key
+  const [alias, setAlias] = useState(() => {
+    try { return localStorage.getItem(storageKey) } catch { return null }
+  })
+  const [editing, edit] = useState(false)
+  const [failed, fail] = useState(false)
+  const skipBlur = useRef(false)
+  const trigger = useRef<HTMLButtonElement>(null)
+  const name = alias || page.name
   const selected = active?.page.key === page.key
   const children = page.navigation?.length
-  // The registry key is scoped to the project and page. The tooltip includes a private path.
   const controlId = 'agentos.pagePlugin.' + page.key
+  const more = name + (en ? ' · Page options' : ' · 页面选项')
+  const finish = () => {
+    edit(false)
+    fail(false)
+    requestAnimationFrame(() => trigger.current?.focus())
+  }
+  const save = (value: string) => {
+    const next = value.trim()
+    if (!next) return finish()
+    try {
+      if (next === page.name) localStorage.removeItem(storageKey)
+      else localStorage.setItem(storageKey, next)
+      setAlias(next === page.name ? null : next)
+      finish()
+    } catch {
+      skipBlur.current = false
+      fail(true)
+    }
+  }
+  const menu = (event: MouseEvent<HTMLButtonElement>) => onMenu(event, {
+    rename: () => { skipBlur.current = false; edit(true) },
+    reset: alias ? () => save(page.name) : undefined,
+  })
+  const Glyph = children ? Layers : FileText
   return (
-    <div>
-      <button
-        type="button"
-        className="sidebar-collection-toggle"
-        data-testid={'page-plugin-' + page.id}
-        data-mm-dom-id={controlId}
-        data-mm-label={page.name}
-        disabled={page.disabled}
-        title={title}
-        aria-expanded={children ? expanded : undefined}
-        data-active={selected}
-        onClick={() => (children ? toggle(!expanded) : open({ page }))}
-      >
-        <IconInline name="chevron" />
-        <span>{page.name}</span>
-        {!!children && <small>{children}</small>}
-      </button>
-      {expanded && (
-        <div className="project-submenu" role="group" aria-label={page.name}>
+    <div className="sidebar-page">
+      <div className="sidebar-page-row" data-active={selected && (!children || !expanded || !active?.item)}>
+        {editing ? (
+          <input
+            className="sidebar-page-name" autoFocus maxLength={80} defaultValue={name}
+            aria-label={en ? 'Sidebar name' : '侧栏显示名'}
+            onFocus={event => event.currentTarget.select()}
+            onBlur={event => { if (!skipBlur.current) save(event.currentTarget.value) }}
+            onKeyDown={event => {
+              event.stopPropagation()
+              if (event.nativeEvent.isComposing) return
+              if (event.key !== 'Escape' && event.key !== 'Enter') return
+              event.preventDefault()
+              skipBlur.current = true
+              if (event.key === 'Escape') finish()
+              else save(event.currentTarget.value)
+            }}
+          />
+        ) : <>
+          <button
+            ref={trigger}
+            type="button"
+            className="sidebar-collection-toggle"
+            data-testid={'page-plugin-' + page.id}
+            data-mm-dom-id={controlId}
+            data-mm-label={name}
+            disabled={page.disabled}
+            title={name + ' · ' + title}
+            aria-expanded={children ? expanded : undefined}
+            aria-current={!children && selected ? 'page' : undefined}
+            onContextMenu={menu}
+            onClick={() => (children ? toggle(!expanded) : open({ page }))}
+          >
+            <Glyph size={16} strokeWidth={1.7} aria-hidden="true" />
+            <span className="app-project-name">{name}</span>
+            {!!children && <small>{children}</small>}
+            {!!children && <IconInline name="chevron" />}
+          </button>
+          <button type="button" className="app-project-toggle sidebar-page-more"
+            aria-label={more} title={more} aria-haspopup="menu" disabled={page.disabled}
+            data-mm-dom-id={controlId + '.options'} data-mm-label={more}
+            onContextMenu={menu} onClick={menu}>
+            <MoreHorizontal size={16} aria-hidden="true" />
+          </button>
+        </>}
+      </div>
+      {failed && <div role="alert">{en ? 'Could not save sidebar name' : '无法保存侧栏显示名'}</div>}
+      {!!children && expanded && (
+        <div className="project-submenu" role="group" aria-label={name}>
           {page.navigation?.map((item) => (
             <button
               type="button"
@@ -80,11 +145,11 @@ export function PageRow({
               aria-current={selected && active?.item === item.id ? 'page' : undefined}
               data-testid={'page-item-' + item.id}
               data-mm-dom-id={controlId + '.item.' + item.id}
-              data-mm-label={page.name + ' · ' + item.label}
+              data-mm-label={name + ' · ' + item.label}
               disabled={page.disabled}
               onClick={() => open({ page, item: item.id })}
             >
-              {item.label}
+              <span className="app-project-copy"><span className="app-project-name">{item.label}</span></span>
             </button>
           ))}
         </div>

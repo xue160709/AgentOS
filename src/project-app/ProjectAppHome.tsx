@@ -8,6 +8,7 @@ import { watchWebLayout } from './web-layout'
 import './ProjectAppHome.css'
 
 type Props = {
+  hidden?: boolean
   navigationId?: string
   publishMenu?: (projectId: string, items: import('./navigation').NavigationItem[]) => void
   project: WorkspaceProject
@@ -73,13 +74,37 @@ function WebSurface({ view, label }: { view: WebView; label: string }) {
   </div>
 }
 
-function ProjectSurface({ project, navigationId, publishMenu, locale, resume, initial, onRetry, onDevelop, onSettings, onWarning, entryUrl, onPeer }: HomeProps) {
+function ProjectSurface({ project, navigationId: target, publishMenu, locale, resume, initial, onRetry, onDevelop, onSettings, onWarning, entryUrl, onPeer }: HomeProps) {
   const [initialEntry] = useState(entryUrl)
+  const [navigationId] = useState(target)
+  const previousTarget = useRef(target)
   const navigate = useRef(onPeer)
   navigate.current = onPeer
   const strings = copy[locale]
   const [view, setView] = useState<View>(initial)
   const projectId = project.id
+
+  // Legacy and native pages still mount with their requested navigation ID.
+  // A stale response must never remount over a more recent sidebar choice.
+  const retryRef = useRef(onRetry)
+  retryRef.current = onRetry
+  useLayoutEffect(() => {
+    if (previousTarget.current === target) return
+    previousTarget.current = target
+    if (!target || view.state !== 'web' || initialEntry) {
+      retryRef.current(false)
+      return
+    }
+    let current = true
+    const fallback = () => { if (current) retryRef.current(false) }
+    const timer = window.setTimeout(fallback, 1500)
+    void window.desktop?.projectApp?.({ op: 'webNavigate', session: view.session, navigationId: target })
+      .then(result => {
+        window.clearTimeout(timer)
+        if (!result.ok || result.value !== true) fallback()
+      }, fallback)
+    return () => { current = false; window.clearTimeout(timer) }
+  }, [target, view, initialEntry])
 
   useLayoutEffect(() => {
     if (initial.state !== 'loading') return
@@ -297,7 +322,7 @@ function BoundHome(props: Props & { locale: AppLocale }) {
     if (notice.error && !notice.failed) setWarning(notice.error)
   }), [project.id, strings])
 
-  return <section className="project-app-home" aria-label={project.name}>
+  return <section hidden={props.hidden} className={props.hidden ? undefined : 'project-app-home'} aria-label={project.name}>
     {edited && <div className="project-app-home__notice" role="status">
       <span>{locale==='en'?'Page source changed. Save your work before updating.':'页面源码有变化，请先保存编辑。'}</span>
       <button type="button" className="btn btn-ghost btn-compact" data-mm-label={updateLabel}
@@ -320,6 +345,6 @@ export function ProjectAppHome(props: Props) {
   const { locale } = useI18n()
   const { project } = props
   // 目录授权、应用身份和语言变化时抛弃旧视图，异步返回的旧挂载也会主动释放。
-  const key = JSON.stringify([project.id, project.name, project.space, locale, props.navigationId])
+  const key = JSON.stringify([project.id, project.name, project.space, locale])
   return <BoundHome key={key} {...props} locale={locale} />
 }

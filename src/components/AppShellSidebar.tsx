@@ -17,7 +17,7 @@ import {
 } from 'react'
 import { MultimodalGroup } from '@xue160709/omni-ui-react'
 import { allowsChat, type NavigationItem } from '../project-app/navigation'
-import { BookOpen, Library, CalendarDays, ChartNoAxesColumn, FileText, House, Plus } from 'lucide-react'
+import { BookOpen, Library, CalendarDays, ChartNoAxesColumn, FileText, House, Layers, Mic, Plus } from 'lucide-react'
 import { IconInline } from '../icon-inline'
 import { SemanticButton, semanticAliases } from '../multimodal/semantic-controls'
 import type { RecentChat } from '../cli-activity'
@@ -234,6 +234,20 @@ export function AppShellSidebar({
     () => sidebarProjects(projects, projectOrderIds, activeProjectId),
     [projects, projectOrderIds, activeProjectId],
   )
+  // A home page keeps the project's commands, permissions and history. Give it one
+  // entry under Pages, using the manifest name without renaming its owner.
+  const homePages = new Map<string, ProjectPage>()
+  for (const project of navigation) {
+    const home = project.space?.home
+    if (!home?.enabled) continue
+    const page = pagePlugins?.find(p => p.owner === project.id && p.root === home.root && p.id === home.appId)
+    if (page) homePages.set(project.id, page)
+  }
+  const visiblePages = (pagePlugins ?? []).flatMap(page => {
+    const owner = projects.find(p => p.id === page.owner)
+    if (!owner || page.disabled || (owner.space?.home?.enabled && owner.space.home.root === page.root)) return []
+    return [{ page, owner }]
+  })
   const isProjectHome = activeViewId === 'home' && !recent && !activeThreadId &&
     !!currentProject?.space?.home?.enabled
   // --- Project row HTML5 DnD: set dataTransfer + compute drop “before/after” / 项目行原生拖拽：写入 dataTransfer 并计算插入前后 ---
@@ -485,7 +499,6 @@ export function AppShellSidebar({
     event.preventDefault()
     event.stopPropagation()
     const isPinned = Boolean(project.pinnedAt)
-    const canRemove = projects.length > 1
     const en = locale === 'en'
     const development = runtimeDevelopmentStates[projectRuntimeScopeId(project.id)]
     const rect = event.currentTarget.getBoundingClientRect()
@@ -554,11 +567,10 @@ export function AppShellSidebar({
           id: 'remove-project',
           label: t('sidebar.menuRemoveProject'),
           danger: true,
-          disabled: !canRemove,
           onSelect: () => {
             closeContextMenu()
             setConfirmingArchiveThreadId(null)
-            if (canRemove) onRemoveProject(project.id)
+            onRemoveProject(project.id)
           },
         },
       ],
@@ -629,10 +641,12 @@ export function AppShellSidebar({
 
   const renderProject = (project: WorkspaceProject, projectIndex: number) => {
     const projectThreads = threadsByProject.get(project.id) ?? []
-    const projectActive = activeProjectId === project.id
+    const projectActive = activeProjectId === project.id && !pageTarget
+    const homePage = homePages.get(project.id)
+    const displayName = homePage?.name ?? project.name
     const appEnabled = !!project.space?.home?.enabled
-    const newChatLabel = `${project.name} · ${t('sidebar.newThread')}`
-    const menuLabel = `${project.name} · ${t('sidebar.contextMenuAria')}`
+    const newChatLabel = `${displayName} · ${t('sidebar.newThread')}`
+    const menuLabel = `${displayName} · ${t('sidebar.contextMenuAria')}`
     const menu = appEnabled ? applicationMenus?.[project.id] ?? project.space?.navigation : undefined
     const projectExpanded = !collapsedProjectIdSet.has(project.id)
     const projectSkillState = projectSkillStates[project.id]
@@ -661,8 +675,8 @@ export function AppShellSidebar({
         key={project.id}
         id={`agentos.project.${project.id}`}
         role="list_item"
-        label={project.name}
-        aliases={[project.path]}
+        label={displayName}
+        aliases={homePage ? [project.name, project.path] : [project.path]}
         entity={{ type: 'project', id: project.id }}
         state={{ index: projectIndex + 1, active: projectActive, pathMissing: Boolean(project.pathMissing) }}
         indexBy="visible_order"
@@ -686,12 +700,12 @@ export function AppShellSidebar({
           <SemanticButton
             type="button"
             className="app-project-select"
-            title={project.name}
+            title={homePage ? displayName + ' · ' + project.name : displayName}
             aria-current={projectActive && (!appEnabled || (isProjectHome && menuTarget?.projectId !== project.id)) ? 'true' : undefined}
             semantic={{
               id: `agentos.control.project.${project.id}.select`,
               role: 'button',
-              label: t('omni.controls.projectSelect', { name: project.name }),
+              label: t('omni.controls.projectSelect', { name: displayName }),
               actions: ['press'],
               state: {
                 active: projectActive,
@@ -705,9 +719,9 @@ export function AppShellSidebar({
               onSelectProject(project.id)
             }}
           >
-            <IconInline name="folder" />
+            {homePage ? <Layers size={16} strokeWidth={1.7} aria-hidden="true" /> : <IconInline name="folder" />}
             <span className="app-project-copy">
-              <span className="app-project-name">{project.name}</span>
+              <span className="app-project-name">{displayName}</span>
               {project.pathMissing ? (
                 <span className="app-project-path-missing">{t('sidebar.projectPathMissingBadge')}</span>
               ) : null}
@@ -742,19 +756,19 @@ export function AppShellSidebar({
             title={projectExpanded ? t('sidebar.collapseProject') : t('sidebar.expandProject')}
             aria-label={
               projectExpanded
-                ? t('sidebar.collapseProjectAria', { name: project.name })
-                : t('sidebar.expandProjectAria', { name: project.name })
+                ? t('sidebar.collapseProjectAria', { name: displayName })
+                : t('sidebar.expandProjectAria', { name: displayName })
             }
             aria-expanded={projectExpanded}
             semantic={{
               id: `agentos.control.project.${project.id}.toggle`,
               role: 'button',
               label: projectExpanded
-                ? t('sidebar.collapseProjectAria', { name: project.name })
-                : t('sidebar.expandProjectAria', { name: project.name }),
+                ? t('sidebar.collapseProjectAria', { name: displayName })
+                : t('sidebar.expandProjectAria', { name: displayName }),
               actions: ['press'],
               state: { expanded: projectExpanded, projectId: project.id },
-              hint: { aliases: [project.name] },
+              hint: { aliases: [displayName] },
             }}
             onClick={(event) => {
               event.stopPropagation()
@@ -765,7 +779,7 @@ export function AppShellSidebar({
             <IconInline name="chevron" />
           </SemanticButton>}
         </div>
-        {projectExpanded && menu?.length ? <Submenu items={menu} label={project.name} renderItem={item => {
+        {projectExpanded && menu?.length ? <Submenu items={menu} label={displayName} renderItem={item => {
           const Icon = menuIcons[item.icon ?? 'file']
           return <button key={item.id} type="button" className="app-project-select" data-mm-label={item.label}
             aria-current={projectActive && isProjectHome && menuTarget?.projectId === project.id && menuTarget.id === item.id ? 'page' : undefined}
@@ -1226,7 +1240,27 @@ export function AppShellSidebar({
               </>
             ) : (
               <>
-                <SemanticButton
+                {(projects.length > 0 || activeProjectId) && typeof window !== 'undefined' && window.desktop?.openVoiceWindow && (
+                  <SemanticButton
+                    type="button"
+                    className="btn btn-toolbar app-sidebar-search app-sidebar-voice no-drag"
+                    id="btn-sidebar-voice"
+                    aria-label={t('omni.controls.openVoiceWindow')}
+                    title={t('omni.controls.openVoiceWindow')}
+                    semantic={{
+                      id: 'agentos.control.sidebar.voice',
+                      role: 'button',
+                      label: t('omni.controls.openVoiceWindow'),
+                      actions: ['press'],
+                    }}
+                    onClick={() => {
+                      void window.desktop?.openVoiceWindow?.().catch(() => window.alert(t('omni.controls.openVoiceFailed')))
+                    }}
+                  >
+                    <Mic size={16} strokeWidth={1.65} />
+                  </SemanticButton>
+                )}
+                {(projects.length > 0 || activeProjectId) && <SemanticButton
                   type="button"
                   className="btn btn-toolbar app-sidebar-search no-drag"
                   aria-label={t('omni.controls.globalSearch')}
@@ -1242,7 +1276,7 @@ export function AppShellSidebar({
                   onClick={onOpenSearch}
                 >
                   <IconInline name="search" />
-                </SemanticButton>
+                </SemanticButton>}
                 <nav className="sidebar-shortcuts no-drag" aria-label={t('sidebar.toolsSection')}>
                   <button type="button" data-testid="memory-nav" title={t('shell.viewMemory')} data-mm-label={t('shell.viewMemory')} onClick={onOpenMemory}
                     aria-current={activeViewId === 'memory' ? 'page' : undefined}
@@ -1261,7 +1295,7 @@ export function AppShellSidebar({
                     <IconInline name="weixin" /><span>{t('wx.title')}</span>
                   </button>}
                 </nav>
-                <section className="sidebar-action-group" aria-labelledby="sidebar-chats">
+                {projects.length > 0 && <section className="sidebar-action-group" aria-labelledby="sidebar-chats">
                   <h2 className="app-sidebar-section-label" id="sidebar-chats">{t('sidebar.chatsSection')}</h2>
                   <div className="sidebar-action-pair">
                     <SemanticButton
@@ -1284,14 +1318,35 @@ export function AppShellSidebar({
                     </SemanticButton>
                     <NewGroupChatButton />
                   </div>
-                </section>
+                </section>}
                 <div className="app-project-list">
-                  {onOpenPage && pagePlugins?.map(page=>{
-                    const owner=projects.find(p=>p.id===page.owner)
-                    if(!owner || page.disabled || owner.space?.home?.enabled && owner.space.home.root===page.root) return null
-                    return <PageRow key={page.key} page={page} active={pageTarget} title={owner.name+' · '+page.root} open={onOpenPage}/>
-                  })}
-                  {navigation.map(renderProject)}
+                  {(homePages.size > 0 || (onOpenPage && visiblePages.length > 0)) && <section className="sidebar-pages">
+                    <h2 className="app-sidebar-section-label">{locale === 'en' ? 'Pages' : '页面'}</h2>
+                    {onOpenPage && visiblePages.map(({ page, owner }) => {
+                      const en = locale === 'en'
+                      return <PageRow key={page.key} page={page} active={pageTarget} en={en}
+                        title={owner.name + ' · ' + page.root} open={onOpenPage}
+                        onMenu={(event, { rename, reset }) => {
+                          event.preventDefault()
+                          event.stopPropagation()
+                          const rect = event.currentTarget.getBoundingClientRect()
+                          const action = (id: string, label: string, run: () => void): ContextMenuItem => ({
+                            id, label, onSelect: () => { closeContextMenu(); run() },
+                          })
+                          openRuntimeMenu(event.currentTarget, {
+                            x: event.clientX || rect.left, y: event.clientY || rect.bottom,
+                            items: [
+                              action('page-rename', en ? 'Rename in sidebar' : '修改侧栏名称', rename),
+                              ...(reset ? [action('page-reset', en ? 'Restore original name' : '恢复原名', reset)] : []),
+                              action('page-settings', en ? 'Project settings' : '所属项目设置', () => onProjectSettings(owner)),
+                            ],
+                          })
+                        }}
+                      />
+                    })}
+                    {navigation.map((project, index) => homePages.has(project.id) && renderProject(project, index))}
+                  </section>}
+                  {navigation.map((project, index) => !homePages.has(project.id) && renderProject(project, index))}
                   <div className="app-sidebar-section-heading sidebar-project-heading">
                     <h2 className="app-sidebar-section-label" id="sidebar-projects">{t('sidebar.projectsSection')}</h2>
                     <SemanticButton

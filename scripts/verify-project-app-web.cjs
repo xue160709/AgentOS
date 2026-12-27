@@ -104,9 +104,8 @@ run(async ({ base, profile, write }) => {
     write(join(output, 'web.json'), {packaged: Boolean(process.env.PROJECT_APP_TEST_RESOURCES), proof})
   }
   const grant = () => {
-    decisions.push(opts => opts.message.includes('允许此版本') && opts.detail.includes(source))
     // 只审批嵌入的测试程序，不给外部目录或其他 Node 代码授权。
-    decisions.push(opts => opts.message.includes('完整 Node.js') && opts.detail.includes(source) &&
+    decisions.push(opts => opts.message.includes('允许此版本') && opts.message.includes('完整 Node.js') && opts.detail.includes(source) &&
       opts.detail.includes('其他目录') && read(join(source, 'server/index.ts')) === backend)
   }
   async function ready(label, note) {

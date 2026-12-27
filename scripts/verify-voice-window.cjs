@@ -58,13 +58,17 @@ app.commandLine.appendSwitch('disable-background-networking')
 const out = path.resolve(process.env.VOICE_TEST_OUTPUT || (memoryChecks && path.join(root, 'test-results/userbank/ui')) || (mcpChecks && path.join(root, 'test-results/mcp-connections')) || path.join(root, 'test-results/voice-reliability', paletteChecks ? 'command-window' : websiteChecks ? 'website-connections' : liveChecks ? 'gemini-live' : sdkChecks ? 'sdk' : sequenceChecks ? 'sequence' : originChecks ? 'voice-origin-windows' : broker ? 'project-chat-windows' : dev ? 'dev-windows' : 'windows'))
 fs.mkdirSync(out, { recursive: true })
 
+// Match CommonJS caching so circular dependencies see the in-progress exports.
+const modules = new Map()
 function load(file) {
   const filename = path.resolve(root, file)
+  if (modules.has(filename)) return modules.get(filename)
   const localRequire = createRequire(filename)
   const { outputText } = ts.transpileModule(fs.readFileSync(filename, 'utf8'), {
     compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS, esModuleInterop: true },
   })
   const exports = {}
+  modules.set(filename, exports)
   Function('exports', 'require', outputText)(exports, (name) => {
     if (name.startsWith('.') && !name.endsWith('.json')) {
       // Explicit ESM dependencies also need transpilation under Electron 30.
@@ -133,6 +137,11 @@ let workspace = {
   })),
   sidebarPrefs: { collapsed: false, collapsedProjectIds: [], projectOrderIds: ['p1','p2'] },
 }
+if (liveChecks) {
+  const project = workspace.projects[0]
+  project.space = { folders: [{ id: 'root', path: project.path, name: project.name }],
+    home: { root: project.path, appId: 'fixture', enabled: true }, allowNewChat: true }
+}
 const agentSettings = {
   enabled: true, todoEnabled: true, user: '', identity: '', mcpServerOverrides: { repo: { enabled: true } },
   skillModelOverrides: {}, mcpToolPolicies: {}, mcpServerProbeCache: {},
@@ -193,6 +202,7 @@ function handlers() {
       main: () => main, panel: () => voice,
       mainUrl: pathToFileURL(path.join(renderer, 'index.html')).href,
       panelUrl: pathToFileURL(path.join(renderer, 'voice.html')).href,
+      open: () => { voice.show(); voice.focus() },
       notify: context => voice?.webContents.send(events.onVoiceContext, context),
       skills: async root => root === workspace.projects[0].path ? skills.map(skill => skill.title) : [],
       resize: height => {
@@ -335,8 +345,10 @@ function handlers() {
     load, profile, adapter, events, gate, speech, commands, renderer, main: () => main, panel: () => voice,
   })
   if (mcpChecks) mcpFixture = require('./verify-mcp-window.cjs').fixture({ load, profile, adapter, workspace })
-  if (discoveryChecks || originChecks || (background && !sdkChecks)) {
-    require('./verify-omni-discovery.cjs').fixture({ adapter, ipcMain, load, lookups, profile })
+  if (liveChecks || discoveryChecks || originChecks || (background && !sdkChecks)) {
+    require('./verify-omni-discovery.cjs').fixture({ adapter, ipcMain, load, lookups, profile,
+      profiles: liveChecks ? ['A','B','C'].map((name,i) => ({ id:name, name, role:'', instructions:'', revision:1, archived:i===2 })) : [],
+    })
   }
   const registered = new Set()
   for (const [name, channel] of Object.entries(invoke)) {

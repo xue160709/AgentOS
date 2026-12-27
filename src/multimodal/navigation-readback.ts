@@ -57,7 +57,8 @@ function blocker(destination: NavigationDestination, settingsOpen: boolean) {
   )) return 'navigationEdit'
   if (document.querySelector('dialog[open], [role="dialog"][aria-modal="true"]:not(.app-search-panel)') ||
     (destination.kind !== 'search' && document.querySelector('.app-search-panel'))) return 'navigationUnavailable'
-  if (destination.kind === 'home' || destination.kind === 'settings' || destination.kind === 'view') {
+  // 设置和资料库只隐藏项目页面，其余会卸载页面的导航仍保护不可检查的编辑内容。
+  if (destination.kind === 'home' || (destination.kind === 'view' && destination.view !== 'library')) {
     // The embedded web view owns its own document. The host cannot inspect or
     // safely flush that document's edits during unmount.
     if (document.querySelector('.project-app-home__web, .project-app-native [data-testid="writing-article"]')) {

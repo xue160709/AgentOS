@@ -7,6 +7,15 @@
 
 ## §1 项目概览
 
+- [x] [侧栏搜索左侧打开语音指令，修复本机听写助手启动失败](changes/archive/2026/chg-20261227-sidebar-voice/TODO.md) · 61 项回归通过，原生助手已返回 ready。
+
+- [x] [一次选目录识别项目应用](changes/archive/2026/chg-20261227-project-app-picker/TODO.md) · 单个预选，多个按名称点选，支持外部导入。
+  - [x] 勾选显示在导航栏后，已识别的首页应用按应用名和其他页面并列。选中其他页面时不再同时高亮所属项目。18 项回归、类型检查和合成数据侧栏截图自检通过。
+  - [x] 修复带二级菜单的应用保存后误报失败。临时工作区实际保存、重开和回读通过，保留菜单顺序、首页路径和对话设置的差异检查。工作区与项目页面回归 74 项通过。
+
+- [x] [允许移除最后一个项目](changes/archive/2026/chg-20261227-remove-last-project/TODO.md) · 清空后可重新添加，开发自检后归档。
+  - [x] 后续修正：保留侧栏，清空与首次设置分开。120 项自动化测试通过。隔离 Electron 渲染窗口使用临时数据和模拟桌面接口走查移除、重载、旧版空列表、记忆和资料库返回、全局设置、重新添加与首次引导。
+
 - [x] [Agent Runtime 容错走查](changes/archive/2026/chg-20261227-runtime-resilience/view.html) · 7 条新手路径、四端 CLI、Bot、群聊与恢复。[25 项走查表](changes/archive/2026/chg-20261227-runtime-resilience/walkthrough.md) · [实施记录](changes/archive/2026/chg-20261227-runtime-resilience/TODO.md) · [开发自检完成，直接归档](changes/archive/2026/chg-20261227-runtime-resilience/checks.md)（未做独立正式验收）。
 
 - [x] [项目页面插件](changes/archive/2026/chg-20261227-page-plugins/TODO.md) · 情报中心与写作已外置，独立验收 6/6。
@@ -65,6 +74,8 @@
 - [x] 运行日历、日报与写作原生页第二轮对齐。日历与日报可按原路径返回，原稿按筛选结果翻期，写作可切换相邻文稿、回查引用并从菜单重试保存。[使用与开发自检](integrations/intelligent-pages/README.md#日历日报与写作联动)
 
 ### 自定义界面联合 TODO
+
+- [x] 2026-12-27 开发自检 · 项目授权原来按页面和权限重复弹窗，依赖清单把原生按钮挤出屏幕。导入时合并首页和已启用的内置页面，已导入项目首次需要授权时合并询问。按版本和目录记录，外部来源独立确认。明细折叠、正文滚动、按钮固定。通过 `npm run typecheck`、`npm run test:project-app`（253 项）、`node --test electron/project-pages.test.mjs`（4 项）和 `node_modules/.bin/electron scripts/verify-project-app-trust.cjs`（合成双应用、300 条依赖、确认与取消）。未做正式验收。
 
 **已完成**　2026-12-26 · 联合任务 18/18，修订 1 的 34 项独立正式验收全部通过。受验快照 `c65fcf146010511bd70513a95b485b898c8eb4b3`。可直接查看[交付界面](changes/archive/2026/chg-20261226-project-app-sdk/view.html)、[两个论文示例](examples/project-app-sdk/README.md)和[前后端开源库试作](changes/archive/2026/chg-20261226-project-app-sdk/evidence/duration-chart.zip)。
 
@@ -130,7 +141,8 @@
 - [~] **MCP 工具连接 P0 + P1** 11 项均已实现并完成开发自检。推荐、链接、JSON 与手动配置均已接入，默认仅当前项目可用。4 个免登录服务实查成功。已补齐[当前聊天连接状态和列表重测](changes/active/chg-20261224-mcp/verification.md#mcp-current-connection)，待独立验收。[11 项 TODO](changes/active/chg-20261224-mcp/TODO.md) · [实机体验](changes/active/chg-20261224-mcp/view.html) · [验证记录](changes/active/chg-20261224-mcp/verification.md)
 
 - [x] 侧栏「项目」标题行统一移除定位图标和重复的当前项目名，保留添加按钮和项目行选中高亮。普通项目、合集展开和折叠均已做渲染测试。
-- [x] 项目首页展开和收起侧栏时均保留顶部拖动区。搜索图标放在侧栏标题栏最右侧，与折叠按钮对齐。下方单排保留记忆、Bot 管理和微信聊天。后台 Electron 自检覆盖展开、收起、再展开，核对拖动区样式、按钮命中、搜索打开与关闭和日历交互。未用系统鼠标实拖。
+- [x] macOS 展开侧栏时，项目内容顶对齐。原生页与 Web 插件共用顶部 40px，空白处拖窗、控件可点。收起侧栏时给窗口按钮留安全区。隔离 Electron 自检覆盖展开、收起、再展开及两种页面的按钮和输入框命中，系统自动拖动未确认窗口位移。
+- [x] 支持同一 Web 插件响应侧栏导航，未响应的插件保留重新挂载。情报中心同资料来源的普通栏目复用会话，「今天」先呈现正文再加载研究概况等。隔离合成资料验证，未测用户资料库。
 - [x] 修复项目页收起侧栏后左上角菜单被窗口拖动区覆盖的问题。macOS 写作页已用鼠标坐标验证展开、收起、再展开。
 - [ ] 最近会话按 CLI 和时间组织，优化侧栏响应。已实现并自检，待独立验收。[任务](changes/active/chg-20261224-recent-navigation/TODO.md)
 - [x] 项目列表下方的最近主对话、聊天内子代理与全局设置首页 Token 用量，以及四个 CLI 的思考强度选择与执行。[6 项验收与四工具实测](changes/archive/2026/chg-20261224-recent-usage/verification.md)

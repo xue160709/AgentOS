@@ -1,5 +1,7 @@
 import type { NavigationItem } from './navigation'
 
+export type ProjectAppChoice = { name: string; root: string }
+
 export type ProjectPage = {
   owner: string
   key: string

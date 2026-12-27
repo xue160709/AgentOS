@@ -44,8 +44,24 @@
   accent-color: var(--color-token-link);
 }
 
-/* Keep a native drag strip above both native and Web project content. */
-.app-workspace:has(.project-app-home)::before {
+/* Content reaches the window edge. Only the titlebar controls need a separate safe area. */
+html:not([data-windows-titlebar-overlay='true']) .app-shell:not(.is-sidebar-collapsed) .project-app-home::before {
+  content: '';
+  position: absolute;
+  inset: 0 0 auto;
+  height: var(--height-toolbar-pane);
+  pointer-events: none;
+  -webkit-app-region: drag;
+}
+.project-app-home :is(button, input, textarea, select, a, summary, [tabindex], [role="button"], [contenteditable]) {
+  -webkit-app-region: no-drag;
+}
+/* A visible WebContentsView handles its own controls and drag region. */
+.app-shell .project-app-home:has(.project-app-home__web[data-state="ready"])::before {
+  display: none;
+}
+.app-shell.is-sidebar-collapsed .app-workspace:has(.project-app-home)::before,
+html[data-windows-titlebar-overlay='true'] .app-workspace:has(.project-app-home)::before {
   content: '';
   flex: 0 0 max(var(--height-toolbar-pane), var(--spacing-token-safe-header-top));
   -webkit-app-region: drag;
@@ -255,3 +271,30 @@
   .project-settings-dialog :is(fieldset, footer, h2) { padding-inline: var(--space-4); }
   .project-settings-dialog .project-options-heading { flex-wrap: wrap; }
 }
+
+.project-app-choices {
+  display: grid;
+  gap: var(--space-1);
+  min-width: 0;
+}
+.project-settings-dialog .project-app-choices label {
+  flex-direction: row;
+  align-items: center;
+  cursor: pointer;
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-md);
+  overflow-wrap: anywhere;
+  margin: 0;
+}
+.project-app-choices label:is(:hover, :has(:checked)) { background: var(--color-token-bg-fog); }
+.project-settings-dialog .project-app-choices input {
+  flex: 0 0 16px;
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  padding: 0;
+  accent-color: var(--color-token-link);
+}
+.project-app-choices small { color: var(--color-token-text-secondary); }
+.project-app-choices button { justify-self: start; }
+.project-more-settings .project-navigation-options { margin-block: var(--space-3); }

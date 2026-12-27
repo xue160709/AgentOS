@@ -18,6 +18,7 @@ export const DESKTOP_STATIC_CAPABILITIES = [
 export const DESKTOP_INVOKE_CHANNELS = {
   library: 'desktop:library',
   projectApp: 'desktop:project-app',
+  discoverProjectApps: 'desktop:discover-project-apps',
   pickProjectDirectory: 'desktop:pick-project-directory',
   pickChatAttachments: 'desktop:pick-chat-attachments',
   readChatAttachments: 'desktop:read-chat-attachments',
@@ -137,6 +138,7 @@ export const DESKTOP_INVOKE_CHANNELS = {
   stopSpeechRecognition: 'desktop:speech-recognition:stop',
   cancelSpeechRecognition: 'desktop:speech-recognition:cancel',
   acknowledgeVoiceCapture: 'desktop:voice-command:capture-ready',
+  openVoiceWindow: 'desktop:voice-command:open',
   publishVoiceContext: 'desktop:voice-command:publish-context',
   getVoiceContext: 'desktop:voice-command:get-context',
   listVoiceSkills: 'desktop:voice-command:list-skills',

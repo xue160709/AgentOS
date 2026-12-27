@@ -86,5 +86,4 @@ export function dependencyNotes(current: SourceSnapshot, previous?: SourceSnapsh
   return notes
     .map((s) => redactRuntimeLine(s, 180))
     .join('\n')
-    .slice(0, 3500)
 }

@@ -96,6 +96,7 @@ export type AppCommand =
   | { op: 'ready' | 'failed'; session: string; message?: string }
   | { op: 'update' | 'rollback' | 'revoke' | 'stop'; projectId: string }
   | { op: 'close'; session: string }
+  | { op: 'webNavigate'; session: string; navigationId: string }
   | { op: 'web'; session: string; bounds: WebBounds | null }
   | { op: 'runs' }
   | { op: 'cancelRun'; id: string }

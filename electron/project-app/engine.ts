@@ -18,7 +18,8 @@ type Service = { call(method: string, args: unknown[]): Promise<unknown>; dispos
 type PageService = Service & {
   preference?: (action: 'get' | 'set', args: unknown[], local: AppData) => Promise<unknown>
 }
-type Confirm = (title: string, detail: string) => Promise<boolean>
+type TrustReview = import('./trust-dialog').TrustReview
+type Confirm = (title: string, detail: string, review?: TrustReview[]) => Promise<boolean>
 export type PageHostContext = {
   projectId: string
   folders: { id: string; name: string; path: string; primary: boolean }[]
@@ -40,6 +41,7 @@ type EngineOptions = {
   agent?: AppAgentFactory
   web?: (options: Omit<Parameters<typeof createWebView>[0], 'window'>) => ReturnType<typeof createWebView>
   predecessors?: (id:string,replaces?:Record<string,string>)=>unknown[]
+  projectApps?: (id: string) => string[]
   pageInfo?: (id:string)=>{owner:string;pages:string[]}
   actions?: (options:PageHostContext) => Service
   pages?: (options: PageHostContext) => PageService
@@ -248,17 +250,17 @@ export class ProjectAppEngine {
     }
   }
 
-  private async trust(project: WorkspaceProject, store: AppReleases, snapshot: SourceSnapshot, check: () => void, origin?: string) {
+  private review(project: WorkspaceProject, store: AppReleases, snapshot: SourceSnapshot, check: () => void, origin?: string) {
     check()
     const { folders, root } = appBinding(project)
     const { manifest, revision } = snapshot
     const key = grantKey(project, revision)
     const state = store.read()
     const grant = prepareAppGrant(state, key, folders, snapshot, origin || root)
-    if (grant.trusted) return grant
+    if (grant.trusted) return { grant }
     const before = state.active ? store.get(state.active, manifest.id) : undefined
     const previous = before?.manifest
-    const title = project.name + ' · ' + manifest.name + ' ' + manifest.version
+    const title = (project.name === manifest.name ? '' : project.name + ' · ') + manifest.name + ' ' + manifest.version
     const changes = manifest.permissions.map(p => (previous && !previous.permissions.includes(p) ? '新增 · ' : '') + describe[p])
     const detail = [
       '本地来源 ' + (origin || root), '版本 ' + revision.slice(0, 12),
@@ -267,36 +269,87 @@ export class ProjectAppEngine {
       '可见项目目录与应用自己的存储', ...folders.map(f => f.path), ...changes,
       ...(manifest.api===2 ? [manifest.mode==='web'?'独立 Web 界面':'原生界面',
         ...(['client','server'].some(dir => snapshot.files[dir+'/package-lock.json']) ?
-          ['从 npm 官方源安装锁定依赖。' + (manifest.installScripts ? '安装脚本需要另行确认。' : '不运行安装脚本。')] : []),
-        '不会自动安装系统软件。缺少 Node.js、Python 或其他程序时，请自行安装后重试。', dependencyNotes(snapshot,before)] : []),
+          ['从 npm 官方源安装锁定依赖。' + (manifest.installScripts ? '勾选授权后会运行安装脚本。' : '不运行安装脚本。')] : []),
+        '不会自动安装系统软件。缺少 Node.js、Python 或其他程序时，请自行安装后重试。'] : []),
     ].join('\n')
     // The host template contains no user JS and no optional permissions.
     if (manifest.api === 2 || manifest.permissions.length || snapshot.files['client/App.tsx'] !== starterApp + '\n' || Object.keys(snapshot.files).length !== 2) {
-      const allow = await this.opts.confirm('允许此版本的项目应用运行？', title + '\n\n' + detail)
-      check()
-      if (!allow) throw new AuthorizationDenied('已取消应用授权')
-    }
-    if (manifest.api===2) {
-      const extras:[string,string][]=[]
-      if (manifest.origins?.length) extras.push(['允许界面连接以下网站？',manifest.origins.join('\n')+'\n界面可能把获准读取的内容发往这些地址。'])
-      if (manifest.installScripts) extras.push(['允许执行依赖的安装脚本？','这些第三方脚本可用你的系统权限读写文件、联网和启动进程。'])
-      if (manifest.services?.length) extras.push(['信任此版本声明的本机服务？',[
-        ...manifest.services.map(s=>[s.id,s.kind,s.url??s.entry,s.port?'端口 '+s.port:'',s.args?.join(' ')].filter(Boolean).join(' · ')),
-        'Python 与命令行拥有当前系统用户权限，可从 PyPI 安装锁定的 wheel、读写其他目录和启动程序。服务可接收应用发送的数据。退出不会停止外部已有的服务。',
-      ].join('\n')])
-      for (const [question,reason] of extras) {
-        const allow=await this.opts.confirm(question,title+'\n\n'+detail+'\n\n'+reason)
-        check()
-        if (!allow) throw new AuthorizationDenied('未授权，应用未启动')
+      const node = manifest.permissions.includes('node')
+      const approvals: string[] = []
+      if (manifest.api === 2) {
+        if (manifest.origins?.length) approvals.push('允许界面向以下网站发送获准读取的内容\n' + manifest.origins.join('\n'))
+        if (manifest.installScripts) approvals.push('允许第三方安装脚本以你的系统权限读写文件、联网和启动进程。')
+        if (manifest.services?.length) approvals.push([
+          '信任以下本机服务。Python 和命令行可用你的系统权限安装锁定的 PyPI wheel、读写其他目录和启动程序。服务可接收应用数据，退出不会停止已有外部服务。',
+          ...manifest.services.map(s => [s.id, s.kind, s.url ?? s.entry, s.port ? '端口 ' + s.port : '', s.args?.join(' ')].filter(Boolean).join(' · ')),
+        ].join('\n'))
       }
+      const review: TrustReview = {
+        detail, permissions: changes,
+        name: title, node, approvals,
+        warning: node ? '完整 Node.js 后端拥有你的系统权限，可绕过项目限制读写其他目录、联网和启动进程。停止应用无法撤销已执行的操作。仅信任你检查过的代码。' : '',
+        dependencies: manifest.api === 2 ? dependencyNotes(snapshot, before) : '',
+      }
+      return { grant, review }
     }
-    if (manifest.permissions.includes('node')) {
-      const allow = await this.opts.confirm('信任此版本的完整 Node.js 代码？', title + '\n\n' + detail +
-        '\n\n后端可用你的系统权限读写其他目录、访问网络、启动进程，也可以绕过上面的文件限制。' +
-        (snapshot.files['server/package.json'] && !manifest.installScripts ? '将按锁文件安装依赖，禁用安装脚本。' : '') +
-        '仅信任你已检查的代码。停止会关闭受管进程，无法撤销已执行的操作。')
+    return { grant }
+  }
+
+  // 只检查同一项目已启用的内置页面。未打开的页面不编译、不安装、不启动。
+  private pendingReviews(id: string, skip?: string) {
+    return (this.opts.projectApps?.(id) ?? []).flatMap(key => {
+      if (key === skip || this.publishing.has(key)) return []
+      try {
+        const { project, binding, store, check } = this.context(key)
+        const state = store.read()
+        if (state.paused) return []
+        const selected = state.linkedRoot && state.linkedRoot !== binding.root ? undefined : state.staged || state.active
+        const snapshot = selected ? store.get(selected, binding.appId) : snapshotApp(binding.root, binding.appId)
+        const origin = (selected && state.origins?.[selected]) || binding.root
+        const { grant, review } = this.review(project, store, snapshot, check, origin)
+        if (!review) return []
+        return [{ review, save: (approved = true) => {
+          check()
+          const latest = store.read()
+          if (digest(latest) !== digest(state) || !grant.unchanged()) return
+          // 导入后首页会自动挂载。取消时让首页停在手动启动状态，避免立即再问一次。
+          if (!approved) {
+            if (key === id && !latest.active && !latest.staged) store.write({ ...latest, paused: true })
+            return
+          }
+          const current = selected ? store.get(selected, binding.appId) : snapshotApp(binding.root, binding.appId)
+          if (current.revision === snapshot.revision) store.write({ ...latest, ...grant.update(latest) })
+        }}]
+      } catch { return [] } // 损坏或离线的页面留待打开时单独检查。
+    })
+  }
+
+  private async ask(reviews: TrustReview[]) {
+    const node = reviews.some(item => item.node)
+    const title = reviews.length > 1 ? '信任项目中的 ' + reviews.length + ' 个应用？' : '允许此版本的项目应用运行？'
+    return this.opts.confirm(node ? title + '（含完整 Node.js）' : title,
+      reviews.map(r => [r.name, r.warning, r.detail, ...r.approvals, r.dependencies].join('\n')).join('\n\n'), reviews)
+  }
+
+  async reviewImport(id: string) {
+    const pending = this.pendingReviews(id)
+    if (!pending.length) return
+    const approved = await this.ask(pending.map(item => item.review))
+    for (const item of pending) {
+      try { item.save(approved) } catch { /* 已变化的页面保持未授权。 */ }
+    }
+  }
+
+  private async trust(project: WorkspaceProject, store: AppReleases, snapshot: SourceSnapshot, check: () => void, origin?: string) {
+    const { grant, review } = this.review(project, store, snapshot, check, origin)
+    if (review) {
+      const others = this.pendingReviews(project.id, project.id)
+      const allow = await this.ask([review, ...others.map(item => item.review)])
       check()
-      if (!allow) throw new AuthorizationDenied('未授权，后端和依赖均未启动')
+      if (!allow) throw new AuthorizationDenied(review.node ? '未授权，后端和依赖均未启动' : '已取消应用授权')
+      for (const item of others) {
+        try { item.save() } catch { /* 不把失效的授权写入新版本。 */ }
+      }
     }
     return grant
   }
@@ -663,7 +716,15 @@ export class ProjectAppEngine {
       if (!session) throw new Error(releaseError)
       session.check()
       if (command.op === 'failed') this.failure(session, String(command.message || '应用未能显示').slice(0, 500))
-      else if (command.op==='web') {
+      else if (command.op === 'webNavigate') {
+        const id = command.navigationId
+        if (!session.web || session.entryUrl || !id ||
+            !session.snapshot.manifest.navigation?.some(item => item.id === id)) return { ok: true, value: false }
+        const handled = await session.web.navigate(id)
+        session.check()
+        if (handled) session.navigationId = id
+        return { ok: true, value: handled }
+      } else if (command.op==='web') {
         if (!session.web) throw Error('当前项目未启用 Web 界面')
         session.web.layout(command.bounds)
       } else if (command.op === 'ready') {

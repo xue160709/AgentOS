@@ -414,6 +414,8 @@ export type WorkspaceProject = {
 
 /** 侧栏折叠偏好（与置顶同属工作区持久化）/ Sidebar collapse prefs co-persisted with pins */
 export type WorkspaceSidebarPrefs = {
+  /** User intentionally removed the last visible project. */
+  projectsCleared?: boolean
   /** 整条侧栏是否收起 / Whether entire sidebar rail is collapsed */
   collapsed: boolean
   /** 在侧栏内折叠对话列表的项目 id / Project ids whose thread lists are collapsed */

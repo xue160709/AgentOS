@@ -56,8 +56,7 @@ run(async ({base,profile,write}) => {
 }, async ({main,create,allow,by,js,inPage,project,click,textClick,wait,expectPage,dialogs,decisions,workspace,profile,snap,step})=>{
   if(process.platform==='darwin') main.setVibrancy(null)
   main.setBackgroundColor('#f4f4f4')
-  allow('允许此版本',root)
-  decisions.push(opts=>opts.message.includes('完整 Node.js') && opts.detail.includes(root) && opts.detail.includes('其他目录') &&
+  decisions.push(opts=>opts.message.includes('允许此版本') && opts.message.includes('完整 Node.js') && opts.detail.includes(root) && opts.detail.includes('其他目录') &&
     fs.readFileSync(join(root,'.agentos','server','index.ts'),'utf8')===backend)
   await create(name,[root],'import',root)
   await expectPage('等待检查',30000)
@@ -94,6 +93,6 @@ run(async ({base,profile,write}) => {
   await textClick('取消',js)
   await wait(()=>{try {process.kill(pid,0);return false} catch (e){return e.code==='ESRCH'}},'Node process terminated')
   assert.equal((await workspace()).threads.length,0)
-  assert.deepEqual(dialogs.map(d=>d.allow), [true,true,false,true])
+  assert.deepEqual(dialogs.map(d=>d.allow), [true,false,true])
   step('Node roundtrip, task catalog, SQLite refusal, write, snapshot and revocation passed')
 })

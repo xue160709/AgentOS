@@ -367,9 +367,18 @@ export function AgentOsMultimodalRuntime({
     return pick ? backendDisplayName(pick.backendId) : ''
   }
   const inspectLive = useRef<(request: LiveRequest, session: VoiceCommandSession) => void>(() => {})
-  inspectLive.current = (request, session) => {
+  inspectLive.current = async (request, session) => {
     if (request.type === 'settings') return
     if (request.tool === 'dispatch_agent_task' || request.tool === 'execute_ui_command') session.captureLive(request.id)
+    let botCounts
+    if (request.tool === 'get_bot_count') {
+      const result = await window.botProfiles?.invoke({ kind: 'list' }).catch(() => undefined)
+      if (result?.ok && Array.isArray(result.value.profiles)) {
+        const profiles = result.value.profiles
+        const archived = profiles.filter(bot => bot.archived).length
+        botCounts = { active: profiles.length - archived, archived }
+      }
+    }
     const state = threadChatStore.read(activeThread?.id)
     const watch = request.watch
     const watchedId = watch?.threadId || activeThread?.id
@@ -386,7 +395,7 @@ export function AgentOsMultimodalRuntime({
       project: activeProject.name.slice(0, 120), thread: activeThread?.title.slice(0, 120) ?? '',
       backend: liveBackend(), page: activeViewId === 'settings' ? 'settings/' + settingsCategory : activeViewId,
       ...liveExchange(state.items, activeThread ? liveRuns[activeThread.id]?.status : undefined, request.tool),
-      tracked,
+      tracked, botCounts,
     }).catch(() => { /* 主进程对无响应的工具有超时保护 */ })
   }
   const contextRef = useRef<VoiceContext | null>(null)

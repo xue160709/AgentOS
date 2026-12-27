@@ -124,6 +124,9 @@ const desktopAdapter = {
     ipcRenderer.on(DESKTOP_EVENT_CHANNELS.onProjectAppNotice, listener)
     return () => ipcRenderer.off(DESKTOP_EVENT_CHANNELS.onProjectAppNotice, listener)
   },
+  discoverProjectApps(folder: string) {
+    return ipcRenderer.invoke(DESKTOP_INVOKE_CHANNELS.discoverProjectApps, folder)
+  },
   pickProjectDirectory() {
     return ipcRenderer.invoke(DESKTOP_INVOKE_CHANNELS.pickProjectDirectory) as Promise<string | null>
   },
@@ -549,6 +552,9 @@ const desktopAdapter = {
   },
   acknowledgeVoiceCapture(captureId: string, ready: boolean) {
     return ipcRenderer.invoke(DESKTOP_INVOKE_CHANNELS.acknowledgeVoiceCapture, captureId, ready) as Promise<boolean>
+  },
+  openVoiceWindow() {
+    return ipcRenderer.invoke(DESKTOP_INVOKE_CHANNELS.openVoiceWindow) as Promise<void>
   },
   publishVoiceContext(context: (VoiceWindowContext & { root: string }) | null) {
     return ipcRenderer.invoke(DESKTOP_INVOKE_CHANNELS.publishVoiceContext, context) as Promise<void>

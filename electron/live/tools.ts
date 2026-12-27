@@ -81,6 +81,13 @@ export class LiveTools {
     if (state.projectId !== this.origin?.projectId) return this.finish({ error: 'workspace_changed' })
     this.publish(state)
     const tool = p.call.name
+    if (tool === 'get_bot_count') {
+      const counts = state.botCounts
+      if (!counts || ![counts.active, counts.archived].every(n => Number.isSafeInteger(n) && n >= 0)) {
+        return this.finish({ error: 'unavailable' })
+      }
+      return this.finish({ active: counts.active, archived: counts.archived })
+    }
     if (tool === 'get_agent_status') return this.finish({ status: state.phase, backend: state.backend })
     if (tool === 'get_current_context') {
       const { project, thread, page, backend, phase } = state
@@ -89,6 +96,8 @@ export class LiveTools {
     const content = tool === 'get_conversation_summary' || tool === 'get_task_result' ? state.excerpt : p.call.text
     if (!content) return this.finish({ error: 'nothing_available', status: state.phase })
     p.snapshot = state
+    // 界面命令直接交给主窗口，具体动作仍由原有命令权限和目标校验决定。
+    if (tool === 'execute_ui_command') return this.execute(p)
     this.host.update({ type: 'proposal', token: id, tool, content,
       target: [state.project, state.thread, state.backend].filter(Boolean).join(' · ') })
   }
@@ -108,6 +117,11 @@ export class LiveTools {
     if (p.call.name === 'get_conversation_summary' || p.call.name === 'get_task_result') {
       return this.finish({ excerpt: p.snapshot.excerpt })
     }
+    this.execute(p)
+  }
+
+  private execute(p: Pending) {
+    const token = p.token
     p.executing = true
     clearTimeout(this.expiry)
     this.host.update({ type: 'executing', requestId: token })

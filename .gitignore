@@ -74,3 +74,7 @@ package-lock.json
 !/changes/archive/
 /changes/archive/2026/*
 !/changes/archive/2026/chg-20261227-runtime-resilience/
+!/changes/archive/2026/chg-20261227-remove-last-project/
+
+!/changes/archive/2026/chg-20261227-project-app-picker/
+!/changes/archive/2026/chg-20261227-sidebar-voice/

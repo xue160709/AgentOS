@@ -214,14 +214,15 @@ test('AC-APP-006/007 decline extra permissions and reject source edits while wai
   f.manifest.installScripts = true
   f.save()
   const questions = []
-  f.options.confirm = async (title) => {
-    questions.push(title)
-    return questions.length < 3
+  f.options.confirm = async (title, detail, reviews) => {
+    questions.push(reviews[0].approvals)
+    return false
   }
   const rejected = await f.invoke({ op: 'open', projectId: 'paper' })
   assert.equal(rejected.ok, false)
-  assert.match(questions[1], /网站/)
-  assert.match(questions[2], /安装脚本/)
+  assert.equal(questions.length, 1)
+  assert.match(questions[0][0], /网站.*\nhttps:\/\/example.org/)
+  assert.match(questions[0][1], /安装脚本/)
   assert.equal(f.views.length, 0)
   f.options.confirm = async () => {
     writeFileSync(f.entry, 'changed during approval')
@@ -263,8 +264,8 @@ test('AC-APP-001/029 an approved native service chain works via the same Web SDK
   ]
   f.save()
   const a = await f.open()
-  assert.equal(f.approvals.length, 2)
-  assert.match(f.approvals[1].title, /本机服务/)
+  assert.equal(f.approvals.length, 1)
+  assert.match(f.approvals[0].detail, /本机服务/)
   const caps = await f.call(a, 'agent.capabilities')
   for (const service of ['parse', 'convert', 'show']) assert.ok(caps.features.includes('service:' + service))
   assert.ok(caps.unavailable.some((row) => row.name === 'service:absent'))
@@ -413,4 +414,47 @@ for (const mode of ['native','web']) test('bot draft SDK forwards only a validat
   const bad=await f.invoke({op:'call',session,method:'agent.openBotDraft',args:[{...draft,id:'existing'}]})
   assert.equal(bad.ok,false)
   assert.deepEqual(opened,[draft])
+})
+
+test('project import reviews two current versions once without mounting, and rechecks changed code', async t => {
+  const f = fixture(t)
+  const other = join(f.project.path, 'second')
+  mkdirSync(join(other,'client'), { recursive: true })
+  writeFileSync(join(other,'agentos.json'), JSON.stringify({...f.manifest, id:'second', name:'写作'}))
+  const entry = join(other,'client','main.ts')
+  writeFileSync(entry, readFileSync(f.entry))
+  const page = { ...f.project, id:'page:two', space:{...f.project.space, home:{enabled:true,appId:'second',root:other}} }
+  f.options.project = id => id === page.id ? page : f.project
+  f.options.projectApps = () => ['paper',page.id]
+  await f.engine.reviewImport('paper')
+  assert.equal(f.views.length,0)
+  assert.equal(f.approvals.length,1)
+  assert.match(f.approvals[0].detail,/核查[\s\S]+写作/)
+  await f.open()
+  const result = await f.invoke({op:'open',projectId:page.id})
+  assert.equal(result.ok,true,result.message)
+  assert.equal(f.approvals.length,1)
+  writeFileSync(entry, 'document.title="new version"')
+  assert.equal((await f.invoke({op:'update',projectId:page.id})).ok,true)
+  assert.equal(f.approvals.length,2)
+  assert.doesNotMatch(f.approvals[1].detail,/核查/)
+})
+test('declining or editing during import never grants the unreviewed version', async t => {
+  const f = fixture(t)
+  f.options.projectApps = () => ['paper']
+  let count = 0
+  f.options.confirm = async () => {
+    count++
+    if (count === 2) writeFileSync(f.entry, 'document.title="changed"')
+    return count === 2
+  }
+  await f.engine.reviewImport('paper')
+  assert.equal((await f.invoke({op:'open',projectId:'paper'})).value.stopped,true)
+  assert.equal(count,1)
+  const edited = await f.invoke({op:'open',resume:true,projectId:'paper'})
+  assert.equal(edited.ok,false)
+  const result = await f.invoke({op:'open',resume:true,projectId:'paper'})
+  assert.equal(result.ok,false)
+  assert.equal(count,3)
+  assert.equal(f.views.length,0)
 })

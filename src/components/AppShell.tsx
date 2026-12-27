@@ -88,7 +88,10 @@ import { AppShellSidebar } from './AppShellSidebar'
 import { allowsChat, type NavigationItem } from '../project-app/navigation'
 import { ProjectSettingsDialog, type ProjectSettingsDraft } from './ProjectSettingsDialog'
 import type { ConfigureProject } from '../project-app/contract'
-import { AppShellWorkspace, GeneralSettings, WorkbenchToolSettings } from './AppShellWorkspace'
+import { RecentReader } from './RecentChats'
+import { WeixinPage } from './WeixinPage'
+import { DocsPage } from './DocsPage'
+import { AppShellWorkspace, GeneralSettings, WorkbenchToolSettings, SettingsPage } from './AppShellWorkspace'
 import { type ChatPageHandle } from './chat/ChatPage'
 import { WorkspaceCommandClient, adoptAuthoritativeWorkspace } from './workspace-command-client'
 import { ProjectChatThreadIntentClient, isProjectThreadBusy, type ProjectChatReadiness } from './project-chat-thread-intents'
@@ -1224,7 +1227,11 @@ export function AppShell() {
     [initialProviderPresets, t],
   )
 
-  const initialCatalog = useModelSettings(chatWorkspace?.projects.length === 0)
+  // Before projectsCleared existed, first launch saved revision 1. Creating and
+  // removing a project left a later empty snapshot in those installations.
+  const needsProjectSetup = !!chatWorkspace && !chatWorkspace.projects.length &&
+    !chatWorkspace.sidebarPrefs.projectsCleared && (chatWorkspace.workspaceRevision ?? 0) <= 1
+  const initialCatalog = useModelSettings(needsProjectSetup)
   useEffect(() => {
     if (initialCatalog) applyInitialModelSnapshot(initialCatalog.snapshot)
     else if (initialCatalog === null) setInitialModelStatus(t('shell.initModelBridgeUnavailable'))
@@ -2463,6 +2470,7 @@ export function AppShell() {
         { preserveSelection: !wasActive },
       )
       if (!result.ok) return
+      setInitialProjectPath('')
       if (projectDefinition) {
         const consumerId = `project-home:${projectId}:${projectRuntimeState.mountId}`
         void window.desktop?.releaseRuntime?.(projectDefinition.id, consumerId)
@@ -2470,9 +2478,9 @@ export function AppShell() {
       }
       void window.desktop?.resetRuntimePreviewLayout?.(projectId)
       setSelectedProjectSkill((current) => (current?.projectId === projectId ? null : current))
-      goHome()
+      if (wasActive && activeViewId === 'home' && !recent) goHome()
     },
-    [goHome, projectRuntimeState.mountId, workspaceCommandClient],
+    [activeViewId, recent, goHome, projectRuntimeState.mountId, workspaceCommandClient],
   )
 
   const revealProjectInFileManager = useCallback((projectPath: string) => {
@@ -2621,6 +2629,7 @@ export function AppShell() {
       if (entry.kind === 'settings' || entry.kind === 'library' || entry.kind === 'memory' || entry.kind === 'weixin') return true
       const workspace = chatWorkspace
       if (!workspace) return false
+      if (entry.kind === 'no-projects') return !workspace.projects.some(project => !isBotHome(project.id))
       if (entry.kind === 'workspace-tab') {
         return workspace.workspaceTabs.some((tab) => tab.id === entry.tabId)
       }
@@ -2662,8 +2671,8 @@ export function AppShell() {
     if (chatWorkspace.activeProjectId) {
       return { kind: 'project', projectId: chatWorkspace.activeProjectId }
     }
-    return null
-  }, [activeViewId, chatWorkspace, selectedProjectSkill, settingsCategory])
+    return activeViewId === 'home' && !needsProjectSetup ? { kind: 'no-projects' } : null
+  }, [activeViewId, chatWorkspace, selectedProjectSkill, settingsCategory, needsProjectSetup])
 
   useEffect(() => {
     if (!currentNavigationEntry) return
@@ -2681,6 +2690,11 @@ export function AppShell() {
 
   const applyNavigationEntry = useCallback(
     (entry: AppNavigationEntry) => {
+      if (entry.kind === 'no-projects') {
+        updateChatWorkspace(prev => ({ ...prev, activeProjectId: '', activeThreadId: '', activeWorkspaceTabId: '', activeLocalAppTabId: '' }))
+        navigateAppView('home')
+        return
+      }
       if (entry.kind === 'library') { navigateAppView('library'); return }
       if (entry.kind === 'memory') { navigateAppView('memory'); return }
       if (entry.kind === 'weixin') { navigateAppView('weixin'); return }
@@ -2835,7 +2849,7 @@ export function AppShell() {
   }
 
   // 全局密钥不依赖项目，首次运行还没选目录时，也允许从命令窗直接完成配置。
-  if (!activeProject && activeViewId === 'settings' && settingsCategory === 'skills') {
+  if (needsProjectSetup && activeViewId === 'settings' && settingsCategory === 'skills') {
     return <div className="app-shell app-shell-empty is-shell-settings" id="app-shell">
       <div className="app-shell-empty__panel no-drag live-first-run">
         <button className="btn btn-ghost" type="button" data-mm-label={t('sidebar.backToApp')}
@@ -2978,7 +2992,7 @@ export function AppShell() {
     /> : null}
   </>
 
-  if (!activeProject && (activeViewId === 'memory' || activeViewId === 'library')) {
+  if (needsProjectSetup && (activeViewId === 'memory' || activeViewId === 'library')) {
     return <div className="app-shell" id="app-shell"><main className="memory-standalone">
       <button className="btn btn-ghost no-drag" type="button" data-mm-label={t('sidebar.backToApp')}
         onClick={() => navigateAppView('home')}>{t('sidebar.backToApp')}</button>
@@ -2986,7 +3000,7 @@ export function AppShell() {
     </main></div>
   }
   const openingMcp = activeViewId === 'settings' && settingsCategory === 'mcp'
-  if (!activeProject && !activeWorkspaceTab && activeViewId === 'settings' && settingsCategory === 'general') {
+  if (needsProjectSetup && !activeWorkspaceTab && activeViewId === 'settings' && settingsCategory === 'general') {
     return <div className="app-shell app-shell-empty is-shell-settings" id="app-shell">
       <main className="app-shell-empty__panel no-drag workbench-tools">
         <button type="button" className="btn btn-ghost" data-testid="initial-tools-back"
@@ -2997,7 +3011,7 @@ export function AppShell() {
       </main>
     </div>
   }
-  if (chatWorkspace.projects.length === 0 && !openingMcp) {
+  if (needsProjectSetup && !openingMcp) {
     return (
       <div className="app-shell app-shell-empty" id="app-shell">
         {pairingDialog}
@@ -3271,7 +3285,7 @@ export function AppShell() {
     )
   }
 
-  if (!activeProject) {
+  if (needsProjectSetup) {
     // A site opened before first-run setup still has a route back from the AI
     // window's “Manage tools”. Settings and credentials stay in the main window.
     if (activeWorkspaceTab && activeViewId === 'settings' && settingsCategory === 'general') {
@@ -3327,7 +3341,40 @@ export function AppShell() {
     return pairingDialog
   }
 
-  // --- Primary layout once a project exists: sidebar rail + workspace stack / 存在项目后的主布局：侧栏轨道 + 工作区堆叠 ---
+  // Keep global navigation mounted after removing the last project.
+  const projectRequired = activeViewId === 'settings' && (settingsCategory === 'agent' || settingsCategory === 'mcp')
+  const noProjectContent = !activeProject && (
+    <div className="app-workspace">
+      {recent && activeViewId === 'home' ? <header className="app-workspace-header">
+        <span className="app-workspace-title">{recent.title || t('activity.untitled')}</span>
+        <div className="app-workspace-drag-gap draggable" aria-hidden />
+        <button type="button" className="btn btn-toolbar no-drag" data-mm-label={t('activity.close')}
+          aria-label={t('activity.close')} onClick={goHome}><IconInline name="x" /></button>
+      </header> : <div className="app-workspace-top-drag draggable" aria-hidden />}
+      <div className="app-workspace-content">
+        <main className="app-main">
+          {activeViewId === 'memory' ? <MemoryPage />
+            : activeViewId === 'library' ? <LibraryPage onAsk={async () => false} />
+            : activeViewId === 'weixin' ? <WeixinPage />
+            : activeViewId === 'docs' ? <DocsPage hidden={false} />
+            : activeViewId === 'settings' && !projectRequired ? (
+              <Suspense fallback={null}>
+                <SettingsPage hidden={false} settingsCategory={settingsCategory} projects={userProjects}
+                  showProjectSkillsInSidebar={showProjectSkillsInSidebar}
+                  onShowProjectSkillsInSidebarChange={updateShowProjectSkillsInSidebar} />
+              </Suspense>
+            ) : recent && !projectRequired ? <RecentReader key={recent.key} row={recent} onClose={goHome} />
+            : <section className="project-list-empty no-drag" data-testid="project-list-empty">
+                <IconInline name="folder" />
+                <h1>{t('shell.noProjectsHeading')}</h1>
+                <p>{projectRequired ? t('shell.settingsNeedProject') : t('shell.noProjectsBody')}</p>
+                <button type="button" className="btn btn-primary" data-mm-label={t('sidebar.addProject')}
+                  onClick={() => void createProject('existing')}>{t('sidebar.addProject')}</button>
+              </section>}
+        </main>
+      </div>
+    </div>
+  )
   // 首页、对话和本地应用共用路由，但在语音上下文里是不同的操作范围。
   const homeScope = activeRuntimeDefinition ? 'runtime' : activeThread ? 'chat' : 'home'
   const multimodalPageId = activeViewId === 'library' ? 'agentos.page.library' : activeViewId === 'memory' ? 'agentos.page.memory' : activeViewId === 'weixin' ? 'agentos.page.weixin' :
@@ -3377,7 +3424,7 @@ export function AppShell() {
       state={{
         activeViewId,
         settingsCategory,
-        activeProjectId: activeProject.id,
+        activeProjectId: activeProject?.id,
         activeThreadId: activeThread?.id,
         activeTabId: activeWorkspaceTab?.id,
       }}
@@ -3462,7 +3509,7 @@ export function AppShell() {
             splitterRef={sidebarSplitterRef}
             onSplitterPointerDown={handleSidebarPointerDown}
           />
-          <AppShellWorkspace
+          {activeProject ? <AppShellWorkspace
             pageTarget={selectedPage}
             navigationId={menuTarget?.projectId === activeProject.id ? menuTarget.id : undefined}
             publishMenu={publishMenu}
@@ -3548,10 +3595,10 @@ export function AppShell() {
             onStopProjectSkillRun={stopProjectSkillRun}
             showProjectSkillsInSidebar={showProjectSkillsInSidebar}
             onShowProjectSkillsInSidebarChange={updateShowProjectSkillsInSidebar}
-          />
+          /> : noProjectContent}
           {workbenchDialogs}
           {pairingDialog}
-          <AgentOsMultimodalRuntime
+          {activeProject && <AgentOsMultimodalRuntime
             liveRuns={threadRunStates}
             activeViewId={activeViewId}
             settingsCategory={settingsCategory}
@@ -3572,7 +3619,7 @@ export function AppShell() {
             onOpenSettingsCategory={openSettingsCategory}
             onSetSidebarCollapsed={setSidebarCollapsedState}
             onArchiveThread={archiveThread}
-          />
+          />}
         </div>
         {editorFeedback}
       </div>

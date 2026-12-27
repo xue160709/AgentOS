@@ -1,3 +1,4 @@
+import type { ProjectAppChoice } from '../project-app/pages'
 import { PageManager } from '../project-app/PagePlugins'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { ChatModelPick } from '../claude-chat-types'
@@ -53,6 +54,33 @@ export function ProjectSettingsDialog({ pages = [], pageMode, project, develop, 
     develop ? binding ? 'use' : 'create' : binding?.enabled ? 'use' : pages.some(p => 'web:' + p.id === pageMode) ? pageMode as `web:${string}` : 'default',
   )
   const [source, setSource] = useState('')
+  const [apps, setApps] = useState<ProjectAppChoice[]>([])
+  const [scanned, setScanned] = useState<string>()
+  const [scanFailed, setScanFailed] = useState(false)
+  const primaryPath = paths[0]
+  const scanning = !!primaryPath && scanned !== primaryPath
+  const manualHome = useRef(false)
+  useEffect(() => {
+    let active = true
+    setSource('')
+    setApps([])
+    setError('')
+    setScanFailed(false)
+    setScanned(undefined)
+    if (!primaryPath) return
+    const discover = window.desktop?.discoverProjectApps
+    const finish = (found: ProjectAppChoice[], failed = false) => {
+      if (!active) return
+      setApps(found)
+      setScanFailed(failed)
+      setScanned(primaryPath)
+      if (found.length === 1) setSource(found[0].root)
+      if (!project && !develop && !manualHome.current) setHome(found.length ? 'import' : 'default')
+    }
+    if (discover) void discover(primaryPath).then(found => finish(found), () => finish([], true))
+    else finish([])
+    return () => { active = false }
+  }, [primaryPath, project?.id, develop])
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
   const [busy, setBusy] = useState(false)
@@ -79,11 +107,11 @@ export function ProjectSettingsDialog({ pages = [], pageMode, project, develop, 
   const locked = useRef(false)
   const dialog = useRef<HTMLDialogElement>(null)
   const title = project ? en ? 'Project settings' : '项目设置' : en ? 'New project' : '新建项目'
-  const foldersLabel = en ? 'Folders' : '文件夹'
+  const foldersLabel = en ? 'Project folders' : '项目文件夹'
   const folderAdd = paths.length ? en ? 'Add folder' : '添加文件夹' : en ? 'Select or create a folder' : '选择或新建文件夹'
   const nameLabel = en ? 'Project name' : '项目名称'
   const homeLabel = en ? 'Project home' : '项目首页'
-  const importLabel = en ? 'Locate source' : '选择应用目录'
+  const importLabel = en ? 'Import from another folder' : '从其他文件夹导入应用'
   const cancel = en ? 'Cancel' : '取消'
   const openEditor = home === 'create' || (Boolean(develop) && home === 'use')
   const saveLabel = openEditor ? en ? 'Save and develop' : '保存并开发' : project ? en ? 'Save' : '保存' : en ? 'Create project' : '创建项目'
@@ -93,7 +121,7 @@ export function ProjectSettingsDialog({ pages = [], pageMode, project, develop, 
     ['stop', en ? 'Stop' : '停止运行'],
     ['revoke', en ? 'Revoke access' : '撤销授权'],
   ]
-  const canSave = paths.length > 0 && name.trim().length > 0 && (home !== 'import' || !!source) && (!openEditor || canDevelop) && !staleChoice
+  const canSave = !scanning && paths.length > 0 && name.trim().length > 0 && (home !== 'import' || !!source) && (!openEditor || canDevelop) && !staleChoice
   const resetsAccess = binding?.enabled && (home !== 'use' ||
     JSON.stringify(paths) !== JSON.stringify(project?.space?.folders.map(folder => folder.path)))
 
@@ -111,7 +139,12 @@ export function ProjectSettingsDialog({ pages = [], pageMode, project, develop, 
     setError('')
     setNotice('')
     try { await task() }
-    catch (failure) { setError(failure instanceof Error ? failure.message : String(failure)) }
+    catch (failure) {
+      const message = failure instanceof Error ? failure.message : String(failure)
+      setError(/ENOENT|ENOTDIR/.test(message)
+        ? en ? 'A folder or file is missing. Check the project folder or choose another app.' : '找不到所需的文件或文件夹，请检查项目位置或重新选择应用。'
+        : message)
+    }
     finally { locked.current = false; setBusy(false) }
   }
 
@@ -119,14 +152,28 @@ export function ProjectSettingsDialog({ pages = [], pageMode, project, develop, 
     if (!window.desktop?.pickProjectDirectory) throw new Error(en ? 'Folder picker unavailable' : '无法打开文件夹选择器')
     const path = await window.desktop.pickProjectDirectory()
     if (!path || (typeof target === 'number' && path === paths[target])) return
-    if (target === 'source') { setSource(path); return }
+    if (target === 'source') {
+      const discover = window.desktop.discoverProjectApps
+      if (!discover) { setHome('import'); setSource(path); return }
+      const found = await discover(path).catch(() => {
+        throw new Error(en ? 'Cannot read this folder. Check access or choose another.' : '无法读取这个文件夹，请检查访问权限或换一个文件夹。')
+      })
+      if (!found.length) throw new Error(en ? 'No usable app found. Choose a folder containing agentos.json.' : '这个文件夹里没有可用的应用，请选择包含 agentos.json 的应用文件夹。')
+      setHome('import')
+      setApps(previous => [...previous.filter(app => !found.some(item => item.root === app.root)), ...found])
+      setSource(found.length === 1 ? found[0].root : '')
+      return
+    }
     if (paths.includes(path)) throw new Error(en ? 'This folder is already listed.' : '这个文件夹已在列表中。')
     if (!paths.length && modelChoice) setModelChoice({ ...modelChoice, path })
     setFolders(typeof target === 'number'
       ? folders.map((item, index) => index === target ? { ...item, path } : item)
       : [...folders, { path }])
-    if (!name.trim()) setName(basename(path).slice(0, 120))
+    if (!name.trim() || (!project && target === 0 && name === basename(primaryPath))) setName(basename(path).slice(0, 120))
   })
+
+  const importButton = <button type="button" disabled={!primaryPath} data-testid="project-source" className="btn btn-ghost btn-compact"
+    data-mm-label={importLabel} onClick={() => void choose('source')}><IconInline name="plus" />{importLabel}</button>
 
   const manage = (op: Operation) => run(async () => {
     if (!project || !window.desktop?.projectApp) throw new Error(en ? 'App unavailable' : '应用不可用')
@@ -163,7 +210,7 @@ export function ProjectSettingsDialog({ pages = [], pageMode, project, develop, 
                 const folder = basename(path)
                 const primary = en ? 'Primary' : '主文件夹'
                 const setPrimary = en ? 'Set as primary' : '设为主文件夹'
-                const reconnect = en ? 'Relocate' : '重新定位'
+                const reconnect = project ? en ? 'Relocate' : '重新定位' : en ? 'Change' : '更换'
                 const remove = en ? 'Unlink' : '移除'
                 const up = (en ? 'Move up ' : '上移 ') + folder
                 const down = (en ? 'Move down ' : '下移 ') + folder
@@ -193,67 +240,52 @@ export function ProjectSettingsDialog({ pages = [], pageMode, project, develop, 
             {reconnecting && <p>{en
               ? 'Existing chats for relocated folders will use their new paths. App source stays in its original location.'
               : '这些文件夹中的旧对话将改用新位置。应用源码仍保留在原位置。'}</p>}
-            <p>{paths.length > 1
+            {paths.length !== 1 && <p>{paths.length > 1
               ? en ? 'New chats start in the primary folder. Unlinking a folder keeps its files.' : '新对话使用主文件夹。移除关联不会删除磁盘上的文件。'
-              : en ? 'Use the system picker to select an existing folder or create a new one.' : '在系统窗口中选择已有文件夹，或点击「新建文件夹」。'}</p>
+              : en ? 'Use the system picker to select an existing folder or create a new one.' : '在系统窗口中选择已有文件夹，或点击「新建文件夹」。'}</p>}
             <label>
               <strong>{nameLabel}</strong>
               <input value={name} maxLength={120} required data-mm-label={nameLabel} data-testid="project-name"
                 onChange={event => setName(event.currentTarget.value)} placeholder={en ? 'Defaults to the folder name' : '默认使用文件夹名称'} />
             </label>
-            <div className="project-navigation-options">
-              <label><input type="checkbox" data-mm-label={en ? 'Show in navigation' : '显示在导航栏'} checked={showInNavigation} onChange={e => setShow(e.target.checked)} />
-                {en ? 'Show in navigation' : '显示在导航栏'}</label>
-              <label><input type="checkbox" data-mm-label={en ? 'Allow new chats' : '允许添加对话'} checked={allowNewChat} onChange={e => setChat(e.target.checked)} />
-                {en ? 'Allow new chats' : '允许添加对话'}</label>
-            </div>
-            {typeof window !== 'undefined' && window.desktop?.saveAgentModeSettings && <label>
-              <strong>{t('workspace.agentSettingsProjectModel')}</strong>
-              <select data-testid="project-default-model" data-mm-label={t('workspace.agentSettingsProjectModel')}
-                value={!current ? 'keep' : selectedRow?.pickKey ?? (selectedPick ? 'unavailable' : '')}
-                disabled={Boolean(loadingModel || modelUnavailable || (known && !catalog?.rows.length && !selectedPick))}
-                onChange={event => {
-                  const value = event.currentTarget.value
-                  if (value === 'keep') { setModelChoice(undefined); return }
-                  const row = catalog?.rows.find(item => item.pickKey === value)
-                  if (value === '' || row) setModelChoice({ path: paths[0], pick: row ? modelPickFromRow(row) : undefined })
-                }}>
-                {!known && <option value="keep">
-                  {en ? 'Keep this folder’s setting (global default if unset)' : '保留该文件夹已有设置（未设置时使用全局默认模型）'}
-                </option>}
-                {selectedPick && !selectedRow && <option disabled value="unavailable">
-                  {[backendDisplayName(selectedPick.backendId), selectedPick.anthropicModel, t('chat.unavailablePick')].join(' · ')}
-                </option>}
-                <option value="">{t('workspace.agentSettingsProjectDefaultModel')}</option>
-                {catalog?.rows.map(row => <option key={row.pickKey} value={row.pickKey}>
-                  {[backendDisplayName(row.backendId), row.headline, !isNativeRow(row) && row.metaLine].filter(Boolean).join(' · ')}
-                </option>)}
-              </select>
-              <p role="status">{modelUnavailable ? t('chat.errorGeneric') : loadingModel ? t('chat.loadingModels')
-                : staleChoice ? t('chat.modelUnavailable') : !catalog?.rows.length ? t('chat.noBackendModels')
-                : t('workspace.agentSettingsProjectModelHint')}</p>
-            </label>}
             {project && <PageManager home={project.space?.home?.enabled ? project.space.home.root : undefined} owner={project.id} en={en}/>}
             <label>
               <strong>{homeLabel}</strong>
               <select value={home} data-mm-label={homeLabel} data-testid="project-home"
-                onChange={event => { setHome(event.currentTarget.value as ConfigureProject['home']); setError(''); setNotice('') }}>
+                onChange={event => { manualHome.current = true; setHome(event.currentTarget.value as ConfigureProject['home']); setError(''); setNotice('') }}>
                 <option value="default">{en ? 'Default home' : '默认首页'}</option>
                 {pages.map(page => <option key={page.id} value={'web:' + page.id}>{en ? 'Web page' : '网页'} · {page.title}</option>)}
                 {binding
                   ? <option value="use">{en ? 'Use linked app' : '使用已绑定应用'}</option>
                   : <option value="create" disabled={!canDevelop}>{en ? 'Create with AI' : '用 AI 创建界面'}</option>}
-                <option value="import">{en ? 'Import local app' : '导入本地应用'}</option>
+                <option value="import">{en ? 'Use an existing app' : '使用已有应用'}</option>
                 {binding && <option value="detach">{en ? 'Unlink app' : '解除应用绑定'}</option>}
               </select>
             </label>
             {home === 'create' && <p>{en
               ? 'Saving opens a separate development window. Source stays in the original primary folder under .agentos/pages/home. An existing app in that directory will be reused.'
               : '保存后打开独立开发窗口。源码保留在原主文件夹的 .agentos/pages/home 目录。目标目录已有应用时会复用。'}</p>}
-            {home === 'import' && <div className="project-options-heading">
-              <p>{source || (en ? 'Select a folder with agentos.json or a project with .agentos.' : '选择包含 agentos.json 的目录，或包含 .agentos 的项目文件夹。')}</p>
-              <button type="button" data-testid="project-source" className="btn btn-ghost btn-compact" data-mm-label={importLabel} onClick={() => void choose('source')}>{importLabel}</button>
-            </div>}
+            {scanning ? <p role="status">{en ? 'Looking for apps…' : '正在查找应用…'}</p> :
+              home === 'import' ? <div className="project-app-choices">
+                <p role="status">{apps.length
+                  ? en ? `Found ${apps.length} ${apps.length === 1 ? 'app' : 'apps'}.${source ? '' : ' Choose one for your home.'}` : `已发现 ${apps.length} 个应用${source ? '' : '，请选择项目首页'}`
+                  : !primaryPath ? en ? 'Choose a project folder first.' : '请先选择项目文件夹。'
+                  : scanFailed ? en ? 'Could not read this folder. Check access or choose another folder.' : '无法读取项目文件夹，请检查权限或更换文件夹。'
+                  : en ? 'No apps found. Choose another folder or use the default home.' : '未发现可用应用。可以从其他文件夹导入，或使用默认首页。'}</p>
+                {apps.map(app => <label key={app.root} title={app.root}>
+                  <input type="radio" name="project-app" data-mm-label={app.name} checked={source === app.root}
+                    onChange={() => { setSource(app.root); setError('') }} />
+                  <span>{app.name}</span>
+                  {apps.some(other => other !== app && other.name === app.name) && <small>{app.root}</small>}
+                </label>)}
+                {source && !apps.length && <p>{source}</p>}
+                {importButton}
+              </div> : home === 'default' && primaryPath && !project && !apps.length &&
+                <div className="project-app-choices"><p role="status">{scanFailed
+                  ? en ? 'Could not check for apps. Check folder access.' : '无法查找应用，请检查文件夹访问权限。'
+                  : en ? 'No apps found. You can create this project with the default home.' : '未发现可用应用，可以直接使用默认首页。'}</p>
+                  {importButton}
+                </div>}
             {binding && <>
               {home === 'use' && <p>{(en ? 'Source · ' : '源码 · ') + binding.root}</p>}
               {home === 'default' && <p>{en ? 'The linked app stays available for later use.' : '应用绑定保留，随时可以重新启用。'}</p>}
@@ -268,6 +300,41 @@ export function ProjectSettingsDialog({ pages = [], pageMode, project, develop, 
                 </div>
               </details>}
             </>}
+            <details className="project-more-settings">
+              <summary data-mm-label={en ? 'More settings' : '更多设置'}>{en ? 'More settings' : '更多设置'}</summary>
+              <div className="project-navigation-options">
+                <label><input type="checkbox" data-mm-label={en ? 'Show in navigation' : '显示在导航栏'} checked={showInNavigation} onChange={e => setShow(e.target.checked)} />
+                  {en ? 'Show in navigation' : '显示在导航栏'}</label>
+                <label><input type="checkbox" data-mm-label={en ? 'Allow new chats' : '允许添加对话'} checked={allowNewChat} onChange={e => setChat(e.target.checked)} />
+                  {en ? 'Allow new chats' : '允许添加对话'}</label>
+              </div>
+              {typeof window !== 'undefined' && window.desktop?.saveAgentModeSettings && <label>
+                <strong>{t('workspace.agentSettingsProjectModel')}</strong>
+                <select data-testid="project-default-model" data-mm-label={t('workspace.agentSettingsProjectModel')}
+                  value={!current ? 'keep' : selectedRow?.pickKey ?? (selectedPick ? 'unavailable' : '')}
+                  disabled={Boolean(loadingModel || modelUnavailable || (known && !catalog?.rows.length && !selectedPick))}
+                  onChange={event => {
+                    const value = event.currentTarget.value
+                    if (value === 'keep') { setModelChoice(undefined); return }
+                    const row = catalog?.rows.find(item => item.pickKey === value)
+                    if (value === '' || row) setModelChoice({ path: paths[0], pick: row ? modelPickFromRow(row) : undefined })
+                  }}>
+                  {!known && <option value="keep">
+                    {en ? 'Keep this folder’s setting (global default if unset)' : '保留该文件夹已有设置（未设置时使用全局默认模型）'}
+                  </option>}
+                  {selectedPick && !selectedRow && <option disabled value="unavailable">
+                    {[backendDisplayName(selectedPick.backendId), selectedPick.anthropicModel, t('chat.unavailablePick')].join(' · ')}
+                  </option>}
+                  <option value="">{t('workspace.agentSettingsProjectDefaultModel')}</option>
+                  {catalog?.rows.map(row => <option key={row.pickKey} value={row.pickKey}>
+                    {[backendDisplayName(row.backendId), row.headline, !isNativeRow(row) && row.metaLine].filter(Boolean).join(' · ')}
+                  </option>)}
+                </select>
+                <p role="status">{modelUnavailable ? t('chat.errorGeneric') : loadingModel ? t('chat.loadingModels')
+                  : staleChoice ? t('chat.modelUnavailable') : !catalog?.rows.length ? t('chat.noBackendModels')
+                  : t('workspace.agentSettingsProjectModelHint')}</p>
+              </label>}
+            </details>
           </fieldset>
         </div>
         {error && <p className="project-options-error" role="alert">{error}</p>}

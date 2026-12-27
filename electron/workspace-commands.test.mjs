@@ -126,12 +126,23 @@ test('project.remove drops the project, its threads and project-owned runtimes',
   assert.deepEqual(applied.state.runtimeDefinitions.map((item) => item.id), ['runtime-2'])
 })
 
-test('project.remove refuses the last project and an unknown project', () => {
-  const single = createState({ projects: [{ id: 'project-1', name: 'One', path: '/one', createdAt: 1, updatedAt: 1 }] })
+test('project.remove allows an empty workspace and subsequent creation', () => {
+  const single = commands.applyWorkspaceCommand(createState(), { type: 'project.remove', projectId: 'project-2' }, context).state
   const last = commands.applyWorkspaceCommand(single, { type: 'project.remove', projectId: 'project-1' }, context)
-  assert.equal(last.ok, false)
-  assert.equal(last.code, 'project-last-remaining')
+  assert.equal(last.ok, true)
+  assert.equal(last.changed, true)
+  assert.deepEqual(last.state.projects, [])
+  assert.equal(last.state.sidebarPrefs.projectsCleared, true)
+  assert.deepEqual(last.state.threads, [])
+  assert.deepEqual(last.state.sidebarPrefs.projectOrderIds, [])
+  assert.equal(last.state.activeProjectId, '')
+  assert.equal(last.state.activeThreadId, '')
+  const added = commands.applyWorkspaceCommand(last.state, { type: 'project.create', name: 'New', path: '/new' }, context)
+  assert.equal(added.state.activeProjectId, 'project-new')
+  assert.deepEqual(added.state.projects.map(p => p.id), ['project-new'])
+})
 
+test('project.remove refuses an unknown project', () => {
   const missing = commands.applyWorkspaceCommand(createState(), { type: 'project.remove', projectId: 'nope' }, context)
   assert.equal(missing.ok, false)
   assert.equal(missing.code, 'project-missing')
@@ -274,7 +285,10 @@ test('AC-BOT-003/007 internal chat homes cannot be edited or counted as ordinary
   assert.deepEqual(commands.orderedWorkspaceProjectIds(state.projects, [home, 'project-1']), ['project-1', 'project-2'])
   const removed = commands.applyWorkspaceCommand(state, { type: 'project.remove', projectId: 'project-1' }, context)
   assert.equal(removed.state.activeProjectId, 'project-2')
-  assert.equal(commands.applyWorkspaceCommand(removed.state, { type: 'project.remove', projectId: 'project-2' }, context).code, 'project-last-remaining')
+  const last = commands.applyWorkspaceCommand(removed.state, { type: 'project.remove', projectId: 'project-2' }, context)
+  assert.equal(last.ok, true)
+  assert.deepEqual(last.state.projects.map(p => p.id), [home])
+  assert.equal(last.state.activeProjectId, '')
 })
 
 test('AC-BOT-007 ordinary project commands cannot alias an existing private work directory', () => {

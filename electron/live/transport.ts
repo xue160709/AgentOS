@@ -4,10 +4,11 @@ import type { LiveFailure, LiveTool, LiveUpdate } from '../../src/live/contract'
 const endpoint = 'wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent'
 const descriptions: Record<LiveTool, string> = {
   get_current_context: 'Read the active AgentOS project, chat title, page and selected Agent.',
+  get_bot_count: 'For questions like “现在我有多少个 bot？”, read the current AgentOS Bot counts. Report active and archived separately.',
   get_agent_status: 'Check status of the current chat. Never infer success from idle.',
   get_conversation_summary: 'Ask permission to read a short excerpt of the latest exchange, then summarize it.',
   get_task_result: 'Ask permission to read the latest completed Agent reply in the current chat.',
-  execute_ui_command: 'Propose one AgentOS UI command in the user’s own words. Do not run shell commands.',
+  execute_ui_command: 'Execute one explicitly requested AgentOS UI command in the user’s own words. Do not run shell commands.',
   dispatch_agent_task: 'Propose a standalone task for the currently selected Agent. Check the selected Agent first. Never change the requested Agent silently.',
 }
 

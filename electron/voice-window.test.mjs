@@ -24,14 +24,21 @@ test('only the workspace publishes labels, only the command panel can query or r
     return { sender, senderFrame, window: { webContents: sender, isDestroyed: () => false } }
   }
   const main = invocation('file:///index.html#home'), voice = invocation('file:///voice.html'), foreign = invocation('file:///preview.html')
-  const updates = [], sizes = []
+  const updates = [], sizes = [], opens = []
   let resolve
   const bridge = createVoiceWindowBridge({
+    open: () => opens.push(true),
     main: () => main.window, panel: () => voice.window,
     mainUrl: 'file:///index.html', panelUrl: 'file:///voice.html',
     notify: value => updates.push(value), resize: value => sizes.push(value),
     skills: root => new Promise(done => { assert.equal(root, '/private/project'); resolve = done }),
   })
+  bridge.openVoiceWindow(voice)
+  bridge.openVoiceWindow(foreign)
+  bridge.openVoiceWindow({ ...main, senderFrame: { ...main.senderFrame } })
+  assert.equal(opens.length, 0)
+  bridge.openVoiceWindow(main)
+  assert.equal(opens.length, 1)
   const scope = { token: 'scope1', project: '课程', thread: '周报' }
   bridge.publishVoiceContext(foreign, { ...scope, root: '/private/project' })
   assert.equal(bridge.getVoiceContext(voice), null)

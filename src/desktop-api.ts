@@ -172,6 +172,7 @@ export type DesktopAPI = import('./collaboration').CollaborationAPI & import('./
   }
   projectApp?: (command: import('./project-app/contract').AppCommand) => Promise<import('./project-app/contract').AppResponse>
   onProjectAppNotice?: (handler: (event: import('./project-app/contract').AppNotice) => void) => () => void
+  discoverProjectApps?: (folder: string) => Promise<import('./project-app/pages').ProjectAppChoice[]>
   pickProjectDirectory?: () => Promise<string | null>
   pickChatAttachments?: (options?: { allowImages?: boolean }) => Promise<ClaudeChatAttachmentPickerResult>
   readChatAttachments?: (
@@ -345,6 +346,7 @@ export type DesktopAPI = import('./collaboration').CollaborationAPI & import('./
   onSpeechRecognitionEvent?: (handler: (event: SpeechRecognitionEvent) => void) => () => void
   onVoiceCapture?: (handler: (captureId: string) => void) => () => void
   acknowledgeVoiceCapture?: (captureId: string, ready: boolean) => Promise<boolean>
+  openVoiceWindow?: () => Promise<void>
   publishVoiceContext?: (context: (VoiceWindowContext & { root: string }) | null) => Promise<void>
   getVoiceContext?: () => Promise<VoiceWindowContext | null>
   onVoiceContext?: (handler: (context: VoiceWindowContext | null) => void) => () => void

@@ -3,8 +3,8 @@ import type { VoiceContext } from './voice-session'
 
 // Only the app's compiled routes can select executors or parameters.
 export const resolveDiscoveredNavigation: NonNullable<VoiceContext['resolveNavigation']> =
-  async (_text, { requestId, live }) => {
-    if (live || !window.desktop?.resolveOmniNavigation) return
+  async (_text, { requestId }) => {
+    if (!window.desktop?.resolveOmniNavigation) return
     const id = await window.desktop.resolveOmniNavigation(requestId)
     if (id === undefined) return
     if (id && typeof id === 'object') return { purpose: id.purpose }

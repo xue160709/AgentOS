@@ -18,6 +18,21 @@ type Options = {
 }
 
 const SCHEME = 'agentos-app'
+// The child view owns native hit testing above the host. Keep its first row
+// draggable without shifting the document or covering links and form controls.
+const titleDragCSS = `
+  body::before {
+    content: '';
+    position: fixed;
+    inset: 0 0 auto;
+    height: 40px;
+    pointer-events: none;
+    -webkit-app-region: drag;
+  }
+  :is(button, a, input, textarea, select, summary, label, [role="button"], [role="link"], [role="tab"], [role="menuitem"], [contenteditable], [tabindex], [draggable=true], .no-drag) {
+    -webkit-app-region: no-drag;
+  }
+`
 const MAX_BODY = 5 * 1024 * 1024
 const methods = new Set(Object.keys(PROJECT_APP_METHODS).filter(method => !/^(reading|writing)\./.test(method)))
 const contentTypes = new Map(Object.entries({
@@ -278,6 +293,7 @@ export function createWebView(options: Options) {
       view.setBounds(rect ?? initial)
       view.setVisible(false)
       await contents.loadURL(entry)
+      if (trusted() && process.platform === 'darwin') await contents.insertCSS(titleDragCSS)
       if (!trusted()) throw Error()
       const rendered = await contents.executeJavaScriptInIsolatedWorld(1001, [{ code: firstContent }])
       if (!trusted() || rendered !== true) throw Error()
@@ -310,5 +326,15 @@ export function createWebView(options: Options) {
       void start(rect)
     }
   }
-  return { layout, dispose }
+  // Only a page that handles this event synchronously can keep its session.
+  // Pass a string across Chromium worlds, never a host object or capability.
+  async function navigate(id: string) {
+    if (!committed || !trusted()) return false
+    const code = `!window.dispatchEvent(new CustomEvent('agentos:navigate', {
+      cancelable: true, detail: ${JSON.stringify(id)}
+    }))`
+    const handled = await contents.executeJavaScriptInIsolatedWorld(1001, [{ code }])
+    return trusted() && handled === true
+  }
+  return { layout, dispose, navigate }
 }

@@ -310,7 +310,9 @@ export class ChatWorkspaceStore {
       const legacyTabs = safeJsonParse(meta?.localAppTabsJson ?? undefined, [])
       const runtimeDefinitions = legacySchema ? legacyDefinitions : safeJsonParse(meta?.runtimeDefinitionsJson ?? undefined, [])
       const workspaceTabs = legacySchema ? legacyTabs : safeJsonParse(meta?.workspaceTabsJson ?? undefined, [])
-      if (projects.length === 0 && (!Array.isArray(runtimeDefinitions) || runtimeDefinitions.length === 0)) return null
+      // A complete saved snapshot can be empty after removing the last project.
+      if (projects.length === 0 && (!Array.isArray(runtimeDefinitions) || runtimeDefinitions.length === 0)
+        && !(meta?.snapshotComplete && meta.savedAt)) return null
 
       return {
         state: normalizeChatWorkspaceState({

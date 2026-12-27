@@ -58,7 +58,7 @@ import { ProjectFilePreviewOverlay, type ProjectFilePreviewOverlayState } from '
 // Settings pulls in the whole agent/MCP/skills configuration subtree (the
 // single largest renderer route). It is only reachable from an explicit
 // navigation, so it must not sit in the first-paint bundle.
-const SettingsPage = lazy(async () => ({ default: (await import('./setting/SettingsPage')).SettingsPage }))
+export const SettingsPage = lazy(async () => ({ default: (await import('./setting/SettingsPage')).SettingsPage }))
 export const GeneralSettings = lazy(async () => ({ default: (await import('./setting/SettingsPage')).ProjectSkillsSettingsPage }))
 export const WorkbenchToolSettings = lazy(async () => ({ default: (await import('./setting/SettingsPage')).AgentBackendsSettingsPage }))
 import { useWorkspaceAgentMode } from './useWorkspaceAgentMode'
@@ -330,6 +330,15 @@ export function AppShellWorkspace({
     surface !== 'app' && !inGroupChat && libraryThreadAllowed(activeProject.id, activeThread)
   const showConversationFlow = surface === 'chat'
   const showProjectApp = surface === 'app' && activeViewId === 'home' && !activeWorkspaceTab && !recent
+  // 打开设置和资料库时保留原项目页面，避免销毁网页表单或写作草稿。
+  // 只有实际显示过的同一页面可保留，直接启动到设置时不启动项目应用。
+  const surfaceKey = JSON.stringify([activeProject.id, pageTarget?.page.key, pageTarget?.url, pageTarget?.item ?? navigationId])
+  const mountedSurface = useRef<string | undefined>(undefined)
+  const retainProjectApp = (activeViewId === 'settings' || activeViewId === 'library') &&
+    surface === 'app' && !activeWorkspaceTab && !recent && mountedSurface.current === surfaceKey
+  useLayoutEffect(() => {
+    mountedSurface.current = showProjectApp || retainProjectApp ? surfaceKey : undefined
+  }, [showProjectApp, retainProjectApp, surfaceKey])
   const privateChat = isBotHome(activeProject.id)
   const showAgentModeToolbar = !privateChat && activeViewId === 'home' && !showConversationFlow
   const showAgentStatusToolbar = !privateChat && activeViewId !== 'memory' && activeViewId !== 'library' && activeViewId !== 'weixin' && (activeViewId !== 'home' || showConversationFlow)
@@ -835,7 +844,8 @@ export function AppShellWorkspace({
             showToolbar={false}
           /> : null}
           {recent && <RecentReader key={recent.key} row={recent} onClose={onCloseRecent} />}
-          {showProjectApp && <ProjectAppHome
+          {(showProjectApp || retainProjectApp) && <ProjectAppHome
+            hidden={retainProjectApp}
             key={JSON.stringify([pageTarget?.page.key,pageTarget?.url])}
             navigationId={pageTarget?.item ?? navigationId} publishMenu={publishMenu}
             project={pageTarget?{...activeProject,id:pageTarget.page.key,name:pageTarget.page.name}:activeProject}

@@ -6,7 +6,9 @@ export const BrowserWindow = new Proxy(Window, {
   construct(Target, [options]) {
     const win = new Target({ ...options, show: false, focusable: false, skipTaskbar: true,
       webPreferences: { ...options.webPreferences, backgroundThrottling: false } })
-    win.show = win.showInactive = win.focus = () => {}
+    win.showInactive = win.focus = () => {}
+    // Test observers still need to know when the modal has populated its fields.
+    win.show = () => { if (options.modal) win.emit('test-modal-ready') }
     return win
   },
 })

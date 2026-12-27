@@ -313,7 +313,9 @@ function normalizeSidebarPrefs(value: unknown, projectIds: Set<string>): Workspa
     })
   }
 
-  return { collapsed, collapsedProjectIds, projectOrderIds }
+  return { collapsed, collapsedProjectIds, projectOrderIds,
+    ...(raw.projectsCleared === true ? { projectsCleared: true } : {}),
+  }
 }
 
 // --- Normalization / 状态规范化 ---
@@ -357,6 +359,7 @@ export function normalizeChatWorkspaceState(value: unknown): ChatWorkspaceState 
     const workspaceRuntimeDefinitions = runtimeDefinitions.filter((definition) => definition.owner.kind === 'workspace')
     return attachLegacyRuntimeView({
       ...migrateLegacySeedProjects(createDefaultChatWorkspaceState()),
+      sidebarPrefs: normalizeSidebarPrefs(value, new Set()),
       workspaceRevision: readWorkspaceRevision(value) ?? 0,
       runtimeDefinitions: workspaceRuntimeDefinitions,
       workspaceTabs,

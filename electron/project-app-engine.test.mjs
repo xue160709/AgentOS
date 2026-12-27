@@ -408,7 +408,8 @@ test('AC-PAPP-003/004 a folder change keeps the pending version but requires new
   f.prompts.length = 0
   const approved = await f.open()
   assert.equal(approved.revision, staged)
-  assert.equal(f.prompts.length, 2)
+  assert.equal(f.prompts.length, 1)
+  assert.match(f.prompts[0].detail, /其他目录/)
   await f.ready(approved)
   assert.deepEqual(success(await f.call(approved, 'server.call', 'folders')).value, space.folders)
   f.engine().reauthorize(updated)
@@ -492,7 +493,7 @@ test('AC-PAPP-004/005 trusted Node is never started before approval, backs up be
   const decisions = []
   f.options.confirm = async title => { decisions.push(title); return !title.includes('Node.js') }
   failure(await f.control('update'), /未授权/)
-  assert.equal(decisions.length, 2)
+  assert.equal(decisions.length, 1)
   assert.equal(existsSync(marker), false)
   assert.equal(f.store.read().active, original.revision)
   success(await f.call(original, 'project.get'))

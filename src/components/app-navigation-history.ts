@@ -8,6 +8,7 @@ import type { SelectedProjectSkill, SettingsCategoryId } from './types'
 export const APP_NAVIGATION_HISTORY_LIMIT = 100
 
 export type AppNavigationEntry =
+  | { kind: 'no-projects' }
   | { kind: 'library' }
   | { kind: 'memory' }
   | { kind: 'weixin' }
@@ -32,6 +33,7 @@ export function sameAppNavigationEntry(
 ): boolean {
   if (!left || !right || left.kind !== right.kind) return false
   switch (left.kind) {
+    case 'no-projects':
     case 'library':
     case 'memory':
     case 'weixin': return true

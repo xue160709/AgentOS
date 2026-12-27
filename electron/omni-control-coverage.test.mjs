@@ -40,10 +40,14 @@ const bundle = buildSync({
 function fixture({ pages = [], expandedOrBusy = false } = {}) {
   const calls = []
   const desktop = { async projectApp(command) { calls.push(command); return { ok: true, value: pages } } }
+  let firstBoolean = true
   const react = {
     useEffect() {},
+    useRef(current) { return { current } },
     useState(initial) {
-      const value = Array.isArray(initial) ? pages : typeof initial === 'boolean' ? expandedOrBusy : initial
+      if (typeof initial === 'function') return [initial(), () => {}]
+      const value = Array.isArray(initial) ? pages : typeof initial === 'boolean' && firstBoolean ? expandedOrBusy : initial
+      if (typeof initial === 'boolean') firstBoolean = false
       return [value, () => {}]
     },
   }
@@ -51,7 +55,10 @@ function fixture({ pages = [], expandedOrBusy = false } = {}) {
   Function('module', 'exports', 'require', 'window', bundle)(
     mod, mod.exports, id => id === 'react' ? react : require(id), { desktop, dispatchEvent() {} },
   )
-  return { ...mod.exports, calls }
+  return { ...mod.exports, calls, PageRow(props) {
+    firstBoolean = true
+    return mod.exports.PageRow(props)
+  } }
 }
 
 function buttons(node) {
@@ -66,16 +73,23 @@ const page = { key: 'page:a', id: 'notes', owner: 'one', name: '笔记', externa
 test('plugin navigation keeps owner-scoped IDs across reorder, labels omit paths and clicks use the correct item', () => {
   const { PageRow } = fixture({ expandedOrBusy: true })
   const visits = []
-  const render = p => buttons(PageRow({ page: p, open: target => visits.push(target), title: p.root }))
-  const [row, item] = render(page)
+  const menus = []
+  const render = p => buttons(PageRow({ page: p, en: false, onMenu: (_, actions) => menus.push(actions), open: target => visits.push(target), title: p.root }))
+  const [row, more, item] = render(page)
+  assert.equal(more['aria-haspopup'], 'menu')
+  row.onContextMenu({})
+  more.onClick({})
+  assert.equal(menus.length, 2)
+  assert.ok(menus.every(menu => typeof menu.rename === 'function'))
+  assert.deepEqual(visits, [])
   assert.equal(row['data-testid'], 'page-plugin-notes')
   assert.equal(item['data-testid'], 'page-item-latest')
   assert.equal(row['data-mm-label'], '笔记')
   assert.equal(item['data-mm-label'], '笔记 · 最近')
   const other = render({ ...page, key: 'page:b', owner: 'two' })
-  assert.equal(new Set([row, item, ...other].map(b => b['data-mm-dom-id'])).size, 4)
+  assert.equal(new Set([row, more, item, ...other].map(b => b['data-mm-dom-id'])).size, 6)
   const reordered = render({ ...page, navigation: [{ id: 'saved', label: '收藏' }, ...page.navigation] })
-  assert.equal(reordered[2]['data-mm-dom-id'], item['data-mm-dom-id'])
+  assert.equal(reordered[3]['data-mm-dom-id'], item['data-mm-dom-id'])
   assert.ok(render({ ...page, disabled: true }).every(b => b.disabled))
   row.onClick()
   assert.deepEqual(visits, [])

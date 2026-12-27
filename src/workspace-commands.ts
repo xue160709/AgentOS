@@ -39,7 +39,6 @@ export type WorkspaceCommandErrorCode =
   | 'workspace-unavailable'
   | 'workspace-conflict'
   | 'project-missing'
-  | 'project-last-remaining'
   | 'workspace-save-failed'
 
 export type WorkspaceCommandResult =
@@ -267,7 +266,7 @@ export function createWorkspaceProject<S extends WorkspaceMetadataState>(
 }
 
 export function removeWorkspaceProject<S extends WorkspaceMetadataState>(state: S, projectId: string): S {
-  if (isBotHome(projectId) || state.projects.filter(project => !isBotHome(project.id)).length <= 1) return state
+  if (isBotHome(projectId)) return state
   if (!state.projects.some((project) => project.id === projectId)) return state
   const projects = state.projects.filter((project) => project.id !== projectId)
   const projectHomeViewModes = { ...(state.projectHomeViewModes ?? {}) }
@@ -287,6 +286,7 @@ export function removeWorkspaceProject<S extends WorkspaceMetadataState>(state: 
     activeThreadId: state.activeProjectId === projectId ? '' : state.activeThreadId,
     sidebarPrefs: {
       ...state.sidebarPrefs,
+      ...(!projects.some(project => !isBotHome(project.id)) ? { projectsCleared: true } : {}),
       collapsedProjectIds: state.sidebarPrefs.collapsedProjectIds.filter((id) => id !== projectId),
       projectOrderIds: state.sidebarPrefs.projectOrderIds.filter((id) => id !== projectId),
     },
@@ -455,9 +455,6 @@ export function applyWorkspaceCommand(
   if (command.type === 'project.remove') {
     if (!state.projects.some((project) => project.id === command.projectId)) {
       return { ok: false, code: 'project-missing', message: '项目不存在' }
-    }
-    if (state.projects.filter(project => !isBotHome(project.id)).length <= 1) {
-      return { ok: false, code: 'project-last-remaining', message: '至少需要保留一个项目' }
     }
     const next = removeWorkspaceProject(state, command.projectId)
     return { ok: true, state: next, changed: next !== state, projectId: command.projectId }

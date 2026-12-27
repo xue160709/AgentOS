@@ -302,13 +302,13 @@ exports.verify = async ctx => {
 }
 
 // Only public test fixtures. No shared profile, real project or network calls.
-exports.fixture = ({adapter, ipcMain, load, lookups, profile}) => {
+exports.fixture = ({adapter, ipcMain, load, lookups, profile, profiles = []}) => {
   const { PROJECT_CHAT_INVOKE_CHANNELS: project } = load('src/project-chat-ipc-seam.ts')
   ipcMain.handle(project.listWebsiteBindings, () => ({ok:true, value:[]}))
   ipcMain.handle('weixin:action', () => ({enabled:false}))
   ipcMain.handle('agentos:bot-profiles', (_, data) => {
     assert.equal(data.kind, 'list')
-    return {ok:true, value:{profiles:[]}}
+    return {ok:true, value:{profiles}}
   })
   ipcMain.handle('memory:action', (_, action, data) => {
     if (action === 'memory_search') {

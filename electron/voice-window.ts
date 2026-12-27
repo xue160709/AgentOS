@@ -15,6 +15,7 @@ export function ownsWindowDocument(event: IpcMainInvokeEvent, window: BrowserWin
 }
 
 type Host = VoiceWindowHost & {
+  open: () => void
   notify: (context: VoiceWindowContext | null) => void
   skills: (root: string) => Promise<string[]>
   resize: (height: number) => void
@@ -39,6 +40,9 @@ export function createVoiceWindowBridge(host: Host) {
   }
   return {
     clear,
+    openVoiceWindow(event: IpcMainInvokeEvent) {
+      if (ownsWindowDocument(event, host.main(), host.mainUrl)) host.open()
+    },
     publishVoiceContext(event: IpcMainInvokeEvent, input: (VoiceWindowContext & { root: string }) | null) {
       if (!ownsWindowDocument(event, host.main(), host.mainUrl)) return
       if (!input || typeof input.token !== 'string' || !input.token || input.token.length > 100 ||

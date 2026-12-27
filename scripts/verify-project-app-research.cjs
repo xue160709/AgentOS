@@ -160,7 +160,7 @@ run(async env => { fixture = setup(env, mode, codexHome) }, async env => {
     await hasText('已保存的批注')
     assert.deepEqual(storage(),{'note.check.v1':follow})
     if (web) assert.deepEqual(writes,['note.check.v1'])
-    assert.equal(dialogs.length,4)
+    assert.equal(dialogs.length,3)
     assert.ok(dialogs.every(d=>d.allow))
     assert.equal(calls().length,2)
     await sample('live-03-saved')

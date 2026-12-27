@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from 'node:util'
 import { createHash, randomUUID } from 'node:crypto'
 import {
   closeSync, constants, existsSync, fstatSync, lstatSync, mkdirSync, openSync, readSync, readdirSync, realpathSync,
@@ -213,6 +214,11 @@ function pathExistsNoFollow(target: string) {
   } catch {
     return false
   }
+}
+
+export function sameProjectSpace(left?: ProjectSpace, right?: ProjectSpace): boolean {
+  // Persistence rebuilds objects in schema order. Folder and menu array order still matters.
+  return isDeepStrictEqual(left, right)
 }
 
 export function prepareProjectSpace(command: ConfigureProject, old?: WorkspaceProject): ProjectSpace {

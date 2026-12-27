@@ -141,6 +141,23 @@ async function check() {
   surface.layout(null)
   surface.layout({ ...bounds, width: 410 })
   assert.deepEqual(child.getBounds(), { ...bounds, width: 410 })
+  if (process.platform === 'darwin') {
+    assert.deepEqual(await contents.executeJavaScript(`(() => {
+      const b = document.createElement('button')
+      document.body.append(b)
+      const strip = getComputedStyle(document.body, '::before')
+      const result = [strip.webkitAppRegion, strip.position, getComputedStyle(b).webkitAppRegion]
+      b.remove()
+      return result
+    })()`), ['drag', 'fixed', 'no-drag'])
+  }
+  assert.equal(await surface.navigate('legacy'), false)
+  await contents.executeJavaScript(`window.addEventListener('agentos:navigate', event => {
+    if (event.detail === 'today') { window.column = event.detail; event.preventDefault() }
+  })`)
+  assert.equal(await surface.navigate('today'), true)
+  assert.equal(await contents.executeJavaScript('window.column'), 'today')
+  assert.equal(await surface.navigate('unsupported'), false)
   const initialUrl = contents.getURL()
   await contents.executeJavaScript("location.assign('/main.css')")
   await wait(100)

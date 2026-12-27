@@ -5,7 +5,7 @@ export type LiveFailure = 'missing' | 'invalid' | 'storage' | 'busy' | 'network'
 
 export type LiveAction = 'execute_ui_command' | 'dispatch_agent_task'
 export type LiveExcerpt = 'get_conversation_summary' | 'get_task_result'
-export type LiveTool = LiveAction | LiveExcerpt | 'get_current_context' | 'get_agent_status'
+export type LiveTool = LiveAction | LiveExcerpt | 'get_current_context' | 'get_agent_status' | 'get_bot_count'
 export type AgentPhase = 'idle' | 'running' | 'waiting' | 'asking' | 'done' | 'error' | 'cancelled'
 export type LiveWorkspace = {
   project: string
@@ -18,6 +18,7 @@ export type LiveWorkspace = {
   threadId: string
   questionId?: string
   tracked?: { threadId: string; questionId: string; phase: AgentPhase }
+  botCounts?: { active: number; archived: number }
   excerpt?: string
 }
 export type LiveWatch = {

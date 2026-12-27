@@ -97,6 +97,20 @@ dialog.showMessageBox = async (_win, opts) => {
 }
 const allow = (part, scope) => decisions.push(opts => opts.message.includes(part) && opts.detail.includes(scope))
 app.on('browser-window-created', (_, w) => {
+  // 授权窗口使用真实 DOM，沿用每个用例对路径、权限和示例代码的核对。
+  w.once(background ? 'test-modal-ready' : 'show', async () => {
+    if (!w.isModal() || w.getTitle() !== 'AgentOS · 项目应用授权' ||
+        !w.webContents.getURL().startsWith('data:text/html;charset=utf-8,')) return
+    const opts = await w.webContents.executeJavaScript(`({
+      message: document.querySelector('h1').textContent,
+      detail: document.querySelector('main').textContent,
+      extra: document.querySelectorAll('input').length
+    })`)
+    assert.equal(opts.extra, 0, 'unexpected additional permissions')
+    const {response} = await dialog.showMessageBox(w, opts)
+    await w.webContents.executeJavaScript(response === 1 ?
+      'document.querySelector("#allow").click()' : 'document.querySelector("#cancel").click()').catch(() => {})
+  })
   w.webContents.on('console-message', (_e, level, message) => {
     if (level >= 3) {
       errors.push(message.slice(0, 240))

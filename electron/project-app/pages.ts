@@ -1,8 +1,9 @@
 import { lstatSync, readdirSync, readFileSync, renameSync, writeFileSync, realpathSync } from 'node:fs'
+import { readdir, realpath } from 'node:fs/promises'
 import { join } from 'node:path'
 import { randomUUID } from 'node:crypto'
 import type { WorkspaceProject } from '../../src/components/types'
-import type { ProjectPage } from '../../src/project-app/pages'
+import type { ProjectAppChoice, ProjectPage } from '../../src/project-app/pages'
 import { canonicalDirectory, digest } from './source'
 import { checkManifest } from './source-manifest'
 
@@ -28,6 +29,31 @@ function inspect(owner: string, root: string, external: boolean): ProjectPage {
     disabled: false,
     key: 'page:' + digest([owner, id]),
   }
+}
+
+// A draft has no project ID yet. Inspect the same manifests without registering or starting pages.
+export async function discoverProjectApps(folder: string): Promise<ProjectAppChoice[]> {
+  const root = canonicalDirectory(folder)
+  const apps: ProjectAppChoice[] = []
+  const accept = (path: string) => {
+    try {
+      const { name } = inspect('', path, false)
+      apps.push({ name, root: path })
+    } catch { /* Invalid or missing manifests do not hide other apps. */ }
+  }
+  accept(root)
+  const config = join(root, '.agentos')
+  accept(config)
+  const pages = join(config, 'pages')
+  try {
+    if (await realpath(pages) !== pages) return apps
+    for (const entry of await readdir(pages, { withFileTypes: true })) {
+      if (entry.isDirectory() && !entry.name.startsWith('.')) accept(join(pages, entry.name))
+    }
+  } catch (error) {
+    if (!apps.length && (error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
+  }
+  return apps
 }
 
 /** Only manifests are read during discovery. Never run user code or install dependencies here. */
@@ -149,6 +175,18 @@ export class PageRegistry {
         ]
       })
       .filter((p) => p.sources.length)
+  }
+  // 只合并同一项目自带的页面。手动链接的外部来源仍按各自版本确认。
+  reviewKeys(key: string) {
+    const pages = this.list()
+    const page = this.entries.get(key)
+    if (page?.external || page?.disabled) return []
+    const owner = page?.owner ?? key
+    const project = this.projects().find(p => p.id === owner)
+    return [
+      ...(project?.space?.home?.enabled ? [owner] : []),
+      ...pages.filter(p => p.owner === owner && !p.external && !p.disabled).map(p => p.key),
+    ]
   }
   info(key: string) {
     const owner = this.entries.get(key)?.owner ?? key

@@ -12,7 +12,7 @@ run(async ({ base, profile, write }) => {
   fs.mkdirSync(extra)
   for (const name of ['calendar','reports','writing']) {
     const input = join(fixture, name)
-    assert.equal(JSON.parse(fs.readFileSync(join(input, '.agentos', 'agentos.json'))).id, 'example.' + name)
+    assert.equal(JSON.parse(fs.readFileSync(join(input, '.agentos', 'pages', 'home', 'agentos.json'))).id, 'example.' + name)
     fs.cpSync(input, join(hand, name), { recursive: true })
   }
   for (const path of [extra, join(hand,'calendar')]) {
@@ -23,10 +23,15 @@ run(async ({ base, profile, write }) => {
 }, async env => {
   const { main, js, inPage, by, wait, click, fill, textClick, pause, snap, expectPage, project, create, workspace, allow,
     nativeTheme, output, write, step, decisions, dialogs } = env
-  const grant = name => allow('允许此版本', join(hand,name))
+  const grant = name => decisions.push(({ message, detail }) => {
+    // A bundled home can be reviewed both as project home and discovered page.
+    const count = message === '信任项目中的 2 个应用？' ? 2 : message === '允许此版本的项目应用运行？' ? 1 : 0
+    const source = '本地来源 ' + join(hand, name, '.agentos', 'pages', 'home') + '\n'
+    return count > 0 && detail.split('本地来源 ').length === count + 1 && detail.split(source).length === count + 1
+  })
   const calendar = join(hand,'calendar')
   grant('calendar')
-  await create('运行日历', [calendar,extra], 'import', calendar, '01-create')
+  await create('运行日历', [calendar,extra], 'import', join(calendar,'.agentos','pages','home'), '01-create')
   await expectPage('143')
   assert.ok(await inPage('document.body.innerText.includes("4 / 4")'))
   assert.ok(await js('!document.querySelector("#chat-input")'))
@@ -45,6 +50,9 @@ run(async ({ base, profile, write }) => {
     const bounds = toggle.getBoundingClientRect()
     return {
       drag: strip.webkitAppRegion,
+      overlay: document.documentElement.dataset.windowsTitlebarOverlay === 'true',
+      contentDrag: getComputedStyle(document.querySelector('.project-app-home'), '::before').webkitAppRegion,
+      sidebarDrag: getComputedStyle(document.querySelector('.app-sidebar')).webkitAppRegion,
       top: document.querySelector('.project-app-home').getBoundingClientRect().top,
       clear: workspace.getBoundingClientRect().left + parseFloat(strip.marginLeft) >= bounds.right,
       toggle: getComputedStyle(toggle).webkitAppRegion,
@@ -55,15 +63,21 @@ run(async ({ base, profile, write }) => {
     await js('Promise.all(document.querySelector(".app-sidebar").getAnimations().map(a => a.finished)).then(() => true)')
     await wait(() => js('document.querySelector(".app-sidebar").offsetWidth ' + (collapsed ? '=== 0' : '> 0')), 'sidebar width')
     const state = await chrome()
-    assert.equal(state.drag, 'drag')
+    if (collapsed || state.overlay) {
+      assert.equal(state.drag, 'drag')
+      assert.ok(state.top >= 40 && state.clear, JSON.stringify(state))
+    } else {
+      assert.equal(state.sidebarDrag, 'drag')
+      assert.equal(state.contentDrag, 'drag')
+      assert.equal(state.top, 0, JSON.stringify(state))
+    }
     assert.equal(state.toggle, 'no-drag')
-    assert.ok(state.top >= 40 && state.clear, JSON.stringify(state))
     if (!collapsed) {
       const buttons = await js(`[...document.querySelectorAll('.sidebar-shortcuts > button')].map(button => {
         const r = button.getBoundingClientRect()
         return { top: r.top, hit: button.contains(document.elementFromPoint(r.x + r.width/2, r.y + r.height/2)) }
       })`)
-      assert.equal(buttons.length, 3)
+      assert.equal(buttons.length, 4)
       const search = await js(`(() => {
         const button = document.querySelector('#btn-sidebar-search')
         const r = button.getBoundingClientRect()
@@ -103,7 +117,7 @@ run(async ({ base, profile, write }) => {
   await expectPage('2026-12-21')
   await expectPage('尚未交付 · 技术日报')
   grant('reports')
-  await create('日报原稿', [join(hand,'reports')], 'import', join(hand,'reports'))
+  await create('日报原稿', [join(hand,'reports')], 'import', join(hand,'reports','.agentos','pages','home'))
   await expectPage('上次读到哪里了')
   await snap('06-reports')
   await fill('input[aria-label="筛选原稿"]','日历',inPage)
@@ -124,7 +138,7 @@ run(async ({ base, profile, write }) => {
   nativeTheme.themeSource = 'light'
   grant('writing')
   const writing = join(hand,'writing')
-  await create('写作书桌', [writing], 'import', writing)
+  await create('写作书桌', [writing], 'import', join(writing,'.agentos','pages','home'))
   await expectPage('01 回到那一页.md')
   await wait(() => inPage('!!document.querySelector("article")'),'reader')
   await snap('10-writing')
@@ -157,7 +171,7 @@ run(async ({ base, profile, write }) => {
   await expectPage('尚未交付 · 技术日报')
   const latest = await workspace()
   const updated = latest.projects.find(p=>p.id===original.id)
-  assert.equal(updated.space.home.root,join(calendar,'.agentos'))
+  assert.equal(updated.space.home.root,join(calendar,'.agentos','pages','home'))
   assert.equal(updated.space.folders[1].id,original.space.folders[0].id)
   assert.equal(latest.threads.find(t=>t.projectId===original.id).chatState.cwd,calendar)
   await project('运行日历',by('project-new-chat'))

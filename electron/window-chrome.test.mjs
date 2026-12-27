@@ -86,8 +86,10 @@ test('project titlebar is draggable with either sidebar state and leaves collaps
   const shell = readStylesheet()
   const project = readFileSync(resolve(dirname(fileURLToPath(import.meta.url)), '../src/components/project-settings-dialog.css'), 'utf8')
   assert.match(shell, /\.is-sidebar-collapsed \.app-body\s*\{[^}]*--chrome-safe-left:[^;]*var\(--spacing-token-safe-header-left\)[^;]*var\(--width-chrome-toolbar\)/)
-  assert.match(project, /^\.app-workspace:has\(\.project-app-home\)::before\s*\{[^}]*flex: 0 0 max\([^}]*-webkit-app-region: drag/m)
-  assert.match(project, /\.is-sidebar-collapsed \.app-workspace:has\(\.project-app-home\)::before[^{]*\{[^}]*margin-left: var\(--chrome-safe-left, 0px\)/)
+  assert.match(project, /:not\(\.is-sidebar-collapsed\) \.project-app-home::before\s*\{[^}]*position: absolute[^}]*height: var\(--height-toolbar-pane\)[^}]*pointer-events: none[^}]*-webkit-app-region: drag/)
+  assert.match(project, /\.project-app-home :is\(button, input,[^)]+\)\s*\{[^}]*-webkit-app-region: no-drag/)
+  assert.match(project, /\.is-sidebar-collapsed \.app-workspace:has\(\.project-app-home\)::before,[^{]*\{[^}]*flex: 0 0 max\([^}]*-webkit-app-region: drag/)
+  assert.match(project, /\.is-sidebar-collapsed \.app-workspace:has\(\.project-app-home\)::before\s*\{[^}]*margin-left: var\(--chrome-safe-left, 0px\)/)
 })
 
 test('sidebar menu excludes the entire popup from the native drag region, including project page actions', () => {

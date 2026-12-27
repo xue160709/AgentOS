@@ -29,7 +29,7 @@ const { outputFiles } = await build({
 const mod = { exports: {} }
 const require = createRequire(import.meta.url)
 const storage = new Map()
-const desktop = { listRecentChats() {}, collaborate() {}, projectApp() {} }
+const desktop = { openVoiceWindow() {}, listRecentChats() {}, collaborate() {}, projectApp() {} }
 Function('module', 'exports', 'require', 'window', 'localStorage', outputFiles[0].text)(
   mod, mod.exports, id => id === '@xue160709/omni-ui-react' ? omni : require(id),
   { desktop, botProfiles: {} }, { getItem: key => storage.get(key) ?? null },
@@ -46,14 +46,19 @@ const render = child => renderToStaticMarkup(createElement(I18nProvider, null,
   createElement(omni.MultimodalProvider, null, child)))
 
 test('the rail keeps one shortcut row above chats and projects, without a standalone website section', () => {
-  const rail = (projects, pagePlugins=[]) => {
-    const workspace = { projects, threads: [], activeProjectId: projects.at(-1).id }
+  const rail = (projects, pagePlugins=[], pageTarget) => {
+    const workspace = { projects, threads: [], activeProjectId: projects.at(-1)?.id ?? '' }
     return render(createElement(BotWorkspace, { enabled: true, workspace },
       createElement(AppShellSidebar, {
-        ...workspace, pagePlugins, onOpenPage:()=>{}, activeViewId: 'home', projectOrderIds: [], collapsedProjectIds: [], showWorkbench: true,
+        ...workspace, pagePlugins, pageTarget, onOpenPage:()=>{}, activeViewId: 'home', projectOrderIds: [], collapsedProjectIds: [], showWorkbench: true,
         projectSkillStates: {}, hiddenSkillPathsByProject: {}, workspaceTabs: [],
       })))
   }
+  const empty = rail([])
+  for (const id of ['project-add', 'memory-nav', 'library-nav', 'btn-footer-settings', 'recent-chats', 'bot-manage']) {
+    assert.ok(empty.includes('="' + id + '"'), 'missing in empty workspace: ' + id)
+  }
+  assert.doesNotMatch(empty, /btn-sidebar-new-thread|btn-sidebar-voice|btn-sidebar-search|bot-create-group/)
   const single = rail([ordinary])
   assert.doesNotMatch(single, /sidebar-collection-toggle/)
   for (const id of ['btn-sidebar-new-thread', 'bot-create-group', 'project-add', 'recent-chats', 'btn-sidebar-search',
@@ -64,7 +69,7 @@ test('the rail keeps one shortcut row above chats and projects, without a standa
   assert.equal(shortcuts?.match(/<button /g)?.length, 4)
   assert.doesNotMatch(shortcuts, /btn-sidebar-search/)
   assert.match(single, /class="btn btn-toolbar app-sidebar-search no-drag"[^>]+aria-label=/)
-  const order = ['btn-sidebar-search', 'memory-nav', 'library-nav', 'bot-manage', 'weixin-nav', 'sidebar-chats', 'sidebar-projects', 'recent-chats']
+  const order = ['btn-sidebar-voice', 'btn-sidebar-search', 'memory-nav', 'library-nav', 'bot-manage', 'weixin-nav', 'sidebar-chats', 'sidebar-projects', 'recent-chats']
     .map(id => single.indexOf('="' + id + '"'))
   assert.ok(order.every((position, i) => position >= 0 && (!i || position > order[i - 1])))
   const folded = rail([ordinary],plugins)
@@ -78,6 +83,20 @@ test('the rail keeps one shortcut row above chats and projects, without a standa
   assert.ok(folded.indexOf('page-plugin-editor') < folded.indexOf('id="sidebar-projects"'))
   assert.doesNotMatch(folded, /page-item-row0/)
   assert.doesNotMatch(rail([ordinary],plugins.map(p=>({...p,disabled:true}))),/page-plugin-/)
+  const home = { ...plugins[0], root: '/demo/pages/catalog' }
+  const owner = { ...ordinary, space: { showInNavigation: true, allowNewChat: false,
+    home: { enabled: true, appId: home.id, root: home.root }, navigation: home.navigation } }
+  const withHome = rail([owner], [home, plugins[1]], { page: plugins[1] })
+  const section = withHome.match(/<section class="sidebar-pages">(.*?)<\/section>/s)?.[1]
+  assert.match(section, /编辑器.*资料目录.*条目22/s)
+  assert.doesNotMatch(withHome, /page-plugin-catalog|app-project-group is-active|data-testid="project-new-chat"/)
+  assert.match(section, /sidebar-page-row" data-active="true"/)
+  assert.equal(withHome.match(/class="app-project-name">资料目录</g)?.length, 1)
+  const selectedHome = rail([owner], [home])
+  assert.match(selectedHome, /sidebar-pages.*app-project-group is-active.*资料目录/s)
+  const unpinned = rail([{ ...owner, space: { ...owner.space, showInNavigation: false } }], [home])
+  assert.doesNotMatch(unpinned, /class="sidebar-pages"/)
+  assert.match(unpinned, /id="sidebar-projects".*class="app-project-name">今天</s)
   const custom = rail([{ ...ordinary, space: { showInNavigation: true, allowNewChat: false,
     home: { enabled: true, appId: 'sample' }, navigation: [{id:'activity', label:'动态', icon:'chart'}, {id:'files',label:'文档'}] } }])
   assert.match(custom, /动态.*文档/s)

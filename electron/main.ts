@@ -10,8 +10,9 @@ import { LibraryService } from './library/service'
 import { dispatchLibrary } from './library/ipc'
 import { MemoryService, memoryPaths, dispatchMemory } from './memory-service'
 import { bindSideTools } from './side-tools'
+import { reviewTrust } from './project-app/trust-dialog'
 import { ProjectAppEngine } from './project-app/engine'
-import { PageRegistry } from './project-app/pages'
+import { PageRegistry, discoverProjectApps } from './project-app/pages'
 import { createPageExports } from './project-app/exports'
 import { ProjectAppTasks, type ProjectAppTaskOptions } from './project-app/tasks'
 import { AppChat } from './project-app/chat'
@@ -21,7 +22,7 @@ import { createWebView } from './project-app/web-view'
 import { reportBuild } from './project-app/build-feedback'
 import { appWindowFollowup } from './project-app/window-followup'
 import type { WorkspaceProject } from '../src/components/types'
-import { prepareProjectSpace, folderAvailable } from './project-app/source'
+import { prepareProjectSpace, folderAvailable, sameProjectSpace } from './project-app/source'
 import type { AppCommand } from '../src/project-app/contract'
 import { chooseFiles, saveFile } from './weixin/dialogs'
 import { canNotifyThread } from './weixin/notices'
@@ -709,6 +710,7 @@ const voiceWindowHost = {
 }
 
 const voiceWindowBridge = createVoiceWindowBridge({
+  open: openVoiceCommandWindow,
   ...voiceWindowHost,
   notify: context => {
     if (voiceCommandWindow && !voiceCommandWindow.isDestroyed() &&
@@ -781,9 +783,17 @@ function createVoiceCommandWindow(): BrowserWindow {
 }
 
 function toggleVoiceCommandWindow() {
+  if (voiceCommandWindow?.isVisible()) {
+    hideSpeechWindow(voiceCommandWindow, speechRecognitionService)
+    return
+  }
+  openVoiceCommandWindow()
+}
+
+function openVoiceCommandWindow() {
   const target = createVoiceCommandWindow()
   if (target.isVisible()) {
-    hideSpeechWindow(target, speechRecognitionService)
+    target.focus()
     return
   }
   const anchor = win && !win.isDestroyed() ? win.getBounds() : undefined
@@ -926,9 +936,13 @@ function projectApps() {
     notice: event => {
       if (win && !win.isDestroyed()) win.webContents.send(DESKTOP_EVENT_CHANNELS.onProjectAppNotice, event)
     },
-    confirm: async (message, detail) => {
+    confirm: async (message, detail, review) => {
       const parent = win
       if (!parent || parent.isDestroyed()) return false
+      if (review) {
+        const allowed = await reviewTrust(parent, message, review, locale() === 'zh')
+        return allowed && win === parent && !parent.isDestroyed()
+      }
       const response = await dialog.showMessageBox(parent, {
         type: 'warning', title: 'AgentOS', message, detail,
         buttons: locale() === 'zh' ? ['取消', '允许'] : ['Cancel', 'Allow'], defaultId: 0, cancelId: 0, noLink: true,
@@ -937,6 +951,7 @@ function projectApps() {
     },
     predecessors:(id,replaces)=>pageRegistry().predecessors(id,replaces),
     pageInfo:id=>pageRegistry().info(id),
+    projectApps: id => pageRegistry().reviewKeys(id),
     actions: options => {
       const outputs=createPageExports({...options,window:()=>win??undefined})
       return {
@@ -2403,7 +2418,7 @@ if (gotSingleInstanceLock) {
         if (win && !win.isDestroyed()) win.webContents.send(DESKTOP_EVENT_CHANNELS.onGeminiLiveRequest, request)
       },
       submit: request => {
-        if (!win || win.isDestroyed() || !voiceGate.begin(request.id)) return false
+        if (!win || win.isDestroyed() || !voiceGate.begin(request.id, request.mode === 'command' ? { utterance: request.utterance, verbatim: false } : undefined)) return false
         win.webContents.send(DESKTOP_EVENT_CHANNELS.onVoiceCommandRequest, request)
         return true
       },
@@ -2665,7 +2680,7 @@ if (gotSingleInstanceLock) {
         ? Math.max(0, Math.floor(rawExpectedRevision))
         : undefined
       try {
-        return await runChatWorkspaceOperation(async (): Promise<WorkspaceCommandResult> => {
+        const result = await runChatWorkspaceOperation(async (): Promise<WorkspaceCommandResult> => {
           const current = getChatWorkspaceStore().read()
           if (!current) return { ok: false, code: 'workspace-unavailable', message: '工作区尚未准备好，请重试' }
           if (expectedRevision !== undefined && workspaceRevisionOf(current) !== expectedRevision) {
@@ -2720,7 +2735,7 @@ if (gotSingleInstanceLock) {
                   return { ok: false, code: 'workspace-save-failed', message: '旧目录的记忆授权未能撤回，项目未更改。请先在记忆页断开该项目。' }
                 }
               }
-              if (JSON.stringify(existing.space) !== JSON.stringify(updated?.space)) {
+              if (!sameProjectSpace(existing.space, updated?.space)) {
                 const currentApp = existing.space?.home
                 const nextApp = updated?.space?.home
                 // A folder change invalidates all grants, but a built version for the
@@ -2742,7 +2757,7 @@ if (gotSingleInstanceLock) {
               !persisted ||
               workspaceRevisionOf(persisted) !== workspaceRevisionOf(proposed) ||
               !workspaceCommandApplied(persisted, command, applied.projectId) ||
-              (preparedSpace && JSON.stringify(persisted.projects.find(p => p.id === applied.projectId)?.space) !== JSON.stringify(preparedSpace))
+              (preparedSpace && !sameProjectSpace(persisted.projects.find(p => p.id === applied.projectId)?.space, preparedSpace))
             ) {
               throw new Error('workspace-command-readback-failed')
             }
@@ -2757,6 +2772,13 @@ if (gotSingleInstanceLock) {
             return { ok: false, code: 'workspace-save-failed', message: '工作区保存失败，请重试' }
           }
         })
+        // 保存完成后再询问，不占用工作区写锁。取消只保留项目，不启动应用。
+        if (result.ok && result.projectId && (command.type === 'project.create' ||
+          (command.type === 'project.configure' && !command.projectId))) {
+          try { await projectApps().reviewImport(result.projectId) }
+          catch { /* 导入已保存，未授权的页面在首次打开时重新核对。 */ }
+        }
+        return result
       } catch {
         return { ok: false, code: 'workspace-save-failed', message: '工作区保存失败，请重试' }
       }
@@ -3358,7 +3380,15 @@ if (gotSingleInstanceLock) {
         }
       })
     })
-    ipcMain.handle(DESKTOP_INVOKE_CHANNELS.pickProjectDirectory, async () => {
+    const pickedFolders = new WeakMap<Electron.WebContents, Set<string>>()
+    ipcMain.handle(DESKTOP_INVOKE_CHANNELS.discoverProjectApps, ({ sender }, folder: unknown) => {
+      if (typeof folder !== 'string' || internalBotPath(userDataPath, folder)) throw Error('Invalid folder')
+      const known = pickedFolders.get(sender)?.has(folder) || chatWorkspaceStore?.current()?.projects.some(p =>
+        !isBotHome(p.id) && (p.path === folder || p.space?.folders.some(f => f.path === folder)))
+      if (!known) throw Error('Select a project folder first')
+      return discoverProjectApps(folder)
+    })
+    ipcMain.handle(DESKTOP_INVOKE_CHANNELS.pickProjectDirectory, async ({ sender }) => {
       const parent = BrowserWindow.getFocusedWindow() ?? win
       if (!parent) return null
       const result = await dialog.showOpenDialog(parent, {
@@ -3366,7 +3396,10 @@ if (gotSingleInstanceLock) {
         title: '选择项目文件夹',
       })
       if (result.canceled || result.filePaths.length === 0) return null
-      return result.filePaths[0] ?? null
+      const folders = pickedFolders.get(sender) ?? new Set<string>()
+      folders.add(result.filePaths[0])
+      pickedFolders.set(sender, folders)
+      return result.filePaths[0]
     })
     ipcMain.handle(DESKTOP_INVOKE_CHANNELS.pickChatAttachments, async (_event, rawOptions: unknown) => {
       const parent = BrowserWindow.getFocusedWindow() ?? win
@@ -3688,6 +3721,7 @@ if (gotSingleInstanceLock) {
       if (event.sender !== win?.webContents || typeof id !== 'string') return false
       return speechRecognitionService?.acknowledgeVoiceCapture(id, ready === true) ?? false
     })
+    ipcMain.handle(DESKTOP_INVOKE_CHANNELS.openVoiceWindow, voiceWindowBridge.openVoiceWindow)
     ipcMain.handle(DESKTOP_INVOKE_CHANNELS.publishVoiceContext, voiceWindowBridge.publishVoiceContext)
     ipcMain.handle(DESKTOP_INVOKE_CHANNELS.getVoiceContext, voiceWindowBridge.getVoiceContext)
     ipcMain.handle(DESKTOP_INVOKE_CHANNELS.listVoiceSkills, voiceWindowBridge.listVoiceSkills)

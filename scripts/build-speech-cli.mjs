@@ -24,8 +24,14 @@ fs.mkdirSync(outDir, { recursive: true })
 fs.mkdirSync(appMacOS, { recursive: true })
 fs.mkdirSync(moduleCache, { recursive: true })
 
-const inputs = [source, plist, entitlements]
+// Swift's inferred deployment target can exceed the host macOS version.
+// Apple Silicon starts at macOS 11. Intel follows Electron's minimum.
+const target = process.arch === 'arm64' ? 'arm64-apple-macosx11.0' : 'x86_64-apple-macosx10.15'
+const targetStamp = path.join(outDir, 'speech-target.txt')
+const inputs = [source, plist, entitlements, fileURLToPath(import.meta.url)]
 const outputIsFresh =
+  fs.existsSync(targetStamp) &&
+  fs.readFileSync(targetStamp, 'utf8') === target &&
   fs.existsSync(out) &&
   fs.existsSync(appPlist) &&
   inputs.every((input) => fs.statSync(out).mtimeMs >= fs.statSync(input).mtimeMs)
@@ -37,6 +43,7 @@ if (outputIsFresh) {
 
 const swiftcArgs = [
   'swiftc',
+  '-target', target,
   source,
   '-o',
   out,
@@ -65,4 +72,5 @@ if (codesign.status !== 0) {
   process.exit(codesign.status ?? 1)
 }
 
+fs.writeFileSync(targetStamp, target)
 console.log(`Built Apple Speech helper: ${path.relative(root, appBundle)}`)
