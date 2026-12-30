@@ -64,15 +64,15 @@
   opacity: 0.48;
   cursor: default;
 }
-.group-composer button:hover:not(:disabled),
+.group-composer button:hover:not(:disabled, [aria-pressed='true'], .group-primary),
 .group-composer :is(select, input, .group-guest) {
   color: var(--group-accent);
   background: var(--group-soft);
 }
 .group-composer button[aria-pressed='true'],
 .group-composer button.group-primary {
-  color: var(--color-token-input-background);
-  background: var(--color-token-text-primary);
+  color: var(--color-token-button-foreground);
+  background: var(--color-token-button-background);
 }
 .group-composer :is(button, input, select):focus-visible {
   outline: 2px solid var(--color-token-focus-border);
@@ -151,3 +151,48 @@
   overflow-wrap: anywhere;
 }
 .group-review .group-review-member input { flex: none; }
+
+/* Keep people and the next action above the fold. Usage remains available by keyboard. */
+.group-speaker, .group-composer { font-size: var(--text-sm); }
+.group-speaker { gap: var(--space-2); overflow-wrap: anywhere; }
+.group-speaker strong { font-size: var(--text-base); }
+.group-speaker[data-kind="answer"] .group-role { background: none; padding: 0; color: inherit; }
+.group-speaker[data-kind="summary"] .group-role {
+  color: var(--color-token-info-foreground);
+  background: var(--color-token-info-background);
+  font-weight: var(--font-weight-medium);
+}
+.group-speaker[data-kind="decision"] .group-role, .group-warning {
+  color: var(--color-token-warning-foreground);
+  font-weight: var(--font-weight-medium);
+}
+.group-composer button { min-height: 28px; }
+.group-audience .group-manage, .group-audience .group-stop { margin-inline-start: auto; }
+.group-audience button[aria-pressed=true]:disabled { opacity: 1; }
+.group-status, .group-status [role="status"] {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-1) var(--space-2);
+}
+.group-status [role="status"] { flex: 1 1 260px; }
+.group-status strong { font-weight: var(--font-weight-medium); color: var(--group-accent); }
+.group-info, .group-advanced {
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  color: var(--color-token-text-secondary);
+}
+.group-info { font-size: var(--text-xs); }
+.group-info summary, .group-advanced summary {
+  cursor: pointer;
+  width: fit-content;
+  max-width: 100%;
+  padding-block: 3px;
+}
+.group-info summary:focus-visible, .group-advanced summary:focus-visible {
+  outline: 2px solid var(--color-token-focus-border);
+  outline-offset: 1px;
+}
+.group-info[open] { flex-basis: 100%; }
+.group-advanced .group-line { margin-block: var(--space-1); }

@@ -71,7 +71,8 @@ test('main Chat routes broker mode through Project Chat APIs and stops renderer 
   const appShell = readFileSync(resolve(testDir, '../src/components/AppShell.tsx'), 'utf8')
   assert.match(chatPage, /if \(projectChatEnabled\) \{[\s\S]*?chatBridge\.submitRun/)
   assert.match(chatPage, /activePrompt\?\.isOwnedByCaller/)
-  assert.match(chatPage, /当前对话正在处理中，请等待完成后再发送。/)
+  assert.match(chatPage, /if \(isRunning && inputValueRef\.current\.trim\(\)\) \{\s*setComposerHint\(submissionNotice\(\{code: 'thread-busy'/)
+  assert.match(chatPage, /chatBridge\.cancelRun\(\{ threadId: run\.threadId, requestId: run\.requestId \}\)/)
   assert.doesNotMatch(chatPage, /saveChatWorkspace|persistChatWorkspaceState/)
   // `FIX-CHAT-01`: probing is not legacy, so only an explicit legacy readiness
   // may reach the Revision 1 durable writer.

@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import type { ProjectFileSearchItem } from '../../claude-chat-types'
 import type { LibraryMention } from '../../library-contract'
+import { isInternalHome } from '../../bot-profiles'
 import { projectContent } from '../../project-content'
 import type { ThreadMetadata, WorkspaceProject } from '../types'
 import type { ChatBridge } from './chat-bridge'
@@ -36,7 +37,7 @@ export function useComposerMentions({ trigger, project, threadId, threads, proje
     if (!key) return
     let active = true
     let retry = 0
-    const files = filter === 'file' || (filter === 'all' && Boolean(term))
+    const files = !isInternalHome(projectId) && (filter === 'file' || (filter === 'all' && Boolean(term)))
     const chats = filter === 'all' || filter === 'chat'
     const filesSession = files && !bridge ? projectContent.createSearchSession() : undefined
     const desktop = scoped ? undefined : window.desktop

@@ -745,7 +745,7 @@ const ChatMessage = memo(function ChatMessage({
               <IconInline name="copy" />
             </button>
             {!readOnly && item.bot && <BotRemember item={item} />}
-            {!readOnly && item.role === 'assistant' ? (
+            {!readOnly && item.role === 'assistant' && onForkMessage ? (
               <button
                 type="button"
                 className="chat-message-action"

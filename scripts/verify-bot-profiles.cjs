@@ -36,9 +36,11 @@ const caseLabel = 'Bot profiles · production Electron, isolated local CLI doubl
 // --first-use runs only the offline UX-07/08 journey with fresh settings.
 const firstUseOnly = process.argv.includes('--first-use') || process.argv[2] === 'first-use'
 const legacyOnly = process.argv.includes('--legacy-edit') || process.argv[2]==='legacy-edit'
-const homeChecks = process.argv.includes('--agent-home') || process.argv[2]?.startsWith('home-')
+// --chat-ux exercises the main-window composer with local CLI fixtures.
+const chatUX = process.argv.includes('--chat-ux') || process.argv[2] === 'chat-ux'
+const homeChecks = chatUX || process.argv.includes('--agent-home') || process.argv[2]?.startsWith('home-')
 const emptyHome = process.argv.includes('--empty-home') || process.argv[2]?.startsWith('empty-')
-const phases = emptyHome ? ['empty-first','empty-reopen'] : homeChecks ? ['home-migrate','home-reopen','home-isolated','home-clear','home-cleared'] : legacyOnly ? ['legacy-edit'] : (process.argv.includes('--draft-only') || process.argv[2]==='draft') ? ['draft'] : firstUseOnly ? ['first-use'] : ['create','restore','group']
+const phases = chatUX ? ['chat-ux'] : emptyHome ? ['empty-first','empty-reopen'] : homeChecks ? ['home-migrate','home-reopen','home-isolated','home-clear','home-cleared'] : legacyOnly ? ['legacy-edit'] : (process.argv.includes('--draft-only') || process.argv[2]==='draft') ? ['draft'] : firstUseOnly ? ['first-use'] : ['create','restore','group']
 
 // This runs in a temporary executable, never as a replacement for an installed CLI.
 // Only record known fixture markers, not prompts or credentials.
@@ -1357,9 +1359,156 @@ async function inElectron() {
     }
   }
 
+  async function checkInternalMenu(name) {
+    await click('.composer-add')
+    await ready('.composer-add-menu:popover-open .composer-attach')
+    assert.equal(await has('.composer-add-menu [data-prefix="@file:"]'),false)
+    assert.equal(await has(by('branch-thread')),false)
+    await snap(name)
+    await click('.composer-add')
+    await wait('!'+q('.composer-add-menu:popover-open'),'attachment menu closed')
+  }
+
+  async function chatExperience() {
+    const {first, second} = read(join(dir,'created.json'))
+    const audience = by('group-audience')
+    const guest = id => '.group-guest[data-bot-id="'+id+'"]'
+    const groupButton = by('bot-create-group')
+    const input = '#chat-input'
+    const fork = '.chat-message-action[aria-label="分叉对话"]'
+    await ready(audience)
+    assert.match(await text(audience), /主持回答/)
+    assert.ok(await has(fork), 'project threads retain fork')
+    await press('group-manage')
+    await click('.group-advanced summary')
+    await fill('.group-advanced label:first-child select','250000')
+    await fill('.group-advanced label:last-child select','2')
+    await press('group-options-cancel')
+    await press('group-manage')
+    assert.equal(await value('.group-advanced label:first-child select'),'120000')
+    assert.equal(await value('.group-advanced label:last-child select'),'1')
+    await press('group-options-cancel')
+    pass('Cancel restores both discussion limits')
+
+    await press('bot-create-group')
+    await press('bot-group-member-'+first)
+    await wait(q('#bot-group-next')+'?.innerText.includes("再选一位")','one guest left')
+    await press('bot-group-member-'+second)
+    await wait(q('#bot-group-next')+'?.innerText.includes("问题")','topic required')
+    const topic = '周五读书会如何安排？'
+    await set('bot-group-text',topic)
+    await press('bot-group-cancel')
+    await wait(q(groupButton)+'.innerText.includes("草稿")','resume draft label')
+    await press('bot-create-group')
+    assert.equal(await value(by('bot-group-text')),topic)
+    assert.equal(calls().length,0)
+    await press('bot-group-start')
+    await wait('!'+q(by('bot-group-dialog')))
+    const created = (await workspace()).threads.find(row=>row.projectId==='p0' && row.id!=='t0')
+    await groupDone(created.id)
+    await checkGroup(created.id,0,first,second)
+    await ready('.group-speaker[data-kind="summary"]')
+    assert.match(await text('.group-speaker[data-kind="summary"]'), /主持总结/)
+    assert.doesNotMatch(await text('.group-speaker[data-kind="summary"]'), /Token/)
+    await click('.group-speaker[data-kind="summary"] summary')
+    assert.match(await text('.group-speaker[data-kind="summary"]'), /40 Token/)
+    await noOverflow('.group-status')
+    pass('Group draft, first round, summary and on-demand usage')
+
+    await press('group-ask-everyone')
+    await fill(input,'@'+firstName+' 请单独回答')
+    assert.equal(await js(q(by('group-ask-everyone'))+'.disabled'),true)
+    assert.equal(await js(q(guest(second))+'.getAttribute("aria-pressed")'),'false')
+    assert.match(await text(audience),/点名/)
+    win.setContentSize(940,700)
+    await wait('innerWidth===940 && innerHeight===700','narrow layout')
+    await js(q('#chat-scroll-region')+'.scrollTop=0')
+    await ready('#btn-scroll-bottom[data-visible]')
+    await noOverflow('.group-status')
+    assert.ok(await js(q('#btn-scroll-bottom')+'.getBoundingClientRect().bottom < '+
+      q('.group-composer')+'.getBoundingClientRect().top'),'scroll button clears audience controls')
+    await snap('narrow')
+    nativeTheme.themeSource='dark'
+    await wait('matchMedia("(prefers-color-scheme: dark)").matches','dark appearance')
+    const contrast = await js(`(()=>{
+      const style=getComputedStyle(${q(guest(first))})
+      const ctx=document.createElement('canvas').getContext('2d')
+      const luminance=color=>{
+        ctx.fillStyle=color
+        ctx.fillRect(0,0,1,1)
+        const [r,g,b]=Array.from(ctx.getImageData(0,0,1,1).data,n=>n/255)
+          .map(c=>c<=.04045 ? c/12.92 : ((c+.055)/1.055)**2.4)
+        return .2126*r+.7152*g+.0722*b
+      }
+      const a=luminance(style.backgroundColor), b=luminance(style.color)
+      return (Math.max(a,b)+.05)/(Math.min(a,b)+.05)
+    })()`)
+    assert.ok(contrast>=4.5,'dark selected guest contrast: '+contrast.toFixed(1))
+    await snap('dark')
+    nativeTheme.themeSource='light'
+    win.setContentSize(1280,850)
+    pass('Narrow chat keeps the scroll button above group controls')
+    await click('#btn-send')
+    await groupDone(created.id,5)
+    assert.equal(calls().length,5)
+    assert.equal(calls().at(-1).first,true)
+    await submit('@'+firstName+' '+stopPrompt)
+    await ready(by('group-stop'))
+    await wait(()=>calls().length===6,'guest started')
+    await click(guest(second))
+    await fill(input,'只问你一个问题')
+    await ready(by('group-host-only'))
+    await press('group-host-only')
+    assert.match(await text(audience),/中断.*讨论/)
+    assert.match(await text(audience),/只问主持/)
+    await snap('interrupt')
+    await press('group-stop')
+    await groupDone(created.id,7,'stopped')
+    assert.equal(await value(input),'只问你一个问题')
+    pass('Named guest overrides all, stopping preserves an unsent follow-up')
+
+    await expanded(second,'bot-start-private-'+second)
+    await press('bot-start-private-'+second)
+    await wait(async()=>(await privates(second)).length===1,'private chat started')
+    const [privateThread]=await privates(second)
+    await ready(by('bot-thread-'+privateThread.id)+'[aria-current=page]')
+    const codex = '#composer-model-trigger[data-backend=codex]'
+    await wait(visible(by('switch-model-codex'))+' || '+visible(codex),'private chat model available')
+    if (await has(by('switch-model-codex'))) await press('switch-model-codex')
+    await ready(codex)
+    await checkInternalMenu('private-menu')
+    await submit('/files')
+    await wait('document.body.innerText.includes("没有关联项目")','file command offers a direct attachment')
+    assert.equal(await value(input),'/files')
+    const followup='这条先不要发'
+    await turn(busyPrompt,privateThread.id,async()=>{
+      await fill(input,followup)
+      await js(q(input)+'.dispatchEvent(new KeyboardEvent("keydown",{key:"Enter",bubbles:true,cancelable:true}))')
+      await wait('document.body.innerText.includes("还没发出")','busy input notice')
+      await snap('busy-draft')
+    })
+    assert.equal(await value(input),followup)
+    assert.equal(await has(fork),false,'no invalid private fork action')
+    const before=(await workspace()).threads.length
+    await ready('#btn-send[aria-label="发消息"]')
+    await fill(input,'/new')
+    await wait(q('.composer-autocomplete-option')+'?.innerText.includes("新建私聊")','private command destination')
+    await snap('private-command')
+    await click('#btn-send')
+    await wait(async()=>(await privates(second)).length===2,'new chat stays private')
+    const next=(await privates(second)).find(t=>t.id!==privateThread.id)
+    await ready(by('bot-thread-'+next.id)+'[aria-current=page]')
+    assert.equal((await workspace()).threads.length,before+1)
+    assert.equal(calls().length,7)
+    await press('bot-thread-'+privateThread.id)
+    await wait(q(input)+'.value===""','consumed command stays out of the old draft')
+    pass('Private entry, busy draft, no unsupported fork and /new stays with the same bot')
+  }
+
   try {
     await load()
-    if (emptyHome) {
+    if (chatUX) await chatExperience()
+    else if (emptyHome) {
       const file=join(dir,'empty-group.json')
       if(phase==='empty-first'){
         await press('bot-create-group')
@@ -1372,6 +1521,15 @@ async function inElectron() {
         await press('bot-create-group')
         for(const bot of [first,second]) await press('bot-group-member-'+bot)
         await set('bot-group-text','从空白开始')
+        // A fresh profile can have tools available but no chosen account.
+        const model=by('bot-group-dialog')+' '+by('side-model')
+        await wait('!'+q(by('bot-group-start'))+'.disabled || ('+visible(model)+' && !'+q(model)+'.disabled)',
+          'moderator available for explicit selection')
+        if(await js(q(by('bot-group-start'))+'.disabled')) {
+          assert.equal(await value(model),'')
+          assert.equal(calls().length,0)
+          await fill(model,cliModel)
+        }
         await wait('!'+q(by('bot-group-start'))+'.disabled','ready without a project')
         await press('bot-group-start')
         await wait('!'+q(by('bot-group-start')),'created without project')
@@ -1382,6 +1540,13 @@ async function inElectron() {
         await groupDone(id)
         await checkGroup(id,0,first,second)
         await snap('ordinary-no-project')
+        await checkInternalMenu('ordinary-menu')
+        await submit('/new')
+        await wait('document.body.innerText.includes("普通群聊不支持子对话")','no child thread in a standalone group')
+        assert.equal(await value('#chat-input'),'/new')
+        assert.equal((await workspace()).threads.length,1)
+        assert.equal(calls().length,4)
+        await fill('#chat-input','')
         write(file,{id})
         pass('A first group is usable with no project or prior workspace')
       }else{

@@ -10,11 +10,12 @@ type Props = {
   selected: GroupParticipant[]
   rows: ModelPickMenuRow[]
   disabled: boolean
+  selectionLocked: boolean
   onToggle: (pick: GroupParticipant) => void
   onDone: () => void
 }
 
-export function GroupBotInvite({ profiles, candidates, selected, rows, disabled, onToggle, onDone }: Props) {
+export function GroupBotInvite({ profiles, candidates, selected, rows, disabled, selectionLocked, onToggle, onDone }: Props) {
   const label = useLabels()
   if (!candidates.length) return null
   return (
@@ -35,7 +36,7 @@ export function GroupBotInvite({ profiles, candidates, selected, rows, disabled,
               data-bot-id={bot.id}
               data-mm-label={detail}
               title={detail + '\n' + identity(pick)}
-              disabled={disabled || (!available && !checked)}
+              disabled={disabled || selectionLocked || (!available && !checked)}
               aria-pressed={checked}
               onClick={() => onToggle(pick)}
             >

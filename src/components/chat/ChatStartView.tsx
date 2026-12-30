@@ -55,6 +55,7 @@ type ChatStartViewProps = {
   threadRunStates: Record<string, ThreadRunState>
   hiddenSkillPaths: string[]
   heading?: string
+  chatBlocked?: boolean
   onStartDataCardDraft: () => void
   onCreateProject: (mode: 'scratch' | 'existing') => void | Promise<void>
   onSelectProject: (projectId: string) => void
@@ -76,6 +77,7 @@ export function ChatStartView({
   agentModeEnabled,
   agentModeLoading,
   heading,
+  chatBlocked,
   onCreateProject,
   onSelectProject,
   ...homeProps
@@ -114,6 +116,9 @@ export function ChatStartView({
       {!showCards && homeProps.agentSettingsOpen ? surface : null}
       <div className="chat-start-view__hero" id="chat-project-home">
         <h1>{heading ?? t('chat.emptyHeading')}</h1>
+        {!heading && !chatBlocked && !project.pathMissing && <p className="chat-start-guide">
+          {t('chat.projectChatGuide', { name: project.name })}
+        </p>}
       </div>
       {composer}
       <div className="chat-start-view__below-composer">

@@ -207,7 +207,9 @@
 .btn-scroll-bottom {
   position: absolute;
   left: 50%;
-  bottom: 180px;
+  /* Anchor to the transcript row so extra composer controls stay reachable. */
+  grid-area: 1 / 1 / 2 / 2;
+  bottom: calc(var(--spacing) * 3);
   z-index: 3;
   width: 38px;
   height: 38px;

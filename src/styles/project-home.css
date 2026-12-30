@@ -271,6 +271,14 @@
   text-align: center;
 }
 
+.chat-start-guide {
+  margin: var(--space-2) 0 var(--space-1);
+  font-size: var(--text-sm);
+  line-height: var(--line-height-normal);
+  color: var(--color-token-text-secondary);
+  overflow-wrap: anywhere;
+}
+
 .chat-start-view__below-composer {
   width: min(920px, calc(100% - var(--spacing) * 10));
   margin: calc(var(--spacing) * 3) auto 0;

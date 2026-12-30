@@ -46,6 +46,9 @@ type ComposerProps = {
   libraryError?: boolean
   draftNotice?: React.ReactNode
   blockAddReason?: string
+  placeholder?: string
+  projectFiles?: boolean
+  onManageBot?: () => void
   groupControls?: React.ReactNode
   botControls?: React.ReactNode
   fixedBotModel?: boolean
@@ -135,7 +138,7 @@ export function Composer({
   noTools, switchOptions, permissionForRow, backendOptionLabel,
   onBackendChange,
   backendOptions, onConfigure, submitting, submitError, onReload,
-  botControls,fixedBotModel,groupControls,onInvite,onBranch,draftNotice,blockAddReason,libraryEnabled,libraryError,
+  placeholder, projectFiles = true, onManageBot, botControls,fixedBotModel,groupControls,onInvite,onBranch,draftNotice,blockAddReason,libraryEnabled,libraryError,
   inputValue,
   isRunning,
   disabled = false,
@@ -224,7 +227,7 @@ export function Composer({
   const hasSendText = inputValue.trim().length > 0
   const hasComposerAttachments = pendingAttachments.length > 0
   const hasLibrary = pendingAttachments.some(file => draftReference(file).kind === 'library')
-  const libraryLookup = activeComposerTrigger?.kind === 'mention' && mentionQuery(activeComposerTrigger.query).filter === 'library'
+  const lookup = activeComposerTrigger?.kind === 'mention' ? mentionQuery(activeComposerTrigger.query).filter : undefined
   const hasUnsupportedImageAttachment =
     !activeModelSupportsImages && pendingAttachments.some((attachment) => attachment.kind === 'image')
   const speechRecognitionActive =
@@ -355,7 +358,8 @@ export function Composer({
           className="chat-input"
           id="chat-input"
           rows={1}
-          placeholder={blockAddReason ? t('chat.appFollowupPlaceholder') : t('chat.composerPlaceholder')}
+          placeholder={blockAddReason ? t('chat.appFollowupPlaceholder') : placeholder ?? t('chat.composerPlaceholder')}
+          aria-label={t('omni.controls.composerInput')}
           autoComplete="off"
           aria-description={blockAddReason}
           aria-autocomplete={blockAddReason ? undefined : "list"}
@@ -392,7 +396,8 @@ export function Composer({
                 }}
               >
                 {!composerSuggestions.length && <div className="composer-model-empty" role="status">
-                  {t(searching ? 'chat.searchingReferences' : !libraryLookup ? 'chat.noMentions'
+                  {t(lookup === 'file' && !projectFiles ? 'chat.projectFilesUnavailable'
+                    : searching ? 'chat.searchingReferences' : lookup !== 'library' ? 'chat.noMentions'
                     : !libraryEnabled || libraryError ? 'chat.libraryUnavailable' : 'chat.libraryEmpty')}
                 </div>}
                 {composerSuggestions.map((suggestion, index) => (
@@ -441,7 +446,7 @@ export function Composer({
         {(submitIssue || submitError || hint || switching || showHandoff) && (
           <div className="composer-notices" role="status">
             {submitIssue && <span>{submitIssue}</span>}
-            {hint && !submitIssue && <span>{hint}</span>}
+            {hint && hint !== submitIssue && <span>{hint}</span>}
             {switching && <button data-mm-label={t('chat.cancelBackend')} type="button" disabled={pickerLocked} onClick={() => onBackendChange()}>{t('chat.cancelBackend')}</button>}
             {submitError && !submitIssue && <span>{submitError}</span>}
             {onReload && <button data-mm-label={t('chat.retryLoad')} type="button" onClick={onReload}>{t('chat.retryLoad')}</button>}
@@ -452,6 +457,8 @@ export function Composer({
                 data-testid={'switch-model-' + row.backendId} data-mm-label={label}
                 disabled={pickerLocked || disabled || fixedBotModel} onClick={() => onPickChatMenuRow(row)}>{label}</button>
             })}
+            {onManageBot && <button type="button" data-testid="composer-manage-bot" disabled={pickerLocked}
+              data-mm-label={t('chat.manageBot')} onClick={onManageBot}>{t('chat.manageBot')}</button>}
             {showSettings && <button data-mm-label={t(noTools ? 'chat.connectTool' : 'chat.configureBackend')}
               data-mm-aliases={t('chat.configureBackend')} type="button" onClick={()=>onConfigure()}>
               {t(noTools ? 'chat.connectTool' : 'chat.configureBackend')}
@@ -468,7 +475,7 @@ export function Composer({
             {blockAddReason
               ? <button type="button" className="composer-icon-button composer-add" disabled
                   data-mm-label={t('chat.addContext')} title={blockAddReason} aria-label={blockAddReason}><IconInline name="plus" /></button>
-              : <ComposerAddMenu onInvite={onInvite} onBranch={onBranch} libraryEnabled={libraryEnabled} disabled={isRunning || disabled || submitting}
+              : <ComposerAddMenu projectFiles={projectFiles} onInvite={onInvite} onBranch={onBranch} libraryEnabled={libraryEnabled} disabled={isRunning || disabled || submitting}
                   images={activeModelSupportsImages} onAttach={onAddComposerAttachments} onLookup={startLookup} />}
             {botControls}
             <div className="composer-model-picker" ref={modelPickerRef}>
@@ -991,7 +998,8 @@ function ComposerAttachmentPreview({
     </div>
   )
 }
-function ComposerAddMenu({ disabled, images, onAttach, onLookup,onInvite,onBranch,libraryEnabled }: {
+function ComposerAddMenu({ projectFiles, disabled, images, onAttach, onLookup,onInvite,onBranch,libraryEnabled }: {
+  projectFiles: boolean
   libraryEnabled?: boolean
   onInvite?:()=>void
   onBranch?:()=>void
@@ -1060,6 +1068,7 @@ function ComposerAddMenu({ disabled, images, onAttach, onLookup,onInvite,onBranc
       {onBranch&&<button type="button" role="menuitem" data-mm-label={labels('branch')} data-testid="branch-thread" onClick={()=>choose(onBranch)}>
         <IconInline name="fork"/>{labels('branch')}</button>}
       {([['file', '@file:', 'mention_file'], ['database', '@library:', 'mention_library'], ['message', '@chat:', 'mention_chat'], ['chip', '/', 'browseCommands']] as const)
+        .filter(([,prefix]) => prefix !== '@file:' || projectFiles)
         .filter(([,prefix]) => prefix !== '@library:' || libraryEnabled)
         .map(([icon, prefix, key]) => <button type="button" role="menuitem" key={prefix}
           data-prefix={prefix} data-mm-label={t(`chat.${key}`)} onClick={() => choose(() => onLookup(prefix))}>

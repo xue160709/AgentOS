@@ -47,7 +47,13 @@ export function getComposerTrigger(value: string, selectionStart: number, select
   }
 }
 
-type Commands = { recent?: string[]; native?: string[]; aside?: boolean | 'needs-thread' }
+type Commands = {
+  recent?: string[]
+  native?: string[]
+  aside?: boolean | 'needs-thread'
+  projectFiles?: boolean
+  newChatTarget?: 'regular' | 'private' | 'branch' | 'unavailable'
+}
 
 export function commandName(text: string) {
   return /^\/([\w.:-]+)(?:\s|$)/.exec(text.trim())?.[1]?.toLowerCase()
@@ -64,7 +70,7 @@ export function buildComposerSuggestions(
 ): ComposerSuggestion[] {
   if (!trigger) return []
   if (trigger.kind === 'slash') return buildSlashSuggestions(trigger.query, catalog, t, commands)
-  return buildMentionSuggestions(trigger.query, catalog, fileResults, chats, t, library)
+  return buildMentionSuggestions(trigger.query, catalog, fileResults, chats, t, library, commands.projectFiles)
 }
 
 function buildSlashSuggestions(
@@ -72,7 +78,10 @@ function buildSlashSuggestions(
 ): ComposerSuggestion[] {
   const group = /^(skill|more):/i.exec(query)?.[1].toLowerCase()
   const term = normalizeSuggestionQuery(group ? query.slice(group.length + 1) : query)
+  const available = (name?: string) => !(name === 'new' && commands.newChatTarget === 'unavailable')
+    && !(name === 'files' && commands.projectFiles === false)
   const skills = (catalog?.skills ?? [])
+    .filter(skill => available(commandName(skill.title)))
     .filter(skill => !/^\/(goal|btw)$/i.test(skill.title.trim()))
     .map((skill): ComposerSuggestion => ({
       id: 'slash-' + skill.path,
@@ -84,6 +93,7 @@ function buildSlashSuggestions(
     }))
   const skillNames = new Set(skills.map(skill => commandName(skill.insertText)))
   const builtIns = getBuiltInSlashCommands(t)
+    .filter(item => available(item.command))
     .filter(item => item.command !== 'btw' || commands.aside)
     .filter(item => !['plan', 'review'].includes(item.command) || !skillNames.has(item.command))
     .map((command): ComposerSuggestion => ({
@@ -91,7 +101,9 @@ function buildSlashSuggestions(
       kind: 'slash',
       title: [command.title, command.argumentHint].filter(Boolean).join(' '),
       subtitle: command.command === 'btw' && commands.aside === 'needs-thread'
-        ? t('chat.asideUnavailable') : command.description,
+        ? t('chat.asideUnavailable')
+        : command.command === 'new' && commands.newChatTarget === 'private' ? t('chat.slashNewPrivateDesc')
+        : command.command === 'new' && commands.newChatTarget === 'branch' ? t('chat.slashBranchDesc') : command.description,
       insertText: command.title + ' ',
       item: command,
     }))
@@ -100,7 +112,7 @@ function buildSlashSuggestions(
   for (const entry of commands.native ?? []) {
     const command = entry.trim().replace(/^\//, '')
     if (!/^[\p{L}\p{N}_][\p{L}\p{N}_.:-]{0,100}$/u.test(command)
-      || known.has(command.toLowerCase()) || (!commands.aside && command.toLowerCase() === 'btw')) continue
+      || !available(command.toLowerCase()) || known.has(command.toLowerCase()) || (!commands.aside && command.toLowerCase() === 'btw')) continue
     known.add(command.toLowerCase())
     native.push({
       id: 'native-' + command, kind: 'native', title: '/' + command,
@@ -142,6 +154,7 @@ function buildMentionSuggestions(
   chats: SourceChat[],
   t: (path: string, vars?: Record<string, string | number>) => string,
   library?: LibraryMention[],
+  projectFiles = true,
 ): ComposerSuggestion[] {
   const { filter, term } = mentionQuery(query)
   const references: ComposerSuggestion[] = (library ?? []).map(item => ({
@@ -150,7 +163,7 @@ function buildMentionSuggestions(
   }))
   if (filter === 'library') return references.slice(0, MAX_COMPOSER_SUGGESTIONS)
   const normalizedQuery = normalizeSuggestionQuery(term.replace(/^agent-/, ''))
-  const files: ComposerSuggestion[] = fileResults.map((file) => ({
+  const files: ComposerSuggestion[] = (projectFiles ? fileResults : []).map((file) => ({
     id: `file-${file.folderId ?? ''}-${file.path}`,
     kind: 'file',
     title: file.type === 'directory' ? `${sourcePath(file)}/` : sourcePath(file),
@@ -186,7 +199,7 @@ function buildMentionSuggestions(
   const ranked = [...current.slice(0, 2), ...others.slice(0, 1), ...current.slice(2), ...others.slice(1)]
   if (filter === 'chat') return ranked.slice(0, MAX_COMPOSER_SUGGESTIONS)
   if (!term) {
-    const categories: ComposerSuggestion[] = ['file', ...(library ? ['library'] : []), 'chat', ...(agents.length ? ['agent'] : [])].map(kind => ({
+    const categories: ComposerSuggestion[] = [...(projectFiles ? ['file'] : []), ...(library ? ['library'] : []), 'chat', ...(agents.length ? ['agent'] : [])].map(kind => ({
       id: kind, kind: 'category', title: t(`chat.mention_${kind}`), subtitle: '@' + kind + ':', insertText: '@' + kind + ':',
     }))
     return [...categories, ...ranked.slice(0, 4)]

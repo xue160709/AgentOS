@@ -43,7 +43,7 @@ export function BotPicker({active, pick, locked, changed, models, privateChat, r
   const memory = tr('管理记忆','Manage memory')
   const update = tr('应用新模型','Apply new model')
   const start = tr('新聊天','New chat')
-  const group = tr('另开群聊','New group chat')
+  const group = bots.hasGroupDraft ? tr('继续群聊草稿','Resume group draft') : tr('另开群聊','New group chat')
   return <>
     <button ref={button} type="button" data-testid="bot-picker" className="bot-picker-trigger"
       disabled={locked || bots.pending} aria-haspopup="dialog" aria-controls={id} popoverTarget={id}

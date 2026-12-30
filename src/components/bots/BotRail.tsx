@@ -26,7 +26,9 @@ export function ThreadIdentity({thread}: {thread:ThreadMetadata}) {
 export function NewGroupChatButton() {
   const bots = useBots()
   const { locale } = useI18n()
-  const create = locale === 'en' ? 'New group chat' : '新建群聊'
+  const create = bots?.hasGroupDraft
+    ? (locale === 'en' ? 'Resume draft' : '继续群聊草稿')
+    : (locale === 'en' ? 'New group chat' : '新建群聊')
   return bots?.newGroup ? <button type="button" data-testid="bot-create-group" className="app-nav-item"
     disabled={bots.pending} title={create} data-mm-label={create} onClick={() => bots.newGroup?.()}>
     <UsersRound size={16} strokeWidth={1.65}/><span>{create}</span></button> : null
@@ -105,7 +107,7 @@ export function BotRail({active, onArchive, confirming, onPin}: Props) {
       const history = privateChats(threads,id)
       const links = relatedChats(threads,id)
       const memory = name('管理记忆','Manage memory') + ' · ' + bot.name
-      const start = name('新聊天','New chat') + ' · ' + bot.name
+      const start = name('新建私聊','New private chat') + ' · ' + bot.name
       return <div key={id} className="bot-rail-group">
         <div className="bot-rail-line">
           <button type="button" className="bot-rail-name" data-testid={'bot-expand-'+id} data-mm-label={bot.name}
@@ -120,6 +122,10 @@ export function BotRail({active, onArchive, confirming, onPin}: Props) {
             aria-label={start} title={start} disabled={bots.pending} onClick={() => bots.chat(id)}><Plus size={16}/></button>}
         </div>
         {open && <div className="bot-rail-history">
+          {!history.length && !bot.archived && <button type="button" className="bot-rail-link bot-start-private"
+            data-testid={'bot-start-private-'+id} data-mm-label={start} disabled={bots.pending} onClick={() => bots.chat(id)}>
+            <MessageSquare size={14}/>{name('开始私聊','Start private chat')}
+          </button>}
           {history.map(chatRow)}
           {links.length > 0 && <>
             <button type="button" className="bot-rail-link" data-testid={'bot-related-'+id} aria-expanded={related === id}
@@ -131,7 +137,7 @@ export function BotRail({active, onArchive, confirming, onPin}: Props) {
               <small>{projects.find(p=>p.id===row.projectId)?.name}</small><span>{row.title}</span>
             </button>)}
           </>}
-          {!links.length && !history.length && <small className="bot-rail-none">{name('暂无聊天','No chats yet')}</small>}
+          {!links.length && !history.length && bot.archived && <small className="bot-rail-none">{name('暂无聊天','No chats yet')}</small>}
         </div>}
       </div>
     })}

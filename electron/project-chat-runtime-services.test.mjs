@@ -344,3 +344,18 @@ test('slash menu keeps shared commands ahead of recents and explains side chat i
   assert.equal(lookup('btw', true)[0].subtitle, 'chat.slashBtwDesc')
   assert.equal(lookup('', false)[0].insertText, '/goal ')
 })
+
+test('composer lists commands and references available in the current chat', () => {
+  const { buildComposerSuggestions } = load(resolve(testDir, '../src/components/chat/composer-suggestions.ts'))
+  const suggest = (kind, query, options) => buildComposerSuggestions({ kind, query }, null, [], [], key => key,
+    { native: ['/new', 'files'], ...options })
+  const standalone = { projectFiles: false, newChatTarget: 'unavailable' }
+  const privateChat = { projectFiles: false, newChatTarget: 'private' }
+  assert.equal(suggest('slash', 'new', standalone).length, 0)
+  assert.equal(suggest('slash', 'files', privateChat).length, 0)
+  assert.equal(suggest('slash', 'new', privateChat)[0].subtitle, 'chat.slashNewPrivateDesc')
+  assert.equal(suggest('slash', 'new', { newChatTarget: 'branch' })[0].subtitle, 'chat.slashBranchDesc')
+  assert.equal(suggest('mention', '', privateChat).some(row => row.id === 'file'), false)
+  assert.equal(suggest('mention', '', standalone).some(row => row.id === 'chat'), true)
+  assert.equal(suggest('mention', '', {}).some(row => row.id === 'file'), true)
+})

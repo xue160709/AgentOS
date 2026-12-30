@@ -9,7 +9,7 @@ import { useBots } from '../bots/BotWorkspace'
 import { groupBotPicks, groupHost } from '../../group-members'
 import { lastGroup } from '../../group-chat'
 import type { LibraryRef } from '../../library-contract'
-import { isBotHome, isGroupHome } from '../../bot-profiles'
+import { isBotHome, isGroupHome, isInternalHome } from '../../bot-profiles'
 import { GroupComposer, type GroupHandle } from '../collaboration/GroupComposer'
 import { agyVariant, availableEfforts, effortField, type ReasoningEffort } from '../../reasoning-effort'
 import {
@@ -455,6 +455,7 @@ export const ChatPage = forwardRef<ChatPageHandle, ChatPageProps>(function ChatP
   const botWorkspace = useBots()
   const bots = botWorkspace?.profiles
   const privateChat = isBotHome(activeProject.id)
+  const internalChat = isInternalHome(activeProject.id)
   const activeBot = activeThread?.bot?.active
   const appFollowup = projectWindow ? windowFollowup : undefined
   const appTextOnly = appFollowup?.textOnly
@@ -1210,8 +1211,11 @@ export const ChatPage = forwardRef<ChatPageHandle, ChatPageProps>(function ChatP
   const setupTarget = toolSetupTarget(toolSettings, pendingBackend ?? (boundPick || legacyClaude ? boundBackend : undefined))
   const setupIssue = toolSettings?.backends[setupTarget]?.nativeIssue
   const changedBotModel = !!profile?.modelPick && !sameModelPick(profile.modelPick, boundPick)
+  const unavailableBotModel = botEnabled && !!profile?.modelPick && !profile.archived && !loadingModels &&
+    !modelLoadError && !modelRowForPick(modelMenuRows, profile.modelPick)
   const botIssue = botEnabled && activeBot && botWorkspace.loaded && (!profile || profile.archived)
     ? (locale === 'en' ? 'Bot unavailable. Check Bot manager.' : '助手已停用或不可用，请在 Bot 管理里检查。')
+    : unavailableBotModel ? (locale === 'en' ? 'This bot’s model is unavailable. Check the connection or change its model.' : '这位 Bot 的模型不可用，请检查连接或更换模型。')
     : changedBotModel ? (locale === 'en' ? 'Select the assistant to apply its new model.' : '模型已更新，请点助手名称应用新模型。') : ''
   const switchOptions = missingModel && !profile?.modelPick && !botIssue && !pendingBackend
     ? modelSwitchOptions(modelMenuRows, defaults) : []
@@ -1327,10 +1331,13 @@ export const ChatPage = forwardRef<ChatPageHandle, ChatPageProps>(function ChatP
   const nativeCommands = currentStatus?.slashCommands
   const aside = onOpenAside ? true : !activeThread && !privateChat && !projectWindow && chatBridge?.kind !== 'runtime'
     ? 'needs-thread' as const : false
+  const groupEnabled = allowGroup && !privateChat && projectChatEnabled && homeComposerMode === 'normal'
+  const newChatTarget = privateChat ? 'private' : isGroupHome(activeProject.id) ? 'unavailable'
+    : groupEnabled && activeThread ? 'branch' : 'regular'
   const composerSuggestions = useMemo(
     () => buildComposerSuggestions(activeComposerTrigger, agentContext, mentions.files, mentions.chats, t,
-      { recent: recentCommands, native: nativeCommands, aside }, libraryEnabled ? mentions.library : undefined),
-    [activeComposerTrigger, agentContext, mentions.files, mentions.chats, t, recentCommands, nativeCommands, aside, libraryEnabled, mentions.library],
+      { recent: recentCommands, native: nativeCommands, aside, newChatTarget, projectFiles: !internalChat }, libraryEnabled ? mentions.library : undefined),
+    [activeComposerTrigger, agentContext, mentions.files, mentions.chats, t, recentCommands, nativeCommands, aside, newChatTarget, internalChat, libraryEnabled, mentions.library],
   )
   // A browser prefix is not a prompt. Esc dismisses the lookup and leaves the
   // token available as literal text. Ordinary slash commands can still be sent.
@@ -2070,7 +2077,12 @@ export const ChatPage = forwardRef<ChatPageHandle, ChatPageProps>(function ChatP
     (messageId: string) => {
       if (!activeThread) return
       if (projectChatEnabled) {
+        const failed = () => {
+          if (activeThreadIdRef.current === activeThread.id && brokerScopeIdRef.current === activeProject.id)
+            setComposerHint(locale === 'en' ? 'Could not fork this chat. Check the project and try again.' : '未能分叉对话，请检查项目是否可用后重试。')
+        }
         void chatBridge?.forkThread({ threadId: activeThread.id, messageId })
+          .then(result => { if (!result?.ok) failed() }, failed)
         return
       }
       const chatState = threadChatStore.read(activeThread.id)
@@ -2082,7 +2094,7 @@ export const ChatPage = forwardRef<ChatPageHandle, ChatPageProps>(function ChatP
       const title = activeThread.title
       onForkThread(activeProject.id, forkedItems, title, chatState.model, chatState.modelPick)
     },
-    [activeProject.id, activeThread, chatBridge, onForkThread, projectChatEnabled],
+    [activeProject.id, activeThread, chatBridge, locale, onForkThread, projectChatEnabled],
   )
 
   const editUserMessage = async (messageId: string, text: string, { toDraft, origin, replaceDraft }: EditOptions = {}) => {
@@ -2446,7 +2458,7 @@ export const ChatPage = forwardRef<ChatPageHandle, ChatPageProps>(function ChatP
   const applyComposerAttachmentResult = (result: ClaudeChatAttachmentPickerResult) => {
     if (blockAddRef.current) return
     if (!result.ok) {
-      onStatusChange(result.message)
+      setComposerHint(result.message || t('chat.attachmentPickerUnavailable'))
       return
     }
 
@@ -2454,16 +2466,17 @@ export const ChatPage = forwardRef<ChatPageHandle, ChatPageProps>(function ChatP
       const merged = mergeComposerAttachments(pendingAttachmentsRef.current, result.attachments, drafts)
       pendingAttachmentsRef.current = merged.attachments
       setPendingAttachments(merged.attachments)
+      setComposerHint('')
       const first = result.skipped[0] ?? merged.skipped[0]
       if (first) {
-        onStatusChange(t('chat.attachmentSkipped', { name: first.name, reason: first.reason }))
+        setComposerHint(t('chat.attachmentSkipped', { name: first.name, reason: first.reason }))
       }
       return
     }
 
     const first = result.skipped[0]
     if (first) {
-      onStatusChange(t('chat.attachmentSkipped', { name: first.name, reason: first.reason }))
+      setComposerHint(t('chat.attachmentSkipped', { name: first.name, reason: first.reason }))
     }
   }
 
@@ -2477,41 +2490,51 @@ export const ChatPage = forwardRef<ChatPageHandle, ChatPageProps>(function ChatP
         const result = await chatBridge?.pickAttachments({ allowImages: activeModelSupportsImages })
         if (!drafts.current(origin)) return
         if (!result) {
-          onStatusChange(t('chat.attachmentPickerUnavailable'))
+          setComposerHint(t('chat.attachmentPickerUnavailable'))
           return
         }
         applyComposerAttachmentResult(projectChatAttachmentSelectionToComposerResult(result))
       } catch {
-        if (drafts.current(origin)) onStatusChange(t('chat.attachmentPickerUnavailable'))
+        if (drafts.current(origin)) setComposerHint(t('chat.attachmentPickerUnavailable'))
       }
       return
     }
     const pickChatAttachments = window.desktop?.pickChatAttachments
     if (!pickChatAttachments || isRunningRef.current) {
-      if (!pickChatAttachments) onStatusChange(t('chat.attachmentPickerUnavailable'))
+      if (!pickChatAttachments) setComposerHint(t('chat.attachmentPickerUnavailable'))
       return
     }
 
-    const result = await pickChatAttachments({ allowImages: activeModelSupportsImages })
-    if (drafts.current(origin)) applyComposerAttachmentResult(result)
+    try {
+      const result = await pickChatAttachments({ allowImages: activeModelSupportsImages })
+      if (drafts.current(origin)) applyComposerAttachmentResult(result)
+    } catch {
+      if (drafts.current(origin)) setComposerHint(t('chat.attachmentPickerUnavailable'))
+    }
   }
 
   const addComposerAttachmentPaths = async (filePaths: string[]) => {
     if (projectChatEnabled) {
       // Native drops disclose absolute paths.  Project windows intentionally
       // accept only the scoped picker or in-memory clipboard attachments.
-      if (filePaths.length > 0) onStatusChange(t('chat.attachmentPickerUnavailable'))
+      if (filePaths.length > 0) setComposerHint(locale === 'en'
+        ? 'File not added. Use + to choose an attachment.'
+        : '未添加文件，请点「+」选择附件。')
       return
     }
     const readChatAttachments = window.desktop?.readChatAttachments
     if (!readChatAttachments || isRunningRef.current || filePaths.length === 0) {
-      if (!readChatAttachments) onStatusChange(t('chat.attachmentPickerUnavailable'))
+      if (!readChatAttachments) setComposerHint(t('chat.attachmentPickerUnavailable'))
       return
     }
 
     const origin = drafts.snapshot()
-    const result = await readChatAttachments(filePaths, { allowImages: activeModelSupportsImages })
-    if (drafts.current(origin)) applyComposerAttachmentResult(result)
+    try {
+      const result = await readChatAttachments(filePaths, { allowImages: activeModelSupportsImages })
+      if (drafts.current(origin)) applyComposerAttachmentResult(result)
+    } catch {
+      if (drafts.current(origin)) setComposerHint(t('chat.attachmentPickerUnavailable'))
+    }
   }
 
   const addComposerClipboardImages = async (files: File[]) => {
@@ -2519,7 +2542,7 @@ export const ChatPage = forwardRef<ChatPageHandle, ChatPageProps>(function ChatP
     if (!origin || isRunningRef.current || files.length === 0) return
 
     if (!activeModelSupportsImages) {
-      onStatusChange(t('chat.imageInputDisabledStatus'))
+      setComposerHint(t('chat.imageInputDisabledStatus'))
       return
     }
 
@@ -2652,9 +2675,18 @@ export const ChatPage = forwardRef<ChatPageHandle, ChatPageProps>(function ChatP
     }
     if (pickerLocked) return false
     setComposerHint('')
+    if ((action === 'new' && newChatTarget === 'unavailable') || (action === 'files' && internalChat)) {
+      setComposerHint(t(action === 'new' ? 'chat.groupNewUnavailable' : 'chat.projectFilesUnavailable'))
+      setDismissedAutocompleteKey(activeAutocompleteKey)
+      return false
+    }
     if (action === 'new' && pendingAttachmentsRef.current.length) {
       setComposerHint(t('chat.newWithAttachments'))
       setDismissedAutocompleteKey(activeAutocompleteKey)
+      return false
+    }
+    if (action === 'new' && privateChat && (!activeBot || !botWorkspace || botWorkspace.pending || !profile || profile.archived)) {
+      setComposerHint(botIssue || (locale === 'en' ? 'Cannot start a private chat yet. Check this bot and try again.' : '暂时无法新建私聊，请检查 Bot 后重试。'))
       return false
     }
     if (action === 'new' && groupRef.current && activeThread) {
@@ -2682,10 +2714,12 @@ export const ChatPage = forwardRef<ChatPageHandle, ChatPageProps>(function ChatP
         // The thread switch can commit before the outgoing layout effect runs.
         // Save only the remaining text, never the already consumed command.
         drafts.edit(inputValueRef.current, pendingAttachmentsRef.current)
-        onNewThread(activeProject.id)
+        // The ordinary new-thread action can fall back to the last open project.
+        if (privateChat) botWorkspace?.chat(activeBot!.id)
+        else onNewThread(activeProject.id)
         break
       case 'status':
-        if (projectWindow) {
+        if (projectWindow || internalChat) {
           setComposerHint([currentRow?.headline ?? globalDisplayModel, permissionModeLabel,
             composerContextUsage && Math.round(composerContextUsage.percentage) + '%'].filter(Boolean).join(' · '))
           onRefreshAgentStatus(true)
@@ -2892,7 +2926,11 @@ export const ChatPage = forwardRef<ChatPageHandle, ChatPageProps>(function ChatP
     if (appIssue) return false
     if (!appFollowup?.send && action) return runComposerAction(action, 0, inputValueRef.current.length)
     setComposerHint('')
-    if (pickerLocked || (!appFollowup?.send && selectionIssue)) { if (selectionIssue) onStatusChange(selectionIssue); return false }
+    if (isRunning && inputValueRef.current.trim()) {
+      setComposerHint(submissionNotice({code: 'thread-busy', message: ''}, locale).message)
+      return false
+    }
+    if (pickerLocked || (!appFollowup?.send && selectionIssue)) return false
     if (submittingRef.current) return false
     submittingRef.current = true
     setSubmitting(true)
@@ -2968,13 +3006,20 @@ export const ChatPage = forwardRef<ChatPageHandle, ChatPageProps>(function ChatP
     if (projectChatEnabled) {
       const run = activeThread ? readBrokerSnapshot()?.runs.find((candidate) => candidate.threadId === activeThread.id && candidate.phase !== 'succeeded' && candidate.phase !== 'failed' && candidate.phase !== 'cancelled') : undefined
       if (expectedRequestId && run?.requestId !== expectedRequestId) return
-      if (!run) {
-        onStatusChange('当前对话正在处理中，请等待完成后再发送。')
+      const stopFailed = () => setComposerHint(locale === 'en'
+        ? 'Could not confirm the stop. Check whether the reply is still running before trying again.'
+        : '还不能确认是否已停止。请查看回复进度，仍在运行时再试。')
+      if (!run || !chatBridge) {
+        stopFailed()
         return
       }
-      void chatBridge?.cancelRun({ threadId: run.threadId, requestId: run.requestId }).then((result) => {
-        if (!result?.ok) onStatusChange(result?.error.message ?? t('chat.errorGeneric'))
-      }).catch(() => onStatusChange(t('chat.errorGeneric')))
+      const failure = () => {
+        if (activeThreadIdRef.current === run.threadId && brokerScopeIdRef.current === activeProject.id &&
+          readBrokerSnapshot()?.runs.some(r => r.requestId === run.requestId && r.threadId === run.threadId &&
+            !['succeeded','failed','cancelled'].includes(r.phase))) stopFailed()
+      }
+      void chatBridge.cancelRun({ threadId: run.threadId, requestId: run.requestId })
+        .then(result => { if (!result?.ok) failure() }, failure)
       return
     }
     void cancelActiveRequest(expectedRequestId)
@@ -3218,7 +3263,6 @@ export const ChatPage = forwardRef<ChatPageHandle, ChatPageProps>(function ChatP
 
   // --- Composer subtree (props-only; layout lives in `Composer.tsx`) / Composer 子树（仅传参；布局在 Composer 组件内）---
 
-  const groupEnabled=allowGroup && !privateChat && projectChatEnabled && homeComposerMode==='normal'
   const composer = (
     <>
     {referenceDraft && <ComposerReferenceDialog draft={referenceDraft.draft}
@@ -3231,6 +3275,14 @@ export const ChatPage = forwardRef<ChatPageHandle, ChatPageProps>(function ChatP
     />}
     <Composer
       blockAddReason={blockAdd}
+      projectFiles={!internalChat}
+      placeholder={submitBlockedReason || activeDirectoryMissing ? '' : groupActive && groupEnabled ? (locale === 'en' ? 'Ask a follow-up or start with @name' : '输入追问，或在开头用 @ 点名')
+        : privateChat && activeBot ? (locale === 'en' ? 'Message ' : '发消息给') + (profile?.name ?? activeBot.name)
+        : !hasMessages && !projectWindow && homeComposerMode === 'normal' && chatBridge?.kind !== 'runtime'
+          ? (locale === 'en' ? 'Ask a question or use + to attach a file' : '直接提问，或点「+」添加文件')
+          : undefined}
+      onManageBot={botEnabled && (unavailableBotModel || (activeBot && botWorkspace.loaded && (!profile || profile.archived)))
+        ? () => botWorkspace.open({initialId: profile?.id, initialTab: 'profile'}) : undefined}
       fixedBotModel={Boolean(profile?.modelPick || appFollowup?.send)}
       botControls={botEnabled && !isGroupHome(activeProject.id) && !activeThread?.purpose && activeThread?.creationSource.kind !== 'website' && homeComposerMode==='normal'
         ? <BotPicker key={activeThread?.id ?? activeProject.id} active={activeBot} changed={changedBotModel} models={modelMenuRows} privateChat={privateChat}
@@ -3247,7 +3299,7 @@ export const ChatPage = forwardRef<ChatPageHandle, ChatPageProps>(function ChatP
         }}
         navigate={onSelectThread} focus={focusDraft}/>:appFollowup?.controls}
       onInvite={groupEnabled?()=>groupRef.current?.open('invite'):undefined}
-      onBranch={groupEnabled&&activeThread?()=>groupRef.current?.open('branch'):undefined}
+      onBranch={newChatTarget === 'branch' ? () => groupRef.current?.open('branch') : undefined}
       inputValue={inputValue}
       isRunning={isRunning}
       disabled={activeDirectoryMissing || Boolean(submitBlockedReason)}
@@ -3263,7 +3315,7 @@ export const ChatPage = forwardRef<ChatPageHandle, ChatPageProps>(function ChatP
       switching={Boolean(pendingBackend)}
       pickerLocked={pickerLocked}
       permissionManaged={permissionManaged || Boolean(appFollowup?.send)}
-      submitIssue={readingReference ? t('chat.readingReference') : appIssue || (appFollowup?.send ? '' : selectionIssue || inputIssue(inputValue, pendingAttachments, currentRow))}
+      submitIssue={readingReference ? t('chat.readingReference') : submitBlockedReason || appIssue || (appFollowup?.send ? '' : selectionIssue || inputIssue(inputValue, pendingAttachments, currentRow))}
       hint={composerHint}
       libraryEnabled={libraryEnabled}
       libraryError={mentions.libraryError}
@@ -3437,7 +3489,7 @@ export const ChatPage = forwardRef<ChatPageHandle, ChatPageProps>(function ChatP
             showScrollButton={showScrollButton}
             onScrollToBottom={scrollToBottom}
             onCopyMessage={(text) => void copyMessage(text)}
-            onForkMessage={forkMessage}
+            onForkMessage={internalChat ? undefined : forkMessage}
             groupEnabled={groupEnabled}
             onEditUserMessage={editUserMessage}
             onUserMessageEditDismissed={notifyUserMessageEditDismissed}
@@ -3453,7 +3505,7 @@ export const ChatPage = forwardRef<ChatPageHandle, ChatPageProps>(function ChatP
             <BotAvatar bot={profile ?? activeBot} />
             <h1>{profile?.name ?? activeBot.name}</h1>
             <p>{profile?.role}</p>
-            <small>{privateChat ? (locale === 'en' ? 'Private chat' : '独立私聊') : activeProject.name}</small>
+            <small>{privateChat ? (locale === 'en' ? 'Private chat · Find it under My bots' : '独立私聊 · 之后可在「我的 Bot」里找到') : activeProject.name}</small>
           </div>
           {composer}
         </div>
@@ -3461,6 +3513,7 @@ export const ChatPage = forwardRef<ChatPageHandle, ChatPageProps>(function ChatP
       {((!showThreadView && !activeBot) || agentSettingsOpen) && (
         <ChatStartView
           settingsOnly={showThreadView}
+          chatBlocked={!!submitBlockedReason}
           project={activeProject}
           projects={projects}
           projectOrderIds={projectOrderIds}

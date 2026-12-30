@@ -20,6 +20,7 @@ type BotActions = {
   loaded: boolean
   open: (panel?: Panel) => void
   newGroup?: (id?: string) => void
+  hasGroupDraft: boolean
   chat: (id: string) => void
   select: (threadId: string) => void
   bind: (id?: string, pick?: ChatModelPick) => void
@@ -134,7 +135,7 @@ export function BotWorkspace({ enabled, settingsOpen, workspace, chatRef, intent
   const groupProject = projects.find(p=>p.id===workspace.activeProjectId && !p.pathMissing) ?? projects.find(p=>!p.pathMissing)
   const newGroup = window.desktop?.collaborate ? (bot?:string) =>
     setGroup(draft => draft ? {...draft, paused:false} : {bot, projectId:groupProject?.id ?? ''}) : undefined
-  return <Context.Provider value={{profiles, workspace, pending, loaded, chat, bind, select, newGroup, open: (value = {}) => setPanel(value)}}>
+  return <Context.Provider value={{profiles, workspace, pending, loaded, chat, bind, select, newGroup, hasGroupDraft: !!group?.paused, open: (value = {}) => setPanel(value)}}>
     {children}
     {group && <Suspense fallback={null}>
       <NewGroup profiles={profiles} projects={projects} initialProjectId={group.projectId} initialBot={group.bot}

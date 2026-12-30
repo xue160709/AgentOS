@@ -43,6 +43,8 @@
 
 ## 持久化 Bot 与聊天
 
+- [x] [聊天新手体验走查与截图对照](proposal/chat-ux-review/index.html) 已调整建群、群聊点名和等待提示、私聊入口与项目对话首屏。开发自检使用隔离的 Electron 窗口和离线模拟回复，未做真人测试或独立验收。
+
 - [x] [自然语言添加 Bot](proposal/bot-creation/README.md) 已接入添加页、聊天和项目应用 SDK。开发自检通过，模型使用模拟 CLI，真实意图识别未验收。
 
 - [x] 持久化 Bot、独立记忆、私聊、项目角色切换和群聊已完成。修订 1 正式验收 10/10 通过，已归档。[实测界面](changes/archive/2026/chg-20261226-bot-profiles/view.html) · [系统关联](changes/archive/2026/chg-20261226-bot-profiles/design.md) · [验收结果](changes/archive/2026/chg-20261226-bot-profiles/verification.md)
