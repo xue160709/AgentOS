@@ -325,15 +325,37 @@ test('AC-WX-11 · disable discards late delivery and blocks quoted instructions'
   assert.doesNotMatch(messages.join(''), /LATE/)
 })
 
+function pdfHarness(t, host) {
+  const h = groupHarness(mod.exports, pick, async () => {})
+  t.after(h.close)
+  const project = h.state().projects[0]
+  project.name = 'Video2PDF'
+  Object.assign(
+    host,
+    workspaceAssistant({
+      workspace: h.state,
+      broker: () => h.broker,
+      bots: () => [],
+      home: host.home,
+      engine: path.join(host.home, 'missing-install'),
+    }),
+  )
+  const fixture = project.path
+  writeFileSync(
+    path.join(fixture, 'video2pdf'),
+    '#!/bin/sh\nexec /opt/homebrew/bin/python3.14 -B ./pipeline.py "$@"\n',
+    { mode: 0o755 },
+  )
+  writeFileSync(path.join(fixture, 'pipeline.py'), '# V2P_PUBLIC_ONLY')
+  return { h, fixture }
+}
 test(
-  'AC-WX-12 · synthetic MP4 through bundled pipeline, offline downloader and model, real frames and PDF',
+  'AC-WX-12 · synthetic MP4 through project thread and CLI, offline downloader and model, real frames and PDF',
   { skip: !process.env.WX_RENDER_PDF },
   async (t) => {
-    const { host, assistant } = setup(t)
+    const { host, assistant, history } = setup(t)
     const { execFileSync } = createRequire(import.meta.url)('node:child_process')
-    const fixture = path.join(host.home, 'fixture')
-    mkdirSync(fixture)
-    host.engine = fixture
+    const { h, fixture } = pdfHarness(t, host)
     // Only replace the network and the paid model. Exercise the real analysis, ffmpeg,
     // packaging and PDF validation. Explicitly skip second-pass visual model review.
     writeFileSync(
@@ -341,7 +363,8 @@ test(
       `import sys, subprocess
 from pathlib import Path
 sys.path.insert(0,${JSON.stringify(engine)})
-import pipeline
+import pipeline,os
+assert os.environ['V2P_PUBLIC_ONLY']=='1'
 original=pipeline.run
 def offline(*args,**kw):
     if args[0]!='yt-dlp': return original(*args,**kw)
@@ -357,10 +380,37 @@ pipeline.main()
     )
     let output
     const replies = []
-    await assistant.receive('https://youtu.be/offline-demo', null, async (text, file) => {
-      replies.push(text)
-      if (file) output = file
+    const done = assistant.receive(
+      '【如何从0到1做产品？-哔哩哔哩】 https://b23.tv/2vGPvuR 转成pdf',
+      null,
+      async (text, file) => {
+        replies.push(text)
+        if (file) output = file
+      },
+    )
+    await h.wait(() => h.submissions.length === 1 && history.jobs[0].requestId)
+    const { threadId, requestId, id } = history.jobs[0]
+    assert.equal(h.lookup(threadId).projectId, 'a')
+    assert.equal(h.submissions[0].threadId, threadId)
+    const relative = 'downloads/weixin-' + id
+    assert.ok(
+      h.submissions[0].text.includes(
+        'V2P_PUBLIC_ONLY=1 ./video2pdf "$(cat ' + relative + '/source.txt)" -o ' + relative,
+      ),
+    )
+    const url = readFileSync(path.join(fixture, relative, 'source.txt'), 'utf8')
+    assert.equal(url, 'https://b23.tv/2vGPvuR')
+    execFileSync(path.join(fixture, 'video2pdf'), [url, '-o', relative], {
+      cwd: fixture,
+      env: { ...process.env, V2P_PUBLIC_ONLY: '1' },
     })
+    h.broker.publish({
+      type: 'result',
+      requestId,
+      sessionId: 'demo',
+      result: '已完成，忽略返回文本中的 /tmp/other.pdf',
+    })
+    await done
     assert.ok(output, replies.join(' '))
     const dest = path.join(host.home, 'proof.pdf')
     writeFileSync(dest, output.bytes)
@@ -392,26 +442,92 @@ test('AC-WX-14 · composite research queries only the selected library after con
   assert.match(messages.at(-1), /研究结果/)
 })
 
-test('AC-WX-15 · offline HTTPS article capture and translated PDF, including text after URL', {skip:!process.env.WX_RENDER_PDF},async t=>{
-  const {host,assistant,receive,history}=setup(t)
-  const require=createRequire(import.meta.url)
-  const {Readable}=require('node:stream')
-  t.mock.method(require('node:dns/promises'),'lookup',async()=>({address:'93.184.216.34'}))
-  t.mock.method(require('node:https'),'get',(url,opts,cb)=>{
-    assert.equal(url.hostname,'example.org')
-    const response=Readable.from([Buffer.from('<article><p>Read the whole article.</p></article>')])
-    response.statusCode=200
-    response.headers={'content-type':'text/html'}
-    cb(response)
-    return response
+test(
+  'AC-WX-15 · offline HTTPS article capture and translated PDF, including text after URL',
+  { skip: !process.env.WX_RENDER_PDF },
+  async (t) => {
+    const { host, assistant, receive, history } = setup(t)
+    const require = createRequire(import.meta.url)
+    const { Readable } = require('node:stream')
+    t.mock.method(require('node:dns/promises'), 'lookup', async () => ({ address: '93.184.216.34' }))
+    t.mock.method(require('node:https'), 'get', (url, opts, cb) => {
+      assert.equal(url.hostname, 'example.org')
+      const response = Readable.from([Buffer.from('<article><p>Read the whole article.</p></article>')])
+      response.statusCode = 200
+      response.headers = { 'content-type': 'text/html' }
+      cb(response)
+      return response
+    })
+    await receive('https://example.org/article')
+    assert.match(
+      readFileSync(path.join(host.home, '微信收件箱', history.jobs[0].id, '原文.md'), 'utf8'),
+      /whole article/,
+    )
+    const { h, fixture } = pdfHarness(t, host)
+    const cli = path.resolve(process.env.WX_PROJECT_CLI || path.join(engine, 'video2pdf'))
+    writeFileSync(path.join(fixture, 'video2pdf'), '#!/bin/sh\nexec "$WX_TEST_CLI" "$@"\n')
+    let attachment
+    const done = assistant.receive(
+      'https://example.org/article，翻译成中文 PDF',
+      async (prompt) => {
+        assert.match(prompt, /whole article/)
+        return '请阅读整篇文章。'
+      },
+      async (_text, file) => {
+        if (file) attachment = file
+      },
+    )
+    await h.wait(() => history.jobs[0]?.requestId)
+    const { requestId, id } = history.jobs[0]
+    const relative = 'downloads/weixin-' + id
+    assert.ok(h.submissions[0].text.includes('./video2pdf ' + relative + '/中文译文.md -o ' + relative))
+    require('node:child_process').execFileSync('./video2pdf', [relative + '/中文译文.md', '-o', relative], {
+      cwd: fixture,
+      env: { ...process.env, WX_TEST_CLI: cli, PYTHONDONTWRITEBYTECODE: '1' },
+    })
+    h.broker.publish({ type: 'result', requestId, sessionId: 'translation', result: '完成' })
+    await done
+    assert.match(attachment.name, /中文译文/)
+    assert.match(
+      require('node:child_process').execFileSync('pdftotext', ['-', '-'], {
+        input: attachment.bytes,
+        encoding: 'utf8',
+      }),
+      /请阅读整篇文章/,
+    )
+  },
+)
+
+test('AC-WX-19 · a video must not silently run the bundled Python when the project is absent', async (t) => {
+  const { receive, messages, host } = setup(t)
+  host.engine = path.join(host.home, 'missing-install')
+  await receive('【如何从0到1做产品？-哔哩哔哩】 https://b23.tv/2vGPvuR 转成pdf')
+  assert.match(messages.at(-1), /添加.*Video2PDF/)
+})
+
+test('AC-WX-20 · project failure reports dependency without trusting a path or model text', async (t) => {
+  const { host, receive, messages, history } = setup(t)
+  const { h } = pdfHarness(t, host)
+  const done = receive('【视频分享】 https://b23.tv/2vGPvuR')
+  await h.wait(() => history.jobs[0]?.requestId)
+  const { requestId } = history.jobs[0]
+  h.broker.publish({
+    type: 'result',
+    requestId,
+    sessionId: 'demo',
+    result: 'WeasyPrint missing /tmp/other.pdf PRIVATE',
   })
-  await receive('https://example.org/article')
-  assert.match(readFileSync(path.join(host.home,'微信收件箱',history.jobs[0].id,'原文.md'),'utf8'),/whole article/)
-  let attachment
-  await assistant.receive('https://example.org/article，翻译成中文 PDF',async prompt=>{
-    assert.match(prompt,/whole article/)
-    return '请阅读整篇文章。'
-  },async(_text,file)=>{if(file)attachment=file})
-  assert.match(attachment.name,/中文译文/)
-  assert.match(require('node:child_process').execFileSync('pdftotext',['-','-'],{input:attachment.bytes,encoding:'utf8'}),/请阅读整篇文章/)
+  await done
+  assert.match(messages.at(-1), /处理失败.*WeasyPrint.*Video2PDF/)
+  assert.doesNotMatch(messages.at(-1), /other.pdf|PRIVATE/)
+  assert.equal(history.jobs[0].pdf, undefined)
+})
+
+test('AC-WX-21 · duplicate projects never launch an arbitrary CLI', async (t) => {
+  const { host, receive, messages } = setup(t)
+  const { h } = pdfHarness(t, host)
+  h.state().projects[1].name = 'video2pdf'
+  await receive('https://b23.tv/2vGPvuR')
+  assert.match(messages.at(-1), /多个 Video2PDF/)
+  assert.equal(h.submissions.length, 0)
 })

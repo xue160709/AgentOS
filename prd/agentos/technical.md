@@ -7,7 +7,8 @@
 | `package.json` | 应用元数据、脚本、Electron/Vite/React 依赖。 |
 | `README.md` | 当前用户侧产品介绍与功能清单。 |
 | `src/main.tsx` | 渲染进程入口。 |
-| `src/components/AppShell.tsx` | 应用壳层与主视图组织。 |
+| `src/components/AppShell.tsx` | 恢复上次位置，组织个人对话、项目和全局入口。 |
+| `electron/personal-chat.ts` | 在旧数据读取完成后准备和校验个人工作目录。 |
 | `src/components/AppShellWorkspace.tsx` | 工作区级 UI 编排。 |
 | `src/desktop-seam.ts` | 渲染层可访问桌面能力的命名 seam。 |
 | `src/desktop-api.ts` | `window.desktop` 类型契约。 |

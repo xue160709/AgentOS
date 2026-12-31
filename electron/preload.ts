@@ -279,6 +279,12 @@ const desktopAdapter = {
   getChatWorkspace() {
     return ipcRenderer.invoke(DESKTOP_INVOKE_CHANNELS.getChatWorkspace)
   },
+  testChatConnection(pick: unknown) {
+    return ipcRenderer.invoke(DESKTOP_INVOKE_CHANNELS.testChatConnection, pick)
+  },
+  preparePersonalChat() {
+    return ipcRenderer.invoke(DESKTOP_INVOKE_CHANNELS.preparePersonalChat)
+  },
   saveChatWorkspace(state: unknown) {
     return ipcRenderer.invoke(DESKTOP_INVOKE_CHANNELS.saveChatWorkspace, state)
   },

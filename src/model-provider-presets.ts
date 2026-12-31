@@ -1,7 +1,4 @@
-/**
- * Shared model-provider preset helpers for Settings and first-run setup.
- * 模型厂商预置共享工具：供设置页与首次初始化复用。
- */
+/** 模型设置页使用的厂商预置。 */
 
 import type { ClaudeAgentModelProvider, ClaudeAgentProviderAuthMode } from './claude-chat-types'
 import type { AppLocale } from './i18n/i18n'

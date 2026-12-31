@@ -61,7 +61,7 @@ function makeHarness(initial = workspace(), options = {}) {
   const broker = new ProjectChatBroker({
     readProjectDefault: options.readProjectDefault,
     store, runner, bots: options.bots, groupBusy: options.groupBusy, prepare: options.prepare, preflight: options.preflight, now: options.now ?? (() => ++now), createId: options.createId ?? ((prefix) => `${prefix}-${++id}`),
-    broadcast: (event) => broadcasts.push(event), permissionMode: options.permissionMode, runExclusive: options.runExclusive, promptOwnerCandidates: options.promptOwnerCandidates, runtimeEditCoordinator: options.runtimeEditCoordinator,
+    broadcast: options.broadcast ?? (event => broadcasts.push(event)), permissionMode: options.permissionMode, runExclusive: options.runExclusive, promptOwnerCandidates: options.promptOwnerCandidates, runtimeEditCoordinator: options.runtimeEditCoordinator,
   })
   return { broker, runner, broadcasts, state: () => state }
 }
@@ -71,6 +71,33 @@ async function createThread(harness, title) {
   assert.equal(result.ok, true)
   return result.value.threadId
 }
+
+test('a disconnected window cannot turn an accepted run into a failed submission', async () => {
+  let disconnected = false
+  const h = makeHarness(workspace(), { broadcast() {
+    if (disconnected) throw new Error('window closed')
+  } })
+  const threadId = await createThread(h, 'test')
+  disconnected = true
+  const receipt = await h.broker.submitRun({ projectId:'project-1', threadId, text:'once' })
+  assert.equal(receipt.ok, true)
+  assert.equal(h.runner.submitted.length, 1)
+  h.broker.publish({ type:'result', requestId:receipt.value.requestId, sessionId:'s', result:'done' })
+  await h.broker.idle()
+  assert.deepEqual(h.state().threads[0].chatState.items.map(item => item.content), ['once','done'])
+  assert.equal(h.broker.threadBusy('project-1', threadId), false)
+})
+
+test('a restored managed task sends the owning CLI along with its saved session', async () => {
+  const input = {projectId:'project-1', threadId:'task', title:'Managed', purpose:'task-run', homePluginSlug:'home'}
+  const modelPick = {backendId:'codex', providerId:'codex', anthropicModel:'test'}
+  const h = makeHarness(workspace([{...input, id:'task', creationSource:{kind:'user'},
+    chatState:{modelPick, items:[], sessionId:'persisted', sessionBackendId:'codex'}}]))
+  const receipt = await h.broker.submitManagedRun({...input, text:'continue', promptMode:'home-plugin-task-run'})
+  assert.equal(receipt.ok, true)
+  assert.equal(h.runner.submitted[0].sessionId, 'persisted')
+  assert.equal(h.runner.submitted[0].sessionBackendId, 'codex')
+})
 
 test('data card thread is durable and submits with its card customization mode', async () => {
   const harness = makeHarness()

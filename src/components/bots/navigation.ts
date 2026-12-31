@@ -1,4 +1,4 @@
-import { botHomeId, isInternalHome, isGroupHome } from '../../bot-profiles'
+import { botHomeId, isInternalHome, isPersonalHome, isGroupHome } from '../../bot-profiles'
 import type { ThreadMetadata } from '../types'
 
 function recent(a: ThreadMetadata, b: ThreadMetadata) {
@@ -23,6 +23,7 @@ export function reusableBlank(threads: ThreadMetadata[], id: string, occupied: (
 export function conversationSource(
   thread: ThreadMetadata, projects: {id:string;name:string;path:string}[], locale:string,
 ) {
+  if (isPersonalHome(thread.projectId)) return {name:locale==='en'?'Personal chat':'个人对话',path:''}
   if (isGroupHome(thread.projectId)) return {name:locale==='en'?'Group chat':'普通群聊',path:''}
   if (!isInternalHome(thread.projectId)) {
     const project = projects.find(row=>row.id===thread.projectId)

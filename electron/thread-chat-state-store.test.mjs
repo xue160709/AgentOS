@@ -169,3 +169,56 @@ test('running deltas that only move timestamps keep the shell state object ident
   const terminal = applyProjectChatSnapshot(base, brokerSnapshot({ sequence: 4, updatedAt: 400 }), { store })
   assert.equal(terminal.threads[0].updatedAt, 400)
 })
+
+test('AC-PERSONAL-005 retry restores only personal chat without replacing an active project turn or tab', () => {
+  const { ThreadChatStateStore, adoptWorkspaceChatStates, adoptRecoveredPersonalChat } = loadStore()
+  const store = new ThreadChatStateStore()
+  const current = adoptWorkspaceChatStates(durableWorkspace(), store)
+  const live = { model: 'Claude Agent', items: [{ type: 'message', content: 'streaming', status: 'streaming' }] }
+  store.set(current.activeThreadId, live, current.activeProjectId)
+  let changed = 0
+  store.subscribeThread(current.activeThreadId, () => changed++)
+  const disk = durableWorkspace()
+  const home = { id: 'personal-home:default', path: '/personal' }
+  const own = { ...disk.threads[0], id: 'personal-1', projectId: home.id }
+  disk.activeThreadId = ''
+  assert.equal(adoptRecoveredPersonalChat(current, disk, store), current)
+  disk.projects.push(home)
+  disk.threads.push(own)
+  const next = adoptRecoveredPersonalChat(current, disk, store)
+  assert.equal(next.activeThreadId, 'thread-1')
+  assert.equal(next.activeProjectId, 'project-1')
+  assert.equal(next.threads[0], current.threads[0])
+  assert.equal(next.threads[1].id, own.id)
+  assert.equal('chatState' in next.threads[1], false)
+  assert.equal(store.read(own.id), own.chatState)
+  assert.equal(store.read('thread-1'), live)
+  assert.equal(changed, 0)
+  assert.equal(adoptRecoveredPersonalChat(next, disk, store), next)
+  const tabs = { ...current, activeThreadId: '', activeWorkspaceTabId: 'tab-1', workspaceTabs: [{ id: 'tab-1' }] }
+  const kept = adoptRecoveredPersonalChat(tabs, disk, new ThreadChatStateStore())
+  assert.equal(kept.activeWorkspaceTabId, 'tab-1')
+  assert.equal(kept.workspaceTabs, tabs.workspaceTabs)
+  assert.equal(kept.projects.length, 2)
+})
+
+test('AC-PERSONAL-005 failed, late and conflicting retries leave all thread identities unchanged', () => {
+  const { ThreadChatStateStore, adoptWorkspaceChatStates, adoptRecoveredPersonalChat } = loadStore()
+  const store = new ThreadChatStateStore()
+  const state = durableWorkspace()
+  const current = adoptWorkspaceChatStates(state, store)
+  const home = { id: 'personal-home:default', path: '/personal' }
+  const personal = { ...state.threads[0], id: 'personal-1', projectId: home.id }
+  const recovered = { ...state, projects: [...state.projects, home], threads: [...state.threads, personal] }
+  for (const invalid of [
+    state,
+    { ...recovered, workspaceRevision: state.workspaceRevision - 1 },
+    { ...recovered, projects: [...recovered.projects, home] },
+    { ...recovered, threads: [personal, personal] },
+    { ...recovered, threads: [{ ...personal, id: 'thread-1' }] },
+  ]) {
+    assert.equal(adoptRecoveredPersonalChat(current, invalid, store), current)
+    assert.equal(store.read('thread-1'), state.threads[0].chatState)
+    assert.equal(store.has(personal.id), false)
+  }
+})

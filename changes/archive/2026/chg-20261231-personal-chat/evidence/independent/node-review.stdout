@@ -1,0 +1,9 @@
+node 79 unique tests, failures []
+boundaries 191 unique tests, failures [
+  'AC-BOT-008 保存 request 时读取真实工作区，不回滚群聊尾标或误停讨论',
+  'AC-BOT-008 保存 plan 时读取真实工作区，不回滚群聊尾标或误停讨论'
+]
+supplement 3 unique tests, failures []
+scope 3 unique tests, failures []
+boundaries-retry1 50 unique tests, failures []
+PASS 276 unique cases after replacing exactly 50 matching cases with their rerun in a fresh profile.

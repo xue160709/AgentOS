@@ -1,7 +1,7 @@
 // Real esbuild, offline npm ci with synthetic tarballs and isolated backend processes.
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -206,6 +206,100 @@ test('Web @agentos/ui bundles the host component and styles using the app’s pi
   const ctx = {}
   runInNewContext(read(join(webRoot,'main.js')),ctx)
   assert.equal(typeof ctx.panel, 'function')
+})
+
+test('restoring a granted Web build skips npm and bundling, keeps assets isolated and still builds the backend', async t => {
+  const f = fixture(t)
+  const { pkg, lock } = offlinePackage(f.options.cache, '1.0.0')
+  const stages = []
+  f.options.progress = stage => stages.push(stage)
+  f.options.webIdentity = 'granted-revision'
+  f.options.manifest.permissions = ['node']
+  const files = {
+    'client/main.ts': 'import version from "app-fixture"; import "./site.css"; import icon from "./img.svg"; globalThis.data = {version, icon}',
+    'client/package.json': pkg, 'client/package-lock.json': lock,
+    'client/site.css': 'body { color: green }', 'client/img.svg': '<svg/>',
+    'server/index.ts': 'export default () => "ok"',
+  }
+  const first = await buildV2(f.prepare(files))
+  assert.deepEqual(stages.splice(0), ['restore', 'install', 'client', 'server'])
+  const js = read(join(first.webRoot, 'main.js'))
+  writeFileSync(join(first.webRoot, 'main.js'), 'bad')
+  for (const name of readdirSync(f.options.cache)) {
+    if (name === 'npm-cache' || /^[0-9a-f]{64}$/.test(name)) rmSync(join(f.options.cache, name), { recursive: true })
+  }
+  const second = f.prepare(files)
+  const restored = await buildV2(second)
+  assert.deepEqual(stages.splice(0), ['restore', 'server'])
+  assert.ok(!existsSync(join(second.directory, 'client/node_modules')))
+  assert.notEqual(restored.serverDir, first.serverDir)
+  assert.equal(read(join(restored.webRoot, 'main.js')), js)
+  assert.match(read(join(restored.webRoot, 'main.css')), /green/)
+  const ctx = {}
+  runInNewContext(js, ctx)
+  assert.equal(ctx.data.version, '1.0.0')
+  assert.equal(read(join(restored.webRoot, ctx.data.icon)), '<svg/>')
+  await assert.rejects(buildV2({ ...f.prepare(files), webIdentity: 'another-grant' }), /依赖安装失败/)
+  assert.deepEqual(stages.splice(0), ['restore', 'install'])
+  await assert.rejects(buildV2(f.prepare({ ...files, 'client/package-lock.json': {} })), /锁文件/)
+  assert.deepEqual(stages, [])
+})
+
+test('changed SDK, corrupt or linked Web output, and install scripts cannot reuse a build', async t => {
+  const f = fixture(t)
+  const stages = []
+  f.options.progress = stage => stages.push(stage)
+  f.options.webIdentity = 'project-and-version'
+  const files = { 'client/main.ts': 'globalThis.example = "trusted"' }
+  const buildPage = async expected => {
+    const { webRoot } = await buildV2(f.prepare(files))
+    assert.deepEqual(stages.splice(0), expected)
+    assert.match(read(join(webRoot, 'main.js')), /trusted/)
+  }
+  const rebuild = ['restore', 'client']
+  await buildPage(rebuild)
+  const dir = join(f.options.cache, readdirSync(f.options.cache).find(name => name.startsWith('web-')))
+  const script = join(dir, 'files/main.js')
+  writeFileSync(script, 'bad')
+  await buildPage(rebuild)
+  await buildPage(['restore'])
+  rmSync(join(dir, 'complete'))
+  await buildPage(rebuild)
+  if (process.platform !== 'win32') {
+    rmSync(script)
+    symlinkSync(join(dir, 'files/index.html'), script)
+    await buildPage(rebuild)
+  }
+  const sdk = join(runtime, 'lib/web/sdk.js')
+  const original = read(sdk)
+  try {
+    writeFileSync(sdk, original + '\n// fixture change')
+    await buildPage(rebuild)
+  } finally { writeFileSync(sdk, original) }
+  f.options.manifest.installScripts = true
+  await buildPage(['client'])
+})
+
+test('Web cache eviction never removes a live view, dependency storage or the current build', async t => {
+  const f = fixture(t)
+  const stages = []
+  f.options.progress = stage => stages.push(stage)
+  const build = revision => buildV2({
+    ...f.prepare({ 'client/main.ts': 'globalThis.version = ' + revision }),
+    webIdentity: 'grant-' + revision,
+  })
+  const first = await build(1)
+  const protectedNames = ['npm-cache', '1'.repeat(64), '.web-staging', 'web-other']
+  for (const name of protectedNames) mkdirSync(join(f.options.cache, name))
+  for (const revision of [2, 3, 4]) await build(revision)
+  const entries = readdirSync(f.options.cache)
+  assert.equal(entries.filter(name => /^web-[a-f0-9]{64}$/.test(name)).length, 3)
+  for (const name of protectedNames) assert.ok(entries.includes(name))
+  assert.match(read(join(first.webRoot, 'main.js')), /version = 1/)
+  stages.length = 0
+  const last = await build(4)
+  assert.deepEqual(stages, ['restore'])
+  assert.match(read(join(last.webRoot, 'main.js')), /version = 4/)
 })
 
 test('Incomplete cache receipts are rebuilt, and invalid backend locks abort before running client scripts', async t => {

@@ -399,7 +399,7 @@ test('AC-HARNESS-017 stop writes the pending refusal before EOF on all three tra
         send({id:333,method:'item/commandExecution/requestApproval',params:{itemId:'tool'}})
       } else if(m.method==='session/prompt' && m.params.contentBlocks){
         answer(m.id,{messageId:'m'})
-        send({id:333,method:'approval/request',params:{toolName:'bash',callId:'tool'}})
+        send({id:333,method:'approval/request',params:{sessionId:m.params.sessionId,toolName:'bash',callId:'tool'}})
         // Simulate a busy CLI which only reads the refusal after the next scheduling slice.
         Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 200)
       } else if(m.method==='session/prompt'){
@@ -803,6 +803,68 @@ test('DSH ignores replay before admission and keeps the first event adjacent to 
   }, {sessionId:'saved'})
   assert.deepEqual(events.map(e=>e.type), ['session_start','assistant_delta','result'])
   assert.equal(events.at(-1).result, 'current')
+  assert.equal(events.at(-1).finalBlockId, events[1].blockId)
+})
+
+test('DSH declines an approval without its required session id and keeps the live root request', async () => {
+  await exercise(DeepSeekHarnessBackendAdapter, () => {
+    let wait, root, replies=0
+    return m => {
+      if (m.method==='session/prompt') { root=m.params.sessionId; answer(m.id,{messageId:'queued'}) }
+      if (m.method==='session/wait') {
+        wait=m.id
+        send({id:'orphan',method:'approval/request',params:{toolName:'bash',callId:'old'}})
+        send({id:'live',method:'approval/request',params:{toolName:'bash',sessionId:root}})
+      }
+      if (['orphan','live'].includes(m.id) && ++replies===2) {
+        notify('session.event',{sessionId:root,event:{type:'turn/end',data:{reason:{kind:'completed'}}}})
+        answer(wait,{})
+      }
+    }
+  },{},(wire,{approvals})=>{
+    assert.deepEqual(approvals.map(x=>x.toolUseId),['live'])
+    assert.equal(wire.find(m=>m.id==='orphan')?.result?.outcome,'rejected')
+    assert.equal(wire.find(m=>m.id==='live')?.result?.outcome,'allowed-once')
+  })
+})
+
+test('DSH withdraws a finished child’s pending prompt even if the same child starts again', async () => {
+  let releaseOld, withdrawn = false
+  const events = await exercise(DeepSeekHarnessBackendAdapter, () => {
+    let wait, root, replies = 0
+    const ask = (id,sessionId) => send({id,method:'approval/request',params:{callId:id,toolName:'bash',sessionId}})
+    return m => {
+      if (m.method === 'session/prompt') { root=m.params.sessionId; answer(m.id,{messageId:'queued'}) }
+      const route={parentSessionId:root,childSessionId:'child'}
+      if (m.method === 'session/wait') {
+        wait=m.id
+        notify('subagent.started',route)
+        ask('old','child')
+        ask('root',root)
+      }
+      if (m.id==='root') {
+        notify('subagent.finished',{...route,status:'ok'})
+        notify('subagent.started',route)
+        ask('new','child')
+      }
+      if ((m.id==='old'||m.id==='new') && ++replies===2) {
+        notify('session.event',{sessionId:root,event:{type:'turn/end',data:{reason:{kind:'completed'}}}})
+        answer(wait,{})
+      }
+    }
+  },{requestPermission:async ({toolUseId,signal})=>{
+    if (toolUseId==='old') await new Promise(resolve=>{
+      releaseOld=resolve
+      signal?.addEventListener('abort',()=>{withdrawn=true;resolve()},{once:true})
+    })
+    if (toolUseId==='new') releaseOld()
+    return {behavior:'allow'}
+  }},wire=>{
+    assert.equal(wire.find(m=>m.id==='old')?.result?.outcome,'cancelled')
+    assert.equal(withdrawn,true)
+    assert.equal(wire.find(m=>m.id==='new')?.result?.outcome,'allowed-once')
+  })
+  assert.equal(events.at(-1).type,'result')
 })
 
 test('ACP limit and late data keep partial text but do not report success', async () => {
@@ -814,6 +876,78 @@ test('ACP limit and late data keep partial text but do not report success', asyn
   })
   assert.deepEqual(events.filter(e=>e.type === 'assistant_delta').map(e=>e.text), ['partial'])
   assert.equal(events.at(-1).type,'error')
+})
+
+test('ACP late chunks for a previous block never replace the actual final answer', async () => {
+  const events = await exercise(AntigravityBackendAdapter, () => m => {
+    if (m.method !== 'session/prompt') return
+    const chunk = (messageId,text) => notify('session/update',{sessionId:'new',
+      update:{sessionUpdate:'agent_message_chunk',messageId,content:{text}}})
+    chunk('intro','checking')
+    chunk('answer','final')
+    chunk('intro',' done')
+    chunk('answer',' answer')
+    answer(m.id,{stopReason:'end_turn'})
+  })
+  assert.deepEqual(events.filter(e=>e.type==='assistant_delta').map(e=>e.text),['checking','final',' done',' answer'])
+  assert.equal(events.at(-1).result,'final answer')
+})
+
+test('ACP reusing a source id after a tool creates a new reply, preserving the earlier commentary', async () => {
+  const { foldChatRunEvent } = loadTs(path.resolve(root,'src/project-chat-reducer.ts'))
+  const events=await exercise(AntigravityBackendAdapter, () => m => {
+    if (m.method!=='session/prompt') return
+    const update = update => notify('session/update',{sessionId:'new',update})
+    const chunk = (messageId,text) => update({sessionUpdate:'agent_message_chunk',messageId,content:{text}})
+    chunk('same','first')
+    chunk('second','checking')
+    update({sessionUpdate:'tool_call',toolCallId:'read',status:'completed',name:'read'})
+    chunk('same','final')
+    chunk('same',' answer')
+    answer(m.id,{stopReason:'end_turn'})
+  })
+  const state=events.reduce((state,event)=>foldChatRunEvent(state,event),{items:[]})
+  assert.deepEqual(state.items.filter(x=>x.type==='commentary').map(x=>x.content),['first','checking'])
+  assert.equal(state.items.find(x=>x.type==='message')?.content,'final answer')
+  assert.equal(events.at(-1).result,'final answer')
+  assert.equal(events.at(-1).finalBlockId,state.items.find(x=>x.type==='message')?.blockId)
+})
+
+test('ACP withdraws a cancelled tool prompt and ignores late requests for that tool', async () => {
+  let release, withdrawn = false
+  const prompts = []
+  await exercise(AntigravityBackendAdapter, () => {
+    let prompt, replies=0
+    const ask = (id,toolCallId) => send({id,method:'session/request_permission',params:{
+      sessionId:'new',toolCall:{toolCallId,kind:'bash'},options:[{kind:'allow_once',optionId:'yes'}],
+    }})
+    return m => {
+      if (m.method==='session/prompt') {
+        prompt=m.id
+        ask('first','old')
+        ask('gate','other')
+      }
+      if (m.id==='gate') {
+        notify('session/update',{sessionId:'new',update:{sessionUpdate:'tool_call_update',toolCallId:'old',status:'cancelled'}})
+        ask('late','old')
+        ask('next','current')
+      }
+      if (['first','late','next'].includes(m.id) && ++replies===3) answer(prompt,{stopReason:'end_turn'})
+    }
+  },{requestPermission:async ({toolUseId,signal})=>{
+    prompts.push(toolUseId)
+    if (toolUseId==='old' && !release) await new Promise(resolve=>{
+      release=resolve
+      signal?.addEventListener('abort',()=>{withdrawn=true;resolve()},{once:true})
+    })
+    if (toolUseId==='current') release()
+    return {behavior:'allow'}
+  }},wire=>{
+    for (const id of ['first','late']) assert.equal(wire.find(m=>m.id===id)?.result?.outcome.outcome,'cancelled')
+    assert.equal(withdrawn,true)
+    assert.deepEqual(prompts,['old','other','current'])
+    assert.equal(wire.find(m=>m.id==='next')?.result?.outcome.optionId,'yes')
+  })
 })
 
 test('CLI diff uses the previous path on deletion and keeps increments inside hunks', () => {
@@ -978,4 +1112,64 @@ test('Codex permits only live child turn approvals and rechecks on asynchronous 
       assert.equal(wire.find(m=>m.id===id)?.result?.decision,id==='live'?'accept':'decline',id)
     }
   })
+})
+
+test('Codex turn diffs replace the preceding snapshot, including a final empty diff', async () => {
+  const { foldChatRunEvent } = loadTs(path.resolve(root,'src/project-chat-reducer.ts'))
+  const events = await exercise(CodexBackendAdapter, () => m => {
+    if (m.method !== 'turn/start') return
+    answer(m.id, {turn:{id:'current'}})
+    const update = diff => notify('turn/diff/updated',{threadId:'fresh',turnId:'current',diff})
+    const patch = name => ['diff --git a/'+name+' b/'+name, '--- a/'+name,'+++ b/'+name,'@@ -12 +12 @@','-old','+new',''].join('\n')
+    // An idle snapshot is not evidence of file use in a text-only conversation.
+    update('')
+    update(patch('a'))
+    update(patch('a') + patch('b'))
+    update(patch('b'))
+    update('')
+    update('')
+    notify('turn/completed',{threadId:'fresh',turn:{id:'current',status:'completed'}})
+  })
+  assert.equal(events.at(-1).type,'result')
+  let state = {items:[]}
+  const snapshots = []
+  for (const event of events.filter(event => event.type === 'file_diff')) {
+    state = foldChatRunEvent(state,event)
+    snapshots.push(state.items.flatMap(row => row.files.map(f => [f.relativePath,f.additions,f.deletions])))
+  }
+  assert.deepEqual(snapshots,[[['a',1,1]],[['a',1,1],['b',1,1]],[['b',1,1]],[]])
+  assert.equal(state.items.length,0)
+})
+
+test('incremental CLI diffs keep prior tool changes and append later hunks', () => {
+  const { foldChatRunEvent } = loadTs(path.resolve(root,'src/project-chat-reducer.ts'))
+  const hunk={oldStart:3,oldLines:1,newStart:3,newLines:1,lines:[{kind:'delete',content:'a'},{kind:'add',content:'b'}]}
+  const event={type:'file_diff',requestId:'r',changeSetId:'c',backendId:'antigravity',
+    files:[{path:'/root/one',relativePath:'one',status:'modified',additions:1,deletions:1,hunks:[hunk]}]}
+  const first=foldChatRunEvent({items:[]},event)
+  const second=foldChatRunEvent(first,event)
+  assert.deepEqual(second.items.map(item=>item.files.map(f=>[f.relativePath,f.additions,f.deletions])),[[['one',2,2]]])
+  assert.equal(second.items[0].files[0].hunks.length,2)
+  assert.equal(first.items[0].files[0].additions,1)
+})
+
+test('CLI diff preserves hunk coordinates, context line numbers and trailing spaces', () => {
+  const { parseUnifiedDiffToFileDiffs } = loadTs(path.resolve(root,'electron/agent-backends/cli-shared.ts'))
+  const [file] = parseUnifiedDiffToFileDiffs([
+    '--- a/a.txt','+++ b/a.txt','@@ -8,2 +8,3 @@ f',' old','-before','+after','+extra',
+    '@@ -30 +31 @@','-x','+y  ','',
+  ].join('\n'), process.cwd())
+  assert.deepEqual(file.hunks.map(h=>[h.oldStart,h.oldLines,h.newStart,h.newLines]),[[8,2,8,3],[30,1,31,1]])
+  assert.deepEqual(file.hunks[0].lines.map(l=>[l.oldLineNumber,l.newLineNumber]),[[8,8],[9,undefined],[undefined,9],[undefined,10]])
+  assert.equal(file.hunks[1].lines.at(-1).content,'y  ')
+  assert.deepEqual([file.additions,file.deletions],[3,2])
+})
+
+test('CLI diff counts all rows even when preview is capped or the hunk header is missing', () => {
+  const { parseUnifiedDiffToFileDiffs } = loadTs(path.resolve(root,'electron/agent-backends/cli-shared.ts'))
+  const [file] = parseUnifiedDiffToFileDiffs([
+    '--- a/file','+++ b/file',' context','-old',...Array(810).fill('+new'),
+  ].join('\n'),process.cwd())
+  assert.deepEqual([file.additions,file.deletions,file.truncated],[810,1,true])
+  assert.deepEqual(file.hunks.map(h=>[h.oldLines,h.newLines,h.lines.length]),[[2,811,800]])
 })

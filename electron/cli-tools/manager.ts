@@ -94,6 +94,16 @@ function problem(error: unknown): ToolProblem {
   return 'failed'
 }
 
+// Installation, account status and live replies are separate signals. A failed
+// release lookup must never invalidate a locally usable tool.
+function executableIssue(state?: ToolState) {
+  if (!state?.path) return
+  if (state.problem === 'version' || state.copies?.some(copy => copy.path === state.path && copy.incompatible)) {
+    return 'executable' as const
+  }
+  if (state.phase === 'checking' && !state.version) return 'checking' as const
+}
+
 /** 任务与订阅解耦，关闭设置不会终止安装。每个工具独占自己的变更，版本缓存只存展示数据。 */
 export class CliToolManager {
   private readonly runtime
@@ -165,9 +175,7 @@ export class CliToolManager {
     for (const id of CLI_AGENT_BACKEND_IDS) {
       this.begin(id, 'inspect')
       // 初次显示模型前只读本机登录状态，不启动会话、不发送提示，也不等待发行站点。
-      if (id !== 'deepseek-harness') void this.checkConnection(id, true).catch(() => {
-        console.warn('[cli-tools] account status unavailable', { id })
-      })
+      this.refreshAccount(id)
     }
     this.timer = setInterval(tick, 3600000)
     this.timer.unref()
@@ -211,14 +219,36 @@ export class CliToolManager {
         this.noticeTimers.set(id, timer)
       }
     }
-    this.states[state.id] = state
+    const changed = executableIssue(this.states[id]) !== executableIssue(state)
+    this.states[id] = state
     this.sequence++
-    if (!this.disposed) this.options.emit(this.snapshot())
+    if (!this.disposed) {
+      this.options.emit(this.snapshot())
+      if (changed) this.options.catalogChanged()
+    }
   }
 
   nativeModelIssue(id: Id, path: string) {
+    const state = this.states[id]
+    const executable = state?.path === path && executableIssue(state)
+    if (executable) return executable
     const known = this.nativeIssues.get(id)
     return known?.path === path ? known.issue : undefined
+  }
+
+  nativeAccount(id: Id, path: string): CliAgentBackendConfig['nativeAccount'] {
+    const state = this.connections.get(id)
+    if (state?.path !== path || !state.account || state.account === 'checking') return
+    if (state.account === 'unknown' || state.account === 'configured') return state.account
+    if (state.account !== 'expired' && state.account !== 'signedOut') return 'signedIn'
+  }
+
+  // An installation can finish after settings closes. The new executable must
+  // get its own local account check before entering the chat catalogue.
+  refreshAccount(id: Id) {
+    void this.checkConnection(id, true).catch(() => {
+      console.warn('[cli-tools] account status unavailable', { id })
+    })
   }
 
   // 登录和本机握手独立于发行站点的检查，不写入版本缓存。
@@ -227,9 +257,15 @@ export class CliToolManager {
     const config = read()
     const found = this.runtime.locate(id, config.executablePath)
     const path = found.path
+    const previousAccount = this.connections.get(id)?.account
     this.checking.get(id)?.abort()
     this.connections.delete(id)
-    if (!config.enabled || !path || this.disposed) return
+    if (!config.enabled || !path || this.disposed) {
+      this.nativeIssues.delete(id)
+      this.checking.delete(id)
+      updateDiscoveredModels(id, '', [])
+      return
+    }
     const controller = new AbortController()
     this.checking.set(id, controller)
     if (accountOnly) this.nativeIssues.set(id, { path, issue: 'checking' })
@@ -280,7 +316,7 @@ export class CliToolManager {
       if (issue) this.nativeIssues.set(id, { path, issue })
       else this.nativeIssues.delete(id)
       publish({ account, connected: accountOnly ? undefined : probe?.handshake === 'passed' })
-      if (changed || id === 'codex' || before !== issue) this.options.catalogChanged()
+      if (changed || accountOnly || id === 'codex' || before !== issue || account !== previousAccount) this.options.catalogChanged()
       return account
     } finally {
       if (this.checking.get(id) === controller) {
@@ -372,21 +408,30 @@ export class CliToolManager {
     if (mirror) action = action === 'mirrorInstall' ? 'install' : 'update'
     const inspecting = action === 'check' || action === 'inspect' || action === 'daily'
     let copies = previous?.copies
+    const before = inspecting ? current() : undefined
     if (inspecting && (!this.options.runtime?.locate || this.options.runtime.discoverCopies)) {
       this.publish({
         ...previous,
         id,
-        origin: previous?.origin ?? 'missing',
+        path: before?.path,
+        origin: before?.origin ?? 'missing',
+        version: previous?.path === before?.path ? previous?.version : undefined,
         phase: 'checking',
         problem: undefined,
         mirrorVersion: undefined,
       })
-      const before = current()
       copies = await cliUsage.use(id, () => this.runtime.discoverCopies(id, initial.executablePath, signal))
-      if (before.path !== current().path) this.options.catalogChanged()
     }
     const found = current()
     const { origin, path } = found
+    // A tool can be installed or removed outside AgentOS between inspections,
+    // or discovery can prefer a different copy during the current inspection.
+    if (before && (before.path !== path || before.identity !== found.identity ||
+      (previous && previous.path !== path && this.connections.get(id)?.path !== path) ||
+      (path && previous?.path === path && this.fallback.has(id) && this.fallback.get(id) !== found.identity))) {
+      this.refreshAccount(id)
+      this.options.catalogChanged()
+    }
     const same = previous && previous.path === path && previous.origin === origin
     const state: ToolState = {
       id,
@@ -572,6 +617,7 @@ export class CliToolManager {
         })
       },
     )
+    this.refreshAccount(id)
     this.options.catalogChanged()
   }
 }

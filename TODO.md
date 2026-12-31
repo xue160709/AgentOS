@@ -7,6 +7,12 @@
 
 ## §1 项目概览
 
+- [x] [项目首页与界面语音直达](changes/archive/2026/chg-20261231-voice-workspace/复测.html) · 128 项操作和 23 组口语已修复，5 组原有说法继续通过。[开发自检](changes/archive/2026/chg-20261231-voice-workspace/验证记录.md)覆盖双模式原话 312 次，未实测麦克风或在线模型。
+
+- [x] [新手设置体验走查与修复](changes/archive/2026/chg-20261231-settings-ux/view.html) · 已归档。独立正式验收通过 7 组 13 个场景及 2 条新增项目补测。[验收记录](changes/archive/2026/chg-20261231-settings-ux/verification.md)
+
+- [x] [取消首次向导，个人聊天与按需连接](changes/archive/2026/chg-20261231-personal-chat/view.html) · 修订 1，独立正式验收 10/10，4 项设计约束通过。[验收记录](changes/archive/2026/chg-20261231-personal-chat/verification.md) · `ed48e5999f41a79cc57f80cef5b932a8c1295c2d`
+
 - [x] [AgentOS 个人主目录与旧数据迁移](changes/archive/2026/chg-20261227-agentos-home/TODO.md) · 新建 Bot 自动建立文件夹，普通群可独立创建。旧数据迁移、重开和续聊开发自检通过。[报告](changes/archive/2026/chg-20261227-agentos-home/view.html)
 
 - [x] [侧栏搜索左侧打开语音指令，修复本机听写助手启动失败](changes/archive/2026/chg-20261227-sidebar-voice/TODO.md) · 61 项回归通过，原生助手已返回 ready。
@@ -19,12 +25,13 @@
   - [x] 后续修正：保留侧栏，清空与首次设置分开。120 项自动化测试通过。隔离 Electron 渲染窗口使用临时数据和模拟桌面接口走查移除、重载、旧版空列表、记忆和资料库返回、全局设置、重新添加与首次引导。
 
 - [x] [Agent Runtime 容错走查](changes/archive/2026/chg-20261227-runtime-resilience/view.html) · 7 条新手路径、四端 CLI、Bot、群聊与恢复。[25 项走查表](changes/archive/2026/chg-20261227-runtime-resilience/walkthrough.md) · [实施记录](changes/archive/2026/chg-20261227-runtime-resilience/TODO.md) · [开发自检完成，直接归档](changes/archive/2026/chg-20261227-runtime-resilience/checks.md)（未做独立正式验收）。
+  - [x] 2026-12-31 [与 agy Carbon 联合审查并修复 12 项问题](prd/chat-agent-runtime/runtime-review-20261231.md)。覆盖跨窗口停止、回执与记录保存、过期确认、正文分段、任务续聊、文件差异和压缩中断。开发自检包含真实 Carbon 回合和离线 Electron 窗口。
 
 - [x] [项目页面插件](changes/archive/2026/chg-20261227-page-plugins/TODO.md) · 情报中心与写作已外置，独立验收 6/6。
 
 - [x] [OmniUI 0.4 与跨页导航](changes/active/chg-20261227-omni-discovery/TODO.md) · [增量验收 8/8](changes/active/chg-20261227-omni-discovery/verification.md)。100 条模拟终稿回放通过，20 项直达、19 项有条件、4 项需确认、8 项仅说明。未测真实麦克风和在线模型。
 
-- [~] [阅读首屏与 Web 栏目](changes/active/chg-20261227-reader-web/TODO.md) · 金句等列表重开预览，新增人物、创意库、深读原文库、月度分析。合集现为 23 个阅读栏目与写作。[打开方式](prd/project-app/page-plugins.md) · 正式验收待办。
+- [~] [阅读首屏与 Web 栏目](changes/active/chg-20261227-reader-web/TODO.md) · 金句等列表重开预览，新增人物、创意库、深读原文库、月度分析。合集含 23 个阅读栏目与写作。情报中心重启后复用已校验的前端构建，支持查看进度、取消重试和加载中切栏。23 栏打开已用隔离资料自检。[打开方式](prd/project-app/page-plugins.md) · 正式验收待办。
 
 - [~] [网页归入项目](prd/local-app-runtime/project-pages.md) · 独立入口和设置已移除。已有网页迁入项目，保留原目录、修改会话与草稿。开发自检通过，未做独立正式验收。
 
@@ -42,6 +49,8 @@
 - 本节主线为 **omni-ui 多模态组件融合和语音命令窗口**。第一阶段可靠性修复见 [验收记录](changes/archive/2026/chg-20261217-voice-reliability/verification.md) 和 [540 句口语报告](changes/archive/2026/chg-20261217-voice-reliability/view.html)。这批增量检查与原模块的人工项分开计数。
 
 ## 持久化 Bot 与聊天
+
+- [x] [聊天新手体验走查与截图对照](proposal/chat-ux-review/index.html) 已调整建群、群聊点名和等待提示、私聊入口与项目对话首屏。开发自检使用隔离的 Electron 窗口和离线模拟回复，未做真人测试或独立验收。
 
 - [x] [自然语言添加 Bot](proposal/bot-creation/README.md) 已接入添加页、聊天和项目应用 SDK。开发自检通过，模型使用模拟 CLI，真实意图识别未验收。
 
@@ -129,7 +138,7 @@
 
 - [x] 四工具列表直显连接与账号状态、Codex 与 Antigravity 型号发现。独立验收通过。[界面](changes/archive/2026/chg-20261224-cli-account/view.html) · [验收](changes/archive/2026/chg-20261224-cli-account/verification.md)
 
-- [~] [微信聊天](changes/active/chg-20261224-weixin/TODO.md) 微信主 Agent 已接项目、共享记忆、授权资料、任务与群聊，内置 Video2PDF。[16 项独立模拟验收通过](changes/active/chg-20261224-weixin/verification.md)，待真实账号联调。
+- [~] [微信聊天](changes/active/chg-20261224-weixin/TODO.md) 微信主 Agent 已接项目、共享记忆、授权资料、任务与群聊，视频转 PDF 已改由 Video2PDF 项目新对话执行。[16 项独立模拟验收通过](changes/active/chg-20261224-weixin/verification.md)，待真实账号联调。
 
 - [x] 四工具多版本发现、原渠道更新与下载恢复。5 项独立验收通过。[界面](changes/archive/2026/chg-20261224-cli-discovery/view.html) · [验收](changes/archive/2026/chg-20261224-cli-discovery/verification.md)
 

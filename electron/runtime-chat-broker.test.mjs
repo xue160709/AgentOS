@@ -273,6 +273,10 @@ test('Runtime file diff keeps only reliable files inside runtimeRoot', async () 
   h.core.publish({ type: 'file_diff', requestId: submitted.value.requestId, changeSetId: 'c1', checkpointId: 'cp1', files: [{ relativePath: '.agentos/index.ts', status: 'modified', additions: 1, deletions: 0, hunks: [] }, { relativePath: 'secret.txt', status: 'modified', additions: 1, deletions: 0, hunks: [] }] }); await h.core.idle()
   const diff = h.runtimes().runtimeDevelopmentThreads[0].chatState.items.find((item) => item.type === 'file_diff')
   assert.deepEqual(diff.files.map((file) => file.relativePath), ['.agentos/index.ts'])
+  h.core.publish({type:'file_diff',requestId:submitted.value.requestId,changeSetId:'c1',replaceFiles:true,
+    files:[{relativePath:'outside.txt',status:'modified',additions:1,deletions:0,hunks:[]}]})
+  await h.core.idle()
+  assert.equal(h.runtimes().runtimeDevelopmentThreads[0].chatState.items.some(item=>item.type==='file_diff'),false)
 })
 
 test('removed Runtime remains readable and archivable but cannot create or submit', async () => {
@@ -617,3 +621,40 @@ test('从早期回答分支不会带入后面的任务或会话，原对话可�
   assert.equal(byId(threadId).tasks.items[0].status,'pending')
   assert.equal(byId(fork.value.threadId).tasks,undefined)
 })
+
+for (const stopping of ['project', 'runtime']) {
+  test('slow ' + stopping + ' cancellation does not hold the shared workspace queue', async () => {
+    const h = harness()
+    const caller = authority('workspace:w1')
+    const { value: project } = await h.project.createThread({projectId:'p1',title:'Project',source:'user'})
+    const { value: runtime } = await h.runtime.createThread(caller,{title:'Runtime'})
+    const p = {projectId:'p1',threadId:project.threadId,routeGeneration:1}
+    const r = {threadId:runtime.threadId}
+    const { value: first } = await h.project.submitRun({...p,text:'P'})
+    const { value: second } = await h.runtime.submitRun(caller,{...r,text:'R'})
+    const entered = deferred(), cleanup = deferred()
+    h.runner.cancel = async requestId => {
+      h.core.publish({type:'cancelled',requestId})
+      entered.resolve()
+      await cleanup.promise
+    }
+    const cancel = stopping === 'project' ? h.project.cancelRun({...p,...first}) : h.runtime.cancelRun(caller,{...r,...second})
+    await entered.promise
+    const other = stopping === 'project' ? second : first
+    h.core.publish({type:'result',...other,sessionId:'s',result:'done'})
+    const idle = h.core.idle()
+    try {
+      // Drain all ready microtasks, leaving only the deliberately blocked process cleanup.
+      await new Promise(resolve => setImmediate(resolve))
+      const phases = [
+        h.core.runSnapshots('project','p1')[0].phase,
+        h.core.runSnapshots('runtime','workspace:w1')[0].phase,
+      ]
+      assert.deepEqual(phases, stopping === 'project' ? ['cancelled','succeeded'] : ['succeeded','cancelled'])
+    } finally {
+      cleanup.resolve()
+      await idle
+      assert.equal((await cancel).ok,true)
+    }
+  })
+}

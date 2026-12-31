@@ -1,0 +1,4 @@
+{"time":"2026-12-30T17:22:36.381Z","event":"start","data":"AC-05-agent"}
+{"time":"2026-12-30T17:22:36.487Z","event":"click [data-settings-category=\"agent\"]","data":{"index":0,"x":150,"y":424,"hit":true,"viewport":[1280,820],"label":"项目助手","blockedBy":null,"enabled":true}}
+{"time":"2026-12-30T17:22:38.028Z","event":"05-agent","data":{"url":"#settings/agent","focus":{"element":"BUTTON","id":"","name":"项目助手","focusVisible":false,"outline":"rgb(24, 24, 24) none 0px","shadow":"none","rect":[10,408,280,32],"window":[1280,820]},"body":"返回应用\n常用\n模型与工具\n常规\n联网搜索\n连接与项目\n微信聊天\n网站连接\n工具连接 (MCP)\n项目助手\n系统\n版本更新\n开发者模式\n项目助手\n\n仅用于「山海杂志」的 Agent 模式。内容自动保存，可留空。\n\n让助手了解你的工作方式\n\n这些内容会随对话发给模型。请勿填写密码、密钥等敏感信息。\n\n你的偏好\n\n希望助手怎样称呼你、组织回答。初始内容来自 USER.md（如有）。\n\n助手的角色\n\n希望助手扮演什么角色、擅长什么。初始内容来自 IDENTITY.md（如有）。\n\n文件\n山海杂志"}}
+{"time":"2026-12-30T17:22:38.382Z","event":"all automated checks passed","data":"AC-05-agent"}

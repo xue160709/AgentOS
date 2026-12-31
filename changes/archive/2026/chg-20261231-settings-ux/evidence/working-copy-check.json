@@ -1,0 +1,134 @@
+{
+  "implementationSnapshot": "a37d6026215ed167dc1953b82dd964f1a085f69f66f4b0a85883298316b84eea",
+  "files": {
+    "electron/settings-project-path.test.mjs": {
+      "verifySha256": "0ccd35899f5ac9b7df555efce4af44b05d535bbd14aad8e0384b8d2b7bc34c9d",
+      "currentSha256": "0ccd35899f5ac9b7df555efce4af44b05d535bbd14aad8e0384b8d2b7bc34c9d",
+      "check": "identical"
+    },
+    "scripts/settings-experience.fixture.jsx": {
+      "verifySha256": "7b4b7885261c0e61a4efef793b38e8687b86389ee76d302e09cb7edf7fd2ebdc",
+      "currentSha256": "7b4b7885261c0e61a4efef793b38e8687b86389ee76d302e09cb7edf7fd2ebdc",
+      "check": "identical"
+    },
+    "scripts/verify-settings-autosave.mjs": {
+      "verifySha256": "4f6a8d4147bd264f083bb26886ef920e1e2d6a6554fdcd65b2297ca38fa53a67",
+      "currentSha256": "4f6a8d4147bd264f083bb26886ef920e1e2d6a6554fdcd65b2297ca38fa53a67",
+      "check": "identical"
+    },
+    "src/components/AppShell.tsx": {
+      "verifySha256": "163e3d01a0308b33b88b81be932b0dd2d68b2d857c438ec57b1d0ea3a9166580",
+      "currentSha256": "8d436afbe94289e6d4300737c60239ae1bf3695e247cc520ed4fe2e563e65b60",
+      "check": "added-line-fragments",
+      "newLines": 26,
+      "mismatch": 0
+    },
+    "src/components/AppShellSidebar.tsx": {
+      "verifySha256": "313adc481946463a6efbf61b7660900251b798716c9c49a843a20976b9e465f3",
+      "currentSha256": "071746938be8a3b6c8b255c5d32a84f42773bb735efc6da91c7bbbc98fec0ed9",
+      "check": "added-line-fragments",
+      "newLines": 2,
+      "mismatch": 0
+    },
+    "src/components/SettingsNavigation.tsx": {
+      "verifySha256": "c6b75b123fe8c0e6ef453d3d4300256b780f91b9f75c61c6c4ca4d03934dd966",
+      "currentSha256": "abaab9fbd2de1240d683e5b25bb14512259be3a1b18decbc06c686f9ac757d74",
+      "check": "control-metadata-only",
+      "mismatch": 0
+    },
+    "src/components/app-shell-constants.ts": {
+      "verifySha256": "5c449b18be17878736e232e6ff663e210e271e03e8e1b5180bcac60a51fdd00c",
+      "currentSha256": "5c449b18be17878736e232e6ff663e210e271e03e8e1b5180bcac60a51fdd00c",
+      "check": "identical"
+    },
+    "src/components/setting/AboutSection.tsx": {
+      "verifySha256": "79dd480875a23d7edeb016c99b5057cdbfd0e946ace9b0aadc37cbd7d4ea7e4e",
+      "currentSha256": "79dd480875a23d7edeb016c99b5057cdbfd0e946ace9b0aadc37cbd7d4ea7e4e",
+      "check": "identical"
+    },
+    "src/components/setting/AgentBackendsSettingsPage.tsx": {
+      "verifySha256": "3356f7005652d6d1c892fd49c765ee005d9ce42eb5d621d244922649a6da579c",
+      "currentSha256": "24c8ae3060fb21a153c90a7733d3b0d7ac722f85ebe93a3383d6504e44f108bb",
+      "check": "control-metadata-only",
+      "mismatch": 0
+    },
+    "src/components/setting/AgentModeSettingsPage.tsx": {
+      "verifySha256": "e9fecc8aa9492c71d17e1ac097d408a5c5c9cf2c54600439bafa43dacf8432c3",
+      "currentSha256": "680d941e73cf931d4249219c73b3856e99f7d834962d89fc93b70c1588d266ac",
+      "check": "control-metadata-only",
+      "mismatch": 0
+    },
+    "src/components/setting/AppUpdateSection.tsx": {
+      "verifySha256": "100fb62e5cf4e3ae24f22cf630016ae7d74cbcd2624539635c64659303077141",
+      "currentSha256": "6c27bb04ac290286eecf0503abe49d752921cd7c9e03ec6d015bd210ccad348a",
+      "check": "control-metadata-only",
+      "mismatch": 0
+    },
+    "src/components/setting/AppUpdateSettingsPage.tsx": {
+      "verifySha256": "40c7a9895f1d4cc428844f5eb076a2c1f25e0be9bad34320eea476a74b921026",
+      "currentSha256": "40c7a9895f1d4cc428844f5eb076a2c1f25e0be9bad34320eea476a74b921026",
+      "check": "identical"
+    },
+    "src/components/setting/ClaudeAgentSettingsPage.tsx": {
+      "verifySha256": "3669fa1cf4a5439d3e3c58e2a2a6bfe92de30a66a75666d79044e551f1bc3599",
+      "currentSha256": "ca09f820aa9fb87c39fed1254e97e23b6995c6d5c3ae80c54554e33ee1dce842",
+      "check": "control-metadata-only",
+      "mismatch": 0
+    },
+    "src/components/setting/GeminiLiveSettings.tsx": {
+      "verifySha256": "0cf249cc3da13a416ef504901457af9668d3b5ba101328f90efdb3b8621be6f1",
+      "currentSha256": "0cf249cc3da13a416ef504901457af9668d3b5ba101328f90efdb3b8621be6f1",
+      "check": "identical"
+    },
+    "src/components/setting/McpSettingsPage.tsx": {
+      "verifySha256": "a2b798a329ac730912acef19e3526ae6c3ff53e9e43bb6126c09c64a832bee0d",
+      "currentSha256": "a2b798a329ac730912acef19e3526ae6c3ff53e9e43bb6126c09c64a832bee0d",
+      "check": "identical"
+    },
+    "src/components/setting/ProjectSkillsSettingsPage.tsx": {
+      "verifySha256": "f24e1170d2b5e37fb405b383b41861a6a6b6a2ac3033864f5720f6deddd4feab",
+      "currentSha256": "0ede309ecda7695ef190017f853cd77827db9fef3adc31b7ba8ef16901989296",
+      "check": "control-metadata-only",
+      "mismatch": 0
+    },
+    "src/components/setting/TokenUsageSection.tsx": {
+      "verifySha256": "84d7cb81481d150ac2b236885d737451e679bd0f6e87e5381e1d9864cb6e134a",
+      "currentSha256": "84d7cb81481d150ac2b236885d737451e679bd0f6e87e5381e1d9864cb6e134a",
+      "check": "identical"
+    },
+    "src/components/settings-navigation.css": {
+      "verifySha256": "7335839673b80f41e0179d5f0146eaaaeb94f43f5420bb61975e515cebefd531",
+      "currentSha256": "7335839673b80f41e0179d5f0146eaaaeb94f43f5420bb61975e515cebefd531",
+      "check": "identical"
+    },
+    "src/locales/en.json": {
+      "verifySha256": "415da3ceaa99f84a7837b47b312327707d05eb205a96d19ff083712f3246eeac",
+      "currentSha256": "9b5f19166b1b364fd725cf8ed14c4067775e5481e20e98d0dcc5c26c45e3209e",
+      "check": "changed-keys",
+      "changed": 103,
+      "mismatch": []
+    },
+    "src/locales/zh.json": {
+      "verifySha256": "1369f766b422ed786d669c53a2998957a2f3a6901a54c3171c913ca8ccd94154",
+      "currentSha256": "a1bf2c8114e8285daace8d1bd1adbef4e45fbf265f8cf85eeae09ac6e8c6fa93",
+      "check": "changed-keys",
+      "changed": 104,
+      "mismatch": []
+    },
+    "src/project-path.ts": {
+      "verifySha256": "3873e2c3a424fce43a61371a31366b57c8423cd502391285b650b988bd62f643",
+      "currentSha256": "3873e2c3a424fce43a61371a31366b57c8423cd502391285b650b988bd62f643",
+      "check": "identical"
+    },
+    "src/styles/settings-controls.css": {
+      "verifySha256": "f0000446908267072deb22092a3f0785b881cf65ecaa8024aed91002113df50b",
+      "currentSha256": "f0000446908267072deb22092a3f0785b881cf65ecaa8024aed91002113df50b",
+      "check": "identical"
+    },
+    "src/styles/settings-page.css": {
+      "verifySha256": "3f135beb4c97553c28cbec4772de07be5d22542d2b50170c3ced311cbd1731e7",
+      "currentSha256": "3f135beb4c97553c28cbec4772de07be5d22542d2b50170c3ced311cbd1731e7",
+      "check": "identical"
+    }
+  }
+}

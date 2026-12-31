@@ -1,4 +1,5 @@
 /** 模型账号与各工具的本机配置共享全局设置页。 */
+import { useWorkspaceVoice, voicePlan } from '../../multimodal/workspace-voice'
 import { useEffect, useState, useRef, useSyncExternalStore } from 'react'
 import {
   CLI_AGENT_BACKEND_IDS,
@@ -144,6 +145,7 @@ export function AgentBackendsSettingsPage() {
       if (action === 'inspect' || action === 'check' || action === 'account' || action === 'login')
         loadSettings()
       if (action === 'inspect' && id) void command('account', id)
+      return result
     } catch {
       setUnavailable(true)
     }
@@ -254,10 +256,15 @@ export function AgentBackendsSettingsPage() {
   }, [])
 
   const noneInstalled = settings && CLI_AGENT_BACKEND_IDS.every((id) => !settings.backends[id].installed)
+  const noneEnabled = settings && CLI_AGENT_BACKEND_IDS.every(id =>
+    !settings.backends[id].installed || !settings.backends[id].enabled)
   const git = snapshot.git
   const gitBusy = git && git.phase !== 'idle'
   const checkLabel = t(noneInstalled ? 'settings.tools.inspect' : 'settings.tools.check')
   const checking = Object.values(snapshot.tools).some((state) => state?.phase === 'checking')
+  useWorkspaceVoice(!!settings && !checking && !confirm, {
+    checkUpdates: () => voicePlan('check', async () => !!await command('check')),
+  }, '[data-testid=tools-check]')
   return (
     <ClaudeAgentSettingsPage cliSettings={settings ?? undefined} onFindTool={focusTool}>
       {(accounts, add) => (
@@ -288,7 +295,7 @@ export function AgentBackendsSettingsPage() {
               </div>
             </div>
             <p className="settings-section-caption">
-              {t(noneInstalled ? 'settings.tools.start' : 'settings.models.toolsHint')}
+              {t(noneInstalled ? 'settings.tools.start' : noneEnabled ? 'settings.tools.enableHint' : 'settings.models.toolsHint')}
             </p>
             {unavailable && (
               <p role="alert" className="model-hint">
@@ -418,7 +425,7 @@ export function AgentBackendsSettingsPage() {
                             )}
                           </div>
                           <span className="model-tool-state" role="status">
-                            {[version, status].filter(Boolean).join(' · ')}
+                            {[version, status, missing && !busy && !invalid && t(`settings.tools.setup.${id}`)].filter(Boolean).join(' · ')}
                           </span>
                         </div>
                         <div className="model-tool-actions">
@@ -440,6 +447,7 @@ export function AgentBackendsSettingsPage() {
                                 type="button"
                                 className="btn btn-secondary btn-compact model-tool-action"
                                 data-testid={action + '-' + id}
+                                aria-label={t(!missing && manual ? 'settings.tools.guide' : `settings.tools.${action}`) + ' ' + label}
                                 data-tool-next={missing ? '' : undefined}
                                 data-mm-label={t(`settings.tools.${action}`) + ' ' + label}
                                 onClick={() =>
@@ -568,7 +576,8 @@ export function AgentBackendsSettingsPage() {
                               type="button"
                               className="model-tool-link"
                               data-mm-label={t('settings.tools.resetPath')}
-                              disabled={busy}
+                              data-tool-next="" data-testid={'reset-path-' + id}
+                              disabled={updating}
                               onClick={() =>
                                 applyCliUpdate(id, (prev) => ({ ...prev, executablePath: '' }), 'immediate', {
                                   discreteRollback: true,
@@ -650,12 +659,14 @@ export function AgentBackendsSettingsPage() {
                     </div>
                   )
                 })}
-              {git && (
+            </div>
+            {git && (
+              <div className="settings-provider-list optional-tool" id="settings-git">
                 <div className="model-tool" data-testid="tool-git" data-phase={git.phase}>
                   <div className="model-tool-heading">
                     <div className="model-tool-name">
                       <div className="model-tool-identity">
-                        <strong>Git</strong>
+                        <strong>{t('settingsNav.git')}</strong>
                         <span className="model-tool-state">{t('settings.tools.gitShared')}</span>
                       </div>
                       <span className="model-tool-state" role="status" title={git.path}>
@@ -675,7 +686,7 @@ export function AgentBackendsSettingsPage() {
                         <>
                           {!git.path && !gitBusy && (
                             <button type="button" className="btn btn-secondary btn-compact"
-                              data-mm-label={t('settings.tools.install') + ' Git'}
+                              aria-label={t('settings.tools.install') + ' Git'} data-mm-label={t('settings.tools.install') + ' Git'}
                               onClick={() => void command('installGit')}>{t('settings.tools.install')}</button>
                           )}
                           <button type="button" className="btn btn-ghost btn-compact" disabled={gitBusy}
@@ -689,8 +700,8 @@ export function AgentBackendsSettingsPage() {
                     {t(git.problem === 'network' ? 'settings.tools.gitNetwork' : `settings.tools.error.${git.problem}`)}
                   </div>}
                 </div>
-              )}
-            </div>
+              </div>
+            )}
           </section>
           <dialog
             ref={dialog}

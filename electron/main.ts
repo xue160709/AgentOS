@@ -33,7 +33,8 @@ import { chooseFiles, saveFile } from './weixin/dialogs'
 import { canNotifyThread } from './weixin/notices'
 import { WeixinService } from './weixin/service'
 import { encryptedAccount } from './weixin/storage'
-import { resolveEffectiveModelPick } from '../src/model-pick'
+import { isNativeRow, resolveEffectiveModelPick } from '../src/model-pick'
+import { createConnectionTest } from './chat-connection-test'
 import { Collaboration, reason as collaborationReason } from './collaboration/service'
 import { textTurn } from './collaboration/turn'
 /**
@@ -134,6 +135,7 @@ import { testWebSearchProviderSettings } from './claude-agent-runner/web-search'
 import { ClaudeAgentSettingsStore } from './claude-agent-settings'
 import { ChatWorkspaceStore } from './chat-workspace-store'
 import { drainOnQuit } from './shutdown'
+import { ensurePersonalChat } from './personal-chat'
 import { publicBotWorkspace, validatedWorkspaceMirror } from './workspace-mirror-policy'
 import { migrateAttachmentThumbnails, shrinkAttachmentThumbnail } from './chat-attachment-thumbnail'
 import { ChatWorkspaceCoordinator } from './chat-workspace-coordinator'
@@ -2612,17 +2614,22 @@ if (gotSingleInstanceLock) {
       return runClaudeSettingsOperation(async () => {
         const store = getAgentBackendSettingsStore()
         const merged = store.load({forEditing:true})
-        const paths: CliAgentBackendId[] = []
+        const recheck: CliAgentBackendId[] = []
         // 按行合并。慢速安装结束时，不用另一行尚未提交的整页快照覆盖新路径。
         for (const id of changes ?? CLI_AGENT_BACKEND_IDS) {
           if (!CLI_AGENT_BACKEND_IDS.includes(id) || cliUsage.locked(id)) throw new Error('请等待工具更新完成。')
           const row = settings.backends[id]
-          if (row.executablePath !== merged.backends[id].executablePath) paths.push(id)
+          const old = merged.backends[id]
+          if (row.executablePath !== old.executablePath || row.enabled !== old.enabled ||
+              row.defaultModel !== old.defaultModel || row.profile !== old.profile || row.provider !== old.provider) recheck.push(id)
           merged.backends[id] = row
         }
         const saved = store.save(merged)
+        for (const id of recheck) {
+          cliTools?.refreshAccount(id)
+          void cliTools?.command(true, { action: 'inspect', id })
+        }
         notifyToolCatalogChanged()
-        for (const id of paths) void cliTools?.command(true,{action:'inspect',id})
         return withCliInstallationStatus(saved)
       })
     })
@@ -2705,6 +2712,44 @@ if (gotSingleInstanceLock) {
     ipcMain.handle(DESKTOP_INVOKE_CHANNELS.getChatWorkspace, (event) => {
       requireMainDocument(event)
       return publicBotWorkspace(getChatWorkspaceStore().read())
+    })
+    const testChatConnection = createConnectionTest()
+    ipcMain.handle(DESKTOP_INVOKE_CHANNELS.testChatConnection, (event, raw: unknown) => {
+      requireMainDocument(event)
+      const parent = win
+      if (!parent) return 'failed'
+      const en = normalizeUiLocale(getDesktopPreferencesStore().read().locale) === 'en'
+      return testChatConnection(raw, {
+        resolve(id, pick) {
+          requireMainDocument(event)
+          if (parent.isDestroyed() || parent !== win || preflightChat({ modelPick: pick })) return
+          const config = getAgentBackendSettingsStore().getBackendConfig(id)
+          const binary = resolveConfiguredCliBinary(id, config)
+          if (!binary.ok) return
+          const provider = isNativeRow(pick) ? undefined :
+            getClaudeAgentSettingsStore().read().providers.find(item => item.id === pick.providerId)
+          return { label: provider?.name ?? (en ? 'Tool account' : '工具自带账号'),
+            identity: { binary, config, provider } }
+        },
+        async confirm(label) {
+          const result = await dialog.showMessageBox(parent, {
+            type: 'question', defaultId: 0, cancelId: 0,
+            buttons: en ? ['Cancel', 'Send test'] : ['取消', '发送测试'],
+            message: en ? 'Test this model?' : '测试这个模型的连接？',
+            detail: label + '\n\n' + (en
+              ? 'Sends “Reply only with OK.” once. This may use your quota. No draft, project files or chat history will be included.'
+              : '只发送一次“Reply only with OK.”，可能消耗额度。不会附带草稿、项目文件或聊天记录。'),
+          })
+          return result.response === 1
+        },
+        prepare: prepareChat,
+        turn: request => textTurn(getClaudeAgentRunner().getRegistry(), row => activityService().record(row), request),
+      })
+    })
+    ipcMain.handle(DESKTOP_INVOKE_CHANNELS.preparePersonalChat, (event) => {
+      requireMainDocument(event)
+      if (!PROJECT_CHAT_BROKER_V2_ENABLED) throw Error('project-chat-unavailable')
+      return runChatWorkspaceOperation(async () => publicBotWorkspace(await ensurePersonalChat(getChatWorkspaceStore())))
     })
     ipcMain.handle(DESKTOP_INVOKE_CHANNELS.saveChatWorkspace, (event, state: unknown) => {
       requireMainDocument(event)

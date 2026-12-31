@@ -93,6 +93,75 @@ function fixture(t, mode = 'web', permissions = ['agent']) {
   return { engine, invoke, open, call, options, manifest, save, entry, project, approvals, views, calls, events, home }
 }
 const request = { kind: 'bot', botId: 'researcher', key: 'paper-1', text: 'why?' }
+
+test('only a granted page reports its build, cancellation releases the job and a retry can open', async t => {
+  const f = fixture(t, 'web', [])
+  const notice = f.options.notice
+  let cancelled
+  f.options.notice = event => {
+    notice(event)
+    if (!event.startup || cancelled) return
+    assert.equal(event.projectId, f.project.id)
+    assert.equal(event.startup.stage, 'restore')
+    assert.equal(f.approvals.length, 1)
+    cancelled = f.invoke({ op: 'cancelRun', id: event.startup.jobId })
+  }
+  const result = await f.invoke({ op: 'open', projectId: f.project.id })
+  assert.equal((await cancelled).ok, true)
+  assert.equal(result.ok, false)
+  assert.match(result.message, /取消/)
+  assert.deepEqual((await f.invoke({ op: 'runs' })).value, [])
+  assert.equal(f.views.length, 0)
+  await f.open()
+  assert.deepEqual(f.events.flatMap(e => e.startup ? [e.startup.stage] : []), ['restore', 'restore', 'client'])
+})
+
+test('reopening after restart checks the installed snapshot and grant before restoring the Web bundle', async t => {
+  const f = fixture(t, 'web', [])
+  await f.open()
+  f.engine.dispose()
+  const again = new ProjectAppEngine(f.options)
+  t.after(() => again.dispose())
+  f.events.length = 0
+  const opened = await again.command({ op: 'open', projectId: f.project.id })
+  assert.ok(opened.ok, opened.message)
+  assert.deepEqual(f.events.flatMap(e => e.startup ? [e.startup.stage] : []), ['restore'])
+  await f.views.at(-1).ready()
+  assert.equal(f.approvals.length, 1)
+  await again.command({ op: 'revoke', projectId: f.project.id })
+  f.options.confirm = async () => false
+  f.events.length = 0
+  const denied = await again.command({ op: 'open', projectId: f.project.id, resume: true })
+  assert.equal(denied.ok, false)
+  assert.match(denied.message, /取消应用授权/)
+  assert.equal(f.events.some(e => e.startup), false)
+  assert.equal(f.views.length, 2)
+})
+
+test('switching during a build starts only the final column backend and ignores late selections', async t => {
+  const f = fixture(t, 'web', ['node'])
+  f.manifest.navigation = ['today', 'reports', 'research'].map(id => ({ id, label: id, icon: 'book' }))
+  f.save()
+  mkdirSync(join(f.home, 'server'))
+  writeFileSync(join(f.home, 'server/index.ts'), 'export default () => process.env.AGENTOS_NAVIGATION_ID')
+  const navigate = (navigationId, openingId = 'current') =>
+    f.invoke({ op: 'openingNavigate', projectId: f.project.id, openingId, navigationId })
+  const request = f.invoke({ op: 'open', projectId: f.project.id, openingId: 'current', navigationId: 'today' })
+  assert.equal((await navigate('reports')).value, true)
+  assert.equal((await navigate('research')).value, true)
+  assert.equal((await navigate('today', 'previous')).value, false)
+  const result = await request
+  assert.ok(result.ok, result.message)
+  assert.equal(result.mount.navigationId, 'research')
+  assert.equal((await navigate('today')).value, false)
+  await f.views.at(-1).ready()
+  assert.equal((await f.call(result.mount.session, 'project.get')).navigationId, 'research')
+  assert.equal(await f.call(result.mount.session, 'server.call', 'column', []), 'research')
+  assert.equal(f.events.filter(e => e.startup?.stage === 'backend').length, 1)
+  assert.equal(f.approvals.length, 1)
+  assert.equal(f.views.length, 1)
+})
+
 for (const mode of ['native', 'web'])
   test('AC-APP-021/022 ' + mode + ': page lifetime does not own work; shell can stop while away', async (t) => {
     const f = fixture(t, mode)

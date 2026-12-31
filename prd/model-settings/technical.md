@@ -23,6 +23,8 @@
 
 ## 本机 Token 统计
 
+[用量组件](../../src/components/setting/TokenUsageSection.tsx) 仅在加载结束、无错误、无记录且没有部分或未知数据时显示空状态，保留时间范围和刷新操作。
+
 `TokenUsageSection` 通过主窗口专用的 `getTokenOverview` 读取汇总。聊天用 `getThreadTokens` 读取可归属的逐轮与累计数字。两者共用 `electron/activity` 工作线程和本地时区。刷新、数据变化和延迟响应由查询状态统一处理。
 
 - 运行适配器将回执交给主进程。用量收据 `token-receipts.jsonl` 在应用数据目录追加写入，保留计量字段与归属标识。统计缓存 `local-activity-v2.json` 可从本机记录重建，不保存对话正文。
@@ -31,12 +33,18 @@
 - 原生记录与应用收据交叉校验，按会话与请求归并。无法归属日期的历史累计只进全部时间。汇总保留缺失字段与已知下限，避免把未知计为零。
 - `electron/cli-activity.test.mjs` 覆盖损坏来源、去重、分支、跨日及来源隔离。[独立复核](../../changes/archive/2026/chg-20261224-recent-usage/verification.md)覆盖真实文件与生产窗口。
 
+## 本机发现与真实试发
+
+[候选解析](../../src/model-pick.ts)按对话绑定、草稿、项目及全局明确选择解析。缺少偏好时按已确认的自带工具去重，同一工具的多个型号算一个候选。检测未确认的账号可以手动选择。明确选择不可用时不回退到其他账号。
+
+[连接测试](../../electron/chat-connection-test.ts)只接收目标选择。主进程复核主窗口、程序与账号，弹出用量确认，再次核对目标，经过发送前检查后，在独立临时目录以纯文本请求一次固定短回复。测试中拒绝并发试发。取消或配置变更不复用结果，完成后不写入对话。
+
 ## 本机工具的发现和维护
 
 - 账号检查与发行站点分开。使用当前选定程序的只读状态命令和握手，主进程只返回状态枚举，切换路径后丢弃旧响应，登录返回后复查。DeepSeek Harness 仅报告配置方式。
 - Codex 使用 model/list 和本机 models_cache.json 的可见型号，Antigravity 读取 agy models。发现项按程序路径保留在内存中，合并到公开目录、思考强度与提交前校验。单独保存用户选择，不批量回写发现项。
 
-- [配置仓库](../../electron/agent-backend-settings.ts) 将四个工具的启用偏好、指定路径和候选保存在 `agent-backend-settings.json`。[程序解析](../../electron/agent-backends/cli-env.ts) 复用于检测、更新和运行。显式路径无效时停止，交给用户修改或清除。迁移保留 Claude Code 原有的默认启用偏好，实际可用还需要本机程序。
+- [配置仓库](../../electron/agent-backend-settings.ts) 将四个工具的启用偏好、指定路径和候选保存在 `agent-backend-settings.json`。[程序解析](../../electron/agent-backends/cli-env.ts) 复用于检测、更新和运行。显式路径无效时停止，交给用户修改或清除。四个工具未设置时都参与本机发现，明确停用保持关闭。损坏的设置不自动启用工具。
 - [主进程管理器](../../electron/cli-tools/manager.ts) 只接受主窗口发出的固定操作和工具标识。每个工具各自串行处理，界面按序号读取进度。版本信息存于 `cli-release-checks.json`，有效期 24 小时。启动和每小时检查到期项，手动检查绕过缓存。缺失时不查远端版本。只检查版本不会安装或更新。
 - Claude Code 测试连接和实际运行使用相同的必需启动参数。不能识别参数时，返回固定更新提示和实际路径。检测版本号成功不代表握手成功。
 - [发行来源](../../electron/cli-tools/releases.ts) 固定 Claude Code 官方下载、Codex 官方 GitHub Release、DeepSeek Harness 官方 npm 包、Antigravity 官方清单。直接下载校验 SHA-256 或 SHA-512。已识别的 npm、Homebrew 和官方原生安装跟随原渠道。可核对包、入口、管理器和全局安装目录的 pnpm、Bun、Yarn 交由原管理器更新。只有路径线索的启动脚本、其他应用内的程序和未知安装只提供指引。

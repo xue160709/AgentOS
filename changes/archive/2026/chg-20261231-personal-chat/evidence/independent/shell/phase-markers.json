@@ -1,0 +1,8 @@
+{
+  "initial": true,
+  "project": true,
+  "navigation": true,
+  "recovery": true,
+  "legacy": true,
+  "restore": true
+}

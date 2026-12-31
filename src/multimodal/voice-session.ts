@@ -1,5 +1,7 @@
 import { hasSetReference, isNegativeOrQuestion, splitReorderDestination } from '@xue160709/omni-ui-core/advanced'
 import type { AiBridgeApi, AiBridgeProposal, AiBridgeTurn } from '@xue160709/omni-ui-react/ai-bridge'
+import type { WorkspaceBindings } from './workspace-bindings'
+import { parseWorkspaceCommand } from './workspace-commands'
 import { createAssistantRequest } from './ai-bridge'
 import { isManualDestination } from './catalog-routes.mjs'
 import { flushSync } from 'react-dom'
@@ -16,6 +18,7 @@ import { mapBridgeReceipt, mapConfirmation, mapSubmitResult, type TranslateFn } 
 type Result = Omit<VoiceCommandExecutionResult, 'id'>
 export type CommandPreview = { message: string; key: string } | { error: string }
 export type VoiceContext = {
+  workspace?: WorkspaceBindings
   contextToken?: string
   liveBackend?: () => string
   resolveNavigation?: (text: string, input: {
@@ -106,7 +109,7 @@ function localFocus() {
   return token
 }
 
-type VoiceOrigin = { id: string; revision: number; scope: string; focus?: object; contextToken?: string; backend?: string }
+type VoiceOrigin = { workspace?: Set<object>; id: string; revision: number; scope: string; focus?: object; contextToken?: string; backend?: string }
 
 function navigationSubject(text: string) {
   return /^(?:(?:请你?|帮我|我想要?|麻烦你?)[，,\s]*)*(?:打开|切换[到至]?|切到|前往|转到|去|来到|进入|回到|返回[到至]?|退出|带我去|带我到|跳转[到至]|跳到|查看|展开|收起|隐藏|关闭|显示|调出来?|唤起|看看|看一下|看下|(?:open|go to|take me to|switch to|navigate to|show|view|expand|collapse|close|hide|back to|return to|exit|go home)\b)\s*(.*)$/i.exec(text)?.[1]
@@ -159,7 +162,7 @@ export class VoiceCommandSession {
     api.recordEvent({ modality: 'voice', type: 'voice.intent.hypothesized', timestamp: Date.now() })
     const snapshot = api.getSnapshot()
     if (!snapshot.page || snapshot.voiceRevision === undefined) return
-    return { id, revision: snapshot.voiceRevision, scope: scopeOf(snapshot), focus: localFocus(), contextToken: this.context().contextToken }
+    return { id, workspace: this.context().workspace?.capture(), revision: snapshot.voiceRevision, scope: scopeOf(snapshot), focus: localFocus(), contextToken: this.context().contextToken }
   }
 
   capture(id: string) {
@@ -190,6 +193,7 @@ export class VoiceCommandSession {
   }
 
   private cancelTurn() {
+    this.context().workspace?.end(this.active)
     const { api } = this.context()
     const turnId = this.pending?.turnId ?? this.resolvingTurn
     if (this.assistant) this.assistant.cancel()
@@ -202,6 +206,7 @@ export class VoiceCommandSession {
   private reply(id: string, result: Result) {
     if (this.active !== id) return
     if (result.status !== 'needs_confirmation' && result.status !== 'needs_clarification') {
+      this.context().workspace?.end(id)
       this.active = undefined
       this.origin = undefined
       this.assistant = undefined
@@ -248,7 +253,8 @@ export class VoiceCommandSession {
       const text = normalizeVoiceCommand(utterance)
       const purposeQuestion = !live && asksForPurpose(utterance, text)
       if ((mode === 'command' && !purposeQuestion && isComposerQuestion(text)) || (mode !== 'chat' && !text)) return this.fail(id, t('multimodal.unrecognized'), 'unsupported')
-      const block = mode !== 'chat' && voiceSafetyBlock(text)
+      const operation = mode === 'chat' ? undefined : parseWorkspaceCommand(utterance)
+      const block = mode !== 'chat' && voiceSafetyBlock(text, operation?.op)
       if (block) return this.fail(id, t(`multimodal.${block}`), 'unsupported')
       // The main process sees the original transcript. A polite suffix,
       // inversion, or punctuation can disappear when auto routing normalizes it.
@@ -257,7 +263,7 @@ export class VoiceCommandSession {
         return this.fail(id, t('multimodal.manualNavigation'), 'unsupported')
       }
       let navigation: NavigationMatch | undefined
-      if (mode !== 'chat' && resolveNavigation && (purposeQuestion || isNavigationPhrase(text))) {
+      if (!operation && mode !== 'chat' && resolveNavigation && (purposeQuestion || isNavigationPhrase(text))) {
         const snapshot = api.getSnapshot()
         const before = scopeOf(snapshot)
         const match = await resolveNavigation(text, { requestId: id, utterance, recorded: !!captureId && !live, live: !!live })
@@ -275,7 +281,7 @@ export class VoiceCommandSession {
         navigation = match
       }
       if (purposeQuestion && mode === 'command') return this.fail(id, t('multimodal.unrecognized'), 'unsupported')
-      const route = navigation ? 'command' : mode === 'auto' ? (purposeQuestion ? 'answer' : classifyVoiceAutoRoute(utterance)) : mode
+      const route = operation || navigation ? 'command' : mode === 'auto' ? (purposeQuestion ? 'answer' : classifyVoiceAutoRoute(utterance)) : mode
       if (route !== 'command') {
         if (mode === 'auto' && isUnclearNavigation(text)) return this.fail(id, t('multimodal.unrecognized'), 'unsupported')
         const ok = await submitChat(utterance.trim())
@@ -290,6 +296,11 @@ export class VoiceCommandSession {
       flushSync(() => api.recordEvent({ modality: 'voice', type: 'voice.asr.final', timestamp: Date.now() }))
       const snapshot = api.getSnapshot()
       if (!this.matchesOrigin(snapshot)) return this.fail(id, t('multimodal.voiceOriginExpired'))
+      if (operation) {
+        const resolution = this.context().workspace?.resolve(operation, snapshot, id, this.origin?.workspace)
+        if (!resolution) return this.fail(id, t('multimodal.workspaceUnavailable'), 'unsupported')
+        return await this.dispatch(id, resolution, snapshot)
+      }
       const { rules } = agentOsMultimodalConfig
       const ruleList = Array.isArray(rules) ? rules : rules?.rules ?? []
       const selection = explicitVoiceSelection(text, snapshot, ruleList, id, navigation, this.context())

@@ -8,6 +8,7 @@
  */
 
 import { useCallback, useDebugValue, useLayoutEffect, useRef, useSyncExternalStore } from 'react'
+import { isPersonalHome } from '../../bot-profiles'
 import type { ChatState, ChatWorkspaceState, ThreadMetadata, WorkspaceMetadataState, WorkspaceThread } from '../types'
 
 /** 未知线程的稳定空值：必须是单例，`useSyncExternalStore` 依赖 getSnapshot 的引用稳定。 */
@@ -138,6 +139,36 @@ export function adoptWorkspaceChatStates(
 ): WorkspaceMetadataState {
   store.reset(state.threads.map((thread) => ({ threadId: thread.id, chatState: thread.chatState })))
   return { ...state, threads: state.threads.map(toThreadMetadata) }
+}
+
+/**
+ * A retry can finish while another conversation is active. Only bring back
+ * the missing personal scope. Main's saved selection and project transcripts
+ * may lag behind this window and must not reset a running turn or its draft.
+ */
+export function adoptRecoveredPersonalChat(
+  current: WorkspaceMetadataState,
+  recovered: ChatWorkspaceState,
+  store: ThreadChatStateStore = threadChatStore,
+): WorkspaceMetadataState {
+  if (current.projects.some(project => isPersonalHome(project.id)) ||
+      recovered.workspaceRevision < current.workspaceRevision) return current
+  const homes = recovered.projects.filter(project => isPersonalHome(project.id))
+  if (homes.length !== 1) return current
+  const home = homes[0]
+  const personal = recovered.threads.filter(thread => thread.projectId === home.id)
+  const occupied = new Set(current.threads.map(thread => thread.id))
+  for (const thread of personal) {
+    if (occupied.has(thread.id) || store.has(thread.id)) return current
+    occupied.add(thread.id)
+  }
+  store.replaceScope(home.id, personal.map(thread => ({ threadId: thread.id, chatState: thread.chatState })))
+  return {
+    ...current,
+    workspaceRevision: recovered.workspaceRevision,
+    projects: [...current.projects, home],
+    threads: [...current.threads, ...personal.map(toThreadMetadata)],
+  }
 }
 
 /** 落盘方向：把 store 里的对话内容装回线程，得到可持久化的 `ChatWorkspaceState`。 */

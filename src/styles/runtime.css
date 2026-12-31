@@ -75,7 +75,6 @@
 .local-app-only-sidebar .app-sidebar-inner { padding: 50px 10px 12px; }
 .local-app-only-sidebar .runtime-tabs-list { min-height: 0; overflow-y: auto; }
 .local-app-only-sidebar .app-sidebar-inner > button:last-child { margin-top: auto; }
-.app-shell-empty__header .workbench-first-open { gap: 6px; }
 .workbench-tools > .btn { flex-shrink: 0; align-self: flex-start; margin: 10px 16px; }
 .workbench-tools .settings-page { min-height: 0; padding-top: 12px; }
 .local-app-only-main {

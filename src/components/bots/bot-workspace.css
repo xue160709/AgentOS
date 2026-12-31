@@ -170,3 +170,22 @@
 .bot-group-member small { flex: 1 2 40%; text-align: start; }
 .bot-group-member[aria-pressed=true], .bot-group-member:hover:not(:disabled) { background: var(--color-token-list-hover-background); }
 .bot-group-member:disabled { opacity: .55; cursor: default; }
+.bot-rail-link.bot-start-private {
+  color: var(--color-token-text-primary);
+  font-size: var(--text-sm);
+  min-height: 30px;
+}
+.bot-group-dialog legend span {
+  margin-inline-start: var(--space-2);
+  color: var(--color-token-text-secondary);
+  font-weight: normal;
+}
+.bot-group-dialog .bot-group-next {
+  border-top: 1px solid var(--color-token-border-light);
+  padding-top: var(--space-3);
+  color: var(--color-token-text-primary);
+}
+.bot-group-dialog .bot-group-member[aria-pressed=true] {
+  border-color: var(--color-token-border-heavy);
+}
+.bot-group-dialog form:has(.bot-group-next) { gap: var(--space-3); }

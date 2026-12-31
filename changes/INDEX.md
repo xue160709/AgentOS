@@ -2,6 +2,9 @@
 
 | Change ID | 标题 | 状态 | 路径 |
 |---|---|---|---|
+| `chg-20261231-voice-workspace` | 项目首页与界面语音直达 | 已归档（delivered · 开发自检） | [逐条复测](archive/2026/chg-20261231-voice-workspace/复测.html) · [摘要](archive/2026/chg-20261231-voice-workspace/view.html) · [自检](archive/2026/chg-20261231-voice-workspace/验证记录.md) |
+| `chg-20261231-settings-ux` | 新手设置体验走查与修复 | 已归档（verified · 修订 1 · 13/13，另 2 条补测通过） | [截图对照](archive/2026/chg-20261231-settings-ux/view.html) · [问题记录](archive/2026/chg-20261231-settings-ux/PainPoints.md) · [独立验收](archive/2026/chg-20261231-settings-ux/verification.md) · [清单](archive/2026/chg-20261231-settings-ux/TODO.md) |
+| `chg-20261231-personal-chat` | 无项目个人聊天与按需接入 | 已归档（verified · 修订 1 · 10/10） | [使用界面](archive/2026/chg-20261231-personal-chat/view.html) · [独立验收](archive/2026/chg-20261231-personal-chat/verification.md) |
 | `chg-20261227-agentos-home` | 个人主目录和旧数据迁移 | 已归档（delivered · 开发自检） | [报告](archive/2026/chg-20261227-agentos-home/view.html) · [记录](archive/2026/chg-20261227-agentos-home/TODO.md) |
 | `chg-20261227-sidebar-voice` | 侧栏语音指令与听写启动修复 | 已归档（delivered · 开发自检） | [记录](archive/2026/chg-20261227-sidebar-voice/TODO.md) |
 | `chg-20261227-project-app-picker` | 一次选目录识别项目应用 | 已归档（delivered · 开发自检） | [记录](archive/2026/chg-20261227-project-app-picker/TODO.md) |

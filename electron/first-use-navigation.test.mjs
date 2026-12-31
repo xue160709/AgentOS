@@ -46,19 +46,22 @@ const render = child => renderToStaticMarkup(createElement(I18nProvider, null,
   createElement(omni.MultimodalProvider, null, child)))
 
 test('the rail keeps one shortcut row above chats and projects, without a standalone website section', () => {
-  const rail = (projects, pagePlugins=[], pageTarget) => {
-    const workspace = { projects, threads: [], activeProjectId: projects.at(-1)?.id ?? '' }
+  const rail = (projects, pagePlugins=[], pageTarget, personalHome) => {
+    const workspace = { projects, threads: [], activeProjectId: projects.at(-1)?.id ?? personalHome?.id ?? '' }
     return render(createElement(BotWorkspace, { enabled: true, workspace },
       createElement(AppShellSidebar, {
-        ...workspace, pagePlugins, pageTarget, onOpenPage:()=>{}, activeViewId: 'home', projectOrderIds: [], collapsedProjectIds: [], showWorkbench: true,
+        ...workspace, personalHome, pagePlugins, pageTarget, onOpenPage:()=>{}, activeViewId: 'home', projectOrderIds: [], collapsedProjectIds: [], showWorkbench: true,
         projectSkillStates: {}, hiddenSkillPathsByProject: {}, workspaceTabs: [],
       })))
   }
-  const empty = rail([])
+  const empty = rail([], [], undefined, {id:'personal-home:default', path:'/hidden/personal', name:'personal'})
   for (const id of ['project-add', 'memory-nav', 'library-nav', 'btn-footer-settings', 'recent-chats', 'bot-manage']) {
     assert.ok(empty.includes('="' + id + '"'), 'missing in empty workspace: ' + id)
   }
-  assert.doesNotMatch(empty, /btn-sidebar-new-thread|btn-sidebar-voice|btn-sidebar-search|bot-create-group/)
+  for (const id of ['btn-sidebar-new-thread', 'personal-chat', 'btn-sidebar-search', 'bot-create-group']) {
+    assert.ok(empty.includes('="' + id + '"'), 'missing without projects: ' + id)
+  }
+  assert.doesNotMatch(empty, /app-project-group|hidden\/personal/)
   const single = rail([ordinary])
   assert.doesNotMatch(single, /sidebar-collection-toggle/)
   for (const id of ['btn-sidebar-new-thread', 'bot-create-group', 'project-add', 'recent-chats', 'btn-sidebar-search',

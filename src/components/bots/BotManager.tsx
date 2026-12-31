@@ -1,3 +1,4 @@
+import { one, sameName, useVoiceState, useWorkspaceVoice, voiceEdit } from '../../multimodal/workspace-voice'
 import { BotDraftEntry } from './BotDraftEntry'
 import type { BotSuggestion } from '../../bot-draft'
 import { useEffect, useRef, useState, type FormEvent } from 'react'
@@ -157,6 +158,14 @@ export function BotManager({
   )
   const archived = profiles.filter(p => p.archived)
   const active = profiles.filter(p => !p.archived)
+  const currentPage = useVoiceState(page)
+  useWorkspaceVoice(!dirty && !busy && !question && [page.id, version, active.map(p => [p.id, p.revision])], {
+    duplicateBot: ([name]) => {
+      const source = one(active, profile => sameName(profile.name, name))
+      return source && voiceEdit([source.id, source.revision], () => guard(() => show({ copy: source })),
+        () => currentPage.current.copy?.id === source.id && dialog.current?.querySelector('[data-testid=bot-name]'))
+    },
+  }, dialog)
   const close = tr('关闭 Bot 管理', 'Close Bot manager')
   return (
     <dialog ref={dialog} className="bot-manager no-drag" aria-labelledby="bot-manager-title" data-testid="bot-manager"

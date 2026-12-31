@@ -1,0 +1,71 @@
+{
+  "phase": "recovery",
+  "pid": 65582,
+  "status": "passed",
+  "checks": [
+    "DI-1 AC-PERSONAL-005 blank storage and failed retry keep one primary retry without suggesting a new project or sending",
+    "DI-1 AC-PERSONAL-005 unavailable private directory keeps sidebar. Retry restores only the post-clear conversation"
+  ],
+  "shots": [
+    "recovery-unavailable.png",
+    "recovery-still-unavailable.png",
+    "recovery-reopened.png"
+  ],
+  "memoryRuns": 0,
+  "requests": [],
+  "confirmations": [],
+  "calls": [
+    {
+      "labels": [
+        "question"
+      ],
+      "session": "88ec2adb-eee3-4d5d-b11a-5c1b99ce3fae",
+      "model": "gpt-5.4",
+      "project": "workspace",
+      "firstFile": false,
+      "secondFile": false
+    },
+    {
+      "labels": [
+        "original",
+        "projectName"
+      ],
+      "session": "0ef8eba0-b4e2-4660-a436-cf064bb17cce",
+      "model": "gpt-5.4",
+      "project": "周末读书会",
+      "firstFile": false,
+      "secondFile": false
+    },
+    {
+      "labels": [
+        "aside"
+      ],
+      "session": "88ec2adb-eee3-4d5d-b11a-5c1b99ce3fae",
+      "model": "gpt-5.4",
+      "project": "workspace",
+      "firstFile": false,
+      "secondFile": false
+    },
+    {
+      "labels": [
+        "afterDelete"
+      ],
+      "session": "4158f6e9-9a26-44ef-8518-e6386d4657d1",
+      "model": "gpt-5.4",
+      "project": "workspace",
+      "firstFile": false,
+      "secondFile": false
+    },
+    {
+      "labels": [
+        "afterReset"
+      ],
+      "session": "de5255f4-93a6-4d61-9ef1-2f091615c361",
+      "model": "gpt-5.4",
+      "project": "workspace",
+      "firstFile": false,
+      "secondFile": false
+    }
+  ],
+  "errors": []
+}

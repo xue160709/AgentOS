@@ -1,0 +1,147 @@
+[home] imported { rollouts: 0, ms: 10 }
+[ClaudeAgentSettingsStore] using settings file /Volumes/macOS/Github/CodeX-UI-Template/test-results/settings-ux-1231/independent-02/main/runtime/profile/claude-agent-settings.json
+[voice-command] shortcut registration failed { shortcut: 'Option+Space' }
+00-setup 00-start 
+screenshot 00-start
+00-setup click #btn-footer-settings 
+AC-02 start AC-02
+AC-02 02-models-initial 
+screenshot 02-models-initial
+AC-02 account state before 
+AC-02 click [aria-labelledby="settings-section-providers-heading"] .settings-section-header button 
+AC-02 02-choose-provider 
+screenshot 02-choose-provider
+AC-02 click dialog[open] .settings-restart-dialog__actions button.btn-ghost 
+AC-02 02-cancelled 
+screenshot 02-cancelled
+AC-02 all automated checks passed AC-02
+AC-01-find start AC-01-find
+AC-01-find persisted eyeComfortMode before find 
+AC-01-find click .settings-finder input 
+AC-01-find 01-find 
+screenshot 01-find
+AC-01-find keyboard Enter 
+AC-01-find 01-located 
+screenshot 01-located
+AC-01-find all automated checks passed AC-01-find
+AC-01-empty start AC-01-empty
+AC-01-empty click .settings-finder input 
+AC-01-empty 01-empty 
+screenshot 01-empty
+AC-01-empty keyboard Escape 
+AC-01-empty click .settings-finder input 
+AC-01-empty click .settings-finder button 
+AC-01-empty 01-restored 
+screenshot 01-restored
+AC-01-empty click #btn-settings-back-app 
+AC-01-empty 01-returned 
+screenshot 01-returned
+AC-01-empty click #btn-footer-settings 
+AC-01-empty all automated checks passed AC-01-empty
+AC-03-save start AC-03-save
+AC-03-save click [data-settings-category="skills"] 
+AC-03-save 03-settings 
+screenshot 03-settings
+AC-03-save click #settings-comfort .settings-switch-track 
+AC-03-save 03-saved 
+screenshot 03-saved
+AC-03-save click #btn-settings-back-app 
+AC-03-save click #btn-footer-settings 
+AC-03-save click [data-settings-category="skills"] 
+AC-03-save after route reopen 
+AC-03-save 03-reopened 
+screenshot 03-reopened
+AC-03-save 03-voice 
+screenshot 03-voice
+AC-03-save all automated checks passed AC-03-save
+AC-03-error start AC-03-error
+AC-03-error click [data-settings-category="skills"] 
+AC-03-error click #settings-comfort .settings-switch-track 
+Error occurred in handler for 'desktop-preferences:set': Error: Controlled offline write failure
+    at /Volumes/macOS/Github/CodeX-UI-Template/test-results/settings-ux-1231/independent-02/launch.cjs:108:61
+    at WebContents.<anonymous> (node:electron/js2c/browser_init:2:82957)
+    at WebContents.emit (node:events:519:28)
+AC-03-error 03-failed-write 
+screenshot 03-failed-write
+AC-03-error click #settings-comfort .settings-switch-track 
+AC-03-error retry state 
+AC-03-error 03-retry 
+screenshot 03-retry
+AC-03-error all automated checks passed AC-03-error
+AC-04-native start AC-04-native
+AC-04-native click [data-settings-category="search"] 
+AC-04-native 04-native 
+screenshot 04-native
+AC-04-native all automated checks passed AC-04-native
+AC-04-custom start AC-04-custom
+AC-04-custom click input[name="web-search-mode"][value="agentos"] 
+AC-04-custom click input[name="web-search-provider"][value="duckduckgo"] 
+AC-04-custom click [data-testid="web-search-provider-test"] 
+AC-04-custom 04-no-key-connection 
+screenshot 04-no-key-connection
+AC-04-custom click input[name="web-search-provider"][value="brave"] 
+AC-04-custom 04-missing 
+screenshot 04-missing
+AC-04-custom click [data-testid="web-search-key-pool-input-0"] 
+sandbox_extension_issue_file failed for /Volumes/macOS/Github/CodeX-UI-Template/node_modules/electron/dist/Electron.app/Contents/Frameworks/Electron Helper (GPU).app/Contents/Resources: 1 (Operation not permitted)
+AC-04-custom 04-masked 
+screenshot 04-masked
+AC-04-custom click input[name="web-search-mode"][value="native"] 
+AC-04-custom 04-native-again 
+screenshot 04-native-again
+AC-04-custom click #btn-settings-back-app 
+AC-04-custom click #btn-footer-settings 
+AC-04-custom click [data-settings-category="search"] 
+AC-04-custom click input[name="web-search-mode"][value="agentos"] 
+AC-04-custom 04-restored 
+screenshot 04-restored
+AC-04-custom click [data-settings-category="general"] 
+AC-04-custom click [data-settings-category="search"] 
+AC-04-custom 04-custom-reopened 
+screenshot 04-custom-reopened
+AC-04-custom click input[name="web-search-provider"][value="tavily"] 
+AC-04-custom 04-tavily-no-crossfill 
+screenshot 04-tavily-no-crossfill
+AC-04-custom all automated checks passed AC-04-custom
+AC-05-mcp start AC-05-mcp
+AC-05-mcp click [data-settings-category="mcp"] 
+AC-05-mcp 05-mcp 
+screenshot 05-mcp
+AC-05-mcp all automated checks passed AC-05-mcp
+AC-05-agent start AC-05-agent
+AC-05-agent click [data-settings-category="agent"] 
+AC-05-agent 05-agent 
+screenshot 05-agent
+AC-05-agent all automated checks passed AC-05-agent
+AC-05-weixin start AC-05-weixin
+AC-05-weixin click [data-settings-category="weixin"] 
+AC-05-weixin 05-weixin 
+screenshot 05-weixin
+AC-05-weixin all automated checks passed AC-05-weixin
+AC-05-website-bindings start AC-05-website-bindings
+AC-05-website-bindings click [data-settings-category="website-bindings"] 
+AC-05-website-bindings 05-website-bindings 
+screenshot 05-website-bindings
+AC-05-website-bindings all automated checks passed AC-05-website-bindings
+AC-06-update start AC-06-update
+AC-06-update click [data-settings-category="updates"] 
+AC-06-update 06-updates 
+screenshot 06-updates
+AC-06-update all automated checks passed AC-06-update
+AC-06-developer start AC-06-developer
+AC-06-developer click [data-settings-category="developer"] 
+AC-06-developer 06-developer 
+screenshot 06-developer
+AC-06-developer click #panel-settings-developer .settings-field-row__controls button 
+AC-06-developer 06-confirm-0 
+screenshot 06-confirm-0
+AC-06-developer click dialog[open] button.btn-ghost 
+AC-06-developer click #panel-settings-developer .settings-field-row__controls button 
+AC-06-developer 06-confirm-1 
+screenshot 06-confirm-1
+AC-06-developer click dialog[open] button.btn-ghost 
+AC-06-developer after both cancellations 
+AC-06-developer click #btn-settings-back-app 
+AC-06-developer 06-safe-return 
+screenshot 06-safe-return
+AC-06-developer all automated checks passed AC-06-developer

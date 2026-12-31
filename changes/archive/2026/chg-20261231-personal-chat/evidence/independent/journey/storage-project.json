@@ -1,0 +1,38 @@
+{
+  "phase": "storage-project",
+  "pid": 62925,
+  "status": "passed",
+  "checks": [
+    "AC-PERSONAL-005 个人存储故障可原处重试，保留历史、草稿和项目入口"
+  ],
+  "shots": [
+    "storage-project-unavailable.png",
+    "storage-project-recovered.png"
+  ],
+  "memoryRuns": 0,
+  "requests": [],
+  "confirmations": [],
+  "calls": [
+    {
+      "labels": [
+        "question"
+      ],
+      "model": "gpt-5.4",
+      "project": "周末读书会",
+      "firstFile": false,
+      "secondFile": false
+    },
+    {
+      "labels": [
+        "question",
+        "answer",
+        "aside"
+      ],
+      "model": "gpt-5.4",
+      "project": "agentos-side-uQ0cF7",
+      "firstFile": false,
+      "secondFile": false
+    }
+  ],
+  "errors": []
+}

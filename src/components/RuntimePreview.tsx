@@ -1,3 +1,4 @@
+import { useWorkspaceVoice, voiceEdit } from '../multimodal/workspace-voice'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { useI18n } from '../i18n/i18n'
 import type { RuntimePreviewHost } from '../desktop-api'
@@ -97,8 +98,15 @@ export function RuntimePreview({ host, runtime, active, testId = 'runtime-previe
     window.addEventListener(RUNTIME_PREVIEW_RESIZE_EVENT, onResizeActive)
     return () => { window.removeEventListener(RUNTIME_PREVIEW_MODAL_EVENT, onModal); if (resumeFrame !== null) window.cancelAnimationFrame(resumeFrame); observer?.disconnect(); window.removeEventListener('resize', sync); window.removeEventListener('scroll', sync, true); window.removeEventListener(RUNTIME_PREVIEW_RESIZE_EVENT, onResizeActive); void window.desktop?.setRuntimePreviewVisible?.(previewId, false) }
   }, [active, previewMountKey, failed])
-  const body = failed && failure && autoRetried.current === identity
-    ? failure(() => setRetryKey(key => key + 1)) : placeholder
+  const retryView = () => setRetryKey(key => key + 1)
+  const mayRetry = failed && failure && autoRetried.current === identity
+  useWorkspaceVoice(active && mayRetry && !!identity && [identity, retryKey, runtime?.generation], {
+    retrySite: () => {
+      const request = requestRef.current
+      return voiceEdit([identity, request], retryView, () => requestRef.current > request && hostRef.current?.classList.contains('is-ready'))
+    },
+  }, hostRef)
+  const body = mayRetry ? failure(retryView) : placeholder
   const staticLifecycleStatus = runtime?.mode === 'static' && !['stopped', 'failed', 'path_missing'].includes(runtime.status)
     ? runtime.buildStatus ?? runtime.status
     : runtime?.status

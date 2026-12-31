@@ -222,10 +222,10 @@ async function verify() {
   win.setContentSize(1120, 740)
   nativeTheme.themeSource = 'light'
   if (empty) {
-    await visible('form.app-shell-empty__panel')
+    await visible('[data-testid=personal-start]')
     await run("location.hash='settings/mcp'")
     await pause(500)
-    const selector = '[data-testid=mcp-settings-no-project-empty]'
+    const selector = '[data-testid=project-list-empty]'
     assert.ok(
       await run('!!' + element(selector)),
       'MCP deep link must keep the requested destination before project setup',

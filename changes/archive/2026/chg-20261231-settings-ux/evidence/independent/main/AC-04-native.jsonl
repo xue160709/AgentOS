@@ -1,0 +1,4 @@
+{"time":"2026-12-30T17:22:19.292Z","event":"start","data":"AC-04-native"}
+{"time":"2026-12-30T17:22:19.406Z","event":"click [data-settings-category=\"search\"]","data":{"index":0,"x":150,"y":253,"hit":true,"viewport":[1280,820],"label":"联网搜索","blockedBy":null,"enabled":true}}
+{"time":"2026-12-30T17:22:20.561Z","event":"04-native","data":{"url":"#settings/search","focus":{"element":"BUTTON","id":"","name":"联网搜索","focusVisible":false,"outline":"rgb(24, 24, 24) none 0px","shadow":"none","rect":[10,237,280,32],"window":[1280,820]},"body":"返回应用\n常用\n模型与工具\n常规\n联网搜索\n连接与项目\n微信聊天\n网站连接\n工具连接 (MCP)\n项目助手\n系统\n版本更新\n开发者模式\n联网搜索\n\n这里决定 Claude Code 如何搜索网页，选择会自动保存。不影响本地文件和聊天记录的查找。\n\n搜索方式\n使用 Claude Code 内置搜索\n默认选项，无需在这里配置。可用性取决于 Claude Code 账号和权限。\n自选搜索服务\n由 AgentOS 将搜索词发给你选择的服务。\n文件\n山海杂志"}}
+{"time":"2026-12-30T17:22:20.914Z","event":"all automated checks passed","data":"AC-04-native"}

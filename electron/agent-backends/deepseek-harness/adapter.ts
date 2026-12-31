@@ -148,18 +148,19 @@ export class DeepSeekHarnessBackendAdapter implements AgentBackendAdapter {
       onServerRequest: async (method, params, id) => {
         if (method !== 'approval/request') throw new Error('Unsupported dsh request')
         const rec = asRecord(params)
-        const current = () => accepting && !signal.aborted && !timeline.ended
-          && !context.textOnly && timeline.ownsSession(rec.sessionId)
-        if (!current()) return { outcome: signal.aborted ? 'cancelled' : 'rejected' }
+        if (!accepting || signal.aborted || context.textOnly) return { outcome: signal.aborted ? 'cancelled' : 'rejected' }
+        const approval = timeline.approvalSignal(rec.sessionId)
+        if (!approval) return { outcome: 'rejected' }
         const toolUseId = readString(rec, 'callId') || String(id)
         const toolName = readString(rec, 'toolName')
         if (!toolName) return { outcome: 'rejected' }
         const title = `DeepSeek Harness · ${toolName}`
         const decision = await evaluateCliApprovalRequest(context, {
+          signal: approval,
           toolUseId, toolName, title, displayName: title, description: readString(rec, 'reason') || title,
           input: timeline.callInput(readString(rec, 'sessionId'), toolUseId) ?? rec,
         })
-        return { outcome: !current() ? 'cancelled' : decision.behavior === 'allow' ? 'allowed-once' : 'rejected' }
+        return { outcome: signal.aborted || approval.aborted ? 'cancelled' : decision.behavior === 'allow' ? 'allowed-once' : 'rejected' }
       },
     })
     try {
@@ -194,7 +195,7 @@ export class DeepSeekHarnessBackendAdapter implements AgentBackendAdapter {
       })
       await client.request('session/wait', { sessionId }, { signal, timeoutMs: 0 })
       if (!timeline.ended || timeline.failure) throw new Error(timeline.failure || 'dsh 缺少本轮完成事件，请检查 SDK 版本。')
-      if (!signal.aborted) context.emit({ type: 'result', requestId, sessionId, result: timeline.result })
+      if (!signal.aborted) context.emit({ type: 'result', requestId, sessionId, result: timeline.result, finalBlockId: timeline.finalBlockId })
     } catch (error) {
       if (signal.aborted) return { retryWithoutSession: false }
       const detail = error instanceof Error ? error.message : String(error)
@@ -202,6 +203,7 @@ export class DeepSeekHarnessBackendAdapter implements AgentBackendAdapter {
         message: initialized ? detail : `dsh 启动失败，请在后端设置检查路径、Profile、Provider 和模型。中止原因为 ${detail}` })
     } finally {
       accepting = false
+      timeline.closeTools()
       // 正常结束等待持久化，停止时先清理双向审批，再关闭传输。
       if (initialized && !signal.aborted) await client.request('shutdown', undefined, { timeoutMs: 3000 }).catch(() => undefined)
       await client.close()

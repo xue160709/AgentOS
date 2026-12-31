@@ -1,9 +1,12 @@
+import { draftOps, resolveTaskSteps, useTaskDraftVoice, type TaskEditorHandle } from './task-draft-voice'
+import type { VoiceHandlers } from '../../multimodal/workspace-bindings'
+import { one, sameName, useVoiceState, useWorkspaceVoice, voiceEdit, voiceNumber, voicePlan, voiceShown } from '../../multimodal/workspace-voice'
 import { mcpRisk, canRememberMcpTool, mcpDisplayName } from '../../mcp-connections'
 /**
  * Agent Mode card home surface rendered from per-card Home Plugins.
  */
 
-import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent, type KeyboardEvent as ReactKeyboardEvent, type RefObject } from 'react'
+import { Suspense, lazy, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent, type KeyboardEvent as ReactKeyboardEvent, type RefObject } from 'react'
 import type { A2uiMessage } from '@a2ui/web_core/v0_9'
 import type { A2uiCardSurfaceProps } from './A2uiCardSurface'
 import type { AgentContextSlashItem, ChatModelPick, CliAgentBackendSettings, ClaudeAgentSettingsSnapshot, ClaudeAgentStatusSnapshot } from '../../claude-chat-types'
@@ -137,6 +140,11 @@ export function ProjectHomeProjectSelector({
   const { t } = useI18n()
   const [open, setOpen] = useState(false)
   const selectorRef = useRef<HTMLDivElement>(null)
+  const menuOpen = useVoiceState(open)
+  useWorkspaceVoice([project.id, open, projectOrderIds], {
+    projectList: () => voiceEdit(project.id, () => setOpen(true), () =>
+      menuOpen.current && !!selectorRef.current?.querySelector('.project-home-project-menu__path')),
+  }, selectorRef)
   const orderedProjects = useMemo(
     () => sortProjectsForSidebar(projects, projectOrderIds),
     [projectOrderIds, projects],
@@ -374,12 +382,15 @@ export function ProjectHomeSurface({
   const homeAreaRef = useRef<HTMLDivElement>(null)
   // Opening permissions from a conversation must not execute dashboard cards.
   const loadCards = !settingsOnly || agentSettingsPanel === 'card-order'
-  const loadHomePlugins = useCallback(async () => {
+  const cardReadGeneration = useRef(0)
+  const loadHomePlugins = useCallback(async (onlySlug?: string) => {
     if (!loadCards) return
     const runHomePlugin = window.desktop?.runHomePlugin
     if (!runHomePlugin) return
     try {
-      const result = await runHomePlugin(project.path, { knownOutputHashes: outputHashesRef.current })
+      const generation = ++cardReadGeneration.current
+      const result = await runHomePlugin(project.path, { knownOutputHashes: outputHashesRef.current, onlySlug })
+      if (generation !== cardReadGeneration.current) return
       if (!result.ok) {
         setError(result.message)
         return
@@ -387,7 +398,7 @@ export function ProjectHomeSurface({
       setError('')
       const cached = pluginCache.get(cacheKey)?.plugins ?? []
       const cachedBySlug = new Map(cached.map((item) => [item.slug, item]))
-      const nextPlugins = (result.plugins ?? []).map((item) => {
+      const updates = (result.plugins ?? []).filter(item => onlySlug === undefined || item.slug === onlySlug).map((item) => {
         if (item.status !== 'unchanged') return item
         const cachedItem = cachedBySlug.get(item.slug)
         return {
@@ -396,6 +407,8 @@ export function ProjectHomeSurface({
           variants: cachedItem?.variants,
         } as HomePluginRunItem
       })
+      if (onlySlug && (updates.length !== 1 || !cachedBySlug.has(onlySlug))) return
+      const nextPlugins = onlySlug ? cached.map(item => item.slug === onlySlug ? updates[0] : item) : updates
       const hashes: Record<string, string> = {}
       for (const item of nextPlugins) {
         if (item.outputHash) hashes[item.slug] = item.outputHash
@@ -761,7 +774,8 @@ export function ProjectHomeSurface({
   useEffect(() => listenForTaskCard(project.id, async (action, slug) => {
     if (slug && !visiblePlugins.some((item) => item.slug === slug)) return false
     if (action === 'refresh') {
-      const [items] = await Promise.all([loadHomePlugins(), loadProjectSkills()])
+      const items = slug ? await loadHomePlugins(slug)
+        : (await Promise.all([loadHomePlugins(), loadProjectSkills()]))[0]
       return Boolean(items && (!slug || items.some((item) => item.slug === slug && item.status !== 'empty' && hasRenderableMessages(item))))
     }
     if (!slug) {
@@ -1223,9 +1237,111 @@ export function ProjectHomeSurface({
     }
   }
 
+  const editor = useRef<TaskEditorHandle | null>(null)
+  const homeState = useVoiceState({ project, cardLayout, skillModelOverrides, homeCards })
+  const editByVoice = (op: typeof draftOps[number] | 'editTask', args: string[]) => {
+    const item = one(visiblePlugins, item => item.manifest.kind === 'task' && sameName(item.manifest.name, args[0]))
+    if (!item || !window.desktop?.getTaskHomePlugin) return
+    const steps = op === 'taskSteps' ? resolveTaskSteps(skills, args[1], voiceNumber(args[2])) : undefined
+    if (op === 'taskSteps' && !steps) return
+    const labels = steps ? [args[0], steps.map(s => s.title || s.name).join(' → ')] : args.filter(Boolean)
+    const key = steps && JSON.stringify([item.slug, steps.map(s => s.path)])
+    return voicePlan([project.id, item.slug, item.outputHash, key], async context => {
+      setAddMenuOpen(false)
+      setEditingTaskSlug(item.slug)
+      setTaskDialogOpen(true)
+      if (!await context.wait(() => editor.current?.slug === item.slug && editor.current?.projectId === project.id, 4500)) return false
+      if (op === 'editTask') return voiceShown('.project-home-modal--task')
+      const plan = editor.current?.handlers[op]?.(args)
+      if (!plan || (key && key !== plan.key) || context.cancelled()) return false
+      return plan.run(context)
+    }, labels.join(' · '))
+  }
+  const draftHandlers: VoiceHandlers = {}
+  for (const op of draftOps) draftHandlers[op] = args => editByVoice(op, args)
+  useWorkspaceVoice(!settingsOnly && !loading && !taskDialogOpen && !agentSettingsOpen &&
+    [project.id, visiblePlugins.map(p => [p.slug, p.manifest.name, p.outputHash])], {
+    ...draftHandlers,
+    editTask: args => editByVoice('editTask', args),
+    todoPreview: () => {
+      const todo = one(visiblePlugins, isTodoHomeCard)
+      if (!todo) return
+      const node = createProjectFileNode(project.path, 'TODO.md')
+      return voiceEdit(node.path, () => onOpenProjectFile(node), () =>
+        document.querySelector<HTMLElement>('.project-file-preview-header')?.dataset.workspacePath === node.path &&
+        voiceShown('.project-file-preview-markdown'))
+    },
+  }, homeAreaRef)
+
+  // The settings panel and the overview share one persisted card layout.
+  const orderPanel = agentSettingsOpen && agentSettingsPanel === 'card-order'
+  const workingOrder = orderPanel ? draftOrder : homeCards.map(c => c.cardId)
+  const workingSizes = orderPanel ? draftSizes : Object.fromEntries(homeCards.map(c => [c.cardId, c.size]))
+  const namedCard = (label: string) => one(homeCards, card =>
+    sameName(card.kind === 'plugin' ? card.item.manifest.name : card.skill.title, label))
+  const changeLayout = async (order: string[], sizes: Record<string, HomePluginCardSize>) => {
+    if (cardOrderAutoSave.hasPendingWork()) return false
+    if (orderPanel) { setDraftOrder(order); setDraftSizes(sizes) }
+    await cardOrderAutoSave.saveNow({ projectPath: project.path, order, sizes }, {
+      previous: { projectPath: project.path, order: workingOrder, sizes: workingSizes },
+      onRollback: previous => {
+        if (projectPathRef.current === previous.projectPath) { setDraftOrder(previous.order); setDraftSizes(previous.sizes) }
+      },
+    })
+    return cardOrderAutoSave.getState().status !== 'error' && projectPathRef.current === project.path
+  }
+  useWorkspaceVoice(!loading && !taskDialogOpen && [project.id, workingOrder, workingSizes, agentSettingsOpen, agentSettingsPanel, draftSkillModelOverrides], {
+    orderCard: ([label, ordinal]) => {
+      const card = namedCard(label)
+      const index = voiceNumber(ordinal) - 1
+      if (!card || !workingOrder.includes(card.cardId) || !(index >= 0 && index < workingOrder.length)) return
+      const next = workingOrder.filter(key => key !== card.cardId)
+      next.splice(index, 0, card.cardId)
+      return voiceEdit(next, () => changeLayout(next, workingSizes), () =>
+        homeState.current.homeCards[index]?.cardId === card.cardId && homeState.current.cardLayout.order[index] === card.cardId,
+        project.name + ' · ' + label + ' → #' + (index + 1))
+    },
+    sizeCard: ([label, columns, size]) => {
+      const card = namedCard(label)
+      const next = size === '大' ? 'large' : size === '中' ? 'medium' : 'small'
+      if (!card || !workingOrder.includes(card.cardId) || (columns && voiceNumber(columns) !== sizeToColumnSpan(next))) return
+      return voiceEdit([card.cardId, next], () => changeLayout(workingOrder, { ...workingSizes, [card.cardId]: next }),
+        () => homeState.current.cardLayout.sizes[card.cardId] === next, project.name + ' · ' + label + ' → ' + size)
+    },
+    skillModel: ([skillName, model]) => {
+      const skill = one(skills, item => sameName(item.title || item.name, skillName) || sameName(item.command, skillName))
+      const exact = modelRows.filter(item => sameName(item.headline, model) || sameName(item.anthropicModelId, model))
+      const row = exact.length ? (exact.length === 1 ? exact[0] : undefined)
+        : one(modelRows, item => item.anthropicModelId.split(/[-_./]/).some(part => sameName(part, model)))
+      if (!agentSettingsReady || !skill || !row || row.unconfirmedAccount || skillModelsAutoSave.hasPendingWork()) return
+      const pick = modelPickFromRow(row)
+      return voiceEdit([skill.path, row.pickKey], () => handleSkillModelOverridesChange({ ...draftSkillModelOverrides, [skill.path]: pick }),
+        () => sameModelPick(homeState.current.skillModelOverrides[skill.path], pick) && !skillModelsAutoSave.hasPendingWork(),
+        [project.name, skill.title, row.headline, row.metaLine].filter(Boolean).join(' · '))
+    },
+  }, agentSettingsOpen ? '.project-home-modal--agent-settings' : homeAreaRef)
+
+  // Hide covered cards from keyboard and semantic navigation together. A card
+  // left focused behind the editor would otherwise expire mid-confirmation.
+  const covered = taskDialogOpen || agentSettingsOpen
+  const dialogRef = useRef<HTMLDivElement>(null)
+  const previousFocus = useRef<HTMLElement | null>(null)
+  useLayoutEffect(() => {
+    const current = document.activeElement
+    if (covered) {
+      if (current instanceof HTMLElement && current !== document.body && !dialogRef.current?.contains(current)) {
+        previousFocus.current = current
+      }
+      dialogRef.current?.focus({ preventScroll: true })
+    } else {
+      if (current === document.body && previousFocus.current?.isConnected) previousFocus.current.focus({ preventScroll: true })
+      previousFocus.current = null
+    }
+  }, [covered, taskDialogOpen])
+
   const home = !settingsOnly && (
     <div className="project-home-area" ref={homeAreaRef}>
-      <div className="project-home-toolbar">
+      <div className="project-home-toolbar" inert={covered} data-mm-ignore={covered || undefined}>
         <ProjectHomeProjectSelector
           project={project}
           projects={projects}
@@ -1314,7 +1430,7 @@ export function ProjectHomeSurface({
       {error ? <div className="project-home-surface-error">{error}</div> : null}
       {!error && homeCards.length === 0 ? <ProjectHomeEmptyState /> : null}
       {!error && homeCards.length > 0 ? (
-        <div className="project-home-card-grid">
+        <div className="project-home-card-grid" inert={covered} data-mm-ignore={covered || undefined}>
           {gridItems.map((gridItem) => {
             if (gridItem.kind === 'filler') return <HomeGridFiller key={gridItem.id} span={gridItem.span} tone={gridItem.tone} />
             const card = gridItem.card
@@ -1376,6 +1492,8 @@ export function ProjectHomeSurface({
 
       {taskDialogOpen ? (
         <TaskCardDialog
+          dialogRef={dialogRef}
+          editor={editor}
           project={project}
           slug={editingTaskSlug}
           todoEnabled={todoEnabled}
@@ -1399,6 +1517,7 @@ export function ProjectHomeSurface({
       {home}
       {agentSettingsOpen ? (
         <AgentSettingsModal
+          dialogRef={dialogRef}
           agent={agent}
           activePanel={agentSettingsPanel}
           onActivePanelChange={handleAgentSettingsPanelChangeWithFlush}
@@ -1984,6 +2103,8 @@ function ProjectHomeEmptyState() {
 }
 
 function TaskCardDialog({
+  dialogRef,
+  editor,
   project,
   slug,
   todoEnabled,
@@ -1997,6 +2118,8 @@ function TaskCardDialog({
   loading: boolean
   onClose: () => void
   onSaved: () => void
+  dialogRef: RefObject<HTMLDivElement | null>
+  editor: RefObject<TaskEditorHandle | null>
 }) {
   const { t } = useI18n()
   const [title, setTitle] = useState('')
@@ -2185,12 +2308,19 @@ function TaskCardDialog({
     }
   }
 
+  useTaskDraftVoice(editor, {
+    projectId: project.id, slug, ready: editing && !loading && !saving && !skillsLoading && !dialogError && !!title,
+    skills, setSchedule, setRunCount, setTodo: setDraftTodoEnabled,
+    setSkills: next => { setMode('skills'); setSelectedSkills([]); next.forEach(addSkill) },
+    setShared: () => setSessionMode('shared'), move: moveSkillStep, remove: removeSkillStep,
+  }, { title, schedule, mode, runCount, todoEnabled: draftTodoEnabled, skillSteps: selectedSkills, sessionMode })
+
   const timeValue = `${String(schedule.hour).padStart(2, '0')}:${String(schedule.minute).padStart(2, '0')}`
   const canSave = title.trim().length > 0 && (mode === 'agent' || selectedSkills.length > 0) && !saving
 
   return (
     <div className="project-home-modal-backdrop" role="presentation" onMouseDown={onClose}>
-      <div className="project-home-modal project-home-modal--task" role="dialog" aria-modal="true" aria-label={t('workspace.addTaskCard')} onMouseDown={(event) => event.stopPropagation()}>
+      <div ref={dialogRef} tabIndex={-1} className="project-home-modal project-home-modal--task" role="dialog" aria-modal="true" aria-label={t(editing ? 'workspace.editTaskCard' : 'workspace.addTaskCard')} onMouseDown={(event) => event.stopPropagation()}>
         <div className="project-home-modal__header">
           <h2>{editing ? t('workspace.editTaskCard') : t('workspace.addTaskCard')}</h2>
           <button type="button" className="project-home-icon-button" aria-label={t('filePanel.closeAria')} data-mm-label={t('filePanel.closeAria')} onClick={onClose}>
@@ -2439,6 +2569,7 @@ function mergeAutoSaveStates(a: AutoSaveState, b: AutoSaveState): AutoSaveState 
 }
 
 function AgentSettingsModal({
+  dialogRef,
   agent,
   activePanel,
   onActivePanelChange,
@@ -2501,6 +2632,7 @@ function AgentSettingsModal({
   onDelete,
   onClose,
 }: {
+  dialogRef: RefObject<HTMLDivElement | null>
   agent: WorkspaceAgentModeState
   activePanel: AgentSettingsPanelId
   onActivePanelChange: (panel: AgentSettingsPanelId) => void
@@ -2597,7 +2729,7 @@ function AgentSettingsModal({
 
   return (
     <div className="project-home-modal-backdrop" role="presentation" onMouseDown={onClose}>
-      <div className="project-home-modal project-home-modal--agent-settings" role="dialog" aria-modal="true" aria-labelledby="agent-settings-title" onMouseDown={(event) => event.stopPropagation()}>
+      <div ref={dialogRef} tabIndex={-1} className="project-home-modal project-home-modal--agent-settings" role="dialog" aria-modal="true" aria-labelledby="agent-settings-title" onMouseDown={(event) => event.stopPropagation()}>
         <div className="project-home-modal__header">
           <div>
             <h2 id="agent-settings-title">{t('workspace.agentSettings')}</h2>

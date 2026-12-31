@@ -4,9 +4,9 @@
 
 ![AgentOS 界面预览](images/introduction.png)
 
-AgentOS is a desktop Agent workspace for local projects and long-running tasks. It is not just another chat wrapper around a model. AgentOS turns a project folder into an Agent runtime where chat, skills, visual cards, task orchestration, project memory, and local file context live together.
+AgentOS is a desktop app for personal chats and local projects. Start with a question, then add a folder when you need project files, skills, visual cards, tasks or project memory.
 
-AgentOS runs tasks with a local installation of **Claude Code, Codex, DeepSeek Harness, or Antigravity**. The Electron main process manages streaming, session recovery, permissions and tool calls. You only need one tool to get started.
+AgentOS runs tasks with a local installation of **Claude Code, Codex, DeepSeek Harness, or Antigravity**. The Electron main process manages streaming, session recovery, permissions and tool calls. AgentOS looks for these tools on startup. Connect one to send messages.
 
 The vision is simple: every project should be able to grow its own Agent operating system. You choose a local folder, and AgentOS helps the Agent understand that folder, remember project context, run Skills, render interactive dashboards, and collaborate with you over time.
 
@@ -42,11 +42,11 @@ If you want to follow unstable explorations, watch `AgentOS-Experimental`.
 
 ## What Makes AgentOS Different
 
-### Folder as Agent
+### Chat first and add a project when needed
 
-The core object in AgentOS is not a bot profile. It is a project folder. Files such as `AGENT.md`, `SOUL.md`, `MEMORY.md`, `memory/`, `.agents/skills/`, and `.agents/home-plugins/` define the Agent identity, long-term memory, skills, and visual workspace for that folder.
+Type a question as soon as you open the app. If a tool needs installation or sign-in, select **Connect AI** or the action next to your draft. AgentOS respects a saved choice. When several tools are available and no default is set, you choose the account to use.
 
-The Agent is therefore connected to your project files, project rules, history, and task plans.
+Add a local folder from the sidebar when you want to work with project files, instructions, memory, skills, or task plans. Personal conversations and drafts stay in Personal chat.
 
 ### Agent = Chat + Data Visualization + Interactive Content + Memory
 
@@ -138,8 +138,10 @@ Current scheduling requires the Electron process to stay alive. It is not a syst
    - Windows: `AgentOS-Windows-x.y.z-Setup.exe`
    - Linux: `AgentOS-Linux-x.y.z.AppImage`, if provided by the current Release
 3. Install and launch AgentOS.
-4. Open Settings → Models & tools. In AI tools, install one tool or enable an existing installation. Use its own account or add a compatible API account under My models.
-5. Pick a local project folder and start chatting, running Skills, or creating Agent cards.
+4. Type a question in a personal chat. If you have no saved preference and only one enabled tool has a confirmed sign-in, AgentOS preselects it. If you see several choices, pick the model you want to use.
+5. If you cannot send yet, use **Connect AI** or the suggested action in the composer. Select your account to install a tool, sign in or add a compatible API account. Review your draft and send it when ready. Add a folder from the sidebar when you need project files.
+
+You can open the desktop app without Node.js, npm or Git. If a tool needs its own runtime, AgentOS prepares it after you approve the installation. Startup checks do not send a prompt. To check for a reply, choose **Test connection** in the model menu. After you confirm, AgentOS sends one short, fixed message. It may use your quota. The test leaves out your draft, chat history and project files.
 
 ### Gemini Live voice calls
 

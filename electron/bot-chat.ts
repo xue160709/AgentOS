@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 import {
-  botHomeId, botRef, isBotHome, isBotId, normalizeBotRef,
+  botHomeId, botRef, isBotHome, isBotId, isPersonalHome, normalizeBotRef,
   type BotBinding, type BotProfile, type BotRef,
 } from '../src/bot-profiles'
 import { buildHandoffContext } from '../src/chat-handoff'
@@ -23,7 +23,8 @@ export type BotChatStore = {
 // This key is local to Main. IPC cannot supply it and JSON cannot persist it.
 // The runner removes the symbol before handing the ordinary payload to an adapter.
 export const botTurnKey = Symbol('bot-turn')
-export type BotTurnPayload = { [botTurnKey]?: { id?:string; instructions: string; memory: string; stamp: string } }
+export const personalTurnKey = Symbol('personal-turn')
+export type BotTurnPayload = { [personalTurnKey]?: true; [botTurnKey]?: { id?:string; instructions: string; memory: string; stamp: string } }
 export const scopedDigestKey = Symbol('scoped-handoff')
 export type ScopedDigestPayload = { [scopedDigestKey]?: string }
 export const botRewindKey = Symbol('bot-rewind')
@@ -80,6 +81,12 @@ export function chatIdentity(
   bots: BotChatStore | undefined, project: WorkspaceProject, thread: WorkspaceThread,
   requested: ChatModelPick | undefined, mainWindow: boolean,
 ): ChatIdentity | string {
+  if (isPersonalHome(project.id)) {
+    if (!mainWindow || thread.bot || thread.purpose || thread.creationSource?.kind !== 'user') {
+      return '请在主窗口使用个人对话。'
+    }
+    return { privateAudience: true }
+  }
   const current = thread.bot?.active
   const family = familyLink(thread.creationSource)
   const privateAudience = thread.chatState.items.some(item => item.type === 'message' && item.group)
@@ -118,8 +125,8 @@ export function chatIdentity(
 
 export function conflictingBotSession(state: ChatWorkspaceState, thread: WorkspaceThread): boolean {
   const id = thread.chatState.sessionId?.trim()
-  return !!id && state.threads.some(other => other.id !== thread.id && (other.bot?.active || thread.bot?.active)
-    && other.chatState.sessionId?.trim() === id)
+  return !!id && state.threads.some(other => other.id !== thread.id && (other.bot?.active || thread.bot?.active ||
+    isPersonalHome(other.projectId) || isPersonalHome(thread.projectId)) && other.chatState.sessionId?.trim() === id)
 }
 
 function privateDigest(item: ChatState['items'][number]): boolean {

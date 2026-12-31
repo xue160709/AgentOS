@@ -1,0 +1,24 @@
+empty pid 59048 calls (running total) 0 IPC [] confirmations 0 shots 7
+disabled pid 59468 calls (running total) 0 IPC [] confirmations 0 shots 1
+login pid 59755 calls (running total) 0 IPC [] confirmations 0 shots 1
+bad-path pid 59837 calls (running total) 0 IPC [] confirmations 0 shots 0
+choice pid 59912 calls (running total) 0 IPC [] confirmations 0 shots 1
+personal pid 59969 calls (running total) 1 IPC [ 'chat' ] confirmations 0 shots 2
+resume pid 60052 calls (running total) 2 IPC [ 'chat' ] confirmations 0 shots 1
+organize pid 60168 calls (running total) 3 IPC [ 'chat' ] confirmations 0 shots 3
+storage pid 60256 calls (running total) 3 IPC [] confirmations 0 shots 2
+personal-again pid 61318 calls (running total) 3 IPC [] confirmations 0 shots 1
+probe pid 61739 calls (running total) 4 IPC [] confirmations 2 shots 1
+cleared pid 61807 calls (running total) 4 IPC [] confirmations 0 shots 1
+clean-restart pid 61862 calls (running total) 4 IPC [] confirmations 0 shots 1
+personal final labels [["question"],["aside"],["original"],["test"]]
+first pid 62182 calls (running total) 1 IPC [ 'chat' ] confirmations 0 shots 5
+return pid 62448 calls (running total) 2 IPC [ 'aside' ] confirmations 0 shots 3
+reopen pid 62779 calls (running total) 2 IPC [] confirmations 0 shots 1
+storage-project pid 62925 calls (running total) 2 IPC [] confirmations 0 shots 2
+journey final labels [["question"],["question","answer","aside"]]
+login pid 65314 calls (running total) 5 IPC [ 'chat', 'chat', 'chat', 'chat', 'chat' ] confirmations 0 shots 7
+recovery pid 65582 calls (running total) 5 IPC [] confirmations 0 shots 3
+continuity final labels [["question"],["original","projectName"],["aside"],["afterDelete"],["afterReset"]]
+shell confirmed 6 markers, workers { started: 2, active: 0 }
+PASS raw logs, snapshots, counters, distinct sessions, process boundaries, expected snapshot hashes

@@ -11,12 +11,11 @@ type ModelSettings = {
   checking: boolean
 }
 
-/** 只在主窗口的首次设置或项目设置中读取。配置与工具目录必须属于同一次刷新。 */
-export function useModelSettings(enabled: boolean) {
+/** 项目设置使用同一次刷新取得的配置与工具目录。 */
+export function useModelSettings() {
   const { t } = useI18n()
   const [catalog, setCatalog] = useState<ModelSettings | null>()
   useEffect(() => {
-    if (!enabled) { setCatalog(undefined); return }
     let generation = 0
     const load = async () => {
       const request = ++generation
@@ -43,6 +42,6 @@ export function useModelSettings(enabled: boolean) {
       window.removeEventListener(CLAUDE_AGENT_MODEL_CATALOG_CHANGED_EVENT, load)
       window.removeEventListener(CLAUDE_AGENT_SETTINGS_CHANGED_EVENT, load)
     }
-  }, [enabled, t])
+  }, [t])
   return catalog
 }

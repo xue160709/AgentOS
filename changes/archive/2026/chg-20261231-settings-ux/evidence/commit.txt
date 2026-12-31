@@ -1,0 +1,2 @@
+51f03ae783e49890a253d721f9e0f692ee147af8 ab16758aed78c8aa4c3be7e17c4b26410fc0df37 fix(settings): 保留在设置页新增的同名项目和子目录
+01bf8d80649d1cf7790b8e4b9ec3085035b881c6 770802c04c8c6d822460c578ea9b4d75a2af3395 feat(settings): 支持按任务查找并区分配置保存与实际可用状态

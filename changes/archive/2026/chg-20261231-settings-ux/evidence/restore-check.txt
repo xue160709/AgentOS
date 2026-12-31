@@ -1,0 +1,7 @@
+git bundle verify settings-ux.bundle · OK
+Base 48ca620ddce4e30f24dc034932154825559b50fb
+Fetch refs/heads/verify/settings-ux in separate local bare clone · OK
+HEAD 51f03ae783e49890a253d721f9e0f692ee147af8
+Tree ab16758aed78c8aa4c3be7e17c4b26410fc0df37
+SHA-256 checked for 23 source files · OK
+ExampleMapping.md unchanged · OK

@@ -8,6 +8,7 @@ import type { LibraryService } from '../library/service'
 import type { ProjectChatBroker } from '../project-chat-broker'
 import { AppDiscussion, type AppDiscussionHost } from '../project-app/discussion'
 import { projectSkills } from '../project-app/tasks'
+import { ConversionError } from './documents'
 import type { AssistantHost } from './assistant'
 
 type Options = Pick<AppDiscussionHost, 'collaboration' | 'turn' | 'valid' | 'getBot'> & {
@@ -101,7 +102,7 @@ export function workspaceAssistant(o: Options): AssistantHost {
         session.close?.()
       }
     },
-    async run(project, kind, text, candidates, signal, progress) {
+    async run(project, kind, text, candidates, signal, progress, pdfRun) {
       const broker = o.broker()
       if (!broker) throw Error('unavailable')
       const projectId = project.id
@@ -139,11 +140,12 @@ export function workspaceAssistant(o: Options): AssistantHost {
         return result.text || '讨论未产生公开结论，请在桌面查看。'
       }
       const created = await broker.createThread(
-        { projectId, source: 'app-command', title: '微信 · ' + text.slice(0, 48) },
+        { projectId, source: 'app-command', title: '微信 · ' + (pdfRun?.title ?? text.slice(0, 48)) },
         'project-default',
       )
       check()
-      if (!created.ok) throw Error('thread')
+      if (!created.ok)
+        throw pdfRun ? new ConversionError('无法在 Video2PDF 新建对话，请检查项目设置。') : Error('thread')
       const threadId = created.value.threadId
       const routeGeneration = broker.routeGenerationOf(projectId)
       const submitted = await broker.submitRun(
@@ -161,21 +163,33 @@ export function workspaceAssistant(o: Options): AssistantHost {
           },
         },
       )
-      if (!submitted.ok) throw Error('submit')
+      if (!submitted.ok)
+        throw pdfRun ? new ConversionError('Video2PDF 对话已建立，任务启动失败，请检查项目模型。') : Error('submit')
       const requestId = submitted.value.requestId
       let finished = false
       try {
+        pdfRun?.bind(threadId, requestId)
         for (;;) {
           check()
           const run = broker.core.projectRun(projectId, threadId, requestId)
           if (!run) throw Error('missing')
           if (['succeeded', 'failed', 'cancelled'].includes(run.phase)) {
             finished = true
+            if (pdfRun && run.phase !== 'succeeded')
+              throw new ConversionError(
+                '项目执行' +
+                  (run.phase === 'cancelled' ? '已取消' : '失败') +
+                  '，请查看 Video2PDF 对话「微信 · ' +
+                  pdfRun.title +
+                  '」。',
+              )
             return run.phase === 'succeeded'
               ? run.finalResult || '任务已完成，请在桌面查看。'
               : '任务未完成，请在项目对话中查看。'
           }
-          progress(run.phase.startsWith('waiting') ? '请在桌面回答或审批' : '项目执行中')
+          progress(
+            run.phase.startsWith('waiting') ? '请在桌面回答或审批' : pdfRun ? await pdfRun.stage() : '项目执行中',
+          )
           await wait(500, undefined, { signal })
         }
       } finally {

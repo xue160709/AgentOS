@@ -1,0 +1,20 @@
+First use · evidence /private/var/folders/q0/kkcvj4p925gcx4ynl13_wptw0000gn/T/agentos-first-use-journey-TIe7Am/evidence
+[home] imported { rollouts: 0, ms: 12 }
+[ClaudeAgentSettingsStore] using settings file /private/var/folders/q0/kkcvj4p925gcx4ynl13_wptw0000gn/T/agentos-first-use-journey-TIe7Am/profile/claude-agent-settings.json
+[composer-drafts] flush { count: 1 }
+[composer-drafts] flush { count: 1 }
+✓ login AC-PERSONAL-009 login preserves draft and makes zero requests until a single explicit send
+[composer-drafts] flush { count: 1 }
+[composer-drafts] flush { count: 1 }
+[composer-drafts] flush { count: 1 }
+✓ login AC-PERSONAL-003/004 session and content ownership preserved during alternating project and personal sends
+[composer-drafts] flush { count: 1 }
+[composer-drafts] flush { count: 1 }
+✓ login AC-PERSONAL-003 same-process send works after removing the last project
+[composer-drafts] flush { count: 1 }
+[composer-drafts] flush { count: 1 }
+✓ login AC-PERSONAL-005 same-process send works after clearing all chat records
+[ClaudeAgentSettingsStore] using settings file /private/var/folders/q0/kkcvj4p925gcx4ynl13_wptw0000gn/T/agentos-first-use-journey-TIe7Am/profile/claude-agent-settings.json
+✓ recovery DI-1 AC-PERSONAL-005 blank storage and failed retry keep one primary retry without suggesting a new project or sending
+✓ recovery DI-1 AC-PERSONAL-005 unavailable private directory keeps sidebar. Retry restores only the post-clear conversation
+PASS 2 cold starts · /private/var/folders/q0/kkcvj4p925gcx4ynl13_wptw0000gn/T/agentos-first-use-journey-TIe7Am/evidence/report.json

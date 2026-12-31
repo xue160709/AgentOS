@@ -26,6 +26,19 @@ test('AC-03: return verbs include the directional suffix without swallowing the 
   }
 })
 
+test('settings destinations accept visible category names and keep older aliases', async t => {
+  const { host } = fixture(t)
+  for (const utterance of ['打开项目助手设置', '打开项目助手', '打开智能体设置', 'open Project assistant settings']) {
+    assert.equal(await host.resolve(utterance, false), 'settings.agent', utterance)
+  }
+  for (const utterance of ['打开联网搜索设置', '打开搜索设置', 'open web search settings']) {
+    assert.equal(await host.resolve(utterance, false), 'settings.search', utterance)
+  }
+  for (const utterance of ['项目助手怎么配置', '不要打开项目助手', '在消息里搜索「项目助手」', '打开项目设置']) {
+    assert.ok((await host.resolve(utterance, false)) == null, utterance)
+  }
+})
+
 test('AC-04: synthetic navigation pairs, new phrasing and protected payloads', async t => {
   const { host } = fixture(t)
   for (const [original, heard, id] of [

@@ -3,22 +3,11 @@
  * Settings · About: author, contact, and license.
  */
 
-import { useEffect, useState } from 'react'
 import { APP_METADATA } from '../../app-metadata'
 import { useI18n } from '../../i18n/i18n'
 
 export function AboutSection() {
   const { t } = useI18n()
-  const [version, setVersion] = useState<string>('—')
-
-  useEffect(() => {
-    const updater = window.desktop
-    if (!updater?.getAppUpdaterState) return
-    void updater.getAppUpdaterState().then((state) => {
-      if (state.currentVersion) setVersion(state.currentVersion)
-    })
-  }, [])
-
   const githubUrl = APP_METADATA.homepage
 
   return (
@@ -29,10 +18,6 @@ export function AboutSection() {
       <p className="settings-section-caption">{t('settings.about.caption')}</p>
       <div className="settings-about-panel">
         <dl className="settings-about-list">
-          <div className="settings-about-row">
-            <dt>{t('settings.about.version')}</dt>
-            <dd>{version}</dd>
-          </div>
           <div className="settings-about-row">
             <dt>{t('settings.about.email')}</dt>
             <dd>

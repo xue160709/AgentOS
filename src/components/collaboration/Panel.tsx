@@ -5,7 +5,7 @@ import type { CollaborationView } from '../../collaboration'
 import { SideChat } from './SideChat'
 import { DiscussionForm } from './DiscussionForm'
 import { RecordView } from './RecordView'
-import { blank, type Fields, type Prefill, type Send } from './fields'
+import { blank, empty, type Fields, type Prefill, type Send } from './fields'
 export type { Fields, Prefill } from './fields'
 import type { ThreadMetadata, WorkspaceProject } from '../types'
 import { useLabels } from './labels'
@@ -130,7 +130,11 @@ export function CollaborationPanel({
     const text = prefill.text.slice(0, 6000)
     if (active === 'btw') patch(prefill.asQuestion ? { question: text } : { quote: text })
     else {
-      patch(prefill.target ? { mode: 'mail', targets: [prefill.target] } : { goal: text })
+      if (prefill.asTeamGoal) {
+        const targets = fields.targets.slice(0, 3)
+        while (targets.length < 2) targets.push(empty(thread.projectId))
+        patch({ mode: 'team', goal: text, targets })
+      } else patch(prefill.target ? { mode: 'mail', targets: [prefill.target] } : { goal: text })
       setForm(true)
     }
     hintAt(prefill.text.length > 6000 ? 'excerpt' : '')
@@ -191,7 +195,7 @@ export function CollaborationPanel({
         </p>
       )}
       {hint && (
-        <p role="status" className="discussion-hint">
+        <p role="status" className="discussion-hint" data-mm-ignore={hint === 'added' ? 'true' : undefined}>
           {label(hint)}
         </p>
       )}
@@ -269,7 +273,13 @@ export function CollaborationPanel({
           ))
         )}
       </div>
-      {(issue || hint) && <div className="discussion-bottom">{notice}</div>}
+      {/* Removing the whole acknowledgment row has the same meaning as
+          removing its text in SideChat. Keep errors and warnings observable. */}
+      {(issue || hint) && (
+        <div className="discussion-bottom" data-mm-ignore={!issue && hint === 'added' ? 'true' : undefined}>
+          {notice}
+        </div>
+      )}
     </div>
   )
 }

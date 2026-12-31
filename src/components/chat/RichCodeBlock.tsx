@@ -3,13 +3,26 @@
  */
 
 import DOMPurify from 'dompurify'
-import { memo, useEffect, useId, useMemo, useState } from 'react'
+import { sameName, useWorkspaceVoice, voicePlan } from '../../multimodal/workspace-voice'
+import { useRef, memo, useEffect, useId, useMemo, useState } from 'react'
 import { IconInline } from '../../icon-inline'
 import { useI18n } from '../../i18n/i18n'
 import { copySvgAsPng, downloadSvgFile, writeClipboardText } from './clipboard'
 
 type CopyState = 'idle' | 'copying' | 'copied' | 'failed'
 type MermaidRenderState = 'rendering' | 'ready' | 'failed'
+
+// Keep the button, its stable accessible name and its disabled state in the
+// interaction tree. The 1.8s copy acknowledgment is presentation only. Its
+// expiry must not invalidate a pending command on another visible object.
+function CopyFeedback({ state, label }: { state: CopyState; label: string }) {
+  return (
+    <span data-mm-ignore="true" style={{ display: 'contents' }}>
+      <IconInline name={state === 'copied' ? 'check' : 'copy'} />
+      <span aria-live="polite" aria-atomic="true">{label}</span>
+    </span>
+  )
+}
 
 const LANGUAGE_LABELS: Record<string, string> = {
   bash: 'Bash',
@@ -73,15 +86,20 @@ const CodeBlock = memo(function CodeBlock({ code, language }: { code: string; la
   const codeLabel = t('chat.codeBlockLanguageLabel', { language: languageLabel })
   const copyLabel = copyState === 'copied' ? t('chat.codeBlockCopied') : copyState === 'failed' ? t('chat.copyFailed') : t('chat.codeBlockCopy')
 
-  const copyCode = () => {
+  const copyCode = async () => {
     setCopyState('copying')
-    void writeClipboardText(code).then((ok) => {
-      setTimedCopyState(ok ? 'copied' : 'failed', setCopyState)
-    })
+    const ok = await writeClipboardText(code)
+    setTimedCopyState(ok ? 'copied' : 'failed', setCopyState)
+    return ok
   }
+  const block = useRef<HTMLElement>(null)
+  useWorkspaceVoice(copyState !== 'copying' && [language, code], {
+    copyCode: ([name]) => !!block.current?.closest('#chat-transcript') &&
+      (sameName(name, language) || sameName(name, languageLabel)) && voicePlan(code, copyCode, languageLabel),
+  }, block)
 
   return (
-    <figure className="rich-code-block">
+    <figure ref={block} className="rich-code-block">
       <figcaption className="rich-code-block__header">
         <span className="rich-code-block__label">
           <IconInline name="code" />
@@ -97,8 +115,7 @@ const CodeBlock = memo(function CodeBlock({ code, language }: { code: string; la
           data-mm-aliases={codeLabel}
           onClick={copyCode}
         >
-          <IconInline name={copyState === 'copied' ? 'check' : 'copy'} />
-          <span>{copyLabel}</span>
+          <CopyFeedback state={copyState} label={copyLabel} />
         </button>
       </figcaption>
       <pre className="rich-code-block__pre">
@@ -135,7 +152,7 @@ const MermaidDiagram = memo(function MermaidDiagram({ code }: { code: string }) 
   const settledCode = useSettledValue(code, MERMAID_SETTLE_MS)
   const baseId = useMemo(() => `mermaid-${reactId.replace(/[^a-zA-Z0-9_-]/g, '')}`, [reactId])
   const [renderState, setRenderState] = useState<MermaidRenderState>('rendering')
-  const [svg, setSvg] = useState('')
+  const [{ svg, sourceInput }, setDiagram] = useState({ svg: '', sourceInput: '' })
   const [renderedCode, setRenderedCode] = useState(settledCode)
   const [wasRepaired, setWasRepaired] = useState(false)
   const [error, setError] = useState('')
@@ -146,7 +163,7 @@ const MermaidDiagram = memo(function MermaidDiagram({ code }: { code: string }) 
     let cancelled = false
 
     setRenderState('rendering')
-    setSvg('')
+    setDiagram({ svg: '', sourceInput: '' })
     setRenderedCode(settledCode)
     setWasRepaired(false)
     setError('')
@@ -164,7 +181,7 @@ const MermaidDiagram = memo(function MermaidDiagram({ code }: { code: string }) 
           ADD_TAGS: ['style'],
           ADD_ATTR: ['style'],
         })
-        setSvg(cleanSvg)
+        setDiagram({ svg: cleanSvg, sourceInput: settledCode })
         setRenderedCode(source)
         setWasRepaired(repaired)
         setRenderState('ready')
@@ -180,6 +197,14 @@ const MermaidDiagram = memo(function MermaidDiagram({ code }: { code: string }) 
     }
   }, [baseId, settledCode])
 
+  const figure = useRef<HTMLElement>(null)
+  const download = () => downloadSvgFile(svg, 'mermaid-diagram')
+  useWorkspaceVoice(!!svg && sourceInput === code && [baseId, sourceInput, svg], {
+    downloadChart: () => !!figure.current?.closest('#chat-transcript') && voicePlan(baseId, () => {
+      download()
+      return true
+    }, 'mermaid-diagram.svg'),
+  }, figure)
   const copySource = () => {
     setCopySourceState('copying')
     void writeClipboardText(renderedCode).then((ok) => {
@@ -211,7 +236,7 @@ const MermaidDiagram = memo(function MermaidDiagram({ code }: { code: string }) 
           : t('chat.generativeUiCopyPng')
 
   return (
-    <figure className="mermaid-diagram">
+    <figure ref={figure} className="mermaid-diagram">
       <figcaption className="mermaid-diagram__header">
         <span className="mermaid-diagram__label">
           <IconInline name="diagram" />
@@ -231,12 +256,12 @@ const MermaidDiagram = memo(function MermaidDiagram({ code }: { code: string }) 
             type="button"
             className="mermaid-diagram__action"
             disabled={copySourceState === 'copying'}
-            data-mm-label={sourceCopyLabel}
+            aria-label={t('chat.mermaidCopySource')}
+            data-mm-label={t('chat.mermaidCopySource')}
             data-mm-aliases={t('chat.mermaidDiagramLabel')}
             onClick={copySource}
           >
-            <IconInline name={copySourceState === 'copied' ? 'check' : 'copy'} />
-            <span>{sourceCopyLabel}</span>
+            <CopyFeedback state={copySourceState} label={sourceCopyLabel} />
           </button>
           <button
             type="button"
@@ -244,7 +269,7 @@ const MermaidDiagram = memo(function MermaidDiagram({ code }: { code: string }) 
             disabled={!svg}
             data-mm-label={t('chat.generativeUiDownloadSvg')}
             data-mm-aliases={t('chat.mermaidDiagramLabel')}
-            onClick={() => downloadSvgFile(svg, 'mermaid-diagram')}
+            onClick={download}
           >
             <IconInline name="download" />
             <span>{t('chat.generativeUiDownloadSvg')}</span>
@@ -253,12 +278,12 @@ const MermaidDiagram = memo(function MermaidDiagram({ code }: { code: string }) 
             type="button"
             className="mermaid-diagram__action"
             disabled={!svg || copyPngState === 'copying'}
-            data-mm-label={copyPngLabel}
+            aria-label={t('chat.generativeUiCopyPng')}
+            data-mm-label={t('chat.generativeUiCopyPng')}
             data-mm-aliases={t('chat.mermaidDiagramLabel')}
             onClick={copyPng}
           >
-            <IconInline name={copyPngState === 'copied' ? 'check' : 'copy'} />
-            <span>{copyPngLabel}</span>
+            <CopyFeedback state={copyPngState} label={copyPngLabel} />
           </button>
         </div>
       </figcaption>

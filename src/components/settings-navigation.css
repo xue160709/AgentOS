@@ -1,0 +1,166 @@
+.settings-navigation {
+  min-width: 0;
+}
+
+.settings-navigation .settings-navigation-toggle {
+  display: none;
+}
+
+.settings-nav-list {
+  display: grid;
+  gap: 2px;
+}
+
+.settings-navigation .app-sidebar-section-label {
+  margin: 14px 0 3px;
+  font-size: 12px;
+  color: var(--color-token-text-secondary);
+}
+
+.settings-finder {
+  margin: 10px 2px 0;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  min-height: 34px;
+  padding: 0 8px;
+  border: 1px solid var(--color-token-border);
+  border-radius: var(--radius-md);
+  background: color-mix(in oklab, var(--color-token-main-surface-primary) 70%, transparent);
+  color: var(--color-token-text-secondary);
+}
+
+.settings-finder:focus-within {
+  border-color: var(--color-token-text-secondary);
+  box-shadow: 0 0 0 2px var(--color-token-border-light);
+}
+
+.settings-finder input {
+  flex: 1;
+  min-width: 0;
+  width: 100%;
+  border: 0;
+  outline: none;
+  padding: 0;
+  background: none;
+  font: inherit;
+  font-size: 13px;
+  color: var(--color-token-text-primary);
+}
+
+.settings-finder input::placeholder { color: var(--color-token-text-secondary); }
+.settings-finder button, .settings-finder > span { display: inline-flex; }
+.settings-finder button {
+  padding: 4px;
+  margin-right: -4px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: none;
+  color: inherit;
+  cursor: pointer;
+}
+
+.settings-finder button:hover { background: var(--color-token-list-hover-background); }
+
+.settings-navigation .settings-find-result {
+  display: grid;
+  gap: 1px;
+  padding-block: 6px;
+  color: var(--color-token-text-primary);
+  overflow-wrap: anywhere;
+}
+
+.settings-find-result small {
+  font-size: 12px;
+  color: var(--color-token-text-secondary);
+}
+
+.settings-project-options {
+  display: grid;
+  justify-items: center;
+  gap: 4px;
+  max-width: 100%;
+  margin-bottom: 12px;
+}
+
+.settings-project-options .btn {
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.app-shell.is-shell-settings .project-list-empty p { max-width: 32em; }
+
+@media (min-width: 721px) and (max-width: 1024px) {
+  .app-shell.is-shell-settings .app-sidebar {
+    width: min(29vw, var(--sidebar-current-width));
+    flex-basis: min(29vw, var(--sidebar-current-width));
+  }
+}
+
+@media (max-width: 720px) {
+  .app-shell.is-shell-settings .app-body { flex-direction: column; }
+  .app-shell.is-shell-settings .app-sidebar-splitter,
+  .app-shell.is-shell-settings .app-workspace-top-drag { display: none; }
+
+  .app-shell.is-shell-settings .app-sidebar.is-settings-mode {
+    flex: none;
+    width: 100%;
+    height: auto;
+    overflow: visible;
+    box-shadow: none;
+    border-bottom: 1px solid var(--color-token-border);
+    -webkit-app-region: drag;
+  }
+
+  .app-shell.is-shell-settings .app-sidebar.is-settings-mode .app-sidebar-scroll {
+    overflow: visible;
+    padding: var(--height-toolbar-pane) 12px 8px;
+  }
+
+  .app-shell.is-platform-win32.is-shell-settings .app-sidebar.is-settings-mode .app-sidebar-scroll {
+    padding-top: 10px;
+  }
+
+  .app-shell.is-shell-settings .app-sidebar-inner {
+    flex-direction: row;
+    justify-content: space-between;
+    align-items: center;
+    gap: 8px;
+  }
+
+  .app-shell.is-shell-settings #btn-settings-back-app {
+    width: auto;
+    white-space: nowrap;
+    -webkit-app-region: no-drag;
+  }
+
+  .settings-navigation .settings-navigation-toggle {
+    display: flex;
+    justify-content: space-between;
+    color: var(--color-token-text-primary);
+    background: var(--color-token-list-active-selection-background);
+  }
+
+  .settings-navigation .settings-navigation-toggle > span:first-child {
+    flex-shrink: 1;
+    overflow-wrap: anywhere;
+  }
+
+  .settings-nav-list { display: none; }
+  .settings-nav-list.is-open {
+    display: grid;
+    position: absolute;
+    top: 100%;
+    left: 0;
+    right: 0;
+    max-height: min(70vh, calc(100vh - 110px));
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    padding: 0 12px 12px;
+    background: var(--color-token-main-surface-primary);
+    box-shadow: 0 8px 16px color-mix(in oklab, #000 14%, transparent);
+    border-bottom: 1px solid var(--color-token-border);
+  }
+}

@@ -1,4 +1,4 @@
-import { isBotHome, isInternalHome } from '../bot-profiles'
+import { isGroupHome, isInternalHome, isPersonalHome } from '../bot-profiles'
 import { LibraryPage } from './library/LibraryPage'
 import { libraryThreadAllowed } from './chat/composer-references'
 import { MemoryPage } from './memory/MemoryPage'
@@ -46,7 +46,8 @@ import { AppAgentStatusPopover } from './AppAgentStatusPopover'
 import { AppFileTreePane, type AppFileTreePaneHandle } from './AppFileTreePane'
 // Opened only from the search shortcut; keep it out of first paint.
 const AppSearchModal = lazy(async () => ({ default: (await import('./AppSearchModal')).AppSearchModal }))
-import { workspaceMedia } from '../workspace-media'
+import { fileNamed, one, useWorkspaceVoice, voiceEdit, voiceVisible } from '../multimodal/workspace-voice'
+import { mediaParts, workspaceMedia } from '../workspace-media'
 import { AppWorkspaceSidePanel, type OpenMedia, type WorkspaceSidePanelTab } from './AppWorkspaceSidePanel'
 import { allowsChat, retainsProjectPage } from '../project-app/navigation'
 import { ProjectAppHome } from '../project-app/ProjectAppHome'
@@ -59,8 +60,6 @@ import { ProjectFilePreviewOverlay, type ProjectFilePreviewOverlayState } from '
 // single largest renderer route). It is only reachable from an explicit
 // navigation, so it must not sit in the first-paint bundle.
 export const SettingsPage = lazy(async () => ({ default: (await import('./setting/SettingsPage')).SettingsPage }))
-export const GeneralSettings = lazy(async () => ({ default: (await import('./setting/SettingsPage')).ProjectSkillsSettingsPage }))
-export const WorkbenchToolSettings = lazy(async () => ({ default: (await import('./setting/SettingsPage')).AgentBackendsSettingsPage }))
 import { useWorkspaceAgentMode } from './useWorkspaceAgentMode'
 import type { AgentModeSettingsResult, HomePluginRunItem } from '../desktop-types'
 import { projectContent } from '../project-content'
@@ -132,7 +131,7 @@ type AppShellWorkspaceProps = {
   runtimeDevelopment?: RuntimeDevelopmentSnapshot
   onRuntimeDevelopmentAction?: () => void
   onResumeDevelopment?: () => Promise<void>
-  onOpenRuntimeDevelopmentThread?: (threadId: string) => void
+  onOpenRuntimeDevelopmentThread?: (threadId: string) => Promise<boolean>
   onOpenProjectInterface?: () => void
   projectDefaultModelPick?: ChatModelPick
   projectDefaultStatus?: 'loading' | 'error'
@@ -300,7 +299,7 @@ export function AppShellWorkspace({
   const activeThreadSessionId = useThreadChatSelector(activeThread?.id, (chatState) => chatState.sessionId)
   const activeThreadModelPick = useThreadChatSelector(activeThread?.id, (chatState) => chatState.modelPick, sameModelPick)
   const activeThreadCwd = useThreadChatSelector(activeThread?.id, (chatState) => chatState.cwd)
-  const agentStatusCwd = projectAgentContextRoot(activeProject, activeThread ? activeThreadCwd : undefined)
+  const agentStatusCwd = isInternalHome(activeProject.id) ? undefined : projectAgentContextRoot(activeProject, activeThread ? activeThreadCwd : undefined)
   const agentStatusSnapshot = selectedAgentStatus(agentStatusReply, agentStatusCwd, activeThread?.id)
   useLayoutEffect(() => {
     const receipt = statusReceipt.current
@@ -323,6 +322,22 @@ export function AppShellWorkspace({
     [agentStatusCwd, activeThreadModelPick, activeThreadSessionId, activeThread?.id, legacyClaude, projectDefaultModelPick, projectHomeModelPick],
   )
 
+  const previousMessage = useThreadChatSelector(activeThread?.id, state =>
+    state.items.findLast(item => item.type === 'message'))
+  useWorkspaceVoice(activeThread && previousMessage?.type === 'message' && activeViewId === 'home' &&
+    [activeProject.id, activeThread.id, previousMessage.id, previousMessage.content], {
+    previewArtifact: ([name]) => {
+      if (previousMessage?.type !== 'message' || !mediaRef.current) return
+      const media = one(mediaParts(previousMessage.content).flatMap(part => {
+        const file = part.source ? workspaceMedia(part.source) : undefined
+        return file && !file.remote ? [file] : []
+      }), file => fileNamed(file.title, name))
+      if (!media) return
+      return voiceEdit([previousMessage.id, media.source], () => mediaRef.current?.(media), () =>
+        Array.from(document.querySelectorAll('.side-tab [aria-selected=true]')).some(node =>
+          voiceVisible(node) && node.getAttribute('title') === media.title))
+    },
+  }, '.chat-page.has-messages')
   const hasThreadMessages = useThreadChatSelector(activeThread?.id, (chatState) => chatState.items.length > 0)
   const surface = pageTarget ? 'app' : projectSurface(activeProject, activeThread, hasThreadMessages)
   const inGroupChat = useThreadChatSelector(activeThread?.id, state => Boolean(lastGroup(state.items)))
@@ -734,6 +749,7 @@ export function AppShellWorkspace({
   useEffect(() => {
     if (peerTarget && activeProject.id === peerTarget.projectId) setPeerTarget(undefined)
   }, [activeProject.id, peerTarget])
+  const settingsProps = { hidden: false, settingsCategory, projects, showProjectSkillsInSidebar, onShowProjectSkillsInSidebarChange }
   const folderToolbarActive = sidePanel.open && sidePanel.tab === 'files'
   const activePreviewPath = filePreview?.status === 'ready' ? filePreview.file.path : filePreview?.path ?? null
   // --- Layout: title bar (hidden in settings), routed `<main>`, right drawer / 布局：标题栏（设置页隐藏）、路由主区、右侧抽屉 ---
@@ -790,7 +806,7 @@ export function AppShellWorkspace({
               aria-expanded={discussionTab===tab} onClick={()=>toggleSidePanelTab(tab)}>
               {label(tab==='btw'?'btw':'teamTab')}
             </button>)}
-            {!recent && !isRuntimeActive && activeViewId !== 'memory' && activeViewId !== 'library' && activeViewId !== 'weixin' ? <SemanticButton
+            {!isPersonalHome(activeProject.id) && !recent && !isRuntimeActive && activeViewId !== 'memory' && activeViewId !== 'library' && activeViewId !== 'weixin' ? <SemanticButton
               type="button"
               className={`btn btn-toolbar${folderToolbarActive ? ' is-active' : ''}`}
               id="btn-toggle-file-panel"
@@ -845,7 +861,7 @@ export function AppShellWorkspace({
           /> : null}
           {recent && <RecentReader key={recent.key} row={recent} onClose={onCloseRecent} />}
           {(showProjectApp || retainProjectApp) && <ProjectAppHome
-            hidden={retainProjectApp}
+            hidden={retainProjectApp} isProjectHome={!pageTarget}
             key={JSON.stringify([pageTarget?.page.key,pageTarget?.url])}
             navigationId={pageTarget?.item ?? navigationId} publishMenu={publishMenu}
             project={pageTarget?{...activeProject,id:pageTarget.page.key,name:pageTarget.page.name}:activeProject}
@@ -880,7 +896,7 @@ export function AppShellWorkspace({
               setPrefill({threadId:activeThread.id,tab:'team',text:'',target:{threadId:target.id,projectId:target.projectId}})
               setSidePanel({open:true,tab:'team'})
             }:undefined}
-            allowGroup={canDiscuss || (privateChat && !isBotHome(activeProject.id) && !!activeThread && !!window.desktop?.collaborate) || !!(!privateChat && !activeThread && window.desktop?.collaborate && !recent && !isRuntimeActive && activeViewId==='home' && !activeProject.pathMissing)}
+            allowGroup={canDiscuss || (isGroupHome(activeProject.id) && !!activeThread && !!window.desktop?.collaborate) || !!(!privateChat && !activeThread && window.desktop?.collaborate && !recent && !isRuntimeActive && activeViewId==='home' && !activeProject.pathMissing)}
             onOpenAside={canDiscuss && activeThread ? (text) => {
               if (text) {
                 const question = [drafts.current.get(activeThread.id)?.question, text].filter(Boolean).join('\n')
@@ -932,21 +948,17 @@ export function AppShellWorkspace({
           {!isRuntimeActive ? <DocsPage hidden={activeViewId !== 'docs'} /> : null}
           {!isRuntimeActive && activeViewId === 'settings' ? (
             <Suspense fallback={null}>
-              <SettingsPage
-                hidden={false}
-                settingsCategory={settingsCategory}
+              {privateChat ? <SettingsPage {...settingsProps} /> : <SettingsPage
+                {...settingsProps}
+                activeProject={activeProject}
                 mcpAgentStatus={agentStatusSnapshot?.cwd && agentStatusSnapshot.cwd !== activeProject.path ? null : agentStatusSnapshot}
-                onTryMcp={prompt=>{
+                onTryMcp={prompt => {
                   onCloseRecent?.()
-                  window.location.hash=''
+                  window.location.hash = ''
                   chatRef.current?.insertComposerText(prompt)
                 }}
-                activeProject={activeProject}
-                projects={projects}
-                showProjectSkillsInSidebar={showProjectSkillsInSidebar}
-                onShowProjectSkillsInSidebarChange={onShowProjectSkillsInSidebarChange}
                 onOpenAgentSettings={openAgentSettings}
-              />
+              />}
             </Suspense>
           ) : null}
           {!recent && filePreview ? (
@@ -960,8 +972,8 @@ export function AppShellWorkspace({
             />
           ) : null}
         </main>
-        {canDiscuss && activeThread && <SelectionActions key={activeThread.id} open={(tab,text)=>{
-          setPrefill({threadId:activeThread.id,tab,text})
+        {canDiscuss && activeThread && <SelectionActions key={activeThread.id} open={(tab, text, asTeamGoal) => {
+          setPrefill({threadId:activeThread.id, tab, text, asTeamGoal})
           setSidePanel({open:true,tab})
         }}/>}
         <AppWorkspaceSidePanel
@@ -979,7 +991,7 @@ export function AppShellWorkspace({
               if (discussionTab === 'btw') setSidePanel({ open: false, tab: 'btw' })
               onSelectThread(id)
             }}/>}
-          open={activeViewId !== 'memory' && activeViewId !== 'library' && activeViewId !== 'weixin' && !recent && sidePanel.open}
+          open={!isPersonalHome(activeProject.id) && activeViewId !== 'memory' && activeViewId !== 'library' && activeViewId !== 'weixin' && !recent && sidePanel.open}
           activeTab={sidePanel.tab}
           onActiveTabChange={(tab) => setSidePanel((prev) => ({ ...prev, open: true, tab }))}
           onClose={() => setSidePanel((prev) => ({ ...prev, open: false }))}

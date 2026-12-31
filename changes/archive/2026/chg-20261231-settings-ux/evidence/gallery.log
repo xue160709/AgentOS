@@ -1,0 +1,58 @@
+[home] imported { rollouts: 0, ms: 8 }
+[ClaudeAgentSettingsStore] using settings file /Volumes/macOS/Github/CodeX-UI-Template/test-results/settings-ux-1231/release-final-gallery-run/profile/claude-agent-settings.json
+[voice-command] shortcut registration failed { shortcut: 'Option+Space' }
+saved 01-model
+saved 02-find
+saved 03-located
+saved 04-general
+saved 05-native
+saved 06-free
+saved 07-brave-720
+saved 07-brave-return
+saved 08-brave
+saved 09-updates
+saved 09-mcp
+sandbox_extension_issue_file failed for /Volumes/macOS/Github/CodeX-UI-Template/node_modules/electron/dist/Electron.app/Contents/Frameworks/Electron Helper (GPU).app/Contents/Resources: 1 (Operation not permitted)
+saved 09-agent
+saved 09-weixin
+saved 09-website-bindings
+saved 09-developer
+saved 10-dark-model
+saved 11-760-general
+saved 11-760-skills
+saved 11-760-search
+saved 11-760-agent
+saved 11-760-updates
+saved 12-menu
+saved 13-390-general
+saved 13-390-skills
+saved 13-390-search
+saved 13-390-agent
+saved 13-390-updates
+saved 13-390-mcp
+saved 13-390-weixin
+saved 13-390-website-bindings
+saved 13-390-developer
+saved 14-390-brave
+saved 15-zoom-general
+saved 15-zoom-skills
+saved 15-zoom-search
+saved 15-zoom-agent
+saved 15-zoom-updates
+saved 16-language
+saved 17-en-general
+saved 17-en-skills
+saved 17-en-search
+saved 17-en-agent
+saved 17-en-updates
+saved 18-en-360-general
+saved 18-en-360-skills
+saved 18-en-360-search
+saved 18-en-360-agent
+saved 18-en-360-updates
+saved 18-en-360-mcp
+saved 18-en-360-weixin
+saved 18-en-360-website-bindings
+saved 18-en-360-developer
+Finished grid
+exit code: 0

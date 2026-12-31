@@ -258,10 +258,10 @@ export class RuntimeChatBroker {
   }
 
   cancelRun(authority: RuntimeChatAuthority, input: CancelRuntimeChatRunInput): Promise<ProjectChatResult<void>> {
-    return this.options.core.enqueue(async () => {
-      const authorized = this.authorize(authority, false); if (!authorized.ok) return authorized
-      const cancelled = await this.options.core.cancel({ scopeKind: 'runtime', scopeId: authority.runtimeScopeId, threadId: input.threadId, requestId: input.requestId, routeGeneration: authority.routeGeneration })
-      return cancelled ? { ok: true, value: undefined } : this.fail('request-not-found', 'Run request not found.')
+    return this.options.core.cancel({ scopeKind: 'runtime', scopeId: authority.runtimeScopeId, threadId: input.threadId,
+      requestId: input.requestId, routeGeneration: authority.routeGeneration }, () => {
+      const authorized = this.authorize(authority, false)
+      return authorized.ok ? undefined : authorized.error
     })
   }
 
@@ -476,7 +476,12 @@ export class RuntimeChatBroker {
   private broadcastSnapshot(runtimeScopeId: RuntimeScopeId): void {
     const resolved = this.resolve(runtimeScopeId); if (!resolved) return
     const sequence = (this.sequences.get(runtimeScopeId) ?? 0) + 1; this.sequences.set(runtimeScopeId, sequence)
-    const snapshot = this.snapshot(runtimeScopeId, resolved); this.broadcast({ type: 'snapshot', runtimeScopeId, sequence, routeGeneration: resolved.routeGeneration, developmentGeneration: resolved.developmentGeneration, runtimeThreadRevision: snapshot.runtimeThreadRevision, snapshot: { ...snapshot, sequence } })
+    const snapshot = this.snapshot(runtimeScopeId, resolved)
+    try {
+      this.broadcast({ type: 'snapshot', runtimeScopeId, sequence, routeGeneration: resolved.routeGeneration, developmentGeneration: resolved.developmentGeneration, runtimeThreadRevision: snapshot.runtimeThreadRevision, snapshot: { ...snapshot, sequence } })
+    } catch {
+      console.warn('[runtime-chat] snapshot delivery failed')
+    }
   }
 
   private filterRuntimeEvent(route: ChatBrokerRequestRoute, event: ClaudeChatEvent): ClaudeChatEvent | null {
@@ -484,7 +489,7 @@ export class RuntimeChatBroker {
     const scope = this.resolve(route.scopeId as RuntimeScopeId); if (!scope) return null
     const files = event.files.filter((file) => relativeFileWithin(scope.cwd, scope.runtimeRoot, file.relativePath))
     if (files.length !== event.files.length) console.warn('[runtime-chat] diff-outside-root-rejected', { rejectedCount: event.files.length - files.length })
-    return files.length ? { ...event, files } : null
+    return files.length || event.replaceFiles ? { ...event, files } : null
   }
 
   private fail(code: Parameters<typeof projectChatError>[0], message: string, retryable = false): ProjectChatResult<never> { return { ok: false, error: projectChatError(code, message, retryable) } }

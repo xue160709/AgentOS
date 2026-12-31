@@ -1,0 +1,16 @@
+{
+  "phase": "login",
+  "pid": 59755,
+  "status": "passed",
+  "checks": [
+    "AC-PERSONAL-006/009 登录后仍在原稿，等待发送"
+  ],
+  "shots": [
+    "login-next-action.png"
+  ],
+  "memoryRuns": 0,
+  "requests": [],
+  "confirmations": [],
+  "calls": [],
+  "errors": []
+}

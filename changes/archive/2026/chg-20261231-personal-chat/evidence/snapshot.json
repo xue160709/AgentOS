@@ -1,0 +1,12 @@
+{
+  "change": "chg-20261231-personal-chat",
+  "revision": 1,
+  "base": "48ca620ddce4e30f24dc034932154825559b50fb",
+  "commit": "ed48e5999f41a79cc57f80cef5b932a8c1295c2d",
+  "tree": "eaf42a46f09aca113d892914895168dc91585716",
+  "sourceFiles": 946,
+  "implementationSnapshot": "a4cbb7f2fe7f9d2d7b1b3d15028b77829c327606c040ace72f520a2fe7042569",
+  "bundle": "aafe6be7ec346c34c7fbec52cf6e1a892e419e164f575b4766a3c121165119d1",
+  "builtFiles": 472,
+  "buildSnapshot": "f3e863958fc6707530077b5f3867b8ec353d8c13b98b36090b028963eef08a51"
+}

@@ -1,3 +1,4 @@
+import { fileNamed, useVoiceState, useWorkspaceVoice, voiceEdit } from '../multimodal/workspace-voice'
 import { FileActions } from './WorkspaceFileActions'
 /**
  * 项目文件预览浮层：只覆盖中央工作区，不进入左右侧栏。
@@ -66,6 +67,16 @@ export function ProjectFilePreviewOverlay({ preview, onClose }: ProjectFilePrevi
     setMatchIndex(0)
     findButton.current?.focus()
   }
+  const previewState = useVoiceState({ findQuery, matchIndex, match })
+  useWorkspaceVoice(canFind && preview.status === 'ready' && [preview.file.path, size, findQuery, matchIndex], {
+    findInPreview: ([name, term]) => (fileNamed(title, name) || /^(?:文件|预览|文档|稿子)$/.test(name)) &&
+      voiceEdit([title, term], () => { setFindQuery(term); setMatchIndex(0) },
+        () => previewState.current.findQuery === term && previewState.current.matchIndex === 0 && !!findInput.current),
+    nextInPreview: ([term = findQuery]) => findOpen && !!term && term === findQuery && match.total > 0 &&
+      voiceEdit([title, term, matchIndex], () => moveMatch(1),
+        () => previewState.current.matchIndex === (matchIndex + 1) % match.total && !!marker.current),
+  }, '.project-file-preview-panel')
+
   const markdownHtml = useMemo(() => {
     if (preview.status !== 'ready' || preview.file.kind !== 'markdown') return ''
     return renderMarkdown(preview.file.content ?? '')

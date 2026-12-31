@@ -213,6 +213,8 @@ test('AC-CLI-002 all four install and enable only on verified success, without c
 test('AC-CLI-004 update waits for every user, keeps old task running and deduplicates commands', async (t) => {
   const f = fixture(t)
   const id = 'codex'
+  f.config.backends.codex.enabled = false
+  f.config.backends.antigravity.enabled = false
   await f.run('inspect', id)
   const a = Promise.withResolvers(),
     b = Promise.withResolvers()
@@ -768,6 +770,154 @@ test('UX-06 initial login inspection never starts a chat or exposes stale status
   assert.ok(f.catalog > prior)
   assert.equal(probes, 1)
   assert.equal(f.commits.length, 0)
+})
+
+test('AC-PERSONAL-006/009 discovery replaces a stale path and checks the new login without a request', async t => {
+  const gate = Promise.withResolvers()
+  let probes = 0
+  const observed = []
+  const f = fixture(t, home(t), {
+    discoverCopies: async id => {
+      if (id === 'codex') Object.assign(f.files.codex, { path: '/preferred', identity: 'selected' })
+      return []
+    },
+    readAccount: async file => {
+      if (file.id !== 'codex') return 'unknown'
+      observed.push(file.path)
+      return file.path === '/preferred' ? 'chatgpt' : gate.promise
+    },
+    testCliBackendAvailability: async () => { probes++; return { handshake: 'passed' } },
+  })
+  f.manager.start()
+  await f.manager.settled()
+  gate.resolve('signedOut')
+  await new Promise(resolve => setImmediate(resolve))
+  assert.deepEqual(observed, ['/fixture/codex', '/preferred'])
+  assert.equal(f.manager.nativeModelIssue('codex', '/preferred'), undefined)
+  assert.equal(f.manager.nativeAccount('codex', '/preferred'), 'signedIn')
+  assert.equal(f.manager.nativeAccount('codex', '/fixture/codex'), undefined)
+  assert.equal(f.manager.nativeAccount('antigravity', '/fixture/antigravity'), 'unknown')
+  f.config.backends.codex.enabled = false
+  f.manager.refreshAccount('codex')
+  assert.equal(f.manager.nativeAccount('codex', '/preferred'), undefined)
+  assert.equal(probes, 0)
+  assert.equal(f.commits.length, 0)
+})
+
+test('AC-PERSONAL-008 no Node or npm: approved DSH install stages a private runtime and rolls back a failed save',
+  { skip: process.platform === 'win32' }, async t => {
+    const base = home(t), id = 'deepseek-harness', dest = join(base, '.local/bin/dsh')
+    // Hide host Node and npm from this isolated copy of the installer. Never
+    // write outside the temporary home or invoke an actual package registry.
+    const req = createRequire(import.meta.url)
+    const fs = req('node:fs')
+    const isolated = { exports: {} }
+    const local = {
+      ...fs,
+      statSync(file, ...args) {
+        if (typeof file === 'string' && /\/(?:node|npm|dsh)$/.test(file) && !file.startsWith(base + '/')) {
+          throw Object.assign(Error('not installed'), { code: 'ENOENT' })
+        }
+        return fs.statSync(file, ...args)
+      },
+    }
+    Function('require', 'exports', 'module', out.outputFiles[0].text)(
+      key => key === 'node:fs' ? local : req(key), isolated.exports, isolated)
+    const tools = isolated.exports
+    for (const binary of ['node', 'npm']) assert.equal(tools.resolveCliExecutablePath(binary, '', { homeDir: base }).found, false)
+    const runtime = 'node-v24.23.0-' + process.platform + '-' + process.arch
+    const node = join(base, runtime, 'bin/node')
+    const npm = join(base, runtime, 'lib/node_modules/npm/bin/npm-cli.js')
+    mkdirSync(dirname(node), { recursive: true })
+    mkdirSync(dirname(npm), { recursive: true })
+    writeFileSync(npm, 'fixture')
+    writeFileSync(node, [
+      '#!/bin/sh', 'set -eu',
+      'case "$1" in',
+      '  */npm-cli.js)',
+      '    [ "$2" = install ] && [ "$4" = --prefix ] && [ "$5" = "$PWD" ] || exit 2',
+      '    case "$*" in *"@deepseek-ai/dsh@1.0.0 --ignore-scripts"*) ;; *) exit 3 ;; esac',
+      '    mkdir -p bin lib/node_modules/@deepseek-ai/dsh/lib',
+      '    touch lib/node_modules/@deepseek-ai/dsh/lib/bin.js',
+      '    chmod 700 lib/node_modules/@deepseek-ai/dsh/lib/bin.js',
+      '    ln -s ../lib/node_modules/@deepseek-ai/dsh/lib/bin.js bin/dsh ;;',
+      '  */lib/bin.js) [ "$2" = --version ] && echo 1.0.0 ;;',
+      '  *) exit 4 ;;', 'esac', '',
+    ].join('\n'), { mode: 0o700 })
+    const archive = execFileSync('/usr/bin/tar', ['-czf', '-', '-C', base, runtime])
+    const digest = createHash('sha256').update(archive).digest('hex')
+    const urls = []
+    fakeFetch(t, async url => {
+      urls.push(url.href)
+      assert.equal(url.host, 'nodejs.org')
+      if (url.pathname.endsWith('index.json')) return Response.json([{ version: 'v24.23.0', lts: true }])
+      if (url.pathname.endsWith('SHASUMS256.txt')) return new Response(digest + '  ' + runtime + '.tar.gz')
+      assert.ok(url.pathname.endsWith(runtime + '.tar.gz'))
+      return new Response(archive)
+    })
+    const current = () => tools.locate(id, dest, base)
+    const install = commit => tools.installRelease({ home: base, installation: current(), current,
+      release: { version: '1.0.0', npm: '@deepseek-ai/dsh', engine: '>=22' },
+      signal: AbortSignal.timeout(30000), progress() {}, commit })
+    assert.equal(urls.length, 0)
+    await assert.rejects(install(async () => { throw Error('save-failed') }), /save-failed/)
+    assert.equal(existsSync(dest), false)
+    await install(async path => assert.equal(path, dest))
+    const launch = tools.cliInvocation(dest, ['--version'])
+    assert.equal(launch.command, join(base, '.local/share/agentos/cli', id, 'current/runtime/bin/node'))
+    assert.equal(await tools.localVersion(dest, signal(), base), '1.0.0')
+    assert.deepEqual(readdirSync(join(base, '.local/bin')), ['dsh'])
+    assert.equal(urls.length, 6)
+  })
+
+test('AC-PERSONAL-006 broken binaries and incompatible copies cannot become defaults, offline releases do not block chat', async t => {
+  let broken = true, incompatible = false
+  const f = fixture(t, home(t), {
+    readAccount: async () => 'chatgpt',
+    localVersion: async () => { if (broken) throw new Error('missing runtime'); return '1.0.0' },
+    discoverCopies: async id => [{ path: '/fixture/' + id, origin: 'managed', incompatible }],
+    getRelease: async () => { throw new Error('offline') },
+  })
+  const issue = () => f.manager.nativeModelIssue('codex', '/fixture/codex')
+  await f.run('inspect', 'codex')
+  assert.equal(issue(), 'executable')
+  broken = false
+  incompatible = true
+  await f.run('inspect', 'codex')
+  assert.equal(issue(), 'executable')
+  incompatible = false
+  await f.run('inspect', 'codex')
+  assert.equal(issue(), undefined)
+  assert.equal(f.row('codex').problem, 'failed')
+  assert.equal(f.commits.length, 0)
+})
+
+test('AC-PERSONAL-009 a CLI installed externally is inspected before use and removal clears its account', async t => {
+  const observed = []
+  const f = fixture(t, home(t), {
+    readAccount: async file => { observed.push(file.path); return 'signedOut' },
+  })
+  const copy = f.files.codex
+  delete f.files.codex
+  await f.run('inspect', 'codex')
+  f.files.codex = copy
+  await f.run('inspect', 'codex')
+  assert.equal(f.manager.nativeModelIssue('codex', copy.path), 'login')
+  delete f.files.codex
+  await f.run('inspect', 'codex')
+  assert.equal(f.manager.nativeModelIssue('codex', copy.path), undefined)
+  assert.deepEqual(observed, [copy.path])
+  assert.equal(f.commits.length, 0)
+})
+
+test('AC-PERSONAL-009 completing an approved install refreshes login even with no settings reader', async t => {
+  const f = fixture(t, home(t), { readAccount: async () => 'signedOut' })
+  delete f.files.codex
+  f.config.backends.codex.enabled = false
+  await f.run('inspect', 'codex')
+  await f.run('install', 'codex')
+  assert.equal(f.row('codex').notice, 'installed')
+  assert.equal(f.manager.nativeModelIssue('codex', '/fixture/codex'), 'login')
 })
 
 test('AC-AUTH-005 visible cached and live Codex models reach the public menu without writing the catalogue', (t) => {

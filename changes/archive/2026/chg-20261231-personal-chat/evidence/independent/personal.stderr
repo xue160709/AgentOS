@@ -1,0 +1,22 @@
+[voice-command] shortcut registration failed { shortcut: 'Option+Space' }
+[voice-command] shortcut registration failed { shortcut: 'Option+Space' }
+sandbox_extension_issue_file failed for /private/tmp/agentos-personal-check.J3gwKl/verifier-5/node_modules/electron/dist/Electron.app/Contents/Frameworks/Electron Helper (GPU).app/Contents/Resources: 1 (Operation not permitted)
+[voice-command] shortcut registration failed { shortcut: 'Option+Space' }
+[voice-command] shortcut registration failed { shortcut: 'Option+Space' }
+[voice-command] shortcut registration failed { shortcut: 'Option+Space' }
+[voice-command] shortcut registration failed { shortcut: 'Option+Space' }
+[voice-command] shortcut registration failed { shortcut: 'Option+Space' }
+[voice-command] shortcut registration failed { shortcut: 'Option+Space' }
+[voice-command] shortcut registration failed { shortcut: 'Option+Space' }
+Error occurred in handler for 'chat-workspace:personal': Error: unsafe-home-directory
+    at ms (file:///private/var/folders/q0/kkcvj4p925gcx4ynl13_wptw0000gn/T/agentos-first-use-journey-otfok5/dist-electron/main.js:66:90)
+    at k0e (file:///private/var/folders/q0/kkcvj4p925gcx4ynl13_wptw0000gn/T/agentos-first-use-journey-otfok5/dist-electron/main.js:69636:22)
+    at file:///private/var/folders/q0/kkcvj4p925gcx4ynl13_wptw0000gn/T/agentos-first-use-journey-otfok5/dist-electron/main.js:84990:38
+Error occurred in handler for 'chat-workspace:personal': Error: unsafe-home-directory
+    at ms (file:///private/var/folders/q0/kkcvj4p925gcx4ynl13_wptw0000gn/T/agentos-first-use-journey-otfok5/dist-electron/main.js:66:90)
+    at k0e (file:///private/var/folders/q0/kkcvj4p925gcx4ynl13_wptw0000gn/T/agentos-first-use-journey-otfok5/dist-electron/main.js:69636:22)
+    at file:///private/var/folders/q0/kkcvj4p925gcx4ynl13_wptw0000gn/T/agentos-first-use-journey-otfok5/dist-electron/main.js:84990:38
+[voice-command] shortcut registration failed { shortcut: 'Option+Space' }
+[voice-command] shortcut registration failed { shortcut: 'Option+Space' }
+[voice-command] shortcut registration failed { shortcut: 'Option+Space' }
+[voice-command] shortcut registration failed { shortcut: 'Option+Space' }

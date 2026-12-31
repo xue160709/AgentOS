@@ -49,3 +49,13 @@
 ### 后续增量 · /new
 
 AC-WX-17、18 为新增开发回归，不计入前述 16 项独立验收。模拟本人手机来信、重复投递、普通与主 Agent 上下文切换、桌面输入、迟到回复和并发视频任务。`WX_RENDER_PDF=1 node --test electron/weixin*.test.mjs` 退出 0，30/30，通过类型检查与 git diff --check。未接真实微信。
+
+## Video2PDF 项目对话修复 · 开发自检
+
+任务 4ea590b6 已生成视频、字幕、截图和 Markdown。原安装包直接运行内置脚本，未携带项目的 WeasyPrint 环境，Pandoc 在排版时报错。使用已注册项目的 CLI 重排原稿及截图，PDF 为 9 页、8 张图片、1,631,968 字节。通过现有桌面入口手动发送一次，界面显示「已提交到微信」，未核实手机接收。
+
+- `WX_PROJECT_CLI=../Video2PDF/video2pdf WX_RENDER_PDF=1 node --test electron/weixin*.test.mjs` 通过 33 项。真实项目对话调度器、隔离工作区、模拟微信和模型事件，视频以合成 MP4 验证真实抽帧、排版和正文，译文使用本机项目 CLI。缺失项目、重复项目、无成品均不发送附件。
+- Video2PDF 项目运行 `/opt/homebrew/bin/python3.14 -B -m unittest discover` 通过 43 项。另模拟公开下载失败，确认仅调用一次下载器且未启动浏览器。
+- 本次未替换正在使用的安装版，未重新联网下载或调用付费模型。上述自检不涵盖更新安装后由真实微信触发、项目模型自主执行和手机收件全流程。
+
+- 类型检查、Vite 构建、独立目录 macOS arm64 打包和包内资源检查通过。测试包使用本机临时签名，codesign 严格校验通过，已核对 app.asar 主进程含项目 CLI 指令。未公证或安装。

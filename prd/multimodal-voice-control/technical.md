@@ -2,7 +2,7 @@
 
 ## 依赖和职责
 
-Core、React、shadcn 三个 `@xue160709/omni-ui-*` 包均锁定 npm 官方 0.3.0。Core 与 React 共用同一运行时。shadcn 提供 registry 源码，业务无须从包根导入运行时。主窗口从 `@xue160709/omni-ui-react/ai-bridge` 引入 `useAiBridge`。SDK 提供本地解析、界面对象、提议和确认。AgentOS 选择模型并发起请求，业务执行器完成操作。自动化回放也使用公开入口。
+当前依赖为 `@xue160709/omni-ui-core` 与 `@xue160709/omni-ui-react` 0.4.0。主窗口从 `@xue160709/omni-ui-react/ai-bridge` 引入 `useAiBridge`。SDK 提供本地解析、界面对象、提议和确认。AgentOS 选择模型并发起请求，业务执行器完成操作。自动化回放也使用公开入口。
 
 ## 从录音到回执
 
@@ -35,6 +35,14 @@ Core、React、shadcn 三个 `@xue160709/omni-ui-*` 包均锁定 npm 官方 0.3.
 - `system.openApp` 通过主进程参数化的 `/usr/bin/open -a` 运行，不拼接 shell。明确网址和 Google 等已知网页在本地处理，拒绝非 HTTP(S) 协议、用户名密码或无效主机，保留路径、查询和片段。只由业务执行器调用外部桥。
 - 模型设置快照只暴露 `hasStoredCredential`，已存凭据在主进程按厂商 ID、地址、鉴权方式匹配。意图日志记录来源、型号、原话长度及摘要、耗时和结果类别，不输出原话、凭据片段或服务端原始错误。
 
+## 工作区动作
+
+- workspace-commands.ts 按单个操作提取项目名、文件名、会话、序号或文字片段。voice-session.ts 保留语音起点、显式聊天、否定、改口和复合操作检查。已识别的局部动作找不到目标时直接返回，不交给模型猜测。
+- WorkspaceVoiceProvider.tsx 只注册当前已挂载组件提供的动作。工作区动作仅供本机调用，禁用模型调用。原有公开目录的页面跳转仍走目录路径。
+- workspace-voice.ts 的 useWorkspaceVoice 以业务对象、可见范围及当前弹窗登记操作。workspace-bindings.ts 记录录音起点可见的对象版本。命令只携带一次性引用，参数和草稿内容由当前渲染进程保管。
+- 从预览到执行都要匹配相同的请求、页面、动作、对象版本和参数。取消、过期和卸载会停止待执行操作。调用原处理函数后依业务状态、可见控件或接口结果核对，无法核实时不自动重交。
+- 指定刷新单张卡片时，首页把已发现的卡片标识传给 home-plugin-runner.ts，仅运行对应提取器，并保留其他缓存。全量刷新不带限定。
+
 ## 界面集成
 
 - `src/main.tsx` 挂载 MultimodalProvider。保持 `#app > [data-mm-root]` 全高和 `min-height: 0`，避免主窗口裁剪。MultimodalPage 以 `display: contents` 参与语义注册。
@@ -42,6 +50,9 @@ Core、React、shadcn 三个 `@xue160709/omni-ui-*` 包均锁定 npm 官方 0.3.
 - Desktop Seam 使用 `src/desktop-seam.ts`、`electron/preload.ts`、`src/desktop-api.ts` 与 `src/desktop-types.ts` 定义 IPC 契约。
 
 ## 本地检查
+
+在完成前端、主进程和预加载构建后，运行 `npm run verify:voice-workspace -- both` 复测原话、对照、确认和保护场景。`npm run verify:voice-workspace -- variants` 测试补充说法，`npm run verify:voice-workspace -- dictation` 复查省略中文标点的转写。使用临时用户目录和模拟数据，真实听写和外部服务另行验证。
+
 
 - 紧凑窗口回归可运行 `node scripts/build-voice-dev-fixture.mjs` 和 `node_modules/.bin/electron scripts/verify-voice-window.cjs --dev-fixture --palette`。覆盖键盘焦点、输入法、目标切换、技能选择、窗口高度和中英文界面。
 

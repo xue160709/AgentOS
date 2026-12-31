@@ -130,6 +130,26 @@ test('AC-CHAT-003 DeepSeek supports a second turn on the same child, without rep
   assert.deepEqual(c.items.map(x=>[x.status,x.steps.map(s=>s.content)]),[['done',['reply-1']],['done',['reply-2']]])
   assert.notEqual(c.items[0].id,c.items[1].id)
 })
+test('DeepSeek child restart cannot reuse previous tool details, and keeps the parent active',()=>{
+  const c=conversation(), stream=new DeepSeekTimeline(context(c),'root')
+  const route={parentSessionId:'root',childSessionId:'worker'}
+  const call=(sessionId,file)=>stream.handle('session.event',{sessionId,event:{
+    type:'tool/call',data:{name:'read',callId:'same',arguments:{file}},
+  }})
+  stream.handle('subagent.started',route)
+  call('root','parent.txt')
+  call('worker','old.txt')
+  const previous=stream.approvalSignal('worker')
+  assert.equal(stream.callInput('worker','same').file,'old.txt')
+  stream.handle('session.event',{sessionId:'worker',event:{type:'turn/end',data:{reason:{kind:'cancelled'}}}})
+  assert.equal(previous.aborted,true)
+  stream.handle('subagent.started',route)
+  assert.equal(stream.approvalSignal('worker').aborted,false)
+  assert.equal(stream.callInput('worker','same'),undefined)
+  assert.equal(stream.callInput('root','same').file,'parent.txt')
+  call('worker','new.txt')
+  assert.equal(stream.callInput('worker','same').file,'new.txt')
+})
 test('AC-CHAT-004 permission feedback updates its sole tool owner, never manufactures a parent call',()=>{
   const c=conversation()
   c.send(child('one',tool))
@@ -344,5 +364,37 @@ test('Codex reusing a child for new work cannot let the old turn claim the next 
     assert.equal(belongs(fresh),true)
     assert.equal(belongs(old),false)
     assert.equal(stream.promptSignal('worker').aborted,false)
+  }
+})
+
+test('cancelled or failed compaction no longer appears in progress when reopened', () => {
+  for (const type of ['cancelled','error']) {
+    const c=conversation(true)
+    c.send({type:'context_compaction',compactionId:'first',status:'done',summary:'prior'})
+    c.send({type:'context_compaction',compactionId:'current',status:'running'})
+    c.send({type,code:'cli_error',message:'interrupted'})
+    const restored=readChatThreadRollout(serializeChatThreadRollout({id:'th',title:'test',createdAt:1,updatedAt:1,chatState:c.chat},{}),c.chat)
+    for (const {items} of [c.chat,restored]) {
+      assert.equal(items[0].status,'done')
+      assert.equal(items[1].status,'error')
+      assert.equal(items[1].durationMs,100)
+    }
+  }
+})
+
+test('DeepSeek keeps all text blocks in a single final assistant message through history restore', () => {
+  const c=conversation(true), stream=new DeepSeekTimeline(context(c),'root')
+  const send = (type,data) => stream.handle('session.event',{sessionId:'root',event:{type,data}})
+  send('assistant/message',{message:{content:[{type:'text',text:'checking'}]}})
+  send('assistant/message',{message:{content:[
+    {type:'text',text:'first '}, {type:'reasoning',text:'summary'}, {type:'text',text:'second'},
+  ]}})
+  send('turn/end',{reason:{kind:'completed'}})
+  c.send({type:'result',result:stream.result,sessionId:'root',finalBlockId:stream.finalBlockId})
+  assert.equal(stream.result, 'first second')
+  const restored=readChatThreadRollout(serializeChatThreadRollout({id:'th',title:'test',createdAt:1,updatedAt:1,chatState:c.chat},{}),c.chat)
+  for (const {items} of [c.chat,restored]) {
+    assert.equal(items.at(-1).content, stream.result)
+    assert.deepEqual(items.filter(row=>row.type==='commentary').map(row=>row.content),['checking'])
   }
 })

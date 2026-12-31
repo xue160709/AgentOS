@@ -1,0 +1,260 @@
+{
+  "revision": 1,
+  "change_id": "chg-20261231-personal-chat",
+  "status": "verified",
+  "timestamp": "2026-12-31T03:07:47+08:00",
+  "impl_commit": "ed48e5999f41a79cc57f80cef5b932a8c1295c2d",
+  "verify_commit": "ed48e5999f41a79cc57f80cef5b932a8c1295c2d",
+  "verification": "independent",
+  "verify_debt": "none",
+  "formal": {
+    "pass": 10,
+    "failed": 0,
+    "skipped": 0,
+    "invariants": 4,
+    "reports": {
+      "AC-PERSONAL-001": "PASS",
+      "AC-PERSONAL-002": "PASS",
+      "AC-PERSONAL-003": "PASS",
+      "AC-PERSONAL-004": "PASS",
+      "AC-PERSONAL-005": "PASS",
+      "AC-PERSONAL-006": "PASS",
+      "AC-PERSONAL-007": "PASS",
+      "AC-PERSONAL-008": "PASS",
+      "AC-PERSONAL-009": "PASS",
+      "AC-PERSONAL-010": "PASS",
+      "DI-1": "PASS",
+      "DI-2": "PASS",
+      "DI-3": "PASS",
+      "DI-4": "PASS"
+    },
+    "verifyCommit": "ed48e5999f41a79cc57f80cef5b932a8c1295c2d",
+    "source": "independent verifier",
+    "reportDigest": "0cb7d52fb3295625093cad97b2feef278ebc9e0c887a59eba3c54374da366a59",
+    "evidenceDigest": "86eafb6e81e584845dcdfa795eaa2a1c0bb4756b3acefed858257b2b6ed98de9",
+    "exitCodes": {
+      "audit": 0,
+      "boundaries-retry1": 0,
+      "boundaries": 1,
+      "continuity": 0,
+      "journey": 0,
+      "node-review": 0,
+      "node": 0,
+      "personal": 0,
+      "review": 0,
+      "scope": 0,
+      "shell": 0,
+      "supplement": 0
+    },
+    "node": {
+      "node": {
+        "tests": 79,
+        "suites": 0,
+        "pass": 79,
+        "fail": 0,
+        "cancelled": 0,
+        "skipped": 0,
+        "todo": 0
+      },
+      "scope": {
+        "tests": 3,
+        "suites": 0,
+        "pass": 3,
+        "fail": 0,
+        "cancelled": 0,
+        "skipped": 0,
+        "todo": 0
+      },
+      "supplement": {
+        "tests": 3,
+        "suites": 0,
+        "pass": 3,
+        "fail": 0,
+        "cancelled": 0,
+        "skipped": 0,
+        "todo": 0
+      },
+      "boundaries": {
+        "tests": 191,
+        "suites": 0,
+        "pass": 191,
+        "fail": 0,
+        "cancelled": 0,
+        "skipped": 0,
+        "todo": 0
+      }
+    },
+    "nodeAttempts": {
+      "node": {
+        "summary": {
+          "tests": 79,
+          "suites": 0,
+          "pass": 79,
+          "fail": 0,
+          "cancelled": 0,
+          "skipped": 0,
+          "todo": 0
+        },
+        "failures": []
+      },
+      "scope": {
+        "summary": {
+          "tests": 3,
+          "suites": 0,
+          "pass": 3,
+          "fail": 0,
+          "cancelled": 0,
+          "skipped": 0,
+          "todo": 0
+        },
+        "failures": []
+      },
+      "supplement": {
+        "summary": {
+          "tests": 3,
+          "suites": 0,
+          "pass": 3,
+          "fail": 0,
+          "cancelled": 0,
+          "skipped": 0,
+          "todo": 0
+        },
+        "failures": []
+      },
+      "boundaries": {
+        "summary": {
+          "tests": 191,
+          "suites": 0,
+          "pass": 189,
+          "fail": 2,
+          "cancelled": 0,
+          "skipped": 0,
+          "todo": 0
+        },
+        "failures": [
+          "AC-BOT-008 保存 request 时读取真实工作区，不回滚群聊尾标或误停讨论",
+          "AC-BOT-008 保存 plan 时读取真实工作区，不回滚群聊尾标或误停讨论"
+        ]
+      },
+      "boundaries-retry1": {
+        "summary": {
+          "tests": 50,
+          "suites": 0,
+          "pass": 50,
+          "fail": 0,
+          "cancelled": 0,
+          "skipped": 0,
+          "todo": 0
+        },
+        "failures": [],
+        "resolved": [
+          "AC-BOT-008 保存 request 时读取真实工作区，不回滚群聊尾标或误停讨论",
+          "AC-BOT-008 保存 plan 时读取真实工作区，不回滚群聊尾标或误停讨论"
+        ]
+      }
+    },
+    "electron": {
+      "personal": {
+        "coldStarts": 13,
+        "phases": [
+          "empty",
+          "disabled",
+          "login",
+          "bad-path",
+          "choice",
+          "personal",
+          "resume",
+          "organize",
+          "storage",
+          "personal-again",
+          "probe",
+          "cleared",
+          "clean-restart"
+        ],
+        "modelAttempts": 4
+      },
+      "journey": {
+        "coldStarts": 4,
+        "phases": [
+          "first",
+          "return",
+          "reopen",
+          "storage-project"
+        ],
+        "modelAttempts": 2
+      },
+      "continuity": {
+        "coldStarts": 2,
+        "phases": [
+          "login",
+          "recovery"
+        ],
+        "modelAttempts": 5
+      },
+      "shell": {
+        "coldStarts": 6,
+        "phases": [
+          "initial",
+          "project",
+          "navigation",
+          "recovery",
+          "legacy",
+          "restore"
+        ]
+      }
+    }
+  },
+  "artifacts": {
+    "change": "chg-20261231-personal-chat",
+    "revision": 1,
+    "base": "48ca620ddce4e30f24dc034932154825559b50fb",
+    "commit": "ed48e5999f41a79cc57f80cef5b932a8c1295c2d",
+    "tree": "eaf42a46f09aca113d892914895168dc91585716",
+    "sourceFiles": 946,
+    "implementationSnapshot": "a4cbb7f2fe7f9d2d7b1b3d15028b77829c327606c040ace72f520a2fe7042569",
+    "bundle": "aafe6be7ec346c34c7fbec52cf6e1a892e419e164f575b4766a3c121165119d1",
+    "builtFiles": 472,
+    "buildSnapshot": "f3e863958fc6707530077b5f3867b8ec353d8c13b98b36090b028963eef08a51"
+  },
+  "selfCheck": {
+    "typecheck": 0,
+    "viteBuild": 0,
+    "nativeControls": 715,
+    "customControls": 157,
+    "readinessChecks": 9,
+    "coldStarts": {
+      "personal": 13,
+      "journey": 4,
+      "drafts": 6
+    },
+    "fullSuite": {
+      "tests": 1556,
+      "pass": 1555,
+      "fail": 1,
+      "skipped": 0,
+      "cancelled": 0,
+      "todo": 0
+    },
+    "unresolvedOutsideScope": [
+      "development takeover terminates only the process holding this project Next lock"
+    ],
+    "original": {
+      "tests": 1556,
+      "pass": 1549,
+      "fail": 4,
+      "cancelled": 0,
+      "skipped": 3,
+      "todo": 0
+    },
+    "suiteDigest": "6c2a12ba6a26fe6b9d03035f10548f62b87f40234a1dbf64f956fa2337e2d9b3",
+    "templateScaffold": {
+      "result": "baseline-mismatch",
+      "differences": 5
+    }
+  },
+  "boundaries": [
+    "real Electron and Rust desktop with temporary profiles and test projects",
+    "CLI, accounts, prompts, model replies and installers use local fixtures",
+    "no changes to live data or accounts, no real connection, distribution or system installation"
+  ]
+}

@@ -392,6 +392,21 @@ test('Project Chat permission initialization persists once, normalizes invalid s
   }
 })
 
+test('closing one project recipient does not suppress another window or break the sender', () => {
+  const { RendererCapabilityRegistry, createProjectChatCapabilityBroadcaster } = loadIpc()
+  const capabilities = new RendererCapabilityRegistry()
+  capabilities.registerMainWindow(1)
+  capabilities.registerProjectWindow(7, 'project-1', 3)
+  const delivered = []
+  const publish = createProjectChatCapabilityBroadcaster(capabilities, id => {
+    if (id === 1) throw new Error('window closed')
+    delivered.push(id)
+  })
+  publish({type:'snapshot',projectId:'project-1',routeGeneration:3,
+    snapshot:{threads:[],runs:[],pendingPrompts:[]}})
+  assert.deepEqual(delivered,[7])
+})
+
 test('Project Chat permission updates route identical snapshots only to eligible capabilities', async () => {
   const { RendererCapabilityRegistry, ProjectChatPermissionService, createProjectChatCapabilityBroadcaster } = loadIpc()
   const capabilities = new RendererCapabilityRegistry()

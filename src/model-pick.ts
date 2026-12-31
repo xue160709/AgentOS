@@ -18,6 +18,8 @@ import {
 
 export type ModelPickMenuRow = {
   pickKey: string
+  /** An installed binary alone does not establish a usable login. */
+  unconfirmedAccount?: boolean
   backendId?: AgentBackendId
   backendLabel?: string
   providerId: string
@@ -47,7 +49,7 @@ export function isCliBackendId(backendId: AgentBackendId): backendId is CliAgent
 // 老目录缺少 Claude 条目时沿用原选择；主进程始终以实际路径复核。
 export function toolReady(settings: CliAgentBackendSettings | undefined, id: CliAgentBackendId): boolean {
   const config = settings?.backends?.[id]
-  return config ? config.enabled && config.installed !== false : id === 'claude-code'
+  return config ? config.enabled && config.installed !== false && config.nativeIssue !== 'executable' : id === 'claude-code'
 }
 
 function nativeToolReady(settings: CliAgentBackendSettings | undefined, id: CliAgentBackendId) {
@@ -61,6 +63,7 @@ export function toolSetupTarget(settings: CliAgentBackendSettings | undefined, p
   return CLI_AGENT_BACKEND_IDS.find(id => config?.[id]?.installed && config[id].enabled && config[id].nativeIssue === 'login')
     ?? CLI_AGENT_BACKEND_IDS.find(id => config?.[id]?.installed && !config[id].enabled)
     ?? CLI_AGENT_BACKEND_IDS.find(id => config?.[id]?.installed)
+    ?? CLI_AGENT_BACKEND_IDS.find(id => config?.[id]?.enabled && config[id].nativeIssue === 'path')
     ?? 'claude-code'
 }
 
@@ -188,6 +191,11 @@ export function buildAllModelPickRows(
       }
     }
   }
+  for (const row of rows) {
+    const id = resolveBackendId(row.backendId)
+    const account = isCliBackendId(id) ? cliSettings?.backends[id]?.nativeAccount : undefined
+    if (isNativeRow(row) && (account === 'unknown' || account === 'configured')) row.unconfirmedAccount = true
+  }
   return rows
 }
 
@@ -304,43 +312,9 @@ export function defaultModelPickForSettings(
   settings: ClaudeAgentSettings,
   cliSettings?: CliAgentBackendSettings,
 ): ChatModelPick | undefined {
-  const claudeReady = toolReady(cliSettings, 'claude-code')
-  if (!claudeReady && settings.activeProviderId && settings.activeProviderId !== TOOL_DEFAULT &&
-      settings.providers.some(p => p.id === settings.activeProviderId && firstModelForProvider(p))) return undefined
-  const personal = !claudeReady || settings.activeProviderId === TOOL_DEFAULT ? [] : settings.providers
-  const activeProvider = personal.find(item => item.id === settings.activeProviderId) ?? personal[0]
-  const activeModel = settings.activeAnthropicModel.trim()
-  if (activeProvider && providerHasCredential(activeProvider)) {
-    if (activeModel && providerAcceptsAnthropicId(activeProvider, activeModel)) {
-      return { providerId: activeProvider.id, anthropicModel: activeModel }
-    }
-    const first = firstModelForProvider(activeProvider)
-    if (first) return { providerId: activeProvider.id, anthropicModel: first }
-  }
-
-  for (const provider of personal) {
-    if (!providerHasCredential(provider)) continue
-    const model = firstModelForProvider(provider)
-    if (model) return { providerId: provider.id, anthropicModel: model }
-  }
-
-  // 若无 Claude 凭据，回退至首个已启用且至少有 1 个模型的 CLI 后端（AC-BACKEND-004）
-  if (cliSettings?.backends) {
-    for (const backendId of CLI_AGENT_BACKEND_IDS) {
-      const config = cliSettings.backends[backendId]
-      if (backendId === 'claude-code' || !config || !nativeToolReady(cliSettings, backendId)) continue
-      const models = collectCliBackendModels(config.defaultModel, [...config.models,...(config.discoveredModels ?? [])])
-      if (models.length > 0) {
-        return {
-          backendId,
-          providerId: backendId,
-          anthropicModel: models[0],
-        }
-      }
-    }
-  }
-
-  return nativeToolReady(cliSettings, 'claude-code') ? {providerId: CLAUDE_NATIVE, anthropicModel: CLAUDE_ALIASES[0]} : undefined
+  const rows = buildAllModelPickRows(settings.providers, { primary: '', haiku: '', sonnet: '', opus: '' }, '', cliSettings)
+  const row = globalChatRow(rows, settings)
+  return row && modelPickFromRow(row)
 }
 
 /** 新增、删号或取消型号时只保留原先的明确选择，不能将另一把密钥设为默认。 */
@@ -372,7 +346,9 @@ function globalChatRow(rows: ModelPickMenuRow[], defaults?: ChatDefaults) {
   const { activeProviderId: id, activeAnthropicModel: model } = defaults
   const provider = defaults.providers.find(item => item.id === id)
   if (!id || id === TOOL_DEFAULT || (id === 'default-provider' && !model && !provider?.model)) {
-    return rows.find(isNativeRow)
+    const native = rows.filter(row => isNativeRow(row) && !row.unconfirmedAccount)
+    const tools = new Set(native.map(row => resolveBackendId(row.backendId)))
+    return tools.size === 1 ? native[0] : undefined
   }
   const target = model || provider?.model
   return rows.find(row => resolveBackendId(row.backendId) === 'claude-code' && row.providerId === id &&

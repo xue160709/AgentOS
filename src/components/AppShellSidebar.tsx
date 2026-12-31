@@ -13,6 +13,7 @@ import {
   type DragEvent as ReactDragEvent,
   type MouseEvent as ReactMouseEvent,
   type PointerEvent as ReactPointerEvent,
+  type ReactNode,
   type RefObject,
 } from 'react'
 import { MultimodalGroup } from '@xue160709/omni-ui-react'
@@ -29,6 +30,7 @@ import type { AppLocale } from '../i18n/i18n'
 import { orderedFamily } from '../thread-family'
 import { useUnreadThreads } from './collaboration/unread'
 import { useLabels } from './collaboration/labels'
+import { one, sameName, useVoiceState, useWorkspaceVoice, voiceEdit, voicePlan } from '../multimodal/workspace-voice'
 import { useI18n } from '../i18n/i18n'
 import type {
   AppViewId,
@@ -42,7 +44,7 @@ import type {
   ThreadMetadata,
   WorkspaceTab,
 } from './types'
-import { getSettingsSidebarNav } from './app-shell-constants.ts'
+import { SettingsNavigation } from './SettingsNavigation'
 import { PageRow } from '../project-app/PagePlugins'
 import type { PageTarget,ProjectPage } from '../project-app/pages'
 import { sidebarProjects } from './sidebar-navigation'
@@ -89,6 +91,8 @@ type AppShellSidebarProps = {
   activeViewId: AppViewId
   settingsCategory: SettingsCategoryId
   projects: WorkspaceProject[]
+  personalHome?: WorkspaceProject
+  personalRecovery?: ReactNode
   projectOrderIds: readonly string[]
   threads: ThreadMetadata[]
   threadRunStates: Record<string, ThreadRunState>
@@ -151,6 +155,8 @@ export function AppShellSidebar({
   activeViewId,
   settingsCategory,
   projects,
+  personalHome,
+  personalRecovery,
   projectOrderIds,
   threads,
   threadRunStates,
@@ -251,6 +257,66 @@ export function AppShellSidebar({
   const isProjectHome = activeViewId === 'home' && !recent && !activeThreadId &&
     !!currentProject?.space?.home?.enabled
   // --- Project row HTML5 DnD: set dataTransfer + compute drop “before/after” / 项目行原生拖拽：写入 dataTransfer 并计算插入前后 ---
+
+  const sidebarState = useVoiceState({ isProjectHome, activeProjectId, menuTarget, sortedProjects, collapsedProjectIdSet, expandedSkillListByProject, hiddenSkillPathsByProject })
+  const namedProject = (name: string) => one(sortedProjects, project => sameName(project.name, name))
+  useWorkspaceVoice(!isSettingsSidebar && [sortedProjects.map(p => [p.id, p.name, p.path]), collapsedProjectIds, expandedSkillListByProject, hiddenSkillPathsByProject], {
+    projectSection: ([label, section]) => {
+      const project = one(navigation, candidate => sameName(candidate.name, label) || sameName(homePages.get(candidate.id)?.name, label))
+      if (!project || !project.space?.home?.enabled || collapsedProjectIdSet.has(project.id)) return
+      const menu = applicationMenus?.[project.id] ?? project.space.navigation ?? []
+      const item = one(menu, entry => sameName(entry.label, section))
+      if (!item) return
+      return voiceEdit([project.id, project.space.home.root, item.id], () => onSelectProject(project.id, item.id), () => {
+        const current = sidebarState.current
+        return current.isProjectHome && current.activeProjectId === project.id &&
+          current.menuTarget?.projectId === project.id && current.menuTarget.id === item.id
+      })
+    },
+    revealProject: ([name]) => {
+      const project = namedProject(name)
+      const show = window.desktop?.showItemInFolder
+      if (project?.path && !project.pathMissing && show) return voicePlan(project.path, async () => {
+        await show(project.path)
+        return true
+      })
+    },
+    moveProject: ([source, target, direction]) => {
+      const from = namedProject(source)
+      const to = namedProject(target)
+      if (!from || !to || from.id === to.id) return
+      const after = direction === '下面' || direction === '后面'
+      return voiceEdit([from.id, to.id, after], () => onReorderProject(from.id, to.id, after ? 'after' : 'before'), () => {
+        const ids = sidebarState.current.sortedProjects.map(item => item.id)
+        return ids.includes(from.id) && ids.includes(to.id) && ids.indexOf(from.id) - ids.indexOf(to.id) === (after ? 1 : -1)
+      }, from.name + ' → ' + to.name + ' · ' + direction)
+    },
+    collapseProject: ([name]) => {
+      const p = namedProject(name)
+      if (p) return voiceEdit(p.id, () => { if (!collapsedProjectIdSet.has(p.id)) onToggleSidebarProjectCollapsed(p.id) },
+        () => sidebarState.current.collapsedProjectIdSet.has(p.id))
+    },
+    expandSkills: ([name]) => {
+      const p = namedProject(name)
+      if (!p || !showProjectSkills || collapsedProjectIdSet.has(p.id) || !projectSkillStates[p.id]?.skills.length) return
+      return voiceEdit(p.id, () => setExpandedSkillListByProject(prev => ({ ...prev, [p.id]: true })),
+        () => sidebarState.current.expandedSkillListByProject[p.id])
+    },
+    hideSkill: ([name]) => {
+      if (!showProjectSkills) return
+      const rows = sortedProjects.flatMap(project => {
+        if (collapsedProjectIdSet.has(project.id)) return []
+        const skills = (projectSkillStates[project.id]?.skills ?? []).filter(s => !hiddenSkillPathsByProject[project.id]?.includes(s.path))
+        const displayed = expandedSkillListByProject[project.id] ? skills : skills.slice(0, SIDEBAR_SECTION_PREVIEW_LIMIT)
+        return displayed.map(skill => ({ project, skill }))
+      })
+      const item = one(rows, ({ skill }) => sameName(skill.title, name))
+      if (!item) return
+      const { project, skill } = item
+      return voiceEdit([project.id, skill.path], () => onHideProjectSkill(project.id, skill.path),
+        () => sidebarState.current.hiddenSkillPathsByProject[project.id]?.includes(skill.path), project.name + ' · ' + skill.title)
+    },
+  }, sidebarRef)
 
   const closeContextMenu = () => setContextMenu(null)
 
@@ -639,6 +705,233 @@ export function AppShellSidebar({
     })
   }
 
+  const renderThreadList = (project: WorkspaceProject) => {
+    const projectThreads = threadsByProject.get(project.id) ?? []
+    const projectActive = activeProjectId === project.id && !pageTarget && project.id !== personalHome?.id
+    const threadsListOverflow = projectThreads.length > SIDEBAR_SECTION_PREVIEW_LIMIT
+    const threadsListFullyExpanded = expandedThreadListByProject[project.id] ?? projectThreads.slice(SIDEBAR_SECTION_PREVIEW_LIMIT).some(r=>r.thread.id===activeThreadId)
+    const displayedThreads =
+      threadsListOverflow && !threadsListFullyExpanded
+        ? projectThreads.slice(0, SIDEBAR_SECTION_PREVIEW_LIMIT)
+        : projectThreads
+    return (
+      <div className="app-thread-list" aria-label={t('sidebar.threadsForProjectAria', { name: project.name })}>
+        {projectThreads.length === 0 && projectActive ? (
+          <div className="app-thread-empty">{t('sidebar.noThreadHistory')}</div>
+        ) : null}
+        {displayedThreads.map(({thread,depth}, threadIndex) => {
+          const isThreadActive = activeViewId !== 'weixin' && activeViewId !== 'memory' && activeViewId !== 'library' && !recent && activeThreadId === thread.id
+          const isConfirming = confirmingArchiveThreadId === thread.id
+          const isPinned = Boolean(thread.pinnedAt)
+          const isHomePluginThread =
+            thread.purpose === 'home-plugin-customization' || thread.purpose === 'home-plugin-card-customization'
+          const isTaskRunThread = thread.purpose === 'task-run'
+          const isSkillRunThread = thread.purpose === 'skill-run'
+          const runState = threadRunStates[thread.id]
+          const isThreadRunning = Boolean(runState)
+          const showCompletionDot = Boolean(threadCompletionStates[thread.id] && !isThreadActive && !runState)
+          const timeLabel = formatThreadTime(thread.updatedAt, locale, t)
+          return (
+            <MultimodalGroup
+              key={thread.id}
+              id={`agentos.thread.${thread.id}`}
+              role="list_item"
+              label={thread.title}
+              entity={{ type: 'thread', id: thread.id }}
+              state={{
+                index: threadIndex + 1,
+                active: isThreadActive,
+                projectId: thread.projectId,
+                archived: Boolean(thread.archivedAt),
+                running: isThreadRunning,
+              }}
+              indexBy="visible_order"
+              style={depth?{marginInlineStart:Math.min(depth,4)*12}:undefined}
+              className={`app-thread-row${isThreadActive ? ' is-active' : ''}${isPinned ? ' is-pinned' : ''}${isThreadRunning ? ' is-running' : ''}${isConfirming ? ' is-confirming-archive' : ''}`}
+              onContextMenu={(event) => openThreadMenu(event, thread)}
+            >
+              <SemanticButton
+                type="button"
+                className={`app-thread-pin${isPinned ? ' is-pinned' : ''}`}
+                title={isPinned ? t('sidebar.unpin') : t('sidebar.pin')}
+                aria-label={
+                  isPinned
+                    ? t('sidebar.unpinThreadAria', { title: thread.title })
+                    : t('sidebar.pinThreadAria', { title: thread.title })
+                }
+                aria-pressed={isPinned}
+                semantic={{
+                  id: `agentos.control.thread.${thread.id}.pin`,
+                  role: 'button',
+                  label: isPinned
+                    ? t('sidebar.unpinThreadAria', { title: thread.title })
+                    : t('sidebar.pinThreadAria', { title: thread.title }),
+                  actions: ['press'],
+                  state: {
+                    pinned: isPinned,
+                    active: isThreadActive,
+                    running: isThreadRunning,
+                    threadId: thread.id,
+                    projectId: thread.projectId,
+                  },
+                  hint: { aliases: [thread.title] },
+                }}
+                onClick={(event) => {
+                  event.stopPropagation()
+                  setConfirmingArchiveThreadId(null)
+                  onToggleThreadPinned(thread.id)
+                }}
+              >
+                <IconInline name="pin" />
+              </SemanticButton>
+              <SemanticButton
+                type="button"
+                className="app-thread-select"
+                aria-current={isThreadActive ? 'page' : undefined}
+                semantic={{
+                  id: `agentos.control.thread.${thread.id}.select`,
+                  role: 'button',
+                  label: t('omni.controls.threadSelect', { title: thread.title }),
+                  actions: ['press'],
+                  state: {
+                    active: isThreadActive,
+                    pinned: isPinned,
+                    running: isThreadRunning,
+                    threadId: thread.id,
+                    projectId: thread.projectId,
+                  },
+                  hint: { aliases: [thread.title] },
+                }}
+                onClick={() => {
+                  setConfirmingArchiveThreadId(null)
+                  onSelectThread(thread.id)
+                }}
+              >
+                {depth>0&&<span className="family-branch" data-testid="child-thread" title={collaborationLabel('branch')} aria-hidden="true">↳</span>}
+                <ThreadIdentity thread={thread} />
+                <span className="app-thread-title">{thread.title}</span>
+                {unreadThreads.has(thread.id) && (
+                  <span className="app-thread-completed-dot" data-testid="collaboration-unread"
+                    title={collaborationLabel('unread')} aria-label={collaborationLabel('unread')} />
+                )}
+                {isHomePluginThread || isTaskRunThread || isSkillRunThread ? (
+                  <IconInline name={isTaskRunThread ? 'play' : isSkillRunThread ? 'chip' : 'agent'} className="app-thread-purpose-icon" />
+                ) : null}
+              </SemanticButton>
+              <div className="app-thread-trailing">
+                {runState?.status === 'asking' ? (
+                  <span
+                    className="app-thread-ask-tag"
+                    title={t('sidebar.threadAsking')}
+                    aria-label={t('sidebar.threadAsking')}
+                  >
+                    {t('sidebar.threadAskingTag')}
+                  </span>
+                ) : runState ? (
+                  <span
+                    className={`app-thread-running${runState.status === 'waiting' ? ' is-waiting' : ''}`}
+                    title={
+                      runState.status === 'waiting'
+                        ? t('sidebar.threadWaiting')
+                        : t('sidebar.threadRunning')
+                    }
+                    aria-label={
+                      runState.status === 'waiting'
+                        ? t('sidebar.threadWaiting')
+                        : t('sidebar.threadRunning')
+                    }
+                  />
+                ) : showCompletionDot ? (
+                  <span
+                    className="app-thread-completed-dot"
+                    title={t('sidebar.threadCompleted')}
+                    aria-label={t('sidebar.threadCompleted')}
+                  />
+                ) : (
+                  <span className="app-thread-time" aria-label={t('sidebar.lastChatAria', { time: timeLabel })}>
+                    {timeLabel}
+                  </span>
+                )}
+                <SemanticButton
+                  type="button"
+                  className={`app-thread-archive${isConfirming ? ' is-confirming' : ''}`}
+                  title={isConfirming ? t('sidebar.confirmArchive') : t('sidebar.archive')}
+                  aria-label={
+                    isConfirming
+                      ? t('sidebar.confirmArchiveAria', { title: thread.title })
+                      : t('sidebar.archiveAria', { title: thread.title })
+                  }
+                  semantic={{
+                    id: `agentos.control.thread.${thread.id}.archive`,
+                    role: 'button',
+                    label: isConfirming
+                      ? t('sidebar.confirmArchiveAria', { title: thread.title })
+                      : t('sidebar.archiveAria', { title: thread.title }),
+                    actions: ['press'],
+                    state: {
+                      confirming: isConfirming,
+                      active: isThreadActive,
+                      running: isThreadRunning,
+                      threadId: thread.id,
+                      projectId: thread.projectId,
+                    },
+                    hint: { aliases: [thread.title] },
+                  }}
+                  onClick={(event) => {
+                    event.stopPropagation()
+                    requestArchive(thread, 'button')
+                  }}
+                >
+                  {isConfirming ? <span>{t('sidebar.confirm')}</span> : <IconInline name="trash" />}
+                </SemanticButton>
+              </div>
+            </MultimodalGroup>
+          )
+        })}
+        {threadsListOverflow && !threadsListFullyExpanded ? (
+          <SemanticButton
+            type="button"
+            className="app-sidebar-expand-section"
+            aria-label={t('sidebar.expandListShowAria', { section: t('sidebar.threadHistory') })}
+            semantic={{
+              id: `agentos.control.project.${project.id}.threads.expand`,
+              role: 'button',
+              label: t('sidebar.expandListShowAria', { section: t('sidebar.threadHistory') }),
+              actions: ['press'],
+              state: { projectId: project.id, expanded: false },
+            }}
+            onClick={() => {
+              setConfirmingArchiveThreadId(null)
+              setExpandedThreadListByProject((prev) => ({ ...prev, [project.id]: true }))
+            }}
+          >
+            {t('sidebar.expandListShow')}
+          </SemanticButton>
+        ) : null}
+        {threadsListOverflow && threadsListFullyExpanded ? (
+          <SemanticButton
+            type="button"
+            className="app-sidebar-expand-section"
+            aria-label={t('sidebar.collapseListShowAria', { section: t('sidebar.threadHistory') })}
+            semantic={{
+              id: `agentos.control.project.${project.id}.threads.collapse`,
+              role: 'button',
+              label: t('sidebar.collapseListShowAria', { section: t('sidebar.threadHistory') }),
+              actions: ['press'],
+              state: { projectId: project.id, expanded: true },
+            }}
+            onClick={() => {
+              setConfirmingArchiveThreadId(null)
+              setExpandedThreadListByProject((prev) => ({ ...prev, [project.id]: false }))
+            }}
+          >
+            {t('sidebar.collapseListShow')}
+          </SemanticButton>
+        ) : null}
+      </div>
+    )
+  }
+
   const renderProject = (project: WorkspaceProject, projectIndex: number) => {
     const projectThreads = threadsByProject.get(project.id) ?? []
     const projectActive = activeProjectId === project.id && !pageTarget
@@ -662,12 +955,6 @@ export function AppShellSidebar({
       skillsListOverflow && !skillsListFullyExpanded
         ? visibleSkills.slice(0, SIDEBAR_SECTION_PREVIEW_LIMIT)
         : visibleSkills
-    const threadsListOverflow = projectThreads.length > SIDEBAR_SECTION_PREVIEW_LIMIT
-    const threadsListFullyExpanded = expandedThreadListByProject[project.id] ?? projectThreads.slice(SIDEBAR_SECTION_PREVIEW_LIMIT).some(r=>r.thread.id===activeThreadId)
-    const displayedThreads =
-      threadsListOverflow && !threadsListFullyExpanded
-        ? projectThreads.slice(0, SIDEBAR_SECTION_PREVIEW_LIMIT)
-        : projectThreads
     const projectDropPosition =
       projectDropTarget?.projectId === project.id ? projectDropTarget.position : null
     return (
@@ -961,220 +1248,7 @@ export function AppShellSidebar({
                 <span>{t('sidebar.threadHistory')}</span>
               </div>
             ) : null}
-            <div className="app-thread-list" aria-label={t('sidebar.threadsForProjectAria', { name: project.name })}>
-              {projectThreads.length === 0 && projectActive ? (
-                <div className="app-thread-empty">{t('sidebar.noThreadHistory')}</div>
-              ) : null}
-              {displayedThreads.map(({thread,depth}, threadIndex) => {
-                const isThreadActive = activeViewId !== 'weixin' && activeViewId !== 'memory' && activeViewId !== 'library' && !recent && activeThreadId === thread.id
-                const isConfirming = confirmingArchiveThreadId === thread.id
-                const isPinned = Boolean(thread.pinnedAt)
-                const isHomePluginThread =
-                  thread.purpose === 'home-plugin-customization' || thread.purpose === 'home-plugin-card-customization'
-                const isTaskRunThread = thread.purpose === 'task-run'
-                const isSkillRunThread = thread.purpose === 'skill-run'
-                const runState = threadRunStates[thread.id]
-                const isThreadRunning = Boolean(runState)
-                const showCompletionDot = Boolean(threadCompletionStates[thread.id] && !isThreadActive && !runState)
-                const timeLabel = formatThreadTime(thread.updatedAt, locale, t)
-                return (
-                  <MultimodalGroup
-                    key={thread.id}
-                    id={`agentos.thread.${thread.id}`}
-                    role="list_item"
-                    label={thread.title}
-                    entity={{ type: 'thread', id: thread.id }}
-                    state={{
-                      index: threadIndex + 1,
-                      active: isThreadActive,
-                      projectId: thread.projectId,
-                      archived: Boolean(thread.archivedAt),
-                      running: isThreadRunning,
-                    }}
-                    indexBy="visible_order"
-                    style={depth?{marginInlineStart:Math.min(depth,4)*12}:undefined}
-                    className={`app-thread-row${isThreadActive ? ' is-active' : ''}${isPinned ? ' is-pinned' : ''}${isThreadRunning ? ' is-running' : ''}${isConfirming ? ' is-confirming-archive' : ''}`}
-                    onContextMenu={(event) => openThreadMenu(event, thread)}
-                  >
-                    <SemanticButton
-                      type="button"
-                      className={`app-thread-pin${isPinned ? ' is-pinned' : ''}`}
-                      title={isPinned ? t('sidebar.unpin') : t('sidebar.pin')}
-                      aria-label={
-                        isPinned
-                          ? t('sidebar.unpinThreadAria', { title: thread.title })
-                          : t('sidebar.pinThreadAria', { title: thread.title })
-                      }
-                      aria-pressed={isPinned}
-                      semantic={{
-                        id: `agentos.control.thread.${thread.id}.pin`,
-                        role: 'button',
-                        label: isPinned
-                          ? t('sidebar.unpinThreadAria', { title: thread.title })
-                          : t('sidebar.pinThreadAria', { title: thread.title }),
-                        actions: ['press'],
-                        state: {
-                          pinned: isPinned,
-                          active: isThreadActive,
-                          running: isThreadRunning,
-                          threadId: thread.id,
-                          projectId: thread.projectId,
-                        },
-                        hint: { aliases: [thread.title] },
-                      }}
-                      onClick={(event) => {
-                        event.stopPropagation()
-                        setConfirmingArchiveThreadId(null)
-                        onToggleThreadPinned(thread.id)
-                      }}
-                    >
-                      <IconInline name="pin" />
-                    </SemanticButton>
-                    <SemanticButton
-                      type="button"
-                      className="app-thread-select"
-                      aria-current={isThreadActive ? 'page' : undefined}
-                      semantic={{
-                        id: `agentos.control.thread.${thread.id}.select`,
-                        role: 'button',
-                        label: t('omni.controls.threadSelect', { title: thread.title }),
-                        actions: ['press'],
-                        state: {
-                          active: isThreadActive,
-                          pinned: isPinned,
-                          running: isThreadRunning,
-                          threadId: thread.id,
-                          projectId: thread.projectId,
-                        },
-                        hint: { aliases: [thread.title] },
-                      }}
-                      onClick={() => {
-                        setConfirmingArchiveThreadId(null)
-                        onSelectThread(thread.id)
-                      }}
-                    >
-                      {depth>0&&<span className="family-branch" data-testid="child-thread" title={collaborationLabel('branch')} aria-hidden="true">↳</span>}
-                      <ThreadIdentity thread={thread} />
-                      <span className="app-thread-title">{thread.title}</span>
-                      {unreadThreads.has(thread.id) && (
-                        <span className="app-thread-completed-dot" data-testid="collaboration-unread"
-                          title={collaborationLabel('unread')} aria-label={collaborationLabel('unread')} />
-                      )}
-                      {isHomePluginThread || isTaskRunThread || isSkillRunThread ? (
-                        <IconInline name={isTaskRunThread ? 'play' : isSkillRunThread ? 'chip' : 'agent'} className="app-thread-purpose-icon" />
-                      ) : null}
-                    </SemanticButton>
-                    <div className="app-thread-trailing">
-                      {runState?.status === 'asking' ? (
-                        <span
-                          className="app-thread-ask-tag"
-                          title={t('sidebar.threadAsking')}
-                          aria-label={t('sidebar.threadAsking')}
-                        >
-                          {t('sidebar.threadAskingTag')}
-                        </span>
-                      ) : runState ? (
-                        <span
-                          className={`app-thread-running${runState.status === 'waiting' ? ' is-waiting' : ''}`}
-                          title={
-                            runState.status === 'waiting'
-                              ? t('sidebar.threadWaiting')
-                              : t('sidebar.threadRunning')
-                          }
-                          aria-label={
-                            runState.status === 'waiting'
-                              ? t('sidebar.threadWaiting')
-                              : t('sidebar.threadRunning')
-                          }
-                        />
-                      ) : showCompletionDot ? (
-                        <span
-                          className="app-thread-completed-dot"
-                          title={t('sidebar.threadCompleted')}
-                          aria-label={t('sidebar.threadCompleted')}
-                        />
-                      ) : (
-                        <span className="app-thread-time" aria-label={t('sidebar.lastChatAria', { time: timeLabel })}>
-                          {timeLabel}
-                        </span>
-                      )}
-                      <SemanticButton
-                        type="button"
-                        className={`app-thread-archive${isConfirming ? ' is-confirming' : ''}`}
-                        title={isConfirming ? t('sidebar.confirmArchive') : t('sidebar.archive')}
-                        aria-label={
-                          isConfirming
-                            ? t('sidebar.confirmArchiveAria', { title: thread.title })
-                            : t('sidebar.archiveAria', { title: thread.title })
-                        }
-                        semantic={{
-                          id: `agentos.control.thread.${thread.id}.archive`,
-                          role: 'button',
-                          label: isConfirming
-                            ? t('sidebar.confirmArchiveAria', { title: thread.title })
-                            : t('sidebar.archiveAria', { title: thread.title }),
-                          actions: ['press'],
-                          state: {
-                            confirming: isConfirming,
-                            active: isThreadActive,
-                            running: isThreadRunning,
-                            threadId: thread.id,
-                            projectId: thread.projectId,
-                          },
-                          hint: { aliases: [thread.title] },
-                        }}
-                        onClick={(event) => {
-                          event.stopPropagation()
-                          requestArchive(thread, 'button')
-                        }}
-                      >
-                        {isConfirming ? <span>{t('sidebar.confirm')}</span> : <IconInline name="trash" />}
-                      </SemanticButton>
-                    </div>
-                  </MultimodalGroup>
-                )
-              })}
-              {threadsListOverflow && !threadsListFullyExpanded ? (
-                <SemanticButton
-                  type="button"
-                  className="app-sidebar-expand-section"
-                  aria-label={t('sidebar.expandListShowAria', { section: t('sidebar.threadHistory') })}
-                  semantic={{
-                    id: `agentos.control.project.${project.id}.threads.expand`,
-                    role: 'button',
-                    label: t('sidebar.expandListShowAria', { section: t('sidebar.threadHistory') }),
-                    actions: ['press'],
-                    state: { projectId: project.id, expanded: false },
-                  }}
-                  onClick={() => {
-                    setConfirmingArchiveThreadId(null)
-                    setExpandedThreadListByProject((prev) => ({ ...prev, [project.id]: true }))
-                  }}
-                >
-                  {t('sidebar.expandListShow')}
-                </SemanticButton>
-              ) : null}
-              {threadsListOverflow && threadsListFullyExpanded ? (
-                <SemanticButton
-                  type="button"
-                  className="app-sidebar-expand-section"
-                  aria-label={t('sidebar.collapseListShowAria', { section: t('sidebar.threadHistory') })}
-                  semantic={{
-                    id: `agentos.control.project.${project.id}.threads.collapse`,
-                    role: 'button',
-                    label: t('sidebar.collapseListShowAria', { section: t('sidebar.threadHistory') }),
-                    actions: ['press'],
-                    state: { projectId: project.id, expanded: true },
-                  }}
-                  onClick={() => {
-                    setConfirmingArchiveThreadId(null)
-                    setExpandedThreadListByProject((prev) => ({ ...prev, [project.id]: false }))
-                  }}
-                >
-                  {t('sidebar.collapseListShow')}
-                </SemanticButton>
-              ) : null}
-            </div>
+            {renderThreadList(project)}
           </div>
         ) : null}
       </MultimodalGroup>
@@ -1210,33 +1284,7 @@ export function AppShellSidebar({
                   <IconInline name="back" />
                   <span>{t('sidebar.backToApp')}</span>
                 </SemanticButton>
-                <div className="app-sidebar-section-label">{t('sidebar.settingsSection')}</div>
-                {getSettingsSidebarNav().map((item) => (
-                  <SemanticButton
-                    key={item.id}
-                    type="button"
-                    disabled={item.disabled}
-                    title={item.disabled ? t('sidebar.notImplemented') : undefined}
-                    className={`app-nav-item${settingsCategory === item.id ? ' is-active' : ''}`}
-                    data-settings-category={item.id}
-                    semantic={{
-                      id: `agentos.control.settings.category.${item.id}`,
-                      role: 'button',
-                      label: t(item.labelKey),
-                      actions: ['press'],
-                      state: { active: settingsCategory === item.id, enabled: !item.disabled, category: item.id },
-                    }}
-                    onClick={() => {
-                      if (item.disabled) {
-                        return
-                      }
-                      onOpenSettingsCategory(item.id)
-                    }}
-                  >
-                    <IconInline name={item.icon} />
-                    <span>{t(item.labelKey)}</span>
-                  </SemanticButton>
-                ))}
+                <SettingsNavigation current={settingsCategory} onOpen={onOpenSettingsCategory} />
               </>
             ) : (
               <>
@@ -1295,10 +1343,10 @@ export function AppShellSidebar({
                     <IconInline name="weixin" /><span>{t('wx.title')}</span>
                   </button>}
                 </nav>
-                {(projects.length > 0 || (typeof window!=='undefined' && window.botProfiles)) && <section className="sidebar-action-group" aria-labelledby="sidebar-chats">
+                {(personalHome || projects.length > 0 || (typeof window!=='undefined' && window.botProfiles)) && <section className="sidebar-action-group" aria-labelledby="sidebar-chats">
                   <h2 className="app-sidebar-section-label" id="sidebar-chats">{t('sidebar.chatsSection')}</h2>
                   <div className="sidebar-action-pair">
-                    {projects.length > 0 && <SemanticButton
+                    {(personalHome || projects.length > 0) && <SemanticButton
                       type="button"
                       className="app-sidebar-new-thread"
                       id="btn-sidebar-new-thread"
@@ -1311,7 +1359,7 @@ export function AppShellSidebar({
                         hint: { aliases: semanticAliases(t, 'omni.aliases.newThread') },
                       }}
                       title={currentProject && !allowsChat(currentProject) ? t('sidebar.chatDisabled') : currentProject ? t('sidebar.newThreadInProjectAria', { name: currentProject.name }) : t('sidebar.newThread')}
-                      onClick={() => currentProject?.space?.home?.enabled ? onNewProjectChat(activeProjectId) : onSelectProject(activeProjectId)}
+                      onClick={() => currentProject?.space?.home?.enabled ? onNewProjectChat(activeProjectId) : onSelectProject(currentProject?.id ?? personalHome?.id ?? activeProjectId)}
                     >
                       <IconInline name="message" />
                       <span>{t('sidebar.newThread')}</span>
@@ -1320,12 +1368,23 @@ export function AppShellSidebar({
                   </div>
                 </section>}
                 <div className="app-project-list">
+                  {personalRecovery}
+                  {personalHome && <section className="sidebar-personal" aria-label={t('chat.personalTitle')}>
+                    <SemanticButton type="button" className="app-sidebar-section-heading personal-chat-link"
+                      data-testid="personal-chat" aria-current={activeViewId === 'home' && !recent && activeProjectId === personalHome.id && !activeThreadId ? 'page' : undefined}
+                      semantic={{ id: 'agentos.control.sidebar.personalChat', role: 'button', label: t('chat.personalTitle'), actions: ['press'] }}
+                      onClick={() => onSelectProject(personalHome.id)}>
+                      <span className="app-sidebar-section-label">{t('chat.personalTitle')}</span>
+                      <Plus size={15} strokeWidth={1.8} aria-hidden="true" />
+                    </SemanticButton>
+                    {renderThreadList({ ...personalHome, name: t('chat.personalTitle') })}
+                  </section>}
                   {(homePages.size > 0 || (onOpenPage && visiblePages.length > 0)) && <section className="sidebar-pages">
                     <h2 className="app-sidebar-section-label">{locale === 'en' ? 'Pages' : '页面'}</h2>
                     {onOpenPage && visiblePages.map(({ page, owner }) => {
                       const en = locale === 'en'
                       return <PageRow key={page.key} page={page} active={pageTarget} en={en}
-                        title={owner.name + ' · ' + page.root} open={onOpenPage}
+                        title={owner.name + ' · ' + page.root} open={onOpenPage} ownerName={owner.name} onDetails={() => onProjectSettings(owner)}
                         onMenu={(event, { rename, reset }) => {
                           event.preventDefault()
                           event.stopPropagation()

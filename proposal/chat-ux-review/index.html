@@ -1,0 +1,211 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>下一条消息发给谁？ · AgentOS 聊天体验复盘</title>
+<style>
+:root{--paper:#f8f8f5;--fg:#1b2726;--muted:#53625f;--line:#d9ded9;--ink:#006451;--mint:#e0f0e9;--rust:#994829}
+*{box-sizing:border-box}
+body{margin:auto;max-width:1550px;padding:0 clamp(18px,4.3vw,72px);background:var(--paper);font:16px/1.7 -apple-system,BlinkMacSystemFont,"PingFang SC",system-ui,sans-serif;color:var(--fg)}
+a{color:inherit;text-underline-offset:.3em}
+button{appearance:none;font:inherit;color:inherit;cursor:pointer;border:0;background:none}
+:focus-visible{outline:3px solid #2988d3;outline-offset:3px}
+.brand{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:22px 0;border-bottom:1px solid var(--line);font-size:13px;color:var(--muted)}
+.brand b{font:600 15px ui-monospace,monospace;color:var(--fg)}
+.brand b:before{content:"";display:inline-block;width:10px;height:10px;border-radius:50%;background:var(--ink);margin-right:10px}
+.intro{display:grid;grid-template-columns:1.25fr 1fr;gap:5vw;align-items:center;padding:3vw 0}
+h1,h2,h3,p{margin:0}
+h1{font-size:clamp(32px,3.65vw,58px);line-height:1.24;font-weight:650;letter-spacing:-.04em}
+h1 span{color:var(--ink)}
+.intro p{color:var(--muted);max-width:39em;font-size:clamp(15px,1.2vw,19px)}
+nav{display:flex;align-items:center;flex-wrap:wrap;gap:8px 18px;border-bottom:1px solid var(--line);padding-bottom:16px}
+nav a{font-size:14px;color:var(--muted);text-decoration:none}
+nav a:hover,nav a[aria-current]{color:var(--ink);text-decoration:underline;font-weight:600}
+nav a:last-child{margin-left:auto}
+article{display:grid;grid-template-columns:minmax(240px,27%) minmax(0,1fr);gap:clamp(20px,3.3vw,60px);padding:28px 0 35px;border-bottom:1px solid var(--line)}
+#number{font:500 14px ui-monospace,monospace;color:var(--ink);letter-spacing:.03em}
+h2{font-size:clamp(22px,2vw,32px);font-weight:630;line-height:1.4;letter-spacing:-.02em;margin:12px 0 19px}
+.copy p{font-size:15px;line-height:1.76;color:var(--muted);margin:4px 0 19px;overflow-wrap:anywhere}
+h3{font-size:14px;font-weight:650;color:var(--ink)}
+h3.was{color:var(--rust)}
+#observation{border-top:1px solid var(--line);padding:14px 0 0;font-size:14px}
+figure{margin:0;min-width:0}
+#tabs,.turn,.tools{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.tools{justify-content:space-between;margin-bottom:10px}
+#tabs button,.turn button,#enlarge,dialog button{font-size:14px;border-radius:7px;padding:5px 11px;border:1px solid var(--line);background:#fff}
+#tabs button[aria-pressed=true]{background:var(--ink);color:white;border-color:var(--ink)}
+.turn{justify-content:space-between;margin-top:20px}
+.turn button:hover,#enlarge:hover,#tabs button:hover:not([aria-pressed=true]){background:var(--mint)}
+#enlarge{color:var(--muted);border-color:transparent;background:none}
+#open{display:block;border-radius:12px;overflow:hidden;border:1px solid #d5d9d6;box-shadow:0 10px 22px #1f343308;width:100%;padding:0;cursor:zoom-in}
+img{width:100%;height:auto;display:block;background:#eeefeb}
+img.dark{background:#252525}
+figcaption{font-size:14px;margin-top:13px;color:var(--muted)}
+#checks{display:grid;grid-template-columns:27% auto;gap:3.3vw;padding:32px 0 16px}
+#checks h2{margin:0}
+#checks p{max-width:69em;margin-bottom:12px;font-size:15px;color:var(--muted)}
+#checks b{color:var(--fg)}
+code{font:13px/1.55 ui-monospace,monospace;overflow-wrap:anywhere}
+footer{font-size:13px;color:var(--muted);padding-bottom:36px}
+dialog{border:none;border-radius:12px;padding:0;max-width:98vw;width:fit-content;max-height:96dvh;overflow:auto}
+dialog::backdrop{background:#0c1717dc}
+dialog div{position:sticky;top:0;left:0;display:flex;justify-content:space-between;align-items:center;padding:8px 12px;background:#fff;gap:15px;color:var(--fg)}
+dialog img{width:auto;max-width:96vw;max-height:calc(95dvh - 58px);cursor:zoom-in}
+dialog img.zoom{max-width:none;max-height:none;cursor:zoom-out}
+@media(max-width:920px){.intro,article,#checks{display:block}.intro{padding:27px 0}.intro p{margin-top:15px}article{padding-top:18px}.copy p{margin-bottom:12px}.turn{margin:16px 0}.brand{flex-wrap:wrap}#enlarge{padding:3px}nav{gap:6px 15px}nav a:last-child{margin:0}#checks h2{margin-bottom:16px}h2{margin:8px 0 15px}}
+</style>
+<header>
+<div class="brand"><b>AgentOS</b><span>聊天体验复盘　/　2026.12.31　/　开发自检</span></div>
+<div class="intro">
+<h1>下一条消息，<span>发给谁？</span></h1>
+<p>用一次「周五读书会」走过群聊、私聊和项目对话。把当前对象、发送后果和找回路径放到操作附近。模型、用量和共享细节可以按需展开。</p>
+</div>
+<nav id="steps" aria-label="走查场景"></nav>
+</header>
+<main>
+<article>
+<div class="copy" aria-live="polite">
+<span id="number"></span>
+<h2 id="question"></h2>
+<h3 class="was">原来的卡点</h3><p id="problem"></p>
+<h3>改动</h3><p id="solution"></p>
+<p id="observation"></p>
+<div class="turn"><button id="prev">← 上一处</button><button id="next">下一处 →</button></div>
+</div>
+<figure>
+<div class="tools"><div id="tabs" role="group" aria-label="切换截图"></div><button id="enlarge">放大查看 ↗</button></div>
+<button id="open" aria-label="放大当前截图"><img id="shot" alt=""></button>
+<figcaption id="caption" aria-live="polite"></figcaption>
+</figure>
+</article>
+<section id="checks">
+<h2>证据与边界</h2>
+<div>
+<p><b>走查方式</b>　用隔离数据打开 macOS 上的 Electron 主窗口，先走原版，再用相同的两位 Bot 和读书会话题复走。截图保留原始窗口内容，页面给透明侧栏加了中性底色。用键盘左右键切换场景，点图可放大。</p>
+<p><b>判断依据</b>　界面用于检查提示、布局和跳转。实际调用对象、重复提交和草稿保留另由窗口回归检查。可在构建后运行 <code>node scripts/verify-bot-profiles.cjs --chat-ux</code>、<code>node scripts/verify-bot-profiles.cjs --first-use</code> 和 <code>node scripts/verify-bot-profiles.cjs --empty-home</code>。</p>
+<p><b>自检范围</b>　150 项相关自动化测试通过。窗口测试覆盖建群、点名、停止、回执丢失、重试、编辑、重新邀请、私聊命令和窄屏布局。故障场景沿用原有恢复机制，截图记录的是本轮复测结果。</p>
+<p><b>未覆盖</b>　这是基于界面行为的启发式评审。人物、对话和模型回复均为本地模拟，未招募新手参与，也未评估线上模型回答质量、真实计费或提交正式验收。同期开发中的个人聊天首屏与首次连接流程另行验收。</p>
+</div>
+</section>
+</main>
+<footer>AgentOS　·　桌面窗口原图　·　主流程 1280 × 850，窄窗口 940 × 700，异常恢复 1100 × 720</footer>
+<dialog id="viewer" aria-label="查看窗口截图"><div><span id="title"></span><button id="close">关闭　Esc</button></div><img id="large" alt=""></dialog>
+<script>
+const cases = [
+['target','点名','我只想问小满，别人会回答吗？',
+'输入「@小满」后再点「问大家」，按钮看起来能用，实际仍只询问小满。用户很难判断哪一种选择生效。群里只有一人作答，也容易被误解成私聊。',
+'输入框上方直接写出「下一条询问 · 小满」。文字点名生效时，暂时禁用会冲突的选人按钮，提示先修改文字。需要例外时仍可切到「只问主持」。',
+'实测先选全员，再输入 @小满。离线调用记录只新增一次小满的回复。群内点名仍属于公开讨论。',
+[['改前','target-before','点名后「问大家」仍可按，按下后没有解释。'],['改后','target-after','看输入框上方。黑底名字与「下一条询问」一致，旁边说明如何更换对象。'],['默认收件人','history-after','没有点名或手动选人时，直接发送由主持回答。'],['原历史群聊','history-before','旧界面只介绍如何选人，历史发言上还有「共享至第 0 条」。']]],
+['group','新建群聊','为什么还不能发起讨论？',
+'新建群聊先问项目和主持模型。只选一个人时，发起按钮变灰，需要自己回头找还缺什么。',
+'先选择两到三位成员，写下共同问题，再确认保存位置。按钮旁的提示随当前缺项变化。开始前会列出受邀姓名、记录去向，并说明私聊和 Bot 记忆不随群聊共享。',
+'走查时依次选择小满和阿策。只选一位会提示再选，选够两位后提示写问题。配置无效时会展开主持设置。',
+[['改前','group-before','原表单先让新手理解项目和主持模型。'],['改后','group-after','参与者和问题排在保存位置之前，主持模型默认折叠。'],['只选一位','one-after','发起按钮上方提示「请再选一位成员」。'],['原发送前','ready-before','发起按钮可用，但需要从表单逐项核对。'],['现在发送前','ready-after','底部显示「将邀请小满、阿策，记录保存在『Studio』」。']]],
+['draft','找回草稿','关掉之后，从哪里继续？',
+'点了「暂存并关闭」，侧栏却仍写「新建群聊」。用户只能冒着覆盖草稿的顾虑再点一次。',
+'在当前窗口暂存后，侧栏和 Bot 菜单改为「继续群聊草稿」。重新打开仍能逐项检查参与者、问题和项目。放弃草稿需要再次确认。',
+'重开时两位成员和原问题都在，发起前模型调用数为零。这里说的是当前窗口内的暂存，不承诺退出应用后恢复建群表单。',
+[['改前','draft-before','左上方的聊天入口仍叫「新建群聊」。'],['改后','draft-after','左上方显示「继续群聊草稿」。'],['重新打开','ready-after','选人和话题保留，可继续修改。']]],
+['waiting','等待回复','现在轮到谁？追问会打断吗？',
+'等待时出现调用次数和 Token 预算，但新手更想知道有没有人正在处理、现在发送会发生什么。',
+'先显示正在等谁，标明「发送新消息会中断当前讨论」。若已经写了追问，另列下一条的对象。仅在需要时展开用量、共享范围和追问上限。',
+'窗口测试在小满回复期间选择只问主持，再按「停止讨论」。未发的文字仍在输入框。调整预算和追问次数后按「取消」，重新打开也恢复了两个原值。',
+[['改前','waiting-before','首轮刚开始时，输入区显示调用次数和预算。'],['改后','waiting-after','主持处理时展示等待对象和中断后果。'],['准备打断','interrupt','第一条状态指向当前回复者小满，后面是下一条「只问主持」。'],['管理讨论','options-after','常用的选人功能在前，用量与追问次数可以展开。']]],
+['result','读总结','哪条是个人意见，哪条是结论？',
+'多位 Bot 连续发言时，模型、共享条数和 Token 在每个名字旁重复出现。主持的分工和总结混在几条相似的消息里。',
+'把头像、姓名、分工和回答放到正文前，突出「主持总结」。模型、共享进度、用量仍在每条发言的详情里。没有已共享内容时不展示「共享至第 0 条」。',
+'首轮调用记录为一次分工、两位成员回答、一次汇总。展开总结详情后能看到该次用量。回答顺序可能随各成员完成时间变化。',
+[['改前','result-before','对照各条消息的发言者行，技术信息占据大量空间。'],['改后','result-after','从上到下可辨认主持分工、两位成员的回答和主持总结。'],['回到群聊','return-after','切到私聊和项目对话后再回来，未发送的 @小满 追问和对象仍在。'],['原有草稿行为','return-before','切换会话后保留文字是原有行为，本轮复查了它与新提示是否一致。']]],
+['private','开始私聊','我点的是私聊，还是关联的群聊？',
+'第一次展开一个没有私聊记录的 Bot，下面可能只有关联的项目对话。真正的新建入口是旁边的小加号，第一次使用容易点错。',
+'在没有私聊历史时补上「开始私聊」。进入后显示对方名字、之后在哪里找回，输入框也写明发给谁。私聊回复下收起了无法执行的「分叉对话」。',
+'本次展开阿策后，从新入口创建私聊并得到模拟回复。窗口回归还检查了私聊没有分叉按钮，项目对话仍保留该按钮。',
+[['改前','entry-before','展开阿策，看左栏 Bot 名字下方的可选项。'],['改后','entry-after','直接点「开始私聊」，无需猜测加号的含义。'],['原私聊首屏','private-before','原来只有「独立私聊」和通用输入提示。'],['私聊首屏','private-after','当前对象是阿策，之后可从「我的 Bot」找回。'],['原回复','reply-before','消息操作在悬停时出现，分叉动作另通过窗口控件检查。'],['现在的回复','reply-after','这里仍属于阿策的独立私聊。']]],
+['new','对话去向','和阿策重新聊，为什么跳到了项目？',
+'在独立私聊里用 /new，原窗口跳到 Studio 项目下的通用助手。用户若继续说下去，下一条就会发到不同的上下文。',
+'私聊里的 /new 明确写着「和当前 Bot 新建私聊」，并从当前 Bot 创建。普通群聊不展示项目专属的子对话操作。无关联项目时也不再提供项目文件搜索，可直接加附件。',
+'复走同一条命令，标题从「阿策 · 原问题」变成「阿策 · 新对话」。窗口回归检查了新对话归属、旧草稿不残留命令，且没有新增模型调用。',
+[['改前','new-before','执行同一命令，原版跳到 Studio · 新对话，输入区变为通用助手。'],['改后','new-after','执行后仍是阿策 · 新对话，显示独立私聊。'],['命令提示','private-command','命令菜单明确说明会与当前 Bot 新建私聊。'],['私聊菜单','private-menu','保留直接添加附件，隐藏不可用的项目文件搜索。'],['普通群聊','ordinary','从无项目的账户创建。未选择主持模型时，由用户先选择，再开始讨论。'],['普通群菜单','ordinary-menu','普通群聊不再展示项目专属的子对话和文件搜索。']]],
+['project','普通聊天','我的问题会存在哪里，按回车发出去了吗？',
+'项目空白页没有解释记录去向。回复进行中再按回车，或添加附件失败时，用户也很难确定消息到底有没有发出去。',
+'在项目首屏说明保存位置、Enter 发送和 Shift + Enter 换行。输入框示意可以直接提问或点加号添加文件。忙碌和附件失败提示显示在输入区附近。',
+'项目首屏在 Studio 实测。等待中的回车另用私聊复测，输入框保留「这条先不要发」，没有产生第二次调用。附件失败和停止失败分支做了代码级检查，未逐项注入故障。',
+[['改前','new-before','同一个 Studio 空白页，只有通用的输入提示。'],['改后','project-after','标题下是记录去向和键盘操作，输入框说明怎样添加文件。'],['忙碌时回车','busy-draft','私聊复测。输入框下明确说这条消息还没发出，仍可继续编辑。']]],
+['recovery','异常恢复','配置失效或没收到回执，要重来吗？',
+'主持模型不可用、成员变动和发送结果不确定，都可能让「发起讨论」停住。盲目重试有重复讨论或改变参与人的风险。',
+'把缺项提示与发起条件放在一起，保留已有的配置、成员确认和原样重试流程。名单变化要求核对，回执不确定时说明原样重试和修改后再发的区别。',
+'这组是故障场景回归。模拟主持账号不可用、三人中一人失效、提交成功但回执丢失。原样重试未重复发起，改动名单后另开讨论。',
+[['主持不可用','moderator','原问题和两位成员保留，可以从主持模型区域恢复设置。'],['成员变动','roster','成员从三位变为两位，须重新确认才可发起。'],['核对并重试','retry','按钮和提示相邻，说明两种重试的不同后果。']]],
+['narrow','窄屏与深色','窗口缩小时，我还能看清和点对吗？',
+'复查时发现「回到底部」固定在距底部 180 像素的位置。输入区折行后，箭头会盖住选人操作。深色模式下被点名成员的名字还会变成白底浅字。',
+'让箭头跟随消息区域的下边界，给输入框留出实际高度。选中成员使用随主题切换的按钮前景和背景色。',
+'把窗口缩至 940 × 700，滚到顶部显示箭头。回归脚本核对箭头底边在成员区上方，并在切换深色后检查选中项的文字和背景。',
+[['复查发现','narrow-before','这是第一轮改动后的复查图。向下箭头进入了「问大家」所在行。'],['修复后','narrow','相同窗口尺寸，箭头现在位于聊天记录内。'],['原深色','dark-before','复查时选中成员的文字与底色太接近。'],['深色修复后','dark','「小满」在选中状态也可以辨认。']]]
+]
+const by = id => document.getElementById(id)
+const shot = by('shot'), viewer=by('viewer'), large=by('large')
+let current=0
+const pad=n=>String(n).padStart(2,'0')
+const links=cases.map(([key,name],i)=>{
+  const a=document.createElement('a')
+  a.href='#'+key
+  a.textContent=pad(i+1)+' '+name
+  by('steps').append(a)
+  return a
+})
+const report=document.createElement('a')
+report.href='#checks'
+report.textContent='证据与边界 ↓'
+by('steps').append(report)
+function render(){
+  if(location.hash==='#checks') return
+  current=Math.max(0,cases.findIndex(row=>row[0]===location.hash.slice(1)))
+  const [key,name,question,problem,solution,observation,screens]=cases[current]
+  links.forEach((a,i)=>i===current?a.setAttribute('aria-current','step'):a.removeAttribute('aria-current'))
+  const issue=key==='recovery'?'恢复流程复测':key==='narrow'?'复查时发现'
+    : ['new','target'].includes(key)?'改前未达预期':'改前有阻力'
+  by('number').textContent=pad(current+1)+' / '+cases.length+'　'+issue
+  Object.entries({question,problem,solution,observation}).forEach(([k,v])=>by(k).textContent=v)
+  by('tabs').replaceChildren()
+  function select(i){
+    const [label,file,caption]=screens[i]
+    shot.src='screens/'+file+'.png'
+    shot.alt=name+' · '+label+'。'+caption
+    shot.className=file.startsWith('dark')?'dark':''
+    by('caption').textContent=caption
+    Array.from(by('tabs').children).forEach((el,j)=>el.setAttribute('aria-pressed',String(i===j)))
+  }
+  screens.forEach(([label],i)=>{
+    const b=document.createElement('button')
+    b.textContent=label
+    b.onclick=()=>select(i)
+    by('tabs').append(b)
+  })
+  select(key==='recovery'?0:1)
+}
+function move(step){
+  location.hash=cases[(current+step+cases.length)%cases.length][0]
+  window.scrollTo(0,0)
+}
+by('prev').onclick=()=>move(-1)
+by('next').onclick=()=>move(1)
+by('enlarge').onclick=by('open').onclick=()=>{
+  large.src=shot.src
+  large.alt=shot.alt
+  large.className=shot.className
+  by('title').textContent=cases[current][1]+' · 点击图片切换原始大小'
+  viewer.showModal()
+  viewer.scrollTo(0,0)
+}
+large.onclick=()=>large.classList.toggle('zoom')
+by('close').onclick=()=>viewer.close()
+window.addEventListener('hashchange',render)
+document.addEventListener('keydown',event=>{
+  if(viewer.open || event.altKey || event.metaKey || event.ctrlKey)return
+  if(event.key==='ArrowRight')move(1)
+  if(event.key==='ArrowLeft')move(-1)
+})
+render()
+</script>
+</html>

@@ -10,6 +10,7 @@ export function GeminiLiveSettings() {
   const { t } = useI18n()
   const [status, setStatus] = useState<LiveKeyStatus>()
   const field = useRef<HTMLInputElement>(null)
+  const [hasInput, setHasInput] = useState(false)
   const [busy, setBusy] = useState(false)
   const [removing, setRemoving] = useState(false)
   const [feedback, setFeedback] = useState('')
@@ -34,6 +35,7 @@ export function GeminiLiveSettings() {
       setStatus(next)
       if (!next.error) {
         if (field.current) field.current.value = ''
+        setHasInput(false)
         setFeedback(remove ? 'removed' : 'saved')
         setRemoving(false)
       }
@@ -57,9 +59,9 @@ export function GeminiLiveSettings() {
             ref={field} autoComplete="off" spellCheck={false} maxLength={512} aria-describedby="live-key-help"
             data-mm-label="Gemini Live API Key" data-mm-sensitive="true" disabled={busy || removing}
             placeholder={t(status?.configured ? 'live.replace' : 'live.placeholder')}
-            onChange={() => { setFeedback(''); if (status?.error) setStatus({ configured: status.configured }) }} />
+            onChange={event => { setHasInput(!!event.currentTarget.value.trim()); setFeedback(''); if (status?.error) setStatus({ configured: status.configured }) }} />
           {!removing && <button className="btn btn-primary" type="submit" data-mm-sensitive="true" data-mm-label={t('live.save')}
-            data-testid="gemini-live-save" disabled={!status || busy}>{t('live.save')}</button>}
+            data-testid="gemini-live-save" disabled={!status || busy || !hasInput}>{t('live.save')}</button>}
           {status?.configured && <button type="button" className="btn btn-ghost" disabled={busy} data-mm-sensitive="true"
             data-mm-label={t('live.remove')} data-testid="gemini-live-remove"
             onClick={() => { setRemoving(!removing); setFeedback('') }}>{t(removing ? 'live.cancel' : 'live.remove')}</button>}

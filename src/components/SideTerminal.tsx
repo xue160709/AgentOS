@@ -1,3 +1,4 @@
+import { one, sameName, useVoiceState, useWorkspaceVoice, voiceEdit } from '../multimodal/workspace-voice'
 import { FileActions } from './WorkspaceFileActions'
 import { useEffect, useRef, useState } from 'react'
 import { Terminal } from '@xterm/xterm'
@@ -24,6 +25,31 @@ export default function SideTerminal({
   const instance = useRef<Terminal | null>(null)
   const [exit, setExit] = useState<string>()
   const [attempt, retry] = useState(0)
+  const [started, setStarted] = useState('')
+  const changeFolder = (next: string) => {
+    choose(next)
+    setExit(undefined)
+    setUsed(false)
+  }
+  const restart = () => {
+    setExit(undefined)
+    setUsed(false)
+    retry(n => n + 1)
+  }
+  const version = JSON.stringify([project, attempt, folder])
+  const state = useVoiceState({ exit, started, folder, attempt })
+  useWorkspaceVoice(visible && window.sideTerminal && [version, exit, used, started], {
+    terminalRoot: ([name]) => {
+      if (folders.length < 2 || (used && !exit)) return
+      const next = one(folders, f => sameName(f.name, name) || sameName(folderLabel(f, folders), name))
+      if (!next || next.id === folder) return
+      return voiceEdit([version, next.id], () => changeFolder(next.id),
+        () => !state.current.exit && state.current.started === JSON.stringify([project, attempt, next.id]), next.name)
+    },
+    restartTerminal: () => !!exit && voiceEdit(version, restart,
+      () => !state.current.exit && state.current.started === JSON.stringify([project, attempt + 1, folder]),
+      folders.find(f => f.id === folder)?.name),
+  }, host)
   useEffect(() => {
     const el = host.current!
     const bridge = window.sideTerminal
@@ -58,7 +84,8 @@ export default function SideTerminal({
     const failed = () => {
       if (running) stop('!')
     }
-    void bridge.send({ kind: 'start', id, project, folder, cols: term.cols, rows: term.rows }).catch(failed)
+    void bridge.send({ kind: 'start', id, project, folder, cols: term.cols, rows: term.rows })
+      .then(() => { if (running) setStarted(version) }).catch(failed)
     term.onData((data) => {
       if (running) setUsed(true)
       if (running) void bridge.send({ kind: 'input', id, data }).catch(failed)
@@ -83,7 +110,7 @@ export default function SideTerminal({
   }, [visible, attempt, folder])
   const directory = folders.find((f) => f.id === folder)?.path ?? folders[0]?.path
   return (
-    <div className="side-terminal" onKeyDown={(event) => event.stopPropagation()}>
+    <div className="side-terminal" data-started={!exit && started === version || undefined} onKeyDown={(event) => event.stopPropagation()}>
       <div className="terminal-host" ref={host} />
       {folders.length > 1 && (!used || exit) && (
         <div className="terminal-directory" data-workspace-path={directory} data-directory="true">
@@ -94,11 +121,7 @@ export default function SideTerminal({
             value={folder ?? folders[0].id}
             aria-label={locale === 'zh' ? '启动目录' : 'Start in'}
             title={directory}
-            onChange={(e) => {
-              choose(e.target.value)
-              setExit(undefined)
-              setUsed(false)
-            }}
+            onChange={(e) => changeFolder(e.target.value)}
           >
             {folders.map((f) => (
               <option key={f.id} value={f.id} title={f.path}>
@@ -118,11 +141,7 @@ export default function SideTerminal({
             : (locale === 'zh' ? '终端已退出 ' : 'Exited ') + exit}
           <button
             data-mm-label={locale === 'zh' ? '重新启动终端' : 'Restart terminal'}
-            onClick={() => {
-              setExit(undefined)
-              setUsed(false)
-              retry((n) => n + 1)
-            }}
+            onClick={restart}
           >
             {locale === 'zh' ? '重新启动' : 'Restart'}
           </button>

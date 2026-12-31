@@ -124,3 +124,61 @@ test('route replacement while staging a failed save does not retire a request tw
   assert.deepEqual(h.ended,[['r1','cancelled']])
   assert.equal(h.core.hasActiveRun('project','p','t'),false)
 })
+
+test('a transient read error does not drop the first delta or the real assistant id', async () => {
+  let state={items:[]}, attempts=0
+  const h=fixture({
+    readThread(){
+      if (++attempts===1) throw Error('temporary read failure')
+      return {chatState:state}
+    },
+    async saveThreadChatState(_p,_t,next){ state=next;return true },
+  })
+  await h.core.submit(route,{},'pending')
+  h.core.publish({type:'assistant_delta',requestId:'r1',messageId:'actual',text:'first '})
+  h.core.publish({type:'assistant_delta',requestId:'r1',messageId:'actual',text:'second'})
+  h.core.publish({type:'result',requestId:'r1',result:'first second',sessionId:'s'})
+  await h.core.idle()
+  assert.deepEqual(state.items.map(x=>[x.id,x.content]),[['actual','first second']])
+  assert.equal(h.core.projectRun('p','t','r1').messageId,'actual')
+  assert.deepEqual(h.ended,[['r1','succeeded']])
+})
+
+test('a failed streaming write is folded into the terminal save without another failing read', async () => {
+  let reads=0, saved
+  const h=fixture({
+    readThread(){
+      if (++reads>1) throw Error('projection unavailable')
+      return {chatState:{items:[]}}
+    },
+    async saveThreadChatState(_p,_t,state,_time,{durable}){
+      if (!durable) throw Error('stage failed')
+      saved=state
+      return true
+    },
+  })
+  await h.core.submit(route,{},'pending')
+  h.core.publish({type:'assistant_delta',requestId:'r1',messageId:'actual',text:'kept'})
+  h.core.publish({type:'result',requestId:'r1',result:'kept',sessionId:'s'})
+  await h.core.idle()
+  assert.deepEqual(h.ended,[['r1','succeeded']])
+  assert.equal(saved.items[0].content,'kept')
+  assert.equal(saved.items[0].id,'actual')
+  assert.equal(reads,1)
+})
+
+test('a persistently unreadable thread stops the run, releases its prompt and cannot claim success', async () => {
+  let blocked=true
+  const h=fixture({readThread(){if (blocked) throw Error('unavailable');return {chatState:{items:[]}}}})
+  await h.core.submit(route,{},'pending')
+  h.core.publish({...question,requestId:'r1'})
+  h.core.publish({type:'assistant_delta',requestId:'r1',messageId:'actual',text:'part'})
+  await h.core.idle()
+  blocked=false
+  h.core.publish({type:'result',requestId:'r1',result:'part',sessionId:'s'})
+  await h.core.idle()
+  assert.deepEqual(h.ended,[['r1','failed']])
+  assert.deepEqual(h.cancelled,['r1'])
+  assert.deepEqual(h.resolved,[['r1','prompt']])
+  assert.equal(h.core.projectRun('p','t','r1').error.code,'chat-save-failed')
+})

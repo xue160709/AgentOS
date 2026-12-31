@@ -554,6 +554,8 @@ export type HomePluginRunItem = {
 
 /** Home Plugin 运行选项 / Home Plugin run options */
 export type HomePluginRunOptions = {
+  /** 指定卡片时仅运行该卡的读取器。省略时刷新全组。 */
+  onlySlug?: string
   /** 渲染层已持有的输出 hash；相同时主进程返回 unchanged / Renderer-held hash; returns unchanged when equal */
   knownOutputHash?: string
   /** 多插件模式下按 slug 传入已知 hash / Per-plugin known hashes for multi-plugin mode */

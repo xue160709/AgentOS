@@ -1,0 +1,265 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="change-status" content="verified"><meta name="change-revision" content="1"><meta name="change-stage" content="完成">
+<title>新手第一次打开设置 · AgentOS 体验走查</title>
+<style>*{box-sizing:border-box}html{font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif;-webkit-font-smoothing:antialiased;scroll-behavior:smooth;color-scheme:light}body{margin:0;background:#f9f8f5;color:#1c2928;line-height:1.7}a{color:#12614f;text-underline-offset:4px}button{font:inherit;cursor:pointer;color:inherit}button:focus-visible,a:focus-visible{outline:3px solid #12765f;outline-offset:3px}header,main,footer{max-width:1350px;padding-inline:clamp(18px,4vw,68px);margin:auto}header{display:flex;align-items:center;justify-content:space-between;gap:18px;padding-block:25px;border-bottom:1px solid #d6dbd6;font-size:13px;letter-spacing:.02em}header b{font-size:17px;letter-spacing:-.04em}header b em{font-weight:400;font-style:normal;color:#687770;margin-left:10px;letter-spacing:0;font-size:13px}.meta{font-variant-numeric:tabular-nums;color:#63716b}h1,h2,h3,p,figure{margin:0}h1{font-size:clamp(29px,4vw,48px);line-height:1.25;letter-spacing:-.04em;font-weight:650;margin-bottom:16px}h2{font-size:clamp(19px,2vw,24px);font-weight:620;letter-spacing:-.02em;line-height:1.4}h3{font-size:18px;line-height:1.45;font-weight:600}.hero{padding-block:clamp(30px,4vw,55px) 25px;max-width:1040px}.hero p{color:#42534b;max-width:56em;font-size:16px}.signoff{display:flex;gap:12px;align-items:center;flex-wrap:wrap;font-size:14px;padding:13px 17px;background:#e7f1ec;border-radius:10px;border:1px solid #c8dfd3;color:#164e40}.signoff h2{font-size:14px;white-space:nowrap}.signoff p{flex:1 1 270px}.signoff a{font-weight:500}.issues{padding-block:26px 32px}.issues h2{font-size:16px;margin-bottom:12px}.cols{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:clamp(16px,3vw,42px)}.cols article{border-top:1px solid #d5dad5;padding-top:14px}.cols h3{font-size:16px}.cols p{margin-top:6px;font-size:14px;color:#52625c}.evidence{margin-top:10px}.section-head{display:flex;gap:12px;align-items:baseline;justify-content:space-between;flex-wrap:wrap;margin-bottom:18px}.section-head p{font-size:13px;color:#5e7069}.lab{display:grid;grid-template-columns:minmax(175px,213px) minmax(0,1fr);gap:24px;align-items:start}.rail{display:grid;gap:5px}.rail button{font-size:14px;display:flex;align-items:center;background:none;gap:12px;border:0;text-align:left;padding:9px 13px;border-radius:8px;white-space:nowrap}.rail span{font-size:11px;letter-spacing:.03em;opacity:.72;font-variant-numeric:tabular-nums}.rail button:hover{background:#e7ece6}.rail button[aria-pressed=true]{background:#164f43;color:#fff;font-weight:550}.viewer{border:1px solid #d7dcd7;background:#fff;padding:clamp(12px,2vw,22px);border-radius:16px;min-width:0}.v-head{display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap}.tabs{display:flex;gap:2px;padding:3px;background:#eef1ee;border-radius:9px}.tabs button{background:none;border:1px solid transparent;border-radius:7px;font-size:13px;line-height:1.6;padding:4px 16px}.tabs button[aria-pressed=true]{background:#fff;color:#154f42;border-color:#d8dfd9;box-shadow:0 1px 2px #18342512;font-weight:600}#why{font-size:14px;margin:10px 0 16px;color:#40514a;min-height:1.7em}#shot{display:block;position:relative;overflow:hidden;border-radius:8px;line-height:0;border:1px solid #e2e6e3;background:#f5f5f5;cursor:zoom-in}#screen{display:block;width:100%;height:auto}figcaption{display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;font-size:12px;margin-top:12px;color:#63736e}figcaption a{white-space:nowrap}.board{padding-block:44px 34px}.board h2,.scope h2{margin:0 0 16px}.traces{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:13px;margin-top:20px}.traces a{display:block;border:1px solid #d6dcd6;background:white;color:#21362e;border-radius:12px;overflow:hidden;text-decoration:none}.traces a:hover{border-color:#33836b}.traces img{display:block;width:100%;height:auto;aspect-ratio:16/10;object-fit:contain;background:#edece8;border-bottom:1px solid #e0e4df}.traces span{display:block;font-size:13px;padding:9px 13px}.board>p,.scope p{color:#47564f;font-size:15px;max-width:66em;margin:10px 0}.caption-links{display:flex;flex-wrap:wrap;gap:8px 18px;margin:20px 0;font-size:14px}.scope{border-top:1px solid #d5dad5;padding-block:30px 42px}.scope p+p{margin-top:10px}footer{padding-block:20px 44px;border-top:1px solid #d5dad5;color:#62736d;font-size:12px;overflow-wrap:anywhere}footer nav{display:flex;gap:17px;flex-wrap:wrap;font-size:14px;margin-bottom:16px}dialog{width:min(96vw,1480px);max-width:96vw;max-height:96vh;border:0;padding:14px;background:#fff;border-radius:12px;overflow:auto}dialog::backdrop{background:#111c19bb}dialog figure{text-align:center}dialog img{max-width:100%;height:auto;max-height:79vh;object-fit:contain}dialog .v-head{padding-bottom:12px}dialog .v-head strong{font-size:15px}.close,#zoom{border:1px solid #d8dfd9;border-radius:7px;background:white;padding:3px 13px;font-size:14px}.rail button,.tabs button,.traces a{transition:background .15s,border-color .15s}.detail-tag{font-variant-numeric:tabular-nums;font-size:12px;color:#687a72}.print-only{display:none}
+
+.viewer-actions{display:flex;gap:8px;flex-shrink:0}
+dialog figure{max-width:100%;max-height:77vh;overflow:auto;overscroll-behavior:contain;line-height:0}
+dialog img{max-height:76vh;cursor:zoom-in}
+dialog.actual img{max-height:none;max-width:none;cursor:zoom-out}
+dialog figure:focus-visible{outline:2px solid #12765f}
+.signoff a+a{margin-left:8px}
+@media(max-width:620px){.signoff a+a{margin-left:14px}dialog .v-head{gap:6px}dialog .v-head strong{width:100%;line-height:1.4}dialog .viewer-actions{width:100%;justify-content:space-between}}
+@media(max-width:840px){.lab{grid-template-columns:1fr;gap:12px}.rail{display:flex;overflow-x:auto;padding:4px 0 8px}.rail button{background:#edf0ec;gap:7px;padding:8px 11px}.cols{gap:16px}.traces{grid-template-columns:repeat(2,minmax(0,1fr))}.meta{font-size:12px}.v-head h3{font-size:16px}.hero p{font-size:15px}}
+@media(max-width:620px){.cols{grid-template-columns:1fr;gap:12px}.cols article{padding-top:10px}.hero{padding-top:24px}header{padding-block:15px}.viewer{padding:11px}.meta{text-align:right}.section-head{margin-bottom:10px}.signoff p{flex-basis:100%}.v-head{gap:8px}.signoff{gap:4px}.board{padding-top:30px}.traces{gap:8px}.traces span{padding:8px;font-size:12px}#why{font-size:13px}footer nav{gap:8px 17px}}
+@media(prefers-reduced-motion:reduce){*{scroll-behavior:auto!important;transition:none!important}}
+@media print{.lab,.traces,dialog,.caption-links,header{display:none!important}.print-only{display:block}.print-only article{break-before:page}.print-only img{max-height:38vh;max-width:95%;display:block;margin:8px auto}.print-only p{font-size:12px;margin:6px 0}body{background:white}.scope,.board{break-inside:avoid}}</style></head>
+<body>
+<header><b>AgentOS <em>设置体验走查</em></b><span class="meta">2026.12.31　/　macOS · Electron</span></header>
+<main>
+<div class="hero"><h1>第一次打开设置，先看哪一项？</h1>
+<p>只想开始聊天，可以跳过哪些安装？搜“护眼”能不能直接找到开关？选了 Brave，为什么还不能搜索？我们从全局设置入口走过 9 个分类，记录了 12 处卡点，下面可以逐项切换改前和改后的截图。</p></div>
+<section class="signoff"><h2>需要你决定什么</h2><p>暂无待决定事项。13 个场景和 2 条新增项目补测已通过独立正式验收。</p><a href="#compare">看截图对照 ↓</a><a href="verification.md">查看验收记录 ↗</a></section>
+<section class="issues"><h2>要解决什么问题</h2><div class="cols">
+<article><h3>选一个还是全部安装？</h3><p>四个聊天工具和 Git 曾经并列，个人模型与语音密钥也很醒目。新手要先知道自己可以跳过什么。</p></article>
+<article><h3>要改的开关在哪里？</h3><p>原来的“搜索”只能配置联网搜索。查找语言、快捷键、护眼等任务，需要先猜对分类。</p></article>
+<article><h3>保存以后能用了吗？</h3><p>选择 Brave 后，空密钥也能保存。切页回来时，补填提示在 1100 × 720 窗口首屏下方。</p></article>
+</div></section>
+<section class="evidence" id="compare"><div class="section-head"><h2>实际做成什么样</h2><p>选一个任务，切换改前与改后。点截图放大，方向键可切换。</p></div>
+<div class="lab">
+<nav class="rail" aria-label="对照任务"><button type="button" data-index="0" aria-pressed="true"><span>01</span>缺密钥</button>
+<button type="button" data-index="1" aria-pressed="false"><span>02</span>选聊天工具</button>
+<button type="button" data-index="2" aria-pressed="false"><span>03</span>改护眼模式</button>
+<button type="button" data-index="3" aria-pressed="false"><span>04</span>默认联网搜索</button>
+<button type="button" data-index="4" aria-pressed="false"><span>05</span>无项目时</button>
+<button type="button" data-index="5" aria-pressed="false"><span>06</span>项目助手</button>
+<button type="button" data-index="6" aria-pressed="false"><span>07</span>新增项目</button>
+<button type="button" data-index="7" aria-pressed="false"><span>08</span>检查更新</button>
+<button type="button" data-index="8" aria-pressed="false"><span>09</span>清理数据</button>
+<button type="button" data-index="9" aria-pressed="false"><span>10</span>微信聊天</button>
+<button type="button" data-index="10" aria-pressed="false"><span>11</span>网站连接</button></nav>
+<div class="viewer">
+<div class="v-head"><h3 id="question">选了 Brave，能搜了吗？</h3>
+<div class="tabs" role="group" aria-label="选择截图版本"><button type="button" data-version="0" aria-pressed="false">改前</button><button type="button" data-version="1" aria-pressed="true">改后</button></div></div>
+<p id="why" aria-live="polite">密钥框前直接说明“还缺密钥，暂时无法搜索”，并给出免密钥的选择。填好后才能测试，切页回来也能看见提示。</p>
+<figure><a href="screenshots/after-brave.png" id="shot" aria-label="放大当前截图"><img id="screen" src="screenshots/after-brave.png" width="1100" height="720" alt="自选 Brave 后提示缺密钥且测试不可用"></a>
+<figcaption><span id="frame">联网搜索　/　1100 × 720　/　AC-04</span><a id="raw" href="screenshots/after-brave.png" target="_blank" rel="noopener">打开原图 ↗</a></figcaption></figure>
+</div></div>
+<div class="print-only"><article><h3>选了 Brave，能搜了吗？</h3><p>改前　选了 Brave 就出现绿色「已保存」，还没填密钥也可以点测试。补填提示在页底，切页再回来时要滚动才看得到。</p><img src="screenshots/before-brave.png" alt="改前 · 联网搜索"><p>改后　密钥框前直接说明“还缺密钥，暂时无法搜索”，并给出免密钥的选择。填好后才能测试，切页回来也能看见提示。</p><img src="screenshots/after-brave.png" alt="改后 · 联网搜索"></article>
+<article><h3>有 ChatGPT 账号，该装哪个？</h3><p>改前　四个工具都有「安装」，Git 也在同一组。还没选工具就要理解 API 密钥。</p><img src="screenshots/before-models.png" alt="改前 · 模型与工具"><p>改后　先说明聊天只需要一个工具。每行都写出可用的账号，Git 和自备模型单独列为可选项。</p><img src="screenshots/after-models.png" alt="改后 · 模型与工具"></article>
+<article><h3>打开护眼后，还要点保存吗？</h3><p>改前　实时语音密钥排在常用开关前面。这一屏最明显的保存按钮只与密钥有关。</p><img src="screenshots/before-general.png" alt="改前 · 常规"><p>改后　语言、快捷键和开关排在前面。偏好自动保存，语音密钥单独保存，语言重启后生效。</p><img src="screenshots/after-general.png" alt="改后 · 常规"></article>
+<article><h3>保持默认，需要懂多少设置？</h3><p>改前　页面解释内部路由，列出三个不能操作的服务，底部还有一行控件属性。</p><img src="screenshots/before-native.png" alt="改前 · 联网搜索"><p>改后　先选内置或自选。保留默认时不必读密钥、备用顺序和连接测试。</p><img src="screenshots/after-native.png" alt="改后 · 联网搜索"></article>
+<article><h3>工具连接为什么要选项目？</h3><p>改前　进入工具连接和助手设置看到相同的「暂无项目」，很难判断该不该继续。</p><img src="screenshots/before-empty.png" alt="改前 · 工具连接"><p>改后　空页解释工具可用于查文档、读笔记，普通聊天可以跳过。选好项目或添加新项目后，可在当前页面继续。</p><img src="screenshots/after-empty.png" alt="改后 · 工具连接"></article>
+<article><h3>这里应该填什么？</h3><p>改前　无项目时没有说明字段的用途，也看不出与工具连接有何区别。</p><img src="screenshots/before-assistant.png" alt="改前 · 项目助手"><p>改后　先说明偏好和助手角色是按项目分别设置的。选好项目后提供示例，并提醒哪些内容会发给模型。</p><img src="screenshots/after-assistant.png" alt="改后 · 项目助手"></article>
+<article><h3>选好了文件夹，项目怎么没出现？</h3><p>改前　首轮修复后补测。选了模板目录下的「读书会」，界面仍显示空页和“工作区保存失败”。同名的普通目录正常。</p><img src="screenshots/before-path.png" alt="改前 · 新增项目 · 补测"><p>改后　改用旧示例的固定 ID 判断。选中同样位置的「读书会」后，就能接着设置项目助手。取消选择也不会离开原页。</p><img src="screenshots/after-path.png" alt="改后 · 新增项目 · 补测"></article>
+<article><h3>为什么找不到检查按钮？</h3><p>改前　同一页同时承诺后台更新、提示未启用，又提示可以手动检查。当前版本出现两次。</p><img src="screenshots/before-updates.png" alt="改前 · 版本更新"><p>改后　版本号只显示一次。在不支持应用内更新的构建里，直接说明限制，不再引导寻找不存在的按钮。</p><img src="screenshots/after-updates.png" alt="改后 · 版本更新"></article>
+<article><h3>清空后，哪些账号会受影响？</h3><p>改前　清理项只写 Claude，还出现了文件名和内部术语，容易低估共享设置的影响。</p><img src="screenshots/before-developer.png" alt="改前 · 开发者模式"><p>改后　用服务商、密钥和模型映射说明清理范围，列明保留项。确认框默认聚焦取消。</p><img src="screenshots/after-developer.png" alt="改后 · 开发者模式"></article>
+<article><h3>扫码之后会发生什么？</h3><p>改前　说明依赖 CLI 等术语。登录失败后有重试，页面保留消息会发送给模型的提醒。</p><img src="screenshots/before-weixin.png" alt="改前 · 微信聊天"><p>改后　用“在微信里与当前选用的 AI 对话”解释用途，保留本人账号、消息去向和离线重试说明。</p><img src="screenshots/after-weixin.png" alt="改后 · 微信聊天"></article>
+<article><h3>从哪里开始连接？</h3><p>改前　原有的三步说明直接指出从支持的网站发起，还能展开查看分享范围。</p><img src="screenshots/before-websites.png" alt="改前 · 网站连接"><p>改后　保留完整步骤与隐私说明，把入口放在连接与项目分组。没有新增不必要的授权操作。</p><img src="screenshots/after-websites.png" alt="改后 · 网站连接"></article></div>
+</section>
+<section class="board"><h2>实际改了什么</h2>
+<p>按常用、连接与项目、系统分组。查找只匹配内置词条，回车可定位到开关。修改偏好时显示保存结果，密钥默认遮挡。连接工具和设置助手先交代当前项目，清理数据前列明影响和保留项，版本页只展示当前构建可用的操作。</p>
+<div class="traces"><a href="screenshots/after-find.png"><img loading="lazy" src="screenshots/after-find.png" alt="输入“护眼”，找到常规设置"><span>输入“护眼”，找到常规设置</span></a>
+<a href="screenshots/after-located.png"><img loading="lazy" src="screenshots/after-located.png" alt="回车定位，开关保持原值"><span>回车定位，开关保持原值</span></a>
+<a href="screenshots/after-none.png"><img loading="lazy" src="screenshots/after-none.png" alt="找不到时可清空重来"><span>找不到时可清空重来</span></a>
+<a href="screenshots/after-stored.png"><img loading="lazy" src="screenshots/after-stored.png" alt="重开后，护眼模式仍已开启"><span>重开后，护眼模式仍已开启</span></a>
+<a href="screenshots/after-retry.png"><img loading="lazy" src="screenshots/after-retry.png" alt="模拟写入失败，保留原设置"><span>模拟写入失败，保留原设置</span></a>
+<a href="screenshots/after-privacy.png"><img loading="lazy" src="screenshots/after-privacy.png" alt="先看费用，再决定是否验证"><span>先看费用，再决定是否验证</span></a>
+<a href="screenshots/after-no-key.png"><img loading="lazy" src="screenshots/after-no-key.png" alt="不用密钥的搜索方式"><span>不用密钥的搜索方式</span></a>
+<a href="screenshots/after-masked.png"><img loading="lazy" src="screenshots/after-masked.png" alt="密钥默认遮挡，可按需显示"><span>密钥默认遮挡，可按需显示</span></a>
+<a href="screenshots/after-project.png"><img loading="lazy" src="screenshots/after-project.png" alt="连接工具前确认项目"><span>连接工具前确认项目</span></a>
+<a href="screenshots/after-example.png"><img loading="lazy" src="screenshots/after-example.png" alt="用例子说明助手能记住什么"><span>用例子说明助手能记住什么</span></a>
+<a href="screenshots/after-confirm.png"><img loading="lazy" src="screenshots/after-confirm.png" alt="清理前确认影响和保留项"><span>清理前确认影响和保留项</span></a>
+<a href="screenshots/after-menu.png"><img loading="lazy" src="screenshots/after-menu.png" alt="窄窗里按需展开导航"><span>窄窗里按需展开导航</span></a></div>
+<div class="caption-links">
+<a href="screenshots/before-brave-return.png">Brave 回访 · 改前</a><a href="screenshots/after-brave-return.png">Brave 回访 · 改后</a><a href="screenshots/after-small.png">390 像素窄窗</a><a href="screenshots/after-narrow-form.png">窄窗账号弹框</a><a href="screenshots/after-brave-small.png">窄窗缺密钥</a><a href="screenshots/after-language.png">英文窄窗</a><a href="screenshots/after-dark.png">深色界面</a><a href="screenshots/after-zoom.png">200% 缩放</a></div>
+<p>两处保留了原来的好做法。添加模型前仍会说明验证可能产生费用，取消不会新增账号。网站连接仍从支持的网站发起，三步说明和隐私范围可以随时查看。</p>
+</section>
+<section class="scope"><h2>代价和风险</h2>
+<p>查找依赖内置名称和常用说法。新增选项需要同步补充索引。缺密钥时仍会保留用户选择的服务，需填入密钥或切换到其他可用方式才能搜索。遮挡只改变显示方式，凭据原有存储机制保持不变。</p>
+<p>“新增项目”一组对照来自第一轮验收后的补测和最终复验。其余对照的改前画面均在本轮修复前截取。截图来自本机隔离的 Electron 窗口，使用空资料或合成项目。版本页中的 30.5.1 来自测试宿主。断网与禁用系统快捷键注册会影响测试截图中的微信和快捷键提示。保存失败、可用搜索服务与更新过程采用受控响应。</p>
+<p>固定版本的 7 组设置场景通过独立正式验收。三组扩展测试共 254 项，其中 1 项首页导航断言失败，在改前基线也能复现。详见<a href="verification.md">验收记录</a>。</p>
+<p>这次没有招募真实新手，没有使用真实账号、外部服务或付费额度，也没有执行安装、更新、数据清理或发布。关于困惑和误解的判断是走查推断。</p>
+</section>
+</main>
+<footer><nav aria-label="走查材料"><a href="PainPoints.md">12 个问题与裁决</a><a href="ExampleMapping.md">验收场景</a><a href="verification.md">验收记录</a><a href="product.md">范围</a><a href="design.md">设计取舍</a><a href="TODO.md">完成清单</a></nav>
+chg-20261231-settings-ux　·　修订 1　·　完成　·　用户已确认归档条件　·　固定版本 51f03ae783e4</footer>
+<dialog id="viewer" aria-labelledby="largelabel"><div class="v-head"><strong id="largelabel">截图</strong><div class="viewer-actions"><button type="button" id="zoom" aria-pressed="false">原始大小</button><button type="button" class="close" autofocus>关闭 ×</button></div></div><figure tabindex="0" aria-label="截图，可用方向键滚动"><img id="large" alt=""></figure></dialog>
+<script>
+const cases=[
+ [
+  "brave",
+  "缺密钥",
+  "选了 Brave，能搜了吗？",
+  "选了 Brave 就出现绿色「已保存」，还没填密钥也可以点测试。补填提示在页底，切页再回来时要滚动才看得到。",
+  "密钥框前直接说明“还缺密钥，暂时无法搜索”，并给出免密钥的选择。填好后才能测试，切页回来也能看见提示。",
+  "联网搜索",
+  "AC-04",
+  "1100 × 720"
+ ],
+ [
+  "models",
+  "选聊天工具",
+  "有 ChatGPT 账号，该装哪个？",
+  "四个工具都有「安装」，Git 也在同一组。还没选工具就要理解 API 密钥。",
+  "先说明聊天只需要一个工具。每行都写出可用的账号，Git 和自备模型单独列为可选项。",
+  "模型与工具",
+  "AC-02",
+  "1280 × 820"
+ ],
+ [
+  "general",
+  "改护眼模式",
+  "打开护眼后，还要点保存吗？",
+  "实时语音密钥排在常用开关前面。这一屏最明显的保存按钮只与密钥有关。",
+  "语言、快捷键和开关排在前面。偏好自动保存，语音密钥单独保存，语言重启后生效。",
+  "常规",
+  "AC-03",
+  "1280 × 820"
+ ],
+ [
+  "native",
+  "默认联网搜索",
+  "保持默认，需要懂多少设置？",
+  "页面解释内部路由，列出三个不能操作的服务，底部还有一行控件属性。",
+  "先选内置或自选。保留默认时不必读密钥、备用顺序和连接测试。",
+  "联网搜索",
+  "AC-04",
+  "1280 × 820"
+ ],
+ [
+  "empty",
+  "无项目时",
+  "工具连接为什么要选项目？",
+  "进入工具连接和助手设置看到相同的「暂无项目」，很难判断该不该继续。",
+  "空页解释工具可用于查文档、读笔记，普通聊天可以跳过。选好项目或添加新项目后，可在当前页面继续。",
+  "工具连接",
+  "AC-05",
+  "1280 × 820"
+ ],
+ [
+  "assistant",
+  "项目助手",
+  "这里应该填什么？",
+  "无项目时没有说明字段的用途，也看不出与工具连接有何区别。",
+  "先说明偏好和助手角色是按项目分别设置的。选好项目后提供示例，并提醒哪些内容会发给模型。",
+  "项目助手",
+  "AC-05",
+  "1280 × 820"
+ ],
+ [
+  "path",
+  "新增项目",
+  "选好了文件夹，项目怎么没出现？",
+  "首轮修复后补测。选了模板目录下的「读书会」，界面仍显示空页和“工作区保存失败”。同名的普通目录正常。",
+  "改用旧示例的固定 ID 判断。选中同样位置的「读书会」后，就能接着设置项目助手。取消选择也不会离开原页。",
+  "新增项目 · 补测",
+  "AC-05",
+  "1280 × 820"
+ ],
+ [
+  "updates",
+  "检查更新",
+  "为什么找不到检查按钮？",
+  "同一页同时承诺后台更新、提示未启用，又提示可以手动检查。当前版本出现两次。",
+  "版本号只显示一次。在不支持应用内更新的构建里，直接说明限制，不再引导寻找不存在的按钮。",
+  "版本更新",
+  "AC-06",
+  "1280 × 820"
+ ],
+ [
+  "developer",
+  "清理数据",
+  "清空后，哪些账号会受影响？",
+  "清理项只写 Claude，还出现了文件名和内部术语，容易低估共享设置的影响。",
+  "用服务商、密钥和模型映射说明清理范围，列明保留项。确认框默认聚焦取消。",
+  "开发者模式",
+  "AC-06",
+  "1280 × 820"
+ ],
+ [
+  "weixin",
+  "微信聊天",
+  "扫码之后会发生什么？",
+  "说明依赖 CLI 等术语。登录失败后有重试，页面保留消息会发送给模型的提醒。",
+  "用“在微信里与当前选用的 AI 对话”解释用途，保留本人账号、消息去向和离线重试说明。",
+  "微信聊天",
+  "AC-05",
+  "1280 × 820"
+ ],
+ [
+  "websites",
+  "网站连接",
+  "从哪里开始连接？",
+  "原有的三步说明直接指出从支持的网站发起，还能展开查看分享范围。",
+  "保留完整步骤与隐私说明，把入口放在连接与项目分组。没有新增不必要的授权操作。",
+  "网站连接",
+  "AC-05",
+  "1280 × 820"
+ ]
+]
+const el=id=>document.getElementById(id)
+const rail=Array.from(document.querySelectorAll('[data-index]'))
+const tabs=Array.from(document.querySelectorAll('[data-version]'))
+let index=0, version=1
+function show(){
+  const row=cases[index]
+  const url='screenshots/'+(version?'after-':'before-')+row[0]+'.png'
+  rail.forEach((b,i)=>b.setAttribute('aria-pressed',String(i===index)))
+  tabs.forEach((b,i)=>b.setAttribute('aria-pressed',String(i===version)))
+  el('question').textContent=row[2]
+  el('why').textContent=row[3+version]
+  el('frame').textContent=[row[5],row[7],row[6]].join('　/　')
+  el('screen').src=url
+  el('screen').alt=row[5]+' · '+(version?'改后':'改前')+'。'+row[3+version]
+  el('shot').href=url
+  el('raw').href=url
+  const [width,height]=row[7].split(' × ').map(Number)
+  el('screen').width=width
+  el('screen').height=height
+}
+rail.forEach((button,i)=>button.addEventListener('click',()=>{index=i;show()}))
+tabs.forEach((button,i)=>button.addEventListener('click',()=>{version=i;show()}))
+function cycle(group){
+  group.forEach((button,i)=>button.addEventListener('keydown',event=>{
+    const step=['ArrowRight','ArrowDown'].includes(event.key)?1:['ArrowLeft','ArrowUp'].includes(event.key)?-1:0
+    if(!step)return
+    event.preventDefault()
+    const next=group[(i+step+group.length)%group.length]
+    next.focus()
+    next.click()
+  }))
+}
+cycle(rail)
+cycle(tabs)
+const modal=el('viewer')
+function zoom(enlarge){
+  const figure=modal.querySelector('figure')
+  modal.classList.toggle('actual',enlarge)
+  el('zoom').textContent=enlarge?'适应窗口':'原始大小'
+  el('zoom').setAttribute('aria-pressed',String(enlarge))
+  figure.scrollTo(0,0)
+}
+el('zoom').addEventListener('click',()=>zoom(!modal.classList.contains('actual')))
+el('large').addEventListener('click',event=>{
+  const region=modal.querySelector('figure')
+  const expand=!modal.classList.contains('actual')
+  const x=event.offsetX/event.currentTarget.clientWidth,y=event.offsetY/event.currentTarget.clientHeight
+  zoom(expand)
+  if(expand)region.scrollTo(x*region.scrollWidth-region.clientWidth/2,y*region.scrollHeight-region.clientHeight/2)
+})
+document.querySelectorAll('#shot,.traces a,.caption-links a').forEach(link=>link.addEventListener('click',event=>{
+  if(event.metaKey||event.ctrlKey||event.shiftKey||!modal.showModal)return
+  event.preventDefault()
+  el('largelabel').textContent=link.id==='shot'?cases[index][5]+' · '+(version?'改后':'改前'):link.textContent.trim()
+  el('large').src=link.href
+  el('large').alt=link.querySelector('img')?.alt||link.textContent.trim()
+  zoom(false)
+  modal.showModal()
+}))
+modal.querySelector('.close').addEventListener('click',()=>modal.close())
+modal.addEventListener('click',event=>{if(event.target===modal)modal.close()})
+show()
+</script>
+</body></html>

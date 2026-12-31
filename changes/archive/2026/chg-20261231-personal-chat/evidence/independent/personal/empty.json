@@ -1,0 +1,23 @@
+{
+  "phase": "empty",
+  "pid": 59048,
+  "status": "passed",
+  "checks": [
+    "AC-PERSONAL-008 选择 API Key 进入我的模型，确认 Codex 与 DeepSeek 专用依赖说明，取消安装后恢复草稿",
+    "AC-PERSONAL-001 无工具和项目，浏览记忆和资料库后，个人草稿保留"
+  ],
+  "shots": [
+    "empty-no-tools.png",
+    "empty-accounts.png",
+    "empty-compact.png",
+    "empty-provider.png",
+    "empty-install.png",
+    "empty-confirm.png",
+    "empty-private-runtime.png"
+  ],
+  "memoryRuns": 1,
+  "requests": [],
+  "confirmations": [],
+  "calls": [],
+  "errors": []
+}

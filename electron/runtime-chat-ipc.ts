@@ -94,7 +94,13 @@ export type RuntimeChatIpcRouterOptions = { broker: RuntimeChatBrokerPort; capab
 
 export function createRuntimeChatCapabilityBroadcaster(capabilities: RendererCapabilityRegistry, deliver: (webContentsId: number, event: RuntimeChatEvent) => void): (event: RuntimeChatInternalEvent) => void {
   return (event) => {
-    for (const capability of capabilities.runtimeRecipientsFor(event)) deliver(capability.webContentsId, runtimeEventForRecipient(event, capability.webContentsId))
+    for (const capability of capabilities.runtimeRecipientsFor(event)) {
+      try {
+        deliver(capability.webContentsId, runtimeEventForRecipient(event, capability.webContentsId))
+      } catch {
+        console.warn('[runtime-chat/ipc] recipient unavailable')
+      }
+    }
   }
 }
 

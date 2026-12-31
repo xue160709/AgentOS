@@ -1,19 +1,34 @@
 {
-  "lastPrdSyncCommit": "27851a1fcbd8e8a85b0892d8a5d30db5a17acc5f",
-  "lastPrdSyncAt": "2026-06-23",
+  "lastPrdSyncCommit": "48ca620ddce4e30f24dc034932154825559b50fb",
+  "lastPrdSyncAt": "2026-12-31",
+  "changeId": "chg-20261231-personal-chat",
+  "verifyCommit": "ed48e5999f41a79cc57f80cef5b932a8c1295c2d",
+  "implementationSnapshot": "a4cbb7f2fe7f9d2d7b1b3d15028b77829c327606c040ace72f520a2fe7042569",
   "module": "agentos",
   "lastChangedFiles": [
-    "package.json",
     "README.md",
-    "src/main.tsx",
+    "README_EN.md",
     "src/components/AppShell.tsx",
-    "src/components/AppShellWorkspace.tsx",
-    "src/desktop-seam.ts",
-    "src/desktop-api.ts",
-    "electron/main.ts",
-    "electron/preload.ts",
-    "src/i18n/i18n.tsx",
-    "src/app-metadata.ts"
+    "src/components/AppShellSidebar.tsx"
   ],
-  "notes": "全量同步：产品总览 acceptance 已通过；剩余未验收项集中在桌面托盘和 macOS 语音权限人工确认，产品 TODO 仍需重整为 AgentOS backlog。"
+  "notes": "个人对话作为首次打开的入口，项目在需要文件上下文时添加。",
+  "previousSync": {
+    "lastPrdSyncCommit": "27851a1fcbd8e8a85b0892d8a5d30db5a17acc5f",
+    "lastPrdSyncAt": "2026-06-23",
+    "module": "agentos",
+    "lastChangedFiles": [
+      "package.json",
+      "README.md",
+      "src/main.tsx",
+      "src/components/AppShell.tsx",
+      "src/components/AppShellWorkspace.tsx",
+      "src/desktop-seam.ts",
+      "src/desktop-api.ts",
+      "electron/main.ts",
+      "electron/preload.ts",
+      "src/i18n/i18n.tsx",
+      "src/app-metadata.ts"
+    ],
+    "notes": "全量同步：产品总览 acceptance 已通过；剩余未验收项集中在桌面托盘和 macOS 语音权限人工确认，产品 TODO 仍需重整为 AgentOS backlog。"
+  }
 }

@@ -1,0 +1,8 @@
+[
+  {"issue": "D001", "id": "home15", "quote": "打开计划项目下面的周视图。", "operation": "projectSection", "confirm": false, "group": "linked"},
+  {"issue": "D002", "id": "home22", "quote": "重试一下这个没打开的项目首页。", "operation": "retryPage", "confirm": false, "group": "linked"},
+  {"issue": "D003", "id": "tasks18", "quote": "把结项核验已经归档的运行记录也列出来。", "operation": "includeArchived", "confirm": false, "group": "search"},
+  {"issue": "D004", "id": "pages07", "quote": "带我找到试用看板解除绑定的地方。", "operation": "pageDetails", "confirm": false, "group": "linked"},
+  {"issue": "D006", "id": "files07", "quote": "把这次文件搜索的范围扩大到全部项目。", "operation": "allProjects", "confirm": false, "group": "search"},
+  {"issue": "D007", "id": "files13", "quote": "带我跳到这段对话最近一次改文件的地方。", "operation": "latestDiff", "confirm": false, "group": "chat"}
+]

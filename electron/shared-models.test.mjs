@@ -60,7 +60,12 @@ test('AC-KEY-003: shared and native picks round trip without merging accounts, t
 test('AC-KEY-001/004: adding a personal account, removing a default or hiding a model never assigns another paid default', () => {
   const original = {providers:[],activeProviderId:'',activeAnthropicModel:''}
   const added = {...original,providers:[account],...picks.retainAccountDefault(original,[account])}
-  assert.equal(picks.defaultModelPickForSettings(added,cli).providerId,'codex')
+  // Several tools with no saved preference require a choice. A single
+  // signed-in tool can be preselected, but the new API account never is.
+  assert.equal(picks.defaultModelPickForSettings(added,cli), undefined)
+  const onlyCodex = { backends: Object.fromEntries(Object.entries(cli.backends).map(([id, config]) =>
+    [id, { ...config, installed: id === 'codex', nativeAccount: 'signedIn' }])) }
+  assert.deepEqual(picks.defaultModelPickForSettings(added, onlyCodex), pick('codex', 'codex'))
   assert.equal(picks.defaultModelPickForSettings(added).providerId,'@claude-code')
   const chosen = {...added, activeProviderId:account.id}
   const other={...account,id:'other'}

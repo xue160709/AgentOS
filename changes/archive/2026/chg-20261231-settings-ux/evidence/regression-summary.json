@@ -1,0 +1,32 @@
+{
+  "baseline-nav": {
+    "failure": "✖ the rail keeps one shortcut row above chats and projects, without a standalone website section (734.605334ms)",
+    "domSha256": "35214dcfc430f786e321c8cc3593fcac3790c8f7c310233dcffbadc88c775141",
+    "bytes": 8466,
+    "tests": [
+      "ℹ tests 8",
+      "ℹ suites 0",
+      "ℹ pass 7",
+      "ℹ fail 1",
+      "ℹ cancelled 0",
+      "ℹ skipped 0",
+      "ℹ todo 0",
+      "ℹ duration_ms 12960.972583"
+    ]
+  },
+  "regression": {
+    "failure": "✖ the rail keeps one shortcut row above chats and projects, without a standalone website section (752.718833ms)",
+    "domSha256": "35214dcfc430f786e321c8cc3593fcac3790c8f7c310233dcffbadc88c775141",
+    "bytes": 8466,
+    "tests": [
+      "ℹ tests 138",
+      "ℹ suites 0",
+      "ℹ pass 137",
+      "ℹ fail 1",
+      "ℹ cancelled 0",
+      "ℹ skipped 0",
+      "ℹ todo 0",
+      "ℹ duration_ms 31969.485583"
+    ]
+  }
+}

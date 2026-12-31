@@ -1,0 +1,83 @@
+{
+  "phase": "login",
+  "pid": 65314,
+  "status": "passed",
+  "checks": [
+    "AC-PERSONAL-009 login preserves draft and makes zero requests until a single explicit send",
+    "AC-PERSONAL-003/004 session and content ownership preserved during alternating project and personal sends",
+    "AC-PERSONAL-003 same-process send works after removing the last project",
+    "AC-PERSONAL-005 same-process send works after clearing all chat records"
+  ],
+  "shots": [
+    "login-next-action.png",
+    "login-after-login.png",
+    "login-project.png",
+    "login-project-chat.png",
+    "login-alongside-project.png",
+    "login-after-project-removed.png",
+    "login-after-clear.png"
+  ],
+  "memoryRuns": 0,
+  "requests": [
+    "chat",
+    "chat",
+    "chat",
+    "chat",
+    "chat"
+  ],
+  "confirmations": [],
+  "calls": [
+    {
+      "labels": [
+        "question"
+      ],
+      "session": "88ec2adb-eee3-4d5d-b11a-5c1b99ce3fae",
+      "model": "gpt-5.4",
+      "project": "workspace",
+      "firstFile": false,
+      "secondFile": false
+    },
+    {
+      "labels": [
+        "original",
+        "projectName"
+      ],
+      "session": "0ef8eba0-b4e2-4660-a436-cf064bb17cce",
+      "model": "gpt-5.4",
+      "project": "周末读书会",
+      "firstFile": false,
+      "secondFile": false
+    },
+    {
+      "labels": [
+        "aside"
+      ],
+      "session": "88ec2adb-eee3-4d5d-b11a-5c1b99ce3fae",
+      "model": "gpt-5.4",
+      "project": "workspace",
+      "firstFile": false,
+      "secondFile": false
+    },
+    {
+      "labels": [
+        "afterDelete"
+      ],
+      "session": "4158f6e9-9a26-44ef-8518-e6386d4657d1",
+      "model": "gpt-5.4",
+      "project": "workspace",
+      "firstFile": false,
+      "secondFile": false
+    },
+    {
+      "labels": [
+        "afterReset"
+      ],
+      "session": "de5255f4-93a6-4d61-9ef1-2f091615c361",
+      "model": "gpt-5.4",
+      "project": "workspace",
+      "firstFile": false,
+      "secondFile": false
+    }
+  ],
+  "errors": []
+}

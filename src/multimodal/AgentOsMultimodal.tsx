@@ -55,6 +55,7 @@ import {
 import { describeSettingsSnapshot, type TranslateFn } from './settings-describe'
 import { normalizeExternalUrl } from './voice-targets'
 import { bridgeOptions } from './ai-bridge'
+import { useWorkspaceBindings } from './workspace-voice'
 import { VoiceCommandSession, type VoiceContext } from './voice-session'
 import { previewCommand, type BoundTarget } from './voice-preview'
 import { requestTaskCard } from './task-card-bridge'
@@ -108,7 +109,8 @@ export function AgentOsMultimodalRuntime({
   onSetSidebarCollapsed,
   onArchiveThread,
 }: AgentOsMultimodalRuntimeProps) {
-  const { t } = useI18n()
+  const { t, locale } = useI18n()
+  const workspace = useWorkspaceBindings() ?? undefined
   // Bind typed requests to the target the user actually saw, including a
   // switch away and back. Renaming that same target only updates its label.
   const contextToken = useMemo(() => crypto.randomUUID(), [activeProject.id, activeProject.path, activeThread?.id])
@@ -418,12 +420,13 @@ export function AgentOsMultimodalRuntime({
   }
   const contextRef = useRef<VoiceContext | null>(null)
   contextRef.current = {
-    api, bridge, t, projects, threads, submitChat, liveBackend, contextToken,
+    api, bridge, t, projects, threads, submitChat, liveBackend, contextToken, workspace,
     resolveNavigation: resolveDiscoveredNavigation,
     afterResolution: (resolution) => api.lastResolution === resolution
       ? Promise.resolve(true)
       : new Promise((resolve) => { onResolved.current = (last) => resolve(last === resolution) }),
     preview: async (command) => {
+      if (workspace && command.kind === 'domain' && command.actionId.startsWith('workspace.')) return workspace.preview(command, locale, t)
       const preview = await previewCommand(command, activeProject, threads, projects, projectSkills, api.getSnapshot(), t, chatRef.current?.currentModelPick()?.backendId)
       if ('target' in preview) binding.current = { commandId: command.commandId, target: preview.target }
       return preview

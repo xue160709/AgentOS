@@ -12,7 +12,8 @@ export const OMNI_MANUAL_READINESS_SCENARIOS = [
       { file: 'electron/main.ts', pattern: /prefs\.closeToTray[\s\S]{0,120}event\.preventDefault\(\)[\s\S]{0,80}hideSpeechWindow\(win, speechRecognitionService\)/ },
       { file: 'electron/speech-window.ts', pattern: /service\?\.releaseWindow\(owner\.id\)[\s\S]{0,40}owner\.hide\(\)/ },
       { file: 'electron/main.ts', pattern: /app\.on\('window-all-closed'[\s\S]{0,220}prefs\.closeToTray\) return/ },
-      { file: 'src/components/setting/ProjectSkillsSettingsPage.tsx', pattern: /setDesktopPreferences\?\.\(\{ closeToTray: next \}\)/ },
+      { file: 'src/components/setting/ProjectSkillsSettingsPage.tsx', pattern: /savePreference\('closeToTray', event\.target\.checked\)/ },
+      { file: 'src/components/setting/ProjectSkillsSettingsPage.tsx', pattern: /const savePreference = async \(key: 'closeToTray'[\s\S]{0,320}setDesktopPreferences\?\.\(\{ \[key\]: value \}\)/ },
     ],
   },
   {

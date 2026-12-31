@@ -1,0 +1,18 @@
+{
+  "picker": [],
+  "electron": "30.5.1",
+  "blockedRequests": 0,
+  "blockedFetch": 1,
+  "clearInvokes": 0,
+  "errors": [],
+  "preferenceInjected": 1,
+  "searchTest": [
+    {
+      "provider": "duckduckgo",
+      "mode": "agentos"
+    }
+  ],
+  "accountWrites": 0,
+  "startURL": "file:///private/tmp/agentos-settings-verify.vK7R2A/release2/dist/index.html",
+  "hidden": true
+}

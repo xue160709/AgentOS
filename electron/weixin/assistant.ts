@@ -3,12 +3,23 @@ import { writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import type { WorkspaceProject } from '../../src/components/types'
 import { privateDirectory } from '../agent-home-paths'
-import { pdfFile, processLink, videoHost, type Ask, type Delivery } from './documents'
+import { pdfProjects, projectPdf, type PdfRun } from './project-pdf'
+import { ConversionError, pdfFile, processLink, videoHost, type Ask, type Delivery } from './documents'
 import type { SelectedFile } from './media'
 
 type Target = Pick<WorkspaceProject, 'id' | 'name' | 'path'>
 type Action = 'task' | 'group'
-type Job = { id: string; title: string; state: string; active?: boolean; pdf?: string; result?: string }
+type Job = {
+  projectId?: string
+  threadId?: string
+  requestId?: string
+  id: string
+  title: string
+  state: string
+  active?: boolean
+  pdf?: string
+  result?: string
+}
 export type History = { jobs?: Job[] }
 type Send = (text: string, file?: SelectedFile) => Promise<void>
 type Progress = (text: string) => void
@@ -26,6 +37,7 @@ export type AssistantHost = {
     ids: string[],
     signal: AbortSignal,
     progress: Progress,
+    pdfRun?: PdfRun,
   ) => Promise<string>
   link?: typeof processLink
 }
@@ -116,7 +128,7 @@ export class Assistant {
       return reply(
         this.jobs
           .slice(0, 12)
-          .map((j) => j.id + ' ' + j.title + ' · ' + j.state)
+          .map((j) => j.id + ' ' + j.title + (j.threadId ? ' · Video2PDF' : '') + ' · ' + j.state)
           .join('\n') || '还没有微信任务。',
       )
     const command = /^(确认|取消|重发)\s*([a-f0-9]{8})$/i.exec(text)
@@ -195,12 +207,14 @@ export class Assistant {
       }
       if (/^\[引用\]/.test(text)) return { text: '请把要处理的内容单独发送，引用消息不会触发操作。' }
       if (/^(有哪些项目|我的项目|项目列表|.*有什么项目)[？?]?$/.test(text))
-        return { text: ['内置 Video2PDF · 视频下载、转写和 PDF', ...projects.map((p) => p.name)].join('\n') }
+        return { text: projects.map((p) => p.name).join('\n') || '尚未添加项目。' }
       const link = parseLink(text)
       if (
         link &&
         !/别|不要|禁止|无需|不用/.test(link.rest) &&
-        (!link.rest || /翻译|译成|收藏|下载|转.*PDF|保存链接/i.test(link.rest))
+        (!link.rest ||
+          (videoHost.test(link.url.hostname) && /^【[^】]+】$/.test(link.rest)) ||
+          /翻译|译成|收藏|下载|转.*PDF|保存链接/i.test(link.rest))
       ) {
         const { url, rest } = link
         const mode =
@@ -212,7 +226,16 @@ export class Assistant {
         if (mode !== 'save' && url.protocol !== 'https:') return { text: '请提供 HTTPS 链接。' }
         privateDirectory(this.folder)
         progress(mode === 'video' ? 'Video2PDF 处理中' : '正在读取网页')
-        return (this.host.link ?? processLink)(this.host.engine, folder, url, mode, query, signal, progress)
+        const targets = pdfProjects(projects)
+        const convert =
+          mode === 'video' || (mode === 'translate' && targets.length)
+            ? (source: Parameters<typeof projectPdf>[3]) =>
+                projectPdf(this.host, targets, folder, source, signal, progress, (projectId, threadId, requestId) => {
+                  Object.assign(job, { projectId, threadId, requestId })
+                  this.save()
+                })
+            : undefined
+        return (this.host.link ?? processLink)(this.host.engine, folder, url, mode, query, signal, progress, convert)
       }
       const named = targetOf(projects, text)
       const project = named.length === 1 ? named[0] : undefined
@@ -335,8 +358,13 @@ export class Assistant {
       await send(job.result, result.pdf ? await pdfFile(folder, result.pdf) : undefined)
       job.state = this.pending.has(id) ? '待确认' : '已回复'
       if (!job.pdf) delete job.result
-    } catch {
+    } catch (error) {
       if (session.aborted) return
+      if (!signal.aborted && !job.result && error instanceof ConversionError) {
+        job.state = '处理失败 · ' + error.message
+        await reply(id + ' ' + job.state).catch(() => {})
+        return
+      }
       job.state = job.result
         ? job.pdf
           ? '回传失败，可重发'

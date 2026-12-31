@@ -70,6 +70,19 @@ test('scoped reads receive capability scope and project only safe fields', async
   const serialized = JSON.stringify([model, context, files, skipped, status]); assert.equal(serialized.includes('/secret'), false); assert.equal(serialized.includes('credential'), false); assert.equal(files.value[0].label, 'workspace:w1')
 })
 
+test('a closed Runtime recipient does not break delivery to a reopened window', () => {
+  const h = makeHarness()
+  h.capabilities.registerRuntimeDevelopmentWindow(9, 'workspace:w1', 3, 5)
+  const delivered = []
+  const publish = h.createRuntimeChatCapabilityBroadcaster(h.capabilities, id => {
+    if (id === 7) throw new Error('window closed')
+    delivered.push(id)
+  })
+  publish({ type:'snapshot',runtimeScopeId:'workspace:w1',routeGeneration:3,developmentGeneration:5,
+    snapshot:{pendingPrompts:[]} })
+  assert.deepEqual(delivered,[9])
+})
+
 test('Runtime broadcaster delivers only the exact scope and both generations', () => {
   const h = makeHarness(); h.capabilities.registerRuntimeDevelopmentWindow(9, 'workspace:w1', 3, 4); h.capabilities.registerRuntimeDevelopmentWindow(10, 'workspace:w2', 3, 5)
   const delivered = []; const publish = h.createRuntimeChatCapabilityBroadcaster(h.capabilities, (id) => delivered.push(id)); publish({ type: 'snapshot', runtimeScopeId: 'workspace:w1', sequence: 1, routeGeneration: 3, developmentGeneration: 5, runtimeThreadRevision: 1, snapshot: { runtimeScopeId: 'workspace:w1', runtimeThreadRevision: 1, sequence: 1, routeGeneration: 3, developmentGeneration: 5, scopeAvailable: true, threads: [], runs: [], pendingPrompts: [], permissionMode: 'auto' } })

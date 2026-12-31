@@ -1,3 +1,4 @@
+import { useWorkspaceVoice, voiceEdit, voiceShown } from '../../multimodal/workspace-voice'
 import { createContext, lazy, Suspense, useContext, useEffect, useRef, useState, type ReactNode, type RefObject } from 'react'
 import { isInternalHome, type BotProfile, type BotCommand, type BotLocation } from '../../bot-profiles'
 import type { ChatModelPick } from '../../claude-chat-types'
@@ -20,6 +21,7 @@ type BotActions = {
   loaded: boolean
   open: (panel?: Panel) => void
   newGroup?: (id?: string) => void
+  hasGroupDraft: boolean
   chat: (id: string) => void
   select: (threadId: string) => void
   bind: (id?: string, pick?: ChatModelPick) => void
@@ -71,6 +73,16 @@ export function BotWorkspace({ enabled, settingsOpen, workspace, chatRef, intent
     }, () => { if (!ignore) setIssue(failed) })
     return () => { ignore = true }
   }, [bridge, failed, reload])
+  // The desktop can switch to legacy chat after its initial capability check.
+  // Keep the hook mounted across that transition and withdraw the action.
+  const projects = workspace.projects.filter(p => !isInternalHome(p.id))
+  const groupProject = projects.find(p=>p.id===workspace.activeProjectId && !p.pathMissing) ?? projects.find(p=>!p.pathMissing)
+  const newGroup = window.desktop?.collaborate ? (bot?:string) =>
+    setGroup(draft => draft ? {...draft, paused:false} : {bot, projectId:groupProject?.id ?? ''}) : undefined
+  useWorkspaceVoice(!!bridge && !!newGroup && group?.paused && !settingsOpen && !panel && [group.bot, group.projectId], {
+    resumeGroup: () => !!newGroup && voiceEdit(group?.projectId, () => newGroup(),
+      () => voiceShown('.bot-group-dialog[open] textarea')),
+  })
   if (!bridge) return <>{children}</>
 
   const run = async (job: (current: () => boolean) => Promise<void>) => {
@@ -130,11 +142,7 @@ export function BotWorkspace({ enabled, settingsOpen, workspace, chatRef, intent
       select(threadId)
     } else requestAnimationFrame(() => void chatRef.current?.focusComposer())
   })
-  const projects = workspace.projects.filter(p => !isInternalHome(p.id))
-  const groupProject = projects.find(p=>p.id===workspace.activeProjectId && !p.pathMissing) ?? projects.find(p=>!p.pathMissing)
-  const newGroup = window.desktop?.collaborate ? (bot?:string) =>
-    setGroup(draft => draft ? {...draft, paused:false} : {bot, projectId:groupProject?.id ?? ''}) : undefined
-  return <Context.Provider value={{profiles, workspace, pending, loaded, chat, bind, select, newGroup, open: (value = {}) => setPanel(value)}}>
+  return <Context.Provider value={{profiles, workspace, pending, loaded, chat, bind, select, newGroup, hasGroupDraft: !!group?.paused, open: (value = {}) => setPanel(value)}}>
     {children}
     {group && <Suspense fallback={null}>
       <NewGroup profiles={profiles} projects={projects} initialProjectId={group.projectId} initialBot={group.bot}

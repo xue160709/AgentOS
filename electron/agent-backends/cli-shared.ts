@@ -181,11 +181,12 @@ export function resolveConfiguredCliBinary(
   return { ok: true, executablePath: resolved.path }
 }
 
+const MAX_DIFF_LINES_PER_FILE = 800
+
 export function parseUnifiedDiffToFileDiffs(unifiedDiff: string, cwd: string): ClaudeFileDiffFile[] {
-  const text = unifiedDiff.trim()
-  if (!text) return []
+  if (!unifiedDiff.trim()) return []
   const files: ClaudeFileDiffFile[] = []
-  const blocks = text.split(/^diff --git /m).filter((b) => b.trim().length > 0)
+  const blocks = unifiedDiff.split(/^diff --git /m)
   for (const block of blocks) {
     const lines = block.split(/\r?\n/)
     const plusLine = lines.find((l) => l.startsWith('+++ '))
@@ -198,18 +199,40 @@ export function parseUnifiedDiffToFileDiffs(unifiedDiff: string, cwd: string): C
     const absPath = path.isAbsolute(rawRel) ? rawRel : path.resolve(cwd, rawRel)
     let additions = 0
     let deletions = 0
-    const diffLines: ClaudeFileDiffFile['hunks'][number]['lines'] = []
+    const hunks: ClaudeFileDiffFile['hunks'] = []
+    let hunk: typeof hunks[number] | undefined
+    let hasHeader = false
+    let oldLine = 1, newLine = 1, totalLines = 0
     // 文件头只出现在块的开始，正文中也可能有 ++count、--count。
     const headerEnd = Math.max(lines.indexOf(plusLine ?? ''), lines.indexOf(minusLine ?? ''))
-    for (const line of lines.slice(headerEnd + 1)) {
+    for (let i = headerEnd + 1; i < lines.length; i++) {
+      const line = lines[i]
+      const header = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/.exec(line)
+      if (header) {
+        hasHeader = true
+        if (totalLines >= MAX_DIFF_LINES_PER_FILE) continue
+        oldLine = Number(header[1])
+        newLine = Number(header[3])
+        hunk = { oldStart: oldLine, oldLines: Number(header[2] ?? 1), newStart: newLine, newLines: Number(header[4] ?? 1), lines: [] }
+        continue
+      }
+      if (!/^[+ -]/.test(line)) continue
+      if (line.startsWith('+')) additions++
+      if (line.startsWith('-')) deletions++
+      if (!hasHeader) {
+        hunk ??= { oldStart: 1, oldLines: 0, newStart: 1, newLines: 0, lines: [] }
+        if (!line.startsWith('+')) hunk.oldLines++
+        if (!line.startsWith('-')) hunk.newLines++
+      }
+      // 限制窗口预览大小，文件总增删数仍按整份差异统计。
+      if (++totalLines > MAX_DIFF_LINES_PER_FILE || !hunk) continue
+      if (!hunk.lines.length) hunks.push(hunk)
       if (line.startsWith('+')) {
-        additions++
-        diffLines.push({ kind: 'add', content: line.slice(1) })
+        hunk.lines.push({ kind: 'add', content: line.slice(1), newLineNumber: newLine++ })
       } else if (line.startsWith('-')) {
-        deletions++
-        diffLines.push({ kind: 'delete', content: line.slice(1) })
-      } else if (line.startsWith(' ')) {
-        diffLines.push({ kind: 'context', content: line.slice(1) })
+        hunk.lines.push({ kind: 'delete', content: line.slice(1), oldLineNumber: oldLine++ })
+      } else {
+        hunk.lines.push({ kind: 'context', content: line.slice(1), oldLineNumber: oldLine++, newLineNumber: newLine++ })
       }
     }
     const status =
@@ -220,7 +243,8 @@ export function parseUnifiedDiffToFileDiffs(unifiedDiff: string, cwd: string): C
       status,
       additions,
       deletions,
-      hunks: diffLines.length > 0 ? [{ oldStart: 1, oldLines: deletions, newStart: 1, newLines: additions, lines: diffLines }] : [],
+      hunks,
+      ...(totalLines > MAX_DIFF_LINES_PER_FILE ? { truncated: true } : {}),
     })
   }
   return files

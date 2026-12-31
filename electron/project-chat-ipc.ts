@@ -239,7 +239,12 @@ export function createProjectChatCapabilityBroadcaster(
 ): (event: ProjectChatInternalEvent) => void {
   return (event) => {
     for (const capability of capabilities.recipientsFor(event)) {
-      deliver(capability.webContentsId, projectEventForRecipient(event, capability))
+      try {
+        deliver(capability.webContentsId, projectEventForRecipient(event, capability))
+      } catch {
+        // 一个窗口在投递时关闭，不能阻止其它窗口和 Main 的任务监听器收到同一份回执。
+        console.warn('[project-chat/ipc] recipient unavailable')
+      }
     }
   }
 }

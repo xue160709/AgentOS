@@ -1,0 +1,380 @@
+{
+  "before-models.png": {
+    "dimensions": [
+      1280,
+      820
+    ],
+    "sha256": "c711a9715e5af7c60113959d8e8ec3ff704c08ecf749f5eaff0d59b88bc16f66",
+    "source": "before/manual-1.png",
+    "version": "before-review"
+  },
+  "before-general.png": {
+    "dimensions": [
+      1280,
+      820
+    ],
+    "sha256": "d46ae52282e0f7b58cc1d7d1550dab38557106626b2aca22f4d4e2d4e53213d8",
+    "source": "before/manual-3.png",
+    "version": "before-review"
+  },
+  "before-native.png": {
+    "dimensions": [
+      1280,
+      820
+    ],
+    "sha256": "4712766d632943e6edf14c40fdd7a54f4585a42a6c981fa499ce2155164813e7",
+    "source": "before/manual-4.png",
+    "version": "before-review"
+  },
+  "before-brave.png": {
+    "dimensions": [
+      1100,
+      720
+    ],
+    "sha256": "f69e2ac12f574944fef2da3828ec5da83e3d16a6d24e67b416f2dbf43ef7dfb0",
+    "source": "explorer-recheck/run-CFAQ2F/shots/03-brave.png",
+    "version": "before-review"
+  },
+  "before-empty.png": {
+    "dimensions": [
+      1280,
+      820
+    ],
+    "sha256": "5472cbbc861a301f87dd49e7206822084519580f1967f339d0fd84a9639ba0f8",
+    "source": "before/manual-6.png",
+    "version": "before-review"
+  },
+  "before-assistant.png": {
+    "dimensions": [
+      1280,
+      820
+    ],
+    "sha256": "ec5fce7de70897e6844fdfc6582c74a3047f0a2e7f0a1584094d86876caa2fc5",
+    "source": "before/manual-7.png",
+    "version": "before-review"
+  },
+  "before-updates.png": {
+    "dimensions": [
+      1280,
+      820
+    ],
+    "sha256": "652560f6c348fa0005f26a53ca726373de2f880db8bb002e705a9ec154ffb936",
+    "source": "before/manual-9.png",
+    "version": "before-review"
+  },
+  "before-developer.png": {
+    "dimensions": [
+      1280,
+      820
+    ],
+    "sha256": "89c8bed6ce0e83a88e460e068fd27f0bf911a8d26efc9832f82518400a0ca28a",
+    "source": "before/manual-10.png",
+    "version": "before-review"
+  },
+  "before-weixin.png": {
+    "dimensions": [
+      1280,
+      820
+    ],
+    "sha256": "dae2ac7b89bea431e36d3c4efd2aaed8aa0c833f4cbf7fa0d6f08500a75bbdf5",
+    "source": "before/manual-5.png",
+    "version": "before-review"
+  },
+  "before-websites.png": {
+    "dimensions": [
+      1280,
+      820
+    ],
+    "sha256": "2e5faa231078c1331ecabc1f6d1ce8f6d280ce96869b7e9307922c44187d5983",
+    "source": "before/manual-8.png",
+    "version": "before-review"
+  },
+  "before-brave-return.png": {
+    "dimensions": [
+      1100,
+      720
+    ],
+    "sha256": "a40b50de2085b3147daedd4202076e32664c9bee2145ac112e73098e45fa98dd",
+    "source": "explorer-recheck/run-CFAQ2F/shots/06-brave-return.png",
+    "version": "before-review"
+  },
+  "after-models.png": {
+    "dimensions": [
+      1280,
+      820
+    ],
+    "sha256": "9199a1ea5795490c3e5bf4b210ba30a5322e5ea45fd272b882b1beaedfb9545f",
+    "source": "release-final-gallery/01-model.png",
+    "version": "51f03ae783e49890a253d721f9e0f692ee147af8"
+  },
+  "after-general.png": {
+    "dimensions": [
+      1280,
+      820
+    ],
+    "sha256": "37c78cf8d8122c781f7c01e146e58191986b65b509168f71870733eab740cc23",
+    "source": "release-final-gallery/04-general.png",
+    "version": "51f03ae783e49890a253d721f9e0f692ee147af8"
+  },
+  "after-native.png": {
+    "dimensions": [
+      1280,
+      820
+    ],
+    "sha256": "1dd8f5d33091e4f0e4f6dcb98004199318ddec80110e259b7f92565ce23d41ac",
+    "source": "release-final-gallery/05-native.png",
+    "version": "51f03ae783e49890a253d721f9e0f692ee147af8"
+  },
+  "after-brave.png": {
+    "dimensions": [
+      1100,
+      720
+    ],
+    "sha256": "517cabfc0836347127aa54da06312aac1983df282127a83b8676e05615904163",
+    "source": "release-final-gallery/07-brave-720.png",
+    "version": "51f03ae783e49890a253d721f9e0f692ee147af8"
+  },
+  "after-empty.png": {
+    "dimensions": [
+      1280,
+      820
+    ],
+    "sha256": "f07fd63789b1a03c1a12f84dff2094f250b2c1d1d7b96c0aab94759b85030633",
+    "source": "release-final-more-empty/empty-mcp.png",
+    "version": "51f03ae783e49890a253d721f9e0f692ee147af8"
+  },
+  "after-assistant.png": {
+    "dimensions": [
+      1280,
+      820
+    ],
+    "sha256": "986f0bc8705836b51fdfc0e2387db60e48cb63e4d9855477d5041145c2a12ee3",
+    "source": "release-final-more-empty/empty-agent.png",
+    "version": "51f03ae783e49890a253d721f9e0f692ee147af8"
+  },
+  "after-updates.png": {
+    "dimensions": [
+      1280,
+      820
+    ],
+    "sha256": "586469daa1263293f830f5ee4d95a4a53661ed5cd5a30329ab208e818527e053",
+    "source": "release-final-gallery/09-updates.png",
+    "version": "51f03ae783e49890a253d721f9e0f692ee147af8"
+  },
+  "after-developer.png": {
+    "dimensions": [
+      1280,
+      820
+    ],
+    "sha256": "b6bd0afe0568b24e5d95e029fec3dc9c4a25391b5c49bf542f217da6af4bc381",
+    "source": "release-final-gallery/09-developer.png",
+    "version": "51f03ae783e49890a253d721f9e0f692ee147af8"
+  },
+  "after-weixin.png": {
+    "dimensions": [
+      1280,
+      820
+    ],
+    "sha256": "ba028e0ddc8a768a78d30eaa2819c977f6a517664d9eb62e5b4d417d6a6d97fd",
+    "source": "release-final-gallery/09-weixin.png",
+    "version": "51f03ae783e49890a253d721f9e0f692ee147af8"
+  },
+  "after-websites.png": {
+    "dimensions": [
+      1280,
+      820
+    ],
+    "sha256": "ccff0014266cd7e08e8268ecbe4b58cbe37cc7d8d4cc1d215ebfb476b3079a2a",
+    "source": "release-final-gallery/09-website-bindings.png",
+    "version": "51f03ae783e49890a253d721f9e0f692ee147af8"
+  },
+  "after-find.png": {
+    "dimensions": [
+      1280,
+      820
+    ],
+    "sha256": "df07df37f0141698d2e79e17c20f9ceb6d5bca238ea9753228b78e7b62e0b121",
+    "source": "release-final-gallery/02-find.png",
+    "version": "51f03ae783e49890a253d721f9e0f692ee147af8"
+  },
+  "after-located.png": {
+    "dimensions": [
+      1280,
+      820
+    ],
+    "sha256": "464523ebb16366433ca1c6d9a7aa164d73207e996ba546c50d7997db73d298d1",
+    "source": "release-final-gallery/03-located.png",
+    "version": "51f03ae783e49890a253d721f9e0f692ee147af8"
+  },
+  "after-project.png": {
+    "dimensions": [
+      1280,
+      820
+    ],
+    "sha256": "4b9ecc3fd368ca8559354c2547ecdf27699b1fe0df6fb82d274d660400bc07c7",
+    "source": "release-final-gallery/09-mcp.png",
+    "version": "51f03ae783e49890a253d721f9e0f692ee147af8"
+  },
+  "after-example.png": {
+    "dimensions": [
+      1280,
+      820
+    ],
+    "sha256": "dcf9187bbefade7e46db1744d6e55ece68702ae8378b2557cbe58df62da7ae60",
+    "source": "release-final-gallery/09-agent.png",
+    "version": "51f03ae783e49890a253d721f9e0f692ee147af8"
+  },
+  "after-small.png": {
+    "dimensions": [
+      390,
+      760
+    ],
+    "sha256": "99f40b3fe8200dc27ed23c1b718e995cd3fa4dae9857661ac7b7e999bd2d697a",
+    "source": "release-final-gallery/13-390-skills.png",
+    "version": "51f03ae783e49890a253d721f9e0f692ee147af8"
+  },
+  "after-language.png": {
+    "dimensions": [
+      360,
+      800
+    ],
+    "sha256": "d7140a54ae7bc5c3da05a8a229178c77c7e2ca31390116830654ae4201082f07",
+    "source": "release-final-gallery/18-en-360-mcp.png",
+    "version": "51f03ae783e49890a253d721f9e0f692ee147af8"
+  },
+  "after-dark.png": {
+    "dimensions": [
+      1280,
+      820
+    ],
+    "sha256": "7d913328f6753635801ae988d8e96a609ac870be433810279f45417c315ba888",
+    "source": "release-final-gallery/10-dark-model.png",
+    "version": "51f03ae783e49890a253d721f9e0f692ee147af8"
+  },
+  "after-zoom.png": {
+    "dimensions": [
+      1280,
+      820
+    ],
+    "sha256": "d2c0097fb6658ff220949d2e61814271adb902551ea05839ba64a7d407ac7893",
+    "source": "release-final-gallery/15-zoom-search.png",
+    "version": "51f03ae783e49890a253d721f9e0f692ee147af8"
+  },
+  "after-privacy.png": {
+    "dimensions": [
+      1280,
+      820
+    ],
+    "sha256": "e6d5249e886e88b96e12c85cbee4b525dcb609cb94d098ef4f7d254b8584385b",
+    "source": "release-final-more-empty/account-form.png",
+    "version": "51f03ae783e49890a253d721f9e0f692ee147af8"
+  },
+  "after-confirm.png": {
+    "dimensions": [
+      1280,
+      820
+    ],
+    "sha256": "0739f8b8ce9f628d5d62a7f7ef85f20dc4d613bb4f9313ea736378c0587c0dcd",
+    "source": "release-final-more-empty/confirm-cancel.png",
+    "version": "51f03ae783e49890a253d721f9e0f692ee147af8"
+  },
+  "after-menu.png": {
+    "dimensions": [
+      390,
+      760
+    ],
+    "sha256": "b2481eec45c8bc78320ac3b7c30fdd1c91a0025e9229184d3cacbe2f7ce3da7e",
+    "source": "release-final-gallery/12-menu.png",
+    "version": "51f03ae783e49890a253d721f9e0f692ee147af8"
+  },
+  "after-brave-return.png": {
+    "dimensions": [
+      1100,
+      720
+    ],
+    "sha256": "517cabfc0836347127aa54da06312aac1983df282127a83b8676e05615904163",
+    "source": "release-final-gallery/07-brave-return.png",
+    "version": "51f03ae783e49890a253d721f9e0f692ee147af8"
+  },
+  "after-narrow-form.png": {
+    "dimensions": [
+      390,
+      760
+    ],
+    "sha256": "b6f04000e62d0ac45cca71018d6ef54b522ce0df4c70458c3e50d45bc8a1be12",
+    "source": "release-final-more-empty/account-narrow.png",
+    "version": "51f03ae783e49890a253d721f9e0f692ee147af8"
+  },
+  "after-no-key.png": {
+    "dimensions": [
+      1100,
+      720
+    ],
+    "sha256": "25a1ccfb83bdfd929b10094dd6e2d295aefccfc9d6cb39241a4afe5f9e0c4468",
+    "source": "release-final-gallery/06-free.png",
+    "version": "51f03ae783e49890a253d721f9e0f692ee147af8"
+  },
+  "after-brave-small.png": {
+    "dimensions": [
+      390,
+      760
+    ],
+    "sha256": "e37ba81979f26cb3bd0e6c9b9bf28c668e704070b437b00efe49c470e876a302",
+    "source": "release-final-gallery/14-390-brave.png",
+    "version": "51f03ae783e49890a253d721f9e0f692ee147af8"
+  },
+  "after-retry.png": {
+    "dimensions": [
+      1280,
+      820
+    ],
+    "sha256": "93e1d5575926d850e18135f6f7a5967c6ee0bbef0aa94ee3066934d84f9d0b71",
+    "source": "independent-02/main/03-failed-write.png",
+    "version": "51f03ae783e49890a253d721f9e0f692ee147af8"
+  },
+  "after-none.png": {
+    "dimensions": [
+      1280,
+      820
+    ],
+    "sha256": "23ff3b8d6801c341c3d40423ca5594bb280fed2d6670810e4e1232a6d25ad2e5",
+    "source": "independent-02/main/01-empty.png",
+    "version": "51f03ae783e49890a253d721f9e0f692ee147af8"
+  },
+  "after-stored.png": {
+    "dimensions": [
+      1280,
+      820
+    ],
+    "sha256": "0571d0131b8d5ed6372e551770fcb4cc9a74975cafdc16f4198b251695f6bdd6",
+    "source": "independent-02/main/03-reopened.png",
+    "version": "51f03ae783e49890a253d721f9e0f692ee147af8"
+  },
+  "after-masked.png": {
+    "dimensions": [
+      1280,
+      820
+    ],
+    "sha256": "d113314fbfaab3d45cb64d955474a3f4954453c929a16918ebb784390fb1f6b9",
+    "source": "independent-02/main/04-masked.png",
+    "version": "51f03ae783e49890a253d721f9e0f692ee147af8"
+  },
+  "before-path.png": {
+    "dimensions": [
+      1280,
+      820
+    ],
+    "sha256": "32874b4064007ec3e515f220ff26608165b175b339f68870d72688fcaed810bb",
+    "source": "release-create-agent-empty/failed.png",
+    "version": "01bf8d80649d1cf7790b8e4b9ec3085035b881c6"
+  },
+  "after-path.png": {
+    "dimensions": [
+      1280,
+      820
+    ],
+    "sha256": "dcf9187bbefade7e46db1744d6e55ece68702ae8378b2557cbe58df62da7ae60",
+    "source": "release-final-agent-empty/returned.png",
+    "version": "51f03ae783e49890a253d721f9e0f692ee147af8"
+  }
+}

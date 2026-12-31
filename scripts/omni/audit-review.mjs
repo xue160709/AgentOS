@@ -26,9 +26,9 @@ const bindings = {
     b8c2d06cae773658: 'settings.leave',  // onLeaveSettings -> restore the original workspace
     '4770d65f28499486': 'settings.general', // footer -> onOpenSettingsCategory('general')
     f8f8cb4fb1e981c9: 'help.project.switch', // onSelectProject(project.id)
-    '2c80b86440a2d17b': 'help.thread.switch', // onSelectThread(thread.id)
-    '71556d930416d54d': 'help.thread.pin', // onToggleThreadPinned(thread.id)
-    '0afbc9f7ae6fd392': 'help.thread.archive', // requestArchive(thread, 'button')
+    'c4de6139fde6b602': 'help.thread.switch', // onSelectThread(thread.id)
+    'cf9cc30315d2e2b6': 'help.thread.pin', // onToggleThreadPinned(thread.id)
+    'b7e55ab4b19939ba': 'help.thread.archive', // requestArchive(thread, 'button')
     c26450c0169b1112: 'help.skill.run',     // dedicated run button, not select-or-run
   },
   AppAgentStatusPopover: { '1b06db8036ff1c3f': 'help.agent-status.refresh' },
@@ -37,7 +37,7 @@ const bindings = {
     '4a3d459b68cbffea': 'chat.group',
   },
   'chat/Composer': {
-    '1091cc1d72472b74': 'help.composer.setText', // draft value, no submit
+    '4ec2d4696d3aac4a': 'help.composer.setText', // draft value, no submit
     bfaf1ec7b0cdd71a: 'help.model.switch', // both use ChatPage.pickChatMenuRow
     cc03ee08ff2eb054: 'help.model.switch',
   },
@@ -52,45 +52,48 @@ const bindings = {
   },
 }
 
-// Controls for which there is no equivalent, independently callable voice
-// action. Each digest covers the exact declarations reviewed in this group
+// Local workspace commands bind to a particular mounted object and do not
+// delegate to a menu or public catalog route. Coverage here measures only
+// independently callable catalog features. Each digest covers this group's controls
 // (including event expressions and occurrence count). An edit or an added
 // declaration requires re-review. No group can grant a feature binding.
 const reviews = [
-  ['shell', '6a2d55fcdfd576ea', 'AppShell AppShellSidebar AppShellWorkspace AppAgentStatusPopover AgentModeControls AgentModeMenu AgentModeDialog AgentOSPairingDialog',
+  ['shell', 'c618a0efc7f16c2f', 'AppShell AppShellSidebar AppShellWorkspace SettingsNavigation AppAgentStatusPopover AgentModeControls AgentModeMenu AgentModeDialog AgentOSPairingDialog',
     '工作区的初始化、窗口、弹层和条件切换依赖现场状态，不能等同于固定目的地',
     '保留原控件。单独核对分支、项目、编辑状态及切换副作用'],
-  ['search', 'fd5de9b049ce7d57', 'activity RecentChats AppSearchModal setting/TokenUsageSection',
+  ['search', '909bb02f136c9a74', 'activity RecentChats AppSearchModal setting/TokenUsageSection',
     '筛选、排序、分页或选择检索结果依赖当前数据，与打开检索范围不同',
     '保留原筛选和结果选择流程，先核对实时列表与搜索范围'],
-  ['files', 'e7cf3cab68b6b35c', 'AppFileTreePane AppWorkspaceSidePanel ProjectFilePreviewOverlay SideBrowser SideMedia SideTerminal WorkspaceFileActions',
+  ['files', 'be1f297a14b043a1', 'AppFileTreePane AppWorkspaceSidePanel ProjectFilePreviewOverlay SideBrowser SideMedia SideTerminal WorkspaceFileActions',
     '工作区标签、文件或媒体操作依赖当前面板、路径或进程',
     '保留原面板操作，按当前项目重新核对进程或资源授权'],
-  ['projects', '5986b30d38f3f1f1', 'ProjectSettingsDialog project-app/BackgroundRuns project-app/ChatPanel project-app/NativeControls project-app/PagePlugins project-app/ProjectAppHome',
+  ['projects', '0e4eaa58a87332b8', 'ProjectSettingsDialog project-app/BackgroundRuns project-app/ChatPanel project-app/NativeControls project-app/PagePlugins project-app/ProjectAppHome',
     '项目页面或运行任务由当前项目及插件提供，静态说明不授予执行权',
     '在对应项目内操作，核对页面授权、任务状态及写入后果'],
   // Confirming the remaining guests only changes the draft. Dispatch still
   // requires reviewing the current project, moderator and explicit recipients.
-  ['bots', '9d3dfb58f2b316d3', 'bots/BotDraftEntry bots/BotGroupDialog bots/BotManager bots/BotMemories bots/BotPicker bots/BotRail bots/BotWorkspace memory/MemoryPage',
+  ['bots', 'c76980c92028f10b', 'bots/BotDraftEntry bots/BotGroupDialog bots/BotManager bots/BotMemories bots/BotPicker bots/BotRail bots/BotWorkspace memory/MemoryPage',
     '机器人、记忆和私聊依赖其所有者与授权，不使用普通项目对话作为替代目标',
     '使用原管理、编辑或选择入口，不公开成员、记忆或记录内容'],
   // Edit, cancel, copy and move-to-draft are bound to one visible message.
   // The same submit control can resend or preserve text depending on history.
   // “Keep draft” dismisses only this editor's comparison. Replacing the
   // original is sensitive and remains outside direct voice execution.
-  ['chat', '23c9a4f76bda41bf', 'chat/AgentInputPromptModal chat/ChatStartView chat/ChatThreadView chat/Composer chat/ComposerReferenceDialog chat/FailedPromptRecovery chat/GenerativeWidget chat/RichCodeBlock chat/SubagentPanel chat/Transcript',
+  // Code and diagram copy controls keep their names while local success
+  // feedback expires. Their content is still bound to this thread.
+  ['chat', '422da4af69b0ad9e', 'chat/AgentInputPromptModal chat/ChatStartView chat/ChatThreadView chat/Composer chat/ComposerReferenceDialog chat/FailedPromptRecovery chat/GenerativeWidget chat/RichCodeBlock chat/SubagentPanel chat/Transcript',
     '消息、附件、编辑或审批操作取决于本轮对话和运行状态',
     '保留当前会话的输入和确认流程。运行中的发送按钮会停止任务，不能按固定发送统计'],
   ['cards', 'c386efeeee979f70', 'chat/ProjectHomeSurface',
     '卡片布局、局部编辑、弹窗和自动保存有独立状态，不能用打开任务卡或设置代替',
     '保留原控件，关联独立动作前核实卡片、草稿、权限与保存结果'],
-  ['group', '1f1e21c00c1a5060', 'collaboration/DiscussionForm collaboration/GroupBotInvite collaboration/GroupComposer collaboration/GroupReview collaboration/Panel collaboration/RecordView collaboration/SelectionActions collaboration/SideChat',
+  ['group', '69af77c2de5b3a61', 'collaboration/DiscussionForm collaboration/GroupBotInvite collaboration/GroupComposer collaboration/GroupReview collaboration/Panel collaboration/RecordView collaboration/SelectionActions collaboration/SideChat',
     '群聊、讨论和审阅操作有各自的参与者、选区或预算约束',
     '在对应讨论中选择目标并确认，不复用普通会话执行器'],
   ['runtime', '50ad12daecb0e10a', 'LocalAppOnboardingDialog LocalAppWorkspace ResizableRuntimePreview RuntimeDetailsDialog RuntimeOnboardingDialog RuntimeWorkspace chat/ProjectChatWindowPage chat/ProjectHomeRuntimeView chat/RuntimeDevelopmentWindowPage chat/use-app-window-followup',
     '本地应用运行控制或独立聊天窗口处理器依赖来源窗口及进程，不能转交当前主窗口',
     '在原窗口操作，单独核对所有者、进程、状态与可信确认'],
-  ['settings', 'b364e8fd6465ed01', 'SaveStatusIndicator setting/AgentBackendsSettingsPage setting/AppUpdateSection setting/ClaudeAgentSettingsPage setting/CliBackendSettingsPanel setting/DeveloperSettingsPage setting/McpConnectionForm setting/McpSettingsPage setting/ModelAccountForm setting/ProjectSkillsSettingsPage setting/WebsiteBindingsSettingsPage WeixinPage',
+  ['settings', '128920175d204573', 'SaveStatusIndicator setting/AgentModeSettingsPage setting/AgentBackendsSettingsPage setting/AppUpdateSection setting/ClaudeAgentSettingsPage setting/CliBackendSettingsPanel setting/DeveloperSettingsPage setting/McpConnectionForm setting/McpSettingsPage setting/ModelAccountForm setting/ProjectSkillsSettingsPage setting/WebsiteBindingsSettingsPage WeixinPage',
     '账户、配置、更新或连接操作可能打开子流程或改变已保存状态，与打开设置页不同',
     '保留原有设置流程。写入需要独立参数、权限、确认和读回'],
   ['voice', '7e9db3279bafcadb', 'live/LivePanel voice-main voice-quick-actions',

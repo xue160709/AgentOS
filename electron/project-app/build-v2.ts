@@ -1,12 +1,13 @@
 import { createHash } from 'node:crypto'
-import { existsSync, lstatSync, readFileSync, realpathSync, statSync } from 'node:fs'
-import { cp, mkdir, mkdtemp, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises'
+import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs'
+import { mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { Worker } from 'node:worker_threads'
-import type { AppManifest } from '../../src/project-app/contract'
+import type { AppBuildStage, AppManifest } from '../../src/project-app/contract'
 import { resolveCliExecutablePath } from '../agent-backends/cli-env'
 import { buildAllowedRuntimeEnv, redactRuntimeLine } from '../local-app-runtime/child-process'
 import { LOCAL_APP_RUNTIME_DEFAULTS } from '../local-app-runtime/defaults'
+import { checkDirectory, copyTree, webBuildCache } from './build-cache'
 import { checkFile, installDependencies, npmCli, validateLock } from './npm-install'
 
 export type V2BuildOptions = {
@@ -17,6 +18,9 @@ export type V2BuildOptions = {
   manifest: AppManifest
   signal: AbortSignal
   check: () => void
+  /** Granted version and physical folder identities supplied by AppVersion. */
+  webIdentity?: string
+  progress?: (stage: AppBuildStage) => void
   offline?: boolean
 }
 
@@ -27,47 +31,28 @@ function checkCurrent(options: V2BuildOptions) {
   options.check()
 }
 
-function checkDirectory(directory: string) {
-  if (!lstatSync(directory).isDirectory() || realpathSync.native(directory) !== directory) throw Error('构建目录无效或包含文件链接。')
-}
-
-// Validate the actual copy before using it, so an incomplete or modified cache
-// never becomes the next application version. No directory links are followed.
-async function treeDigest(root: string, options: V2BuildOptions) {
-  const hash = createHash('sha256')
-  async function visit(folder: string) {
-    options.signal.throwIfAborted()
-    const items = await readdir(folder, {withFileTypes:true})
-    for (const item of items.sort((a,b) => a.name < b.name ? -1 : a.name > b.name ? 1 : 0)) {
-      const file = join(folder, item.name)
-      hash.update(JSON.stringify(file.slice(root.length)))
-      if (item.isDirectory()) await visit(file)
-      else if (item.isFile()) hash.update(createHash('sha256').update(await readFile(file)).digest())
-      else throw Error('未获准的依赖文件链接。')
-    }
-  }
-  checkDirectory(root)
-  await visit(root)
-  return hash.digest('hex')
-}
-
 function environment(executable: string) {
   const current = realpathSync.native(executable)
   const stat = statSync(current)
   return [current, stat.size, stat.mtimeMs]
 }
 
-async function dependencies(options: V2BuildOptions, directory: string) {
-  const { cache, signal, check, offline } = options
+function dependencyPlan(options: V2BuildOptions, directory: string) {
   checkCurrent(options)
   const node = resolveCliExecutablePath('node').path
   if (!node) throw Error('未找到系统 Node.js，请先安装 Node.js。')
   const cli = npmCli()
   const installScripts = options.manifest.installScripts === true
-  const packages = join(directory, 'node_modules')
   const key = createHash('sha256')
     .update(JSON.stringify([process.platform, process.arch, environment(node), environment(cli), installScripts]))
     .update(readFileSync(join(directory,'package.json'))).update(readFileSync(join(directory,'package-lock.json'))).digest('hex')
+  return { key, node, cli, installScripts }
+}
+
+async function dependencies(options: V2BuildOptions, directory: string, plan: ReturnType<typeof dependencyPlan>) {
+  const { cache, signal, check, offline, progress } = options
+  const { key, node, cli, installScripts } = plan
+  const packages = join(directory, 'node_modules')
   const installed = join(cache,key)
   const modules = join(installed,'node_modules')
   const receipt = join(installed,'complete')
@@ -77,24 +62,24 @@ async function dependencies(options: V2BuildOptions, directory: string) {
   // script-free installs share an immutable copy scoped to this application.
   if (!installScripts && existsSync(installed)) {
     try {
+      progress?.('dependencies')
       checkDirectory(installed)
       checkDirectory(modules)
       checkFile(receipt)
-      await cp(modules, packages, {recursive:true,force:false,errorOnExist:true,verbatimSymlinks:true})
-      if ((await treeDigest(packages,options)) === (await readFile(receipt,'utf8'))) return
+      if (await copyTree(modules, packages, signal) === await readFile(receipt, 'utf8')) return
     } catch {
       signal.throwIfAborted()
     }
     await rm(packages, {recursive:true,force:true})
     await rm(installed, {recursive:true,force:true})
   }
+  progress?.('install')
   await installDependencies({directory, node, cli, cache:join(cache,'npm-cache'), offline, installScripts, signal, check})
   if (installScripts || !existsSync(packages)) return
   const staging = await mkdtemp(join(cache, '.install-'))
   try {
     const staged = join(staging,'node_modules')
-    await cp(packages, staged, {recursive:true, force:false, errorOnExist:true, verbatimSymlinks:true})
-    const digest = await treeDigest(staged,options)
+    const digest = await copyTree(packages, staged, signal)
     await writeFile(join(staging,'complete'), digest, {flag:'wx',mode:0o600})
     checkCurrent(options)
     // Concurrent open/publish may complete the same key. Neither replaces
@@ -168,13 +153,33 @@ export async function buildV2(options: V2BuildOptions): Promise<Prepared> {
   for (const {source,client,install} of parts) {
     let stage = '依赖安装'
     try {
-      if (install) await dependencies(options,source)
+      const plan = install ? dependencyPlan(options, source) : undefined
+      let cache: Awaited<ReturnType<typeof webBuildCache>> | undefined
+      // 安装脚本可生成与机器和当次环境相关的文件，不能跳过。服务端也始终独立准备。
+      if (client && options.webIdentity && !manifest.installScripts) {
+        options.progress?.('restore')
+        cache = await webBuildCache(options.cache, options.webIdentity, options.runtime,
+          plan?.key ?? 'no-dependencies', options.signal).catch(() => undefined)
+        const restored = await cache?.restore(directory).catch(() => undefined)
+        checkCurrent(options)
+        if (restored) {
+          prepared.webRoot = restored
+          continue
+        }
+      }
+      if (plan) await dependencies(options, source, plan)
       stage = '构建'
+      options.progress?.(client ? 'client' : 'server')
       const out = client ? await mkdtemp(join(directory, 'web-')) : source
       await compile(options,source,out,client)
-      if (client) prepared.webRoot = out
-      else prepared.serverDir = out
+      if (client) {
+        // 缓存不可写不影响已完成的构建，取消或撤销授权仍然生效。
+        await cache?.save(out, options.check).catch(() => undefined)
+        checkCurrent(options)
+        prepared.webRoot = out
+      } else prepared.serverDir = out
     } catch (error) {
+      if (options.signal.aborted) throw Error('构建已取消。')
       const reason = error instanceof Error ? redactRuntimeLine(error.message).slice(0, 500) : '请检查应用配置。'
       throw Error((client ? 'Web 前端' : 'Node.js 后端') + stage + '失败 · ' + reason)
     }

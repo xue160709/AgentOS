@@ -162,6 +162,28 @@ export function explicitVoiceSelection(
   if (pageRule?.actionId && !(pointedAlias && hasPointer)) {
     return { kind: 'resolved', resolution: resolve(pageRule.actionId, page.id, pageRule.params) }
   }
+  // “项目乙”可能就是项目全名，“进度那张”也可能是另一张卡的名字。
+  // 只接受明确的精确命中，同时检查带量词的原名、隐藏的同名项和当前项目。
+  const request = conversationalTarget(text)
+  if (request) {
+    const { type, action, names } = request
+    const literalNames = [...new Set(names.map(name => unquote(name.trim())).filter(Boolean))]
+    const targets = new Map<string, InteractionObject>()
+    for (const name of literalNames) {
+      const hidden = hiddenRows(type, snapshot.visibleObjects.filter(row => row.entity?.type === type), rows)
+      if (hidden.some(row => spokenName(row.label) === spokenName(name))) return { kind: 'blocked', reason: 'ambiguousTarget' }
+      for (const row of visibleMatches(snapshot, type, '「' + name + '」', rows)) targets.set(row.id, row)
+    }
+    if (targets.size !== 1) return { kind: 'blocked', reason: targets.size ? 'ambiguousTarget' : 'targetMissing' }
+    const target = [...targets.values()][0]
+    if (unavailable(target)) return { kind: 'blocked', reason: 'targetMissing' }
+    if (action === 'side-panel.open') {
+      if (page.state?.activeProjectId !== target.entity?.id) return { kind: 'blocked', reason: 'targetMissing' }
+      return { kind: 'resolved', resolution: resolve(action, page.id, { panel: 'files', open: true }) }
+    }
+    if (!target.actions?.includes(action)) return { kind: 'blocked', reason: 'targetMissing' }
+    return { kind: 'resolved', resolution: resolve(action, target.id) }
+  }
   const typeFirst = text.match(/^(打开|切换到|进入|置顶|取消置顶|归档|关闭)(项目|对话|会话|聊天)\s*[:：]?\s*(.+)$/)
   const entityText = typeFirst && !/(项目|对话|会话|聊天)$/.test(text)
     ? typeFirst[1] + typeFirst[3] + (typeFirst[2] === '项目' ? '项目' : '对话')
@@ -194,6 +216,23 @@ export function explicitVoiceSelection(
     }
   }
   if (pointedAlias) return { kind: 'blocked', reason: 'targetMissing' }
+}
+
+function conversationalTarget(text: string) {
+  const home = /^(?:带我)?(?:回到?|去|到|打开|切换到)(.+?)的(?:项目)?(?:首页|主页)$/u.exec(text)
+  if (home && !/^(?:这个|当前|本)(?:项目)?$/.test(home[1])) {
+    return { type: 'project', action: 'project.switch', names: [home[1], home[1].replace(/项目$/, '')] }
+  }
+  const project = /^(?:切换到|带我去|进入)(项目.+?)去$/u.exec(text)
+  if (project) return { type: 'project', action: 'project.switch', names: [project[1], project[1] + '去', project[1].slice(2)] }
+  const files = /^(?:让我)?看(?:看|一下)(.+?)(?:里|中)?有哪些文件$/u.exec(text)
+  if (files) return { type: 'project', action: 'side-panel.open', names: [files[1], files[1].replace(/项目$/, '')] }
+  const thread = /^(打开|进入|切换到|归档)(.+?)([这那]一?[条段个])对话$/u.exec(text)
+  if (thread) return { type: 'thread', action: thread[1] === '归档' ? 'thread.archive' : 'thread.switch',
+    names: [thread[2], thread[2] + thread[3]] }
+  const card = /^(打开|查看|刷新|更新)(.+?)([这那]一?张)(?:任务)?卡片?$/u.exec(text)
+  if (card) return { type: 'task-card', action: /刷新|更新/.test(card[1]) ? 'task-card.refresh' : 'task-card.open',
+    names: [card[2], card[2] + card[3]] }
 }
 
 function unquote(value: string) {

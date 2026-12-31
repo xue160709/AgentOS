@@ -6,6 +6,7 @@ import path from 'node:path'
 import { article } from './article'
 import { maxBytes } from './media'
 
+export class ConversionError extends Error {}
 export type Ask = (prompt: string) => Promise<string>
 export type Delivery = { text: string; pdf?: string }
 export const videoHost = /(^|\.)(bilibili\.com|b23\.tv|youtube\.com|youtu\.be|douyin\.com)$/i
@@ -26,6 +27,7 @@ export async function renderPdf(
   signal: AbortSignal,
   progress: (s: string) => void,
 ) {
+  if (!source.endsWith('.md') || path.dirname(source) !== folder) throw Error('source')
   const env = {
     ...process.env,
     V2P_PUBLIC_ONLY: '1',
@@ -44,11 +46,15 @@ export async function renderPdf(
     const child = spawn(python, ['-u', path.join(engine, 'pipeline.py'), source, '-o', folder], {
       cwd: engine,
       env,
-      stdio: ['ignore', 'pipe', 'ignore'],
+      stdio: ['ignore', 'pipe', 'pipe'],
       detached: process.platform !== 'win32',
       windowsHide: true,
     })
-    let out = ''
+    let out = '',
+      diagnostic = ''
+    child.stderr.on('data', (data) => {
+      diagnostic = (diagnostic + data.toString()).slice(-4096)
+    })
     const stop = () => {
       try {
         if (child.pid && process.platform !== 'win32') process.kill(-child.pid, 'SIGKILL')
@@ -68,7 +74,14 @@ export async function renderPdf(
     child.once('close', (code) => {
       signal.removeEventListener('abort', stop)
       if (code === 0) resolve(out.trim().split('\n').pop()!)
-      else reject(Error('Video2PDF'))
+      else
+        reject(
+          new ConversionError(
+            /weasyprint/i.test(diagnostic)
+              ? '排版失败，请添加配置了 WeasyPrint 的 Video2PDF 项目。'
+              : '中文译文已保留，排版失败，请检查 Pandoc 和 WeasyPrint。',
+          ),
+        )
     })
   })
   signal.throwIfAborted()
@@ -86,12 +99,14 @@ export async function processLink(
   ask: Ask,
   signal: AbortSignal,
   progress: (s: string) => void,
+  convert?: (source: { video: URL } | { markdown: string }) => Promise<string>,
 ): Promise<Delivery> {
   await mkdir(folder, { mode: 0o700 })
   await writeFile(path.join(folder, '来源.txt'), url.href, { flag: 'wx' })
-  let source = url.href
   if (mode === 'video') {
-    if (!videoHost.test(url.hostname)) throw Error('site')
+    if (!videoHost.test(url.hostname) || url.protocol !== 'https:' || !convert)
+      throw new ConversionError('请添加 Video2PDF 项目并提供 HTTPS 视频链接。')
+    return { text: '已在 Video2PDF 项目中完成转换。', pdf: await convert({ video: url }) }
   } else {
     let text = ''
     try {
@@ -114,10 +129,11 @@ export async function processLink(
       if (!result.trim()) throw Error('translation')
       translated.push(result)
     }
-    source = path.join(folder, '中文译文.md')
-    await writeFile(source, translated.join('\n\n'), { flag: 'wx' })
+    const source = path.join(folder, '中文译文.md')
+    const markdown = translated.join('\n\n')
+    await writeFile(source, markdown, { flag: 'wx' })
+    progress('正在排版 PDF')
+    const pdf = convert ? await convert({ markdown }) : await renderPdf(engine, folder, source, signal, progress)
+    return { text: '已生成中文 PDF。', pdf }
   }
-  progress(mode === 'video' ? '正在下载视频' : '正在排版 PDF')
-  const pdf = await renderPdf(engine, folder, source, signal, progress)
-  return { text: mode === 'video' ? '已下载视频并生成 PDF。' : '已生成中文 PDF。', pdf }
 }

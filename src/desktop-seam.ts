@@ -66,6 +66,8 @@ export const DESKTOP_INVOKE_CHANNELS = {
   getTokenOverview: 'desktop:activity:usage',
   getThreadTokens: 'desktop:activity:thread',
   getChatWorkspace: 'chat-workspace:get',
+  testChatConnection: 'chat-model:test-connection',
+  preparePersonalChat: 'chat-workspace:personal',
   saveChatWorkspace: 'chat-workspace:save',
   applyWorkspaceCommand: 'chat-workspace:command',
   inspectLocalAppDirectory: 'desktop:runtime:inspect',

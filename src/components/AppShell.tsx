@@ -13,8 +13,6 @@ import {
   useMemo,
   useRef,
   useState,
-  type FormEvent as ReactFormEvent,
-  type MouseEvent as ReactMouseEvent,
   type PointerEvent as ReactPointerEvent,
 } from 'react'
 import { flushSync } from 'react-dom'
@@ -22,10 +20,10 @@ import { MultimodalPage } from '@xue160709/omni-ui-react'
 import {
   createEmptyChatState,
   createId,
-  loadChatWorkspaceState,
+  loadMainChatWorkspace,
+  rememberPersonalSelection,
   persistChatWorkspaceState,
   persistChatWorkspaceStateToLocalStorage,
-  createDefaultChatWorkspaceState,
 } from '../chat-workspace-persistence'
 import { workspaceRevisionOf } from '../workspace-snapshot-resolution'
 import {
@@ -51,15 +49,8 @@ import { defaultThreadTitleSet, getInitialLocale, translate, useI18n } from '../
 import { IconInline } from '../icon-inline'
 import type { DesktopPreferences, HomePluginRunItem, HomePluginTaskEvent } from '../desktop-types'
 import type { EditorReturnResult, RuntimeInspectResult, RuntimeRelocationResult } from '../desktop-api'
-import type { ChatModelPick, ClaudeAgentModelProvider, ClaudeAgentProviderAuthMode, ClaudeAgentSettingsSnapshot, ClaudePermissionMode } from '../claude-chat-types'
-import {
-  LOCAL_PROVIDER_PRESET_CATALOG,
-  localizeProviderPresetName,
-  normalizePresetCatalog,
-  type ProviderPreset,
-} from '../model-provider-presets'
-import { backendDisplayName, providerHasCredential, resolveEffectiveModelPick, sameModelPick, toolSetupTarget } from '../model-pick'
-import { useModelSettings } from './useModelSettings'
+import type { ChatModelPick, ClaudePermissionMode } from '../claude-chat-types'
+import { resolveEffectiveModelPick, sameModelPick } from '../model-pick'
 import { agentCommandChannel, createProjectChatAgentCommandRuntime } from '../agent-command-channel'
 import type {
   AppViewId,
@@ -81,17 +72,18 @@ import type {
 } from './types'
 import type { RecentChat } from '../cli-activity'
 import { BotWorkspace } from './bots/BotWorkspace'
-import { isInternalHome, isGroupHome } from '../bot-profiles'
+import { isInternalHome, isGroupHome, isPersonalHome } from '../bot-profiles'
 import { LibraryPage } from './library/LibraryPage'
 import { MemoryPage } from './memory/MemoryPage'
 import { AppShellSidebar } from './AppShellSidebar'
 import { allowsChat, type NavigationItem } from '../project-app/navigation'
-import { ProjectSettingsDialog, type ProjectSettingsDraft } from './ProjectSettingsDialog'
+import { one, sameName, useVoiceState, useWorkspaceVoice, voiceEdit, voicePlan, voiceShown } from '../multimodal/workspace-voice'
+import { ProjectSettingsDialog, useProjectDraftVoice, type ProjectSettingsDraft } from './ProjectSettingsDialog'
 import type { ConfigureProject } from '../project-app/contract'
 import { RecentReader } from './RecentChats'
 import { WeixinPage } from './WeixinPage'
 import { DocsPage } from './DocsPage'
-import { AppShellWorkspace, GeneralSettings, WorkbenchToolSettings, SettingsPage } from './AppShellWorkspace'
+import { AppShellWorkspace, SettingsPage } from './AppShellWorkspace'
 import { type ChatPageHandle } from './chat/ChatPage'
 import { WorkspaceCommandClient, adoptAuthoritativeWorkspace } from './workspace-command-client'
 import { ProjectChatThreadIntentClient, isProjectThreadBusy, type ProjectChatReadiness } from './project-chat-thread-intents'
@@ -102,6 +94,7 @@ import { AgentOsMultimodalRuntime } from '../multimodal/AgentOsMultimodal'
 import {
   useThreadChatSelector,
   adoptWorkspaceChatStates,
+  adoptRecoveredPersonalChat,
   hydrateWorkspaceChatStates,
   threadChatStore,
 } from './chat/thread-chat-state-store'
@@ -121,8 +114,6 @@ import {
   type RuntimeScopeKind,
 } from '../runtime-development-contract'
 
-const INITIAL_PROVIDER_SKIP_VALUE = '__skip'
-const INITIAL_PROVIDER_CUSTOM_VALUE = '__custom'
 
 function readLegacyProjectChatPermissionMode(): ClaudePermissionMode | undefined {
   const value = window.localStorage.getItem('codex-ui-template:claude-permission-mode')
@@ -233,24 +224,6 @@ function RuntimeDevelopmentConflictNotice({ conflict, onFocus }: { conflict: Run
 
 const EYE_COMFORT_CLASS = 'is-eye-comfort'
 
-type InitialModelFormState = {
-  presetId: string
-  name: string
-  apiKeyUrl: string
-  authMode: ClaudeAgentProviderAuthMode
-  apiKey: string
-  storedProviderId?: string
-  baseUrl: string
-  model: string
-  modelSupportsImages: boolean
-  haikuModel: string
-  haikuSupportsImages: boolean
-  sonnetModel: string
-  sonnetSupportsImages: boolean
-  opusModel: string
-  opusSupportsImages: boolean
-}
-
 type SkillRunModelPickResolution = {
   modelPick?: ChatModelPick
   consumedProjectDraft: boolean
@@ -328,14 +301,6 @@ export function AppShell() {
     setApplicationMenus(old => ({ ...old, [projectId]: items }))
   }, [])
   const [homeModeResetKey, setHomeModeResetKey] = useState(0)
-  const [initialModelForm, setInitialModelForm] = useState<InitialModelFormState>(() => createInitialModelFormState())
-  const [initialModelEnabled, setInitialModelEnabled] = useState(false)
-  const [initialModelTouched, setInitialModelTouched] = useState(false)
-  const [initialModelStatus, setInitialModelStatus] = useState('')
-  const [initialModelBusy, setInitialModelBusy] = useState(false)
-  const [initialProjectPath, setInitialProjectPath] = useState('')
-  const initialModelTouchedRef = useRef(false)
-
   const chatRef = useRef<ChatPageHandle>(null)
   const projectChatSnapshotControllerRef = useRef(new ProjectChatSnapshotController())
   const projectChatPermissionInitializedRef = useRef(false)
@@ -345,7 +310,7 @@ export function AppShell() {
   const refreshProjectChatSnapshotRef = useRef<(projectId: string) => Promise<ProjectChatSnapshot | null>>(async () => null)
   if (!workspaceSessionRef.current) {
     workspaceSessionRef.current = new WorkspaceSession({
-      load: loadChatWorkspaceState,
+      load: loadMainChatWorkspace,
       save: persistChatWorkspaceState,
       saveImmediately: persistChatWorkspaceStateToLocalStorage,
       onSaveError: (error) => {
@@ -429,6 +394,7 @@ export function AppShell() {
     target: RuntimeDevelopmentTarget,
     snapshot?: RuntimeDevelopmentSnapshot,
     repair?: import('../workbench-repair').RepairKind,
+    onOpened?: () => void,
   ): Promise<void> => {
     if (!runtimeDevelopmentEnabled) return
     if (!repair && snapshot && !snapshot.canEnd && (snapshot.activeRunCount || snapshot.waitingPromptCount)) {
@@ -446,7 +412,7 @@ export function AppShell() {
         ? window.desktop?.endRuntimeDevelopment?.(target)
         : repair ? window.desktop?.openRuntimeDevelopment?.(target, repair) : window.desktop?.openRuntimeDevelopment?.(target))
       if (!result) return fail(t('runtime.developmentLiveUnavailable'))
-      if (result.ok) return
+      if (result.ok) { onOpened?.(); return }
       if (result.error.code === 'runtime-development-conflict' && 'conflictToken' in result.error) {
         setRuntimeDevelopmentConflict({ token: result.error.conflictToken, runtimeName: result.error.conflictingRuntimeName, ownerKind: result.error.conflictingOwnerKind })
         return
@@ -578,21 +544,22 @@ export function AppShell() {
     }
   }, [])
 
-  useEffect(() => {
-    initialModelTouchedRef.current = initialModelTouched
-  }, [initialModelTouched])
-
   // --- Derived handles: active project/thread powering chat chrome / 派生句柄：驱动聊天框架的当前项目与线程 ---
+
+  useEffect(() => {
+    if (chatWorkspace) rememberPersonalSelection(chatWorkspace.activeProjectId, chatWorkspace.activeThreadId)
+  }, [chatWorkspace?.activeProjectId, chatWorkspace?.activeThreadId])
 
   const activeWorkspace = chatWorkspace ? workspaceSession.active(chatWorkspace) : {}
   const activeProject = activeWorkspace.project
-  // Global new-chat shortcuts return to the user's last real project after a private chat.
+  // A new conversation stays in the current personal or project context.
   const lastProjectId = useRef<string | undefined>(undefined)
   if (activeProject && !isInternalHome(activeProject.id)) lastProjectId.current = activeProject.id
   const regularProject = useCallback((id: string | undefined) => {
-    if (id && !isInternalHome(id)) return id
+    if (id && (!isInternalHome(id) || isPersonalHome(id))) return id
     const rows = chatWorkspaceRef.current?.projects.filter(p => !isInternalHome(p.id))
-    return rows?.find(p => p.id === lastProjectId.current)?.id ?? rows?.[0]?.id
+    return rows?.find(p => p.id === lastProjectId.current)?.id ?? rows?.[0]?.id ??
+      chatWorkspaceRef.current?.projects.find(p => isPersonalHome(p.id))?.id
   }, [])
   const loadedDefault = projectDefault?.id === activeProject?.id && projectDefault?.path === activeProject?.path ? projectDefault : undefined
   const projectDefaultModelPick = loadedDefault?.pick
@@ -688,8 +655,10 @@ export function AppShell() {
       setProjectChatReadiness('legacy')
       return null
     }
+    const controller = projectChatSnapshotControllerRef.current
     try {
       const result = await api.getSnapshot(projectId)
+      if (controller !== projectChatSnapshotControllerRef.current) return null
       // A reachable channel proves the production composition is installed,
       // even when this particular project is rejected.
       setProjectChatReadiness('enabled')
@@ -703,11 +672,14 @@ export function AppShell() {
       }
       return result.value
     } catch {
-      // The channel is not registered: this build really is Revision 1.
-      setProjectChatReadiness('legacy')
+      if (controller !== projectChatSnapshotControllerRef.current) return null
+      // A failed refresh must never route a personal conversation through legacy IPC.
+      if (window.desktop?.preparePersonalChat && !window.desktop.legacyChat) {
+        setWorkspaceSaveError(t('chat.errorGeneric'))
+      } else setProjectChatReadiness('legacy')
       return null
     }
-  }, [acceptProjectChatSnapshot])
+  }, [acceptProjectChatSnapshot, t])
 
   refreshProjectChatSnapshotRef.current = refreshProjectChatSnapshot
 
@@ -745,7 +717,7 @@ export function AppShell() {
         return
       }
       if (event.type === 'open-project-path-recovery') { selectProject(event.projectId); return }
-      if (event.type === 'select-thread') return
+      if (event.type === 'select-thread' || !chatWorkspaceRef.current) return
       const outcome = projectChatSnapshotControllerRef.current.accept(event)
       if (outcome === 'accepted') acceptProjectChatSnapshot(event.snapshot)
       else if (outcome === 'gap') void refreshProjectChatSnapshot(event.projectId)
@@ -1139,11 +1111,6 @@ export function AppShell() {
 
   const sidebarCollapsed = chatWorkspace?.sidebarPrefs.collapsed ?? false
   const isWindows = typeof window !== 'undefined' && window.desktop?.platform === 'win32'
-  const initialProviderPresets = useMemo(
-    () => normalizePresetCatalog(LOCAL_PROVIDER_PRESET_CATALOG, locale).providers.filter(p => p.id !== 'openai'),
-    [locale],
-  )
-
   // --- Prune stored maps when projects disappear; keep collapsed ids consistent / 项目删除后裁剪存储映射；折叠 id 列表保持一致 ---
 
   useEffect(() => {
@@ -1171,15 +1138,30 @@ export function AppShell() {
 
   // --- Hydrate workspace from persistence (Electron file + localStorage merge) / 从持久化恢复工作区（Electron 文件与 localStorage 合并）---
 
+  const [workspaceReload, setWorkspaceReload] = useState(0)
+  const [personalRetry, setPersonalRetry] = useState<'idle' | 'pending' | 'failed'>('idle')
   useEffect(() => {
     let cancelled = false
     void workspaceSession.load().then((state) => {
-      if (!cancelled) adoptAuthoritativeSnapshot(state)
+      if (cancelled) return
+      // A clear drops the current workspace first. Retrying while working
+      // elsewhere must leave this window's selection and live chat store intact.
+      const current = chatWorkspaceRef.current
+      if (current && (current.activeProjectId || current.activeWorkspaceTabId)) {
+        const next = adoptRecoveredPersonalChat(current, state)
+        chatWorkspaceRef.current = next
+        setChatWorkspace(next)
+        setPersonalRetry(next.projects.some(project => isPersonalHome(project.id)) ? 'idle' : 'failed')
+      } else {
+        adoptAuthoritativeSnapshot(state)
+        const recovered = state.projects.some(project => isPersonalHome(project.id))
+        setPersonalRetry(prev => recovered ? 'idle' : prev === 'pending' ? 'failed' : prev)
+      }
     })
     return () => {
       cancelled = true
     }
-  }, [adoptAuthoritativeSnapshot, workspaceSession])
+  }, [adoptAuthoritativeSnapshot, workspaceSession, workspaceReload])
 
   // Runtime event scope is checked by runtimeDefinitionId/runtimeId/generation; old generations are discarded.
   useEffect(() => {
@@ -1198,50 +1180,10 @@ export function AppShell() {
     }
   }, [])
 
-  const applyInitialModelSnapshot = useCallback(
-    (snapshot: ClaudeAgentSettingsSnapshot) => {
-      if (initialModelTouchedRef.current) return
-      const provider = selectInitialModelProvider(snapshot)
-      const localizedProvider = provider && !provider.sharedModels ? localizeProviderPresetName(provider, initialProviderPresets) : undefined
-      setInitialModelForm({
-        presetId: localizedProvider?.presetId ?? '',
-        name: localizedProvider?.name ?? '',
-        apiKeyUrl: localizedProvider?.apiKeyUrl ?? '',
-        authMode: localizedProvider?.authMode ?? 'apiKey',
-        apiKey: '',
-        storedProviderId: localizedProvider?.hasStoredCredential ? localizedProvider.id : undefined,
-        baseUrl: localizedProvider?.baseUrl ?? '',
-        model: localizedProvider?.model ?? '',
-        modelSupportsImages: localizedProvider?.modelSupportsImages ?? false,
-        haikuModel: localizedProvider?.defaultHaikuModel ?? '',
-        haikuSupportsImages: localizedProvider?.defaultHaikuSupportsImages ?? false,
-        sonnetModel:
-          localizedProvider?.defaultSonnetModel ?? localizedProvider?.model ?? '',
-        sonnetSupportsImages:
-          localizedProvider?.defaultSonnetSupportsImages ?? localizedProvider?.modelSupportsImages ?? false,
-        opusModel: localizedProvider?.defaultOpusModel ?? '',
-        opusSupportsImages: localizedProvider?.defaultOpusSupportsImages ?? false,
-      })
-      setInitialModelStatus(t('shell.initModelLoaded'))
-    },
-    [initialProviderPresets, t],
-  )
-
-  // Before projectsCleared existed, first launch saved revision 1. Creating and
-  // removing a project left a later empty snapshot in those installations.
-  const [skipProjectSetup, setSkipProjectSetup] = useState(false)
-  const needsProjectSetup = !skipProjectSetup && !!chatWorkspace && !chatWorkspace.projects.length &&
-    !chatWorkspace.sidebarPrefs.projectsCleared && (chatWorkspace.workspaceRevision ?? 0) <= 1
-  const initialCatalog = useModelSettings(needsProjectSetup)
-  useEffect(() => {
-    if (initialCatalog) applyInitialModelSnapshot(initialCatalog.snapshot)
-    else if (initialCatalog === null) setInitialModelStatus(t('shell.initModelBridgeUnavailable'))
-  }, [applyInitialModelSnapshot, initialCatalog, t])
-
   // --- Watch active project folder on disk (`pathMissing` badge in UI) / 监视当前项目目录是否存在（侧栏 pathMissing 标记）---
 
   useEffect(() => {
-    if (!activeProject || !window.desktop?.validateProjectPaths) return
+    if (!activeProject || isInternalHome(activeProject.id) || !window.desktop?.validateProjectPaths) return
     return watchDirectory(activeProject.path, (missing) => {
       if (missing === Boolean(activeProject.pathMissing)) return
       updateChatWorkspace((prev) => ({
@@ -1430,7 +1372,16 @@ export function AppShell() {
     setProjectSettings(undefined)
     setPendingDeveloper(undefined)
     workspaceSession.clear()
-    adoptAuthoritativeSnapshot(createDefaultChatWorkspaceState())
+    // Personal chat reuses its scope ID after clearing. Drop old prompts and
+    // in-flight reads before a fresh workspace subscribes to that same scope.
+    chatIntent.current++
+    chatWorkspaceRef.current = null
+    projectChatSnapshotControllerRef.current = new ProjectChatSnapshotController()
+    projectChatSnapshotStore.clear()
+    rememberPersonalSelection('', '')
+    setChatWorkspace(null)
+    setProjectHomeDraftModelPicks({})
+    setWorkspaceReload(value => value + 1)
     setProjectSkillStates({})
     setThreadRunStates({})
     setSelectedProjectSkill(null)
@@ -1438,7 +1389,7 @@ export function AppShell() {
     setHomeModeResetKey((value) => value + 1)
     setHeaderStatus(t('shell.headerDefault'))
     window.location.hash = ''
-  }, [adoptAuthoritativeSnapshot, t, workspaceSession])
+  }, [t, workspaceSession, projectChatSnapshotStore])
 
   // --- Chat/workspace reducers: merge transcript updates and CRUD threads/projects / 归约器：合并聊天内容并增删改线程与项目 ---
 
@@ -1816,7 +1767,7 @@ export function AppShell() {
   }, [createBrokerThread, createThreadInProject, projectChatEnabled])
 
   const selectProject = useCallback(
-    (requested: string, navigationId?: string) => {
+    (requested: string, navigationId?: string, keepSettingsOpen = false) => {
       const matches=projectPages.filter(p=>!p.disabled && p.previous?.some(old=>old.projectId===requested))
       const page=matches.length===1 ? matches[0] : undefined
       const projectId = regularProject(page?.owner??requested)
@@ -1828,7 +1779,7 @@ export function AppShell() {
       setSelectedProjectSkill(null)
       setHomeModeResetKey((value) => value + 1)
       updateChatWorkspace((prev) => workspaceSession.selectProject(prev, projectId))
-      goHome()
+      if (!keepSettingsOpen) goHome()
     },
     [regularProject, goHome, hideActiveLocalAppPreview, updateChatWorkspace, workspaceSession,projectPages],
   )
@@ -1845,7 +1796,7 @@ export function AppShell() {
     if(page) openPage({page,url:target.url})
   }),[projectPages,selectedPage,openPage])
   const createProjectFromExistingPath = useCallback(
-    async (projectPath: string, destination: 'home' | 'mcp' = 'home') => {
+    async (projectPath: string, destination: 'home' | 'mcp' | 'agent' = 'home') => {
       const value = projectPath.trim()
       if (!value) return
       const scratchDefault = t('project.scratchDefaultName')
@@ -1857,8 +1808,8 @@ export function AppShell() {
         { preserveSelection: false },
       )
       if (!result.ok) return result
-      if (destination === 'mcp') {
-        window.location.hash = 'settings/mcp'
+      if (destination !== 'home') {
+        window.location.hash = 'settings/' + destination
       } else {
         goHome()
         requestAnimationFrame(() => void chatRef.current?.focusComposer())
@@ -1895,7 +1846,7 @@ export function AppShell() {
   }, [pendingDeveloper, projectSettings, projectChatReadiness, chatWorkspace?.projects, runtimeDevelopmentEnabled, developProjectApp, t])
 
   const createProject = useCallback(
-    async (mode: 'scratch' | 'existing', destination: 'home' | 'mcp' = 'home') => {
+    async (mode: 'scratch' | 'existing', destination: 'home' | 'mcp' | 'agent' = 'home') => {
       if (destination === 'home' && window.desktop?.projectApp) {
         setProjectSettings({})
         return
@@ -2108,155 +2059,7 @@ export function AppShell() {
     void startLocalApp(activeRuntimeDefinition.id, 'restore', activeWorkspaceTab.id)
   }, [activeWorkspaceTab, activeRuntimeDefinition, activeViewId, recent, startLocalApp])
 
-  const updateInitialModelField = useCallback(
-    <K extends keyof InitialModelFormState>(field: K, value: InitialModelFormState[K]) => {
-      setInitialModelEnabled(true)
-      setInitialModelTouched(true)
-      setInitialModelForm((current) => ({ ...current, [field]: value }))
-    },
-    [],
-  )
-
-  const chooseInitialProviderPreset = useCallback(
-    (preset: ProviderPreset) => {
-      setInitialModelEnabled(true)
-      setInitialModelTouched(true)
-      setInitialModelForm({
-        presetId: preset.id,
-        name: preset.name,
-        apiKeyUrl: preset.apiKeyUrl,
-        authMode: preset.authMode,
-        apiKey: '',
-        baseUrl: preset.baseUrl,
-        model: preset.model,
-        modelSupportsImages: preset.modelSupportsImages,
-        haikuModel: preset.defaultHaikuModel,
-        haikuSupportsImages: preset.defaultHaikuSupportsImages,
-        sonnetModel: preset.defaultSonnetModel,
-        sonnetSupportsImages: preset.defaultSonnetSupportsImages,
-        opusModel: preset.defaultOpusModel,
-        opusSupportsImages: preset.defaultOpusSupportsImages,
-      })
-      setInitialModelStatus(t('shell.initModelProviderSelected', { name: preset.name }))
-    },
-    [t],
-  )
-
-  const chooseInitialCustomProvider = useCallback(() => {
-    setInitialModelEnabled(true)
-    setInitialModelTouched(true)
-    setInitialModelForm(createInitialModelFormState())
-    setInitialModelStatus(t('shell.initModelCustomSelected'))
-  }, [t])
-
-  const skipInitialModelSetup = useCallback(() => {
-    setInitialModelEnabled(false)
-    setInitialModelStatus(t('shell.initModelSkipped'))
-  }, [t])
-
-  const openInitialModelApiKeyLink = useCallback((event: ReactMouseEvent<HTMLAnchorElement>, url: string) => {
-    if (!window.desktop?.openExternal) return
-    event.preventDefault()
-    void window.desktop.openExternal(url)
-  }, [])
-
-  const pickInitialProjectFolder = useCallback(async () => {
-    let value: string | undefined
-    if (window.desktop?.pickProjectDirectory) {
-      value = (await window.desktop.pickProjectDirectory())?.trim()
-    } else {
-      value = window.prompt(t('project.promptExistingPath'), '')?.trim()
-    }
-    if (!value) return
-    setInitialProjectPath(value)
-    setInitialModelStatus(t('shell.initProjectSelected'))
-  }, [t])
-
-  const saveInitialModelSettings = useCallback(async () => {
-    if (!initialModelEnabled || !hasInitialModelInput(initialModelForm)) {
-      return true
-    }
-    if (!window.claudeChat) {
-      setInitialModelStatus(t('shell.initModelBridgeUnavailable'))
-      return false
-    }
-
-    const primaryModel = initialModelForm.model.trim() || initialModelForm.sonnetModel.trim()
-    const sonnetModel = initialModelForm.sonnetModel.trim()
-    const haikuModel = initialModelForm.haikuModel.trim()
-    const opusModel = initialModelForm.opusModel.trim()
-    const selectedModel = primaryModel || sonnetModel || opusModel || haikuModel
-    if (!selectedModel) {
-      setInitialModelStatus(t('shell.initModelRequired'))
-      return false
-    }
-    if (!initialModelForm.apiKey.trim() && !initialModelForm.storedProviderId) {
-      setInitialModelStatus(t('shell.initModelApiKeyRequired'))
-      return false
-    }
-
-    setInitialModelBusy(true)
-    setInitialModelStatus(t('shell.initModelSaving'))
-
-    try {
-      const snapshot = await window.claudeChat.getSettings()
-      const activeProvider =
-        snapshot.settings.providers.find((provider) => provider.id === snapshot.settings.activeProviderId) ??
-        snapshot.settings.providers[0] ??
-        createInitialModelProvider()
-      if (!initialModelForm.apiKey.trim() &&
-          (activeProvider.id !== initialModelForm.storedProviderId || !activeProvider.hasStoredCredential)) {
-        setInitialModelStatus(t('shell.initModelApiKeyRequired'))
-        return false
-      }
-      const configuredProvider: ClaudeAgentModelProvider = {
-        ...(activeProvider.sharedModels ? createInitialModelProvider() : activeProvider),
-        presetId: initialModelForm.presetId,
-        name: initialModelForm.name.trim(),
-        apiKeyUrl: initialModelForm.apiKeyUrl.trim(),
-        authMode: initialModelForm.authMode,
-        apiKey: initialModelForm.apiKey.trim(),
-        authToken: '',
-        baseUrl: initialModelForm.baseUrl.trim(),
-        model: primaryModel || selectedModel,
-        modelSupportsImages: initialModelForm.modelSupportsImages,
-        defaultHaikuModel: haikuModel,
-        defaultHaikuSupportsImages: initialModelForm.haikuSupportsImages,
-        defaultSonnetModel: sonnetModel || selectedModel,
-        defaultSonnetSupportsImages: initialModelForm.sonnetSupportsImages,
-        defaultOpusModel: opusModel,
-        defaultOpusSupportsImages: initialModelForm.opusSupportsImages,
-      }
-      const existingConfiguredProviders = snapshot.settings.providers.filter(providerHasCredential)
-      const nextProviders = existingConfiguredProviders.some((provider) => provider.id === configuredProvider.id)
-        ? existingConfiguredProviders.map((provider) =>
-            provider.id === configuredProvider.id ? configuredProvider : provider,
-          )
-        : [configuredProvider, ...existingConfiguredProviders]
-      const activeId = configuredProvider.id
-
-      const nextSnapshot = await window.claudeChat.saveSettings({
-        configSource: 'settings',
-        activeProviderId: activeId,
-        activeAnthropicModel: selectedModel,
-        providers: nextProviders,
-      })
-      window.dispatchEvent(new CustomEvent(CLAUDE_AGENT_SETTINGS_CHANGED_EVENT, { detail: nextSnapshot }))
-      applyInitialModelSnapshot(nextSnapshot)
-      setInitialModelStatus(t('shell.initModelSaved'))
-      return true
-    } catch (error) {
-      setInitialModelStatus(error instanceof Error ? error.message : String(error))
-      return false
-    } finally {
-      setInitialModelBusy(false)
-    }
-  }, [applyInitialModelSnapshot, initialModelEnabled, initialModelForm, t])
-
   const saveProjectSettings = useCallback(async (command: ConfigureProject, develop: boolean, modelChange?: { pick?: ChatModelPick }) => {
-    if (projectSettings?.initialPath !== undefined && !(await saveInitialModelSettings())) {
-      throw new Error(t('shell.initModelBridgeUnavailable'))
-    }
     await workspaceCommandClient.flushPreferences()
     const result = await workspaceCommandClient.submit(command, { preserveSelection: false })
     if (!result.ok) {
@@ -2287,24 +2090,7 @@ export function AppShell() {
       if (develop) setPendingDeveloper(result.projectId)
       void refreshProjectChatSnapshot(result.projectId)
     }
-  }, [goHome, projectSettings, refreshProjectChatSnapshot, saveInitialModelSettings, setProjectHomeDraftModelPick, t, workspaceCommandClient])
-
-  const startInitialSetup = useCallback(
-    async (event: ReactFormEvent<HTMLFormElement>) => {
-      event.preventDefault()
-      if (!initialProjectPath.trim()) {
-        setInitialModelStatus(t('shell.initProjectRequired'))
-        return
-      }
-      const saved = await saveInitialModelSettings()
-      if (!saved) return
-      // The shared workspace error notice is not rendered on this screen, so
-      // a refused create must be surfaced in the setup status line itself.
-      const result = await createProjectFromExistingPath(initialProjectPath)
-      if (result && !result.ok) setInitialModelStatus(result.message)
-    },
-    [createProjectFromExistingPath, initialProjectPath, saveInitialModelSettings, t],
-  )
+  }, [goHome, refreshProjectChatSnapshot, setProjectHomeDraftModelPick, t, workspaceCommandClient])
 
   // --- OS tray: default locale once + wire menu actions (new thread / open project) / 系统托盘：初始化语言并绑定新建会话与打开项目 ---
 
@@ -2326,12 +2112,13 @@ export function AppShell() {
     return subscribe((action) => {
       if (!chatWorkspace) return
       if (action === 'new-thread') {
-        createThreadInProject()
+        if (isPersonalHome(chatWorkspace.activeProjectId)) selectProject(chatWorkspace.activeProjectId)
+        else createThreadInProject()
       } else if (action === 'open-project') {
         void createProject('existing')
       }
     })
-  }, [chatWorkspace, createProject, createThreadInProject])
+  }, [chatWorkspace, createProject, createThreadInProject, selectProject])
 
   // --- Home plugin tasks: mirror background threads opened from the panel / 首页插件任务：同步面板打开的后台线程 ---
 
@@ -2471,7 +2258,6 @@ export function AppShell() {
         { preserveSelection: !wasActive },
       )
       if (!result.ok) return
-      setInitialProjectPath('')
       if (projectDefinition) {
         const consumerId = `project-home:${projectId}:${projectRuntimeState.mountId}`
         void window.desktop?.releaseRuntime?.(projectDefinition.id, consumerId)
@@ -2672,8 +2458,8 @@ export function AppShell() {
     if (chatWorkspace.activeProjectId) {
       return { kind: 'project', projectId: chatWorkspace.activeProjectId }
     }
-    return activeViewId === 'home' && !needsProjectSetup ? { kind: 'no-projects' } : null
-  }, [activeViewId, chatWorkspace, selectedProjectSkill, settingsCategory, needsProjectSetup])
+    return activeViewId === 'home' ? { kind: 'no-projects' } : null
+  }, [activeViewId, chatWorkspace, selectedProjectSkill, settingsCategory])
 
   useEffect(() => {
     if (!currentNavigationEntry) return
@@ -2761,6 +2547,68 @@ export function AppShell() {
   }, [navigateHistory, recent])
   const goForward = useCallback(() => navigateHistory('forward'), [navigateHistory])
 
+  const projectEditor = useProjectDraftVoice(
+    activeViewId === 'home' && !projectSettings && !recent && !activeWorkspaceTab ? activeProject?.id : undefined,
+    chatWorkspace?.projects.filter(p => !isInternalHome(p.id)) ?? [], setProjectSettings,
+  )
+  const workspaceView = useVoiceState({ currentNavigationEntry, activeWorkspaceTab, runtimeDetailsTab, projectSettings })
+  const ownedWebsite = (name: string) => one(chatWorkspace?.workspaceTabs ?? [],
+    tab => tab.projectId === activeProject?.id && sameName(tab.title, name))
+  useWorkspaceVoice(chatWorkspace && activeViewId !== 'settings' &&
+    [activeViewId, activeProject?.id, activeWorkspaceTab?.id, currentNavigationEntry, navigationHistory.index, !!recent], {
+    addProject: () => window.desktop?.projectApp && voiceEdit('new', () => createProject('existing'),
+      () => !!workspaceView.current.projectSettings && !workspaceView.current.projectSettings.project && voiceShown('dialog.project-settings-dialog[open]')),
+    widenSidebar: ([direction]) => {
+      const node = appSidebarRef.current
+      if (sidebarCollapsed || !node || !node.offsetWidth) return
+      const width = node.getBoundingClientRect().width
+      const next = clampSidebarWidth(width + (direction === '宽' ? 72 : -72))
+      if (Math.abs(next - width) < 1) return
+      return voiceEdit([width, next], () => applySidebarWidthPx(next), () => Math.abs(node.getBoundingClientRect().width - next) < 2)
+    },
+    previousProject: () => {
+      if (recent) return
+      const step = stepAppNavigationHistory(navigationHistory, 'back', isNavigationEntryValid)
+      const entry = step?.entry
+      if (!entry || entry.kind !== 'project' || entry.projectId === activeProject?.id) return
+      return voiceEdit(entry.projectId, goBack, () => {
+        const current = workspaceView.current.currentNavigationEntry
+        return current?.kind === 'project' && current.projectId === entry.projectId
+      })
+    },
+    websiteHome: ([name]) => {
+      const tab = ownedWebsite(name)
+      if (!tab || !activeProject || !window.desktop?.projectApp) return
+      return voiceEdit(tab.id, () => setProjectSettings({ project: activeProject, webHomeId: tab.id }),
+        () => document.querySelector<HTMLSelectElement>('dialog.project-settings-dialog[open] select[data-testid=project-home]')?.value === 'web:' + tab.id)
+    },
+    openSite: ([name]) => {
+      const tab = ownedWebsite(name)
+      if (tab) return voiceEdit(tab.id, () => selectWorkspaceTab(tab.id),
+        () => workspaceView.current.activeWorkspaceTab?.id === tab.id && voiceShown('.runtime-workspace, [data-testid=runtime-workspace]'))
+    },
+    siteDetails: ([name]) => {
+      const tab = ownedWebsite(name)
+      if (tab) return voiceEdit(tab.id, () => setRuntimeDetailsTabId(tab.id),
+        () => workspaceView.current.runtimeDetailsTab?.id === tab.id && voiceShown('.runtime-details-dialog'))
+    },
+    developPage: () => {
+      if (!activeProject || isInternalHome(activeProject.id) || !runtimeDevelopmentEnabled || !window.desktop?.projectApp ||
+        runtimeDevelopmentStatus(t, activeProjectRuntimeDevelopment).actionDisabled) return
+      return voicePlan([activeProject.id, activeProject.space?.home], async ({ wait }) => {
+        if (!activeProject.space?.home?.enabled) {
+          developProjectApp(activeProject)
+          return wait(() => workspaceView.current.projectSettings?.project?.id === activeProject.id &&
+            workspaceView.current.projectSettings?.develop && voiceShown('dialog.project-settings-dialog[open]'))
+        }
+        let opened = false
+        await runRuntimeDevelopmentAction({ kind: 'project-runtime', projectId: activeProject.id, mountId: 'app' },
+          undefined, undefined, () => { opened = true })
+        return opened
+      }, activeProject.name)
+    },
+  })
+
   // --- `hashchange` → settings view / hash 变化映射到设置视图 ---
 
   useEffect(() => {
@@ -2835,7 +2683,7 @@ export function AppShell() {
     if (activeRuntimeDefinition && activeWorkspaceTab) return activeWorkspaceTab.title || activeRuntimeDefinition.name
     if (activeViewId === 'settings') return t(settingsWorkspaceTitleKey(settingsCategory))
     if (activeViewId === 'home') {
-      const projectName = isGroupHome(activeProject?.id) ? (locale==='en'?'Group chat':'普通群聊') : activeProject?.name.trim()
+      const projectName = isPersonalHome(activeProject?.id) ? t('chat.personalTitle') : isGroupHome(activeProject?.id) ? (locale==='en'?'Group chat':'普通群聊') : activeProject?.name.trim()
       const threadTitle = activeThread?.title.trim()
       if (projectName && threadTitle) return `${projectName} · ${threadTitle}`
       if (projectName) return projectName
@@ -2843,99 +2691,13 @@ export function AppShell() {
     return t(VIEW_HEADING_KEYS[activeViewId])
   }, [activeRuntimeDefinition, activeWorkspaceTab, activeProject?.id, activeProject?.name, activeThread?.title, activeViewId, settingsCategory, t, locale])
 
-  // --- Render gates: wait for data; empty workspace CTA; guard missing project / 渲染门控：等待数据；空工作区引导；缺少项目则短路 ---
-
   if (!chatWorkspace) {
     return null
   }
 
-  // 全局密钥不依赖项目，首次运行还没选目录时，也允许从命令窗直接完成配置。
-  if (needsProjectSetup && activeViewId === 'settings' && settingsCategory === 'skills') {
-    return <div className="app-shell app-shell-empty is-shell-settings" id="app-shell">
-      <div className="app-shell-empty__panel no-drag live-first-run">
-        <button className="btn btn-ghost" type="button" data-mm-label={t('sidebar.backToApp')}
-          onClick={() => navigateAppView('home')}>{t('sidebar.backToApp')}</button>
-        <Suspense fallback={null}>
-          <GeneralSettings
-            enabled={showProjectSkillsInSidebar} onEnabledChange={updateShowProjectSkillsInSidebar} />
-        </Suspense>
-      </div>
-    </div>
-  }
-
   const userProjects = chatWorkspace.projects.filter(p => !isInternalHome(p.id))
+  const personalHome = chatWorkspace.projects.find(p => isPersonalHome(p.id))
   const pairingDialog = <AgentOSPairingDialog pairing={pendingPairing} projects={userProjects} />
-  const initialProjectComplete = Boolean(initialProjectPath.trim())
-  const initialSetupReady = initialProjectComplete && !initialModelBusy
-  const initialChecking = initialCatalog === undefined || initialCatalog?.checking
-  const initialNeedsTool = !initialChecking && !initialCatalog?.rows.length
-  const initialTarget = toolSetupTarget(initialCatalog?.cli)
-  const initialTool = initialCatalog?.cli.backends[initialTarget]
-  const initialNextStep = initialTool?.nativeIssue === 'login' ? t('chat.signInToChat', { tool: backendDisplayName(initialTarget) })
-    : initialTool?.nativeIssue === 'connection' ? t('chat.reconnectToChat', { tool: backendDisplayName(initialTarget) })
-    : initialTool?.installed && !initialTool.enabled ? t('settings.cli.enable', { name: backendDisplayName(initialTarget) })
-    : t('shell.initInstallTool')
-  const initialSubmitLabel = initialModelBusy ? t('shell.initModelSaving')
-    : initialNeedsTool && !initialModelEnabled ? t('shell.initBrowse') : t('shell.initSubmit')
-  const initialProjectName = initialProjectPath ? pathBasename(initialProjectPath, t('shell.initProjectFolderTitle')) : ''
-  const initialModelSummary = buildInitialModelSummary(initialModelForm)
-  const initialProviderSelectValue = !initialModelEnabled
-    ? INITIAL_PROVIDER_SKIP_VALUE
-    : initialModelForm.presetId || INITIAL_PROVIDER_CUSTOM_VALUE
-  const selectedInitialProviderPreset = initialModelEnabled && initialModelForm.presetId
-    ? initialProviderPresets.find((preset) => preset.id === initialModelForm.presetId)
-    : undefined
-  const initialProviderSelectMeta = !initialModelEnabled
-    ? initialModelSummary
-      ? t('shell.initModelCurrentConfig', { summary: initialModelSummary })
-      : t('shell.initModelSkipMeta')
-    : selectedInitialProviderPreset
-      ? selectedInitialProviderPreset.baseUrl
-      : t('settings.models.customProviderMeta')
-  const initialModelUsesCustomProvider = initialModelEnabled && !initialModelForm.presetId
-  const initialModelRows = [
-    {
-      key: 'primary',
-      label: t('settings.models.fieldPrimary'),
-      hint: t('settings.models.fieldPrimaryHint'),
-      inputId: 'init-model-primary',
-      field: 'model' as const,
-      value: initialModelForm.model,
-      supportField: 'modelSupportsImages' as const,
-      supportsImages: initialModelForm.modelSupportsImages,
-    },
-    {
-      key: 'haiku',
-      label: t('settings.models.fieldHaiku'),
-      hint: t('settings.models.fieldHaikuHint'),
-      inputId: 'init-model-haiku',
-      field: 'haikuModel' as const,
-      value: initialModelForm.haikuModel,
-      supportField: 'haikuSupportsImages' as const,
-      supportsImages: initialModelForm.haikuSupportsImages,
-    },
-    {
-      key: 'sonnet',
-      label: t('settings.models.fieldSonnet'),
-      hint: t('settings.models.fieldSonnetHint'),
-      inputId: 'init-model-sonnet',
-      field: 'sonnetModel' as const,
-      value: initialModelForm.sonnetModel,
-      supportField: 'sonnetSupportsImages' as const,
-      supportsImages: initialModelForm.sonnetSupportsImages,
-    },
-    {
-      key: 'opus',
-      label: t('settings.models.fieldOpus'),
-      hint: t('settings.models.fieldOpusHint'),
-      inputId: 'init-model-opus',
-      field: 'opusModel' as const,
-      value: initialModelForm.opusModel,
-      supportField: 'opusSupportsImages' as const,
-      supportsImages: initialModelForm.opusSupportsImages,
-    },
-  ]
-
   const returnedSession = editorNotice?.runtimeScopeId ? runtimeDevelopmentStates[editorNotice.runtimeScopeId] : undefined
   const editorFeedback = editorNotice && activeViewId === 'home' && (!returnedSession || returnedSession.developmentGeneration === editorNotice.developmentGeneration) ? (
     <div className="runtime-workbench-updating" data-testid="runtime-return-notice" role="status">
@@ -2958,6 +2720,7 @@ export function AppShell() {
   const workbenchDialogs = <>
     {projectSettings && <ProjectSettingsDialog
       {...projectSettings}
+      voiceEditor={projectEditor}
       pages={projectSettings.project ? chatWorkspace.workspaceTabs.filter(t => t.projectId === projectSettings.project?.id) : []}
       pageMode={projectSettings.project && chatWorkspace.projectHomeViewModes[projectSettings.project.id]}
       canDevelop={runtimeDevelopmentEnabled}
@@ -2993,361 +2756,25 @@ export function AppShell() {
     /> : null}
   </>
 
-  if (needsProjectSetup && (activeViewId === 'memory' || activeViewId === 'library')) {
-    return <div className="app-shell" id="app-shell"><main className="memory-standalone">
-      <button className="btn btn-ghost no-drag" type="button" data-mm-label={t('sidebar.backToApp')}
-        onClick={() => navigateAppView('home')}>{t('sidebar.backToApp')}</button>
-      {activeViewId === 'library' ? <LibraryPage onAsk={async () => false} /> : <MemoryPage />}
-    </main></div>
-  }
-  const openingMcp = activeViewId === 'settings' && settingsCategory === 'mcp'
-  if (needsProjectSetup && !activeWorkspaceTab && activeViewId === 'settings' && settingsCategory === 'general') {
-    return <div className="app-shell app-shell-empty is-shell-settings" id="app-shell">
-      <main className="app-shell-empty__panel no-drag workbench-tools">
-        <button type="button" className="btn btn-ghost" data-testid="initial-tools-back"
-          data-mm-label={t('sidebar.backToApp')} onClick={goHome}>{t('sidebar.backToApp')}</button>
-        <Suspense fallback={<p className="app-shell-empty__tools-loading" role="status">{t('chat.loadingModels')}</p>}>
-          <WorkbenchToolSettings />
-        </Suspense>
-      </main>
-    </div>
-  }
-  if (needsProjectSetup && !openingMcp) {
-    return (
-      <div className="app-shell app-shell-empty" id="app-shell">
-        {pairingDialog}
-        {workbenchDialogs}
-        <form className="app-shell-empty__panel no-drag" onSubmit={(event) => void startInitialSetup(event)}>
-          <header className="app-shell-empty__header">
-            <span className="app-shell-empty__eyebrow">{t('shell.initEyebrow')}</span>
-            <h1>{t('shell.emptyWorkspaceHeading')}</h1>
-            <p>{t('shell.emptyWorkspaceBody')}</p>
-            <div className="app-shell-empty__shortcuts">
-              {projectChatEnabled && window.botProfiles && <button type="button" className="btn btn-ghost" data-testid="initial-bots"
-                data-mm-label={locale==='en'?'Bots and group chats':'Bot 和群聊'} onClick={()=>setSkipProjectSetup(true)}>
-                {locale==='en'?'Start with bots and groups':'先用 Bot 和群聊'}</button>}
-              <button type="button" className="btn btn-ghost" data-mm-label={t('shell.viewMemory')} onClick={() => navigateAppView('memory')}>{t('shell.viewMemory')}</button>
-              <button type="button" data-testid="library-nav" className="btn btn-ghost" data-mm-label={t('shell.viewLibrary')} onClick={() => navigateAppView('library')}>{t('shell.viewLibrary')}</button>
-            </div>
-          </header>
-
-          <div className="app-shell-empty__flow" aria-label={t('shell.initFlowAria')}>
-            <section className="app-shell-empty__step app-shell-empty__step--project" aria-labelledby="init-project-title">
-              <div className="app-shell-empty__step-heading">
-                <span className="app-shell-empty__step-index">1</span>
-                <div>
-                  <h2 id="init-project-title">{t('shell.initProjectTitle')}</h2>
-                  <p>{t('shell.initProjectBody')}</p>
-                </div>
-              </div>
-              <button
-                type="button"
-                className={`app-shell-empty__project-preview${initialProjectComplete ? ' is-selected' : ''}`}
-                data-mm-label={t('shell.initProjectFolderTitle')}
-                title={initialProjectPath || undefined}
-                aria-label={initialProjectName ? t('shell.initProjectFolderTitle') + ' · ' + initialProjectName : undefined}
-                data-mm-aliases={initialProjectName ? initialProjectPath : t('shell.initProjectFolderHint')}
-                onClick={() => void pickInitialProjectFolder()}
-                disabled={initialModelBusy}
-              >
-                <IconInline name="folder" />
-                <div>
-                  <strong>{initialProjectName || t('shell.initProjectFolderTitle')}</strong>
-                  <span>{initialProjectName ? initialProjectPath : t('shell.initProjectFolderHint')}</span>
-                </div>
-              </button>
-              {window.desktop?.projectApp && <button type="button" className="btn btn-ghost" data-testid="project-add"
-                data-mm-label={locale === 'en' ? 'Folders and project home' : '文件夹与项目首页'}
-                disabled={initialModelBusy} onClick={() => setProjectSettings({ initialPath: initialProjectPath })}>
-                {locale === 'en' ? 'Folders and project home' : '文件夹与项目首页'}
-              </button>}
-            </section>
-
-            <section className="app-shell-empty__step app-shell-empty__step--model" aria-labelledby="init-model-title">
-              <div className="app-shell-empty__step-heading">
-                <span className="app-shell-empty__step-index">2</span>
-                <div>
-                  <h2 id="init-model-title">{t('shell.initModelTitle')}</h2>
-                  <p role="status" data-testid="initial-model-count">
-                    {initialChecking ? t('chat.loadingModels') : initialCatalog
-                      ? t('shell.initModelCount', { count: initialCatalog.rows.length })
-                      : t('shell.initModelBridgeUnavailable')}
-                  </p>
-                  {initialNeedsTool && <p>{t('shell.initModelBody')} {initialNextStep}</p>}
-                </div>
-              </div>
-
-              <details className="app-shell-empty__provider-select-block">
-                <summary data-mm-label={t('shell.initPersonalAccount')}>{t('shell.initPersonalAccount')}</summary>
-                <label htmlFor="init-provider-select" className="app-shell-empty__provider-select-label">
-                  {t('settings.models.addProviderDialogTitle')}
-                </label>
-                <div className="app-shell-empty__provider-select-wrap">
-                  <select
-                    id="init-provider-select"
-                    className="app-shell-empty__provider-select"
-                    value={initialProviderSelectValue}
-                    aria-label={t('shell.initModelPresetAria')}
-                    disabled={initialModelBusy}
-                    data-mm-label={t('shell.initModelPresetAria')}
-                    data-mm-aliases={t('settings.models.addProviderDialogTitle')}
-                    data-mm-exposure="value"
-                    onChange={(event) => {
-                      const value = event.target.value
-                      if (value === INITIAL_PROVIDER_SKIP_VALUE) {
-                        skipInitialModelSetup()
-                        return
-                      }
-                      if (value === INITIAL_PROVIDER_CUSTOM_VALUE) {
-                        chooseInitialCustomProvider()
-                        return
-                      }
-                      const preset = initialProviderPresets.find((item) => item.id === value)
-                      if (preset) chooseInitialProviderPreset(preset)
-                    }}
-                  >
-                    <option value={INITIAL_PROVIDER_SKIP_VALUE}>{t('shell.initModelSkipTitle')}</option>
-                    {initialProviderPresets.map((preset) => (
-                      <option value={preset.id} key={preset.id}>
-                        {preset.name}
-                      </option>
-                    ))}
-                    <option value={INITIAL_PROVIDER_CUSTOM_VALUE}>{t('settings.models.customProvider')}</option>
-                  </select>
-                  <span className="app-shell-empty__provider-select-chevron" aria-hidden="true">
-                    <IconInline name="chevron" />
-                  </span>
-                </div>
-                <p className="app-shell-empty__provider-select-meta">{initialProviderSelectMeta}</p>
-
-              {initialModelEnabled ? (
-                <>
-                  {!initialModelUsesCustomProvider ? (
-                    <p className="app-shell-empty__preset-hint">{t('shell.initModelPresetHiddenHint')}</p>
-                  ) : null}
-                  <div className="settings-group settings-group--provider-fields app-shell-empty__model-fields">
-                    {initialModelUsesCustomProvider ? (
-                      <div className="settings-field-row">
-                        <div className="settings-field-row__meta">
-                          <label htmlFor="init-model-provider-name" className="settings-field-row__label">
-                            <IconInline name="settings" />
-                            {t('settings.models.fieldName')}
-                          </label>
-                          <p className="settings-field-row__hint">{t('settings.models.fieldNameHint')}</p>
-                        </div>
-                        <input
-                          id="init-model-provider-name"
-                          type="text"
-                          className="settings-input"
-                          autoComplete="off"
-                          spellCheck={false}
-                          placeholder={t('settings.models.fieldNamePlaceholder')}
-                          value={initialModelForm.name}
-                          data-mm-label={t('settings.models.fieldName')}
-                          data-mm-aliases={t('settings.models.fieldNameHint')}
-                          data-mm-exposure="value"
-                          onChange={(event) => updateInitialModelField('name', event.target.value)}
-                          disabled={initialModelBusy}
-                        />
-                      </div>
-                    ) : null}
-                    <div className="settings-field-row">
-                      <div className="settings-field-row__meta">
-                        <label htmlFor="init-model-api-key" className="settings-field-row__label">
-                          <IconInline name="key" />
-                          {t('settings.models.fieldApiKey')}
-                        </label>
-                        {/* <p className="settings-field-row__hint">{t('settings.models.fieldApiKeyHint')}</p> */}
-                        {initialModelForm.apiKeyUrl ? (
-                          <a
-                            className="settings-api-key-link"
-                            href={initialModelForm.apiKeyUrl}
-                            target="_blank"
-                            rel="noreferrer"
-                            data-mm-label={t('settings.models.getApiKey')}
-                            data-mm-aliases={selectedInitialProviderPreset?.name || initialModelForm.name}
-                            onClick={(event) => openInitialModelApiKeyLink(event, initialModelForm.apiKeyUrl)}
-                          >
-                            {t('settings.models.getApiKey')}
-                          </a>
-                        ) : null}
-                      </div>
-                      <input
-                        id="init-model-api-key"
-                        type="password"
-                        className="settings-input"
-                        autoComplete="off"
-                        spellCheck={false}
-                        value={initialModelForm.apiKey}
-                        placeholder={initialModelForm.storedProviderId ? t('settings.models.storedKeyHint') : undefined}
-                        data-mm-label={t('settings.models.fieldApiKey')}
-                        data-mm-sensitive="true"
-                        onChange={(event) => updateInitialModelField('apiKey', event.target.value)}
-                        disabled={initialModelBusy}
-                      />
-                    </div>
-                    {initialModelUsesCustomProvider ? (
-                      <div className="settings-field-row">
-                        <div className="settings-field-row__meta">
-                          <label htmlFor="init-model-base-url" className="settings-field-row__label">
-                            <IconInline name="server" />
-                            {t('settings.models.fieldBaseUrl')}
-                          </label>
-                          <p className="settings-field-row__hint">{t('settings.models.fieldBaseUrlHint')}</p>
-                        </div>
-                        <input
-                          id="init-model-base-url"
-                          type="url"
-                          className="settings-input"
-                          autoComplete="off"
-                          spellCheck={false}
-                          placeholder={t('shell.initModelBaseUrlPlaceholder')}
-                          value={initialModelForm.baseUrl}
-                          data-mm-label={t('settings.models.fieldBaseUrl')}
-                          data-mm-aliases={t('settings.models.fieldBaseUrlHint')}
-                          data-mm-exposure="value"
-                          onChange={(event) => updateInitialModelField('baseUrl', event.target.value)}
-                          disabled={initialModelBusy}
-                        />
-                      </div>
-                    ) : null}
-                    {initialModelUsesCustomProvider ? (
-                      <div className="settings-model-map" aria-label={t('settings.models.modelMappingsAria')}>
-                        {initialModelRows.map((row) => (
-                          <div className="settings-field-row settings-model-row" key={row.key}>
-                            <div className="settings-field-row__meta">
-                              <label htmlFor={row.inputId} className="settings-field-row__label">
-                                <IconInline name="chip" />
-                                {row.label}
-                              </label>
-                              <p className="settings-field-row__hint">{row.hint}</p>
-                            </div>
-                            <input
-                              id={row.inputId}
-                              type="text"
-                              className="settings-input"
-                              autoComplete="off"
-                              spellCheck={false}
-                              placeholder={t('shell.initModelIdPlaceholder')}
-                              value={row.value}
-                              data-mm-label={row.label}
-                              data-mm-aliases={row.hint}
-                              data-mm-exposure="value"
-                              onChange={(event) => updateInitialModelField(row.field, event.target.value)}
-                              disabled={initialModelBusy}
-                            />
-                            <label
-                              className="settings-model-image-toggle"
-                              title={t('settings.models.modelImageToggleTitle', { slot: row.label })}
-                            >
-                              <span className="settings-model-image-toggle__glyph" aria-hidden="true">
-                                <IconInline name="image" />
-                              </span>
-                              <span className="settings-switch-control">
-                                <input
-                                  type="checkbox"
-                                  className="settings-switch-input"
-                                  checked={row.supportsImages}
-                                  aria-label={t('settings.models.modelImageToggleAria', { slot: row.label })}
-                                  data-mm-label={t('settings.models.modelImageToggleAria', { slot: row.label })}
-                                  data-mm-aliases={t('settings.models.modelImageToggleTitle', { slot: row.label })}
-                                  data-mm-exposure="value"
-                                  onChange={(event) => updateInitialModelField(row.supportField, event.target.checked)}
-                                  disabled={initialModelBusy}
-                                />
-                                <span className="settings-switch-track" aria-hidden="true">
-                                  <span className="settings-switch-thumb" />
-                                </span>
-                              </span>
-                            </label>
-                          </div>
-                        ))}
-                      </div>
-                    ) : null}
-                  </div>
-                </>
-              ) : null}
-              </details>
-            </section>
-          </div>
-
-          <footer className="app-shell-empty__footer">
-            <p className="app-shell-empty__status" role="status">
-              {initialModelStatus || t(initialChecking ? 'shell.initModelLoading' : 'shell.initModelIdle')}
-            </p>
-            {initialNeedsTool && <button type="button" data-testid="initial-connect-tool"
-              className="btn btn-primary" data-mm-label={t('chat.connectTool')} disabled={initialModelBusy}
-              onClick={() => { window.location.hash = 'settings/general/' + initialTarget }}>{t('chat.connectTool')}</button>}
-            <button type="submit" className={`btn ${initialNeedsTool ? 'btn-ghost' : 'btn-primary'} app-shell-empty__submit`}
-              disabled={!initialSetupReady} data-mm-label={initialSubmitLabel}>
-              <IconInline name="check" />
-              <span>{initialSubmitLabel}</span>
-            </button>
-          </footer>
-        </form>
-      </div>
-    )
-  }
-
-  if (needsProjectSetup) {
-    // A site opened before first-run setup still has a route back from the AI
-    // window's “Manage tools”. Settings and credentials stay in the main window.
-    if (activeWorkspaceTab && activeViewId === 'settings' && settingsCategory === 'general') {
-      return <div className="app-shell app-shell-empty is-shell-settings" id="app-shell">
-        <main className="app-shell-empty__panel no-drag workbench-tools">
-          <button type="button" className="btn btn-ghost" data-testid="workbench-tools-back"
-            data-mm-label={t('runtime.backToWorkbench')} onClick={leaveSettings}>{t('runtime.backToWorkbench')}</button>
-          <Suspense fallback={<p role="status">{t('runtime.connecting')}</p>}>
-            <WorkbenchToolSettings />
-          </Suspense>
-        </main>
-      </div>
-    }
-    if (activeViewId === 'settings' && settingsCategory === 'mcp') {
-      return (
-        <div className={`app-shell${isWindows ? ' is-platform-win32' : ''} is-shell-settings`} id="app-shell">
-          {pairingDialog}
-          <div className="app-body">
-            <WorkspaceSaveErrorNotice error={workspaceSaveError} retrying={workspaceSaveRetrying} onRetry={() => void retryWorkspaceSave()} retryLabel={t('runtime.retryWorkspaceSave')} />
-            {runtimeFeedback}
-            <div className="app-workspace">
-              <div className="app-workspace-top-drag draggable" aria-hidden />
-              <div className="app-workspace-content">
-                <main className="app-main" role="main">
-                  <section
-                    className="app-main-inner settings-page settings-page--mcp"
-                    id="panel-settings-mcp"
-                    data-testid="global-mcp-settings-page"
-                    aria-hidden={false}
-                  >
-                    <header className="settings-page-header">
-                      <h1 className="app-main-heading">{t('settings.mcp.pageTitle')}</h1>
-                      <p className="settings-lede">{t('settings.mcp.pageLede')}</p>
-                    </header>
-                    <div className="settings-mcp-empty mcp-project-entry" data-testid="mcp-settings-no-project-empty" role="status">
-                      <strong>{t('settings.mcp.noActiveProjectTitle')}</strong>
-                      <span>{t('settings.mcp.noActiveProjectBody')}</span>
-                      <div>
-                        <button type="button" className="btn btn-primary" data-mm-label={t('settings.mcp.openFolder')}
-                          onClick={() => void createProject('existing', 'mcp')}>{t('settings.mcp.openFolder')}</button>
-                        <button type="button" className="btn btn-ghost" data-mm-label={t('settings.mcp.backToApp')}
-                          onClick={() => goHome()}>{t('settings.mcp.backToApp')}</button>
-                      </div>
-                    </div>
-                  </section>
-                </main>
-              </div>
-            </div>
-          </div>
-        </div>
-      )
-    }
-    return pairingDialog
-  }
-
   // Keep global navigation mounted after removing the last project.
   const projectRequired = activeViewId === 'settings' && (settingsCategory === 'agent' || settingsCategory === 'mcp')
-  const noProjectContent = !activeProject && (
+  const showWorkspace = !!activeProject && !(projectRequired && isInternalHome(activeProject.id))
+  // Personal storage can be temporarily unavailable even when normal projects
+  // are usable. Keep a way back in both states without requiring a folder.
+  const canRetryPersonal = !personalHome && !!window.desktop?.preparePersonalChat &&
+    !window.desktop.legacyChat && !!window.projectChat
+  const retryLabel = t(personalRetry === 'pending' ? 'chat.reopeningPersonal' : 'chat.retryPersonal')
+  const retryButton = canRetryPersonal && (
+    <button type="button" className={showWorkspace ? 'btn btn-ghost' : 'btn btn-primary'}
+      data-testid="retry-personal" data-mm-label={retryLabel} disabled={personalRetry === 'pending'}
+      title={t('chat.personalStorageHint')} onClick={() => {
+        setPersonalRetry('pending')
+        setWorkspaceReload(n => n + 1)
+      }}>
+      {retryLabel}
+    </button>
+  )
+  const noProjectContent = !showWorkspace && (
     <div className="app-workspace">
       {recent && activeViewId === 'home' ? <header className="app-workspace-header">
         <span className="app-workspace-title">{recent.title || t('activity.untitled')}</span>
@@ -3368,12 +2795,36 @@ export function AppShell() {
                   onShowProjectSkillsInSidebarChange={updateShowProjectSkillsInSidebar} />
               </Suspense>
             ) : recent && !projectRequired ? <RecentReader key={recent.key} row={recent} onClose={goHome} />
-            : <section className="project-list-empty no-drag" data-testid="project-list-empty">
+            : !projectRequired && canRetryPersonal ? (
+              <section className="project-list-empty no-drag" data-testid="project-list-empty">
+                <IconInline name="message" />
+                <h1 role="status">{t(personalRetry === 'failed' ? 'chat.personalStillUnavailable' : 'chat.personalUnavailable')}</h1>
+                <p>{t('chat.personalStorageHint')}</p>
+                {retryButton}
+              </section>
+            ) : <section className="project-list-empty no-drag" data-testid="project-list-empty">
                 <IconInline name="folder" />
-                <h1>{t('shell.noProjectsHeading')}</h1>
-                <p>{projectRequired ? t('shell.settingsNeedProject') : t('shell.noProjectsBody')}</p>
+                <h1>{projectRequired
+                  ? t(settingsCategory === 'agent' ? 'settingsCategory.agentMode' : 'settingsCategory.mcp')
+                  : t('shell.noProjectsHeading')}</h1>
+                <p>{projectRequired
+                  ? t(settingsCategory === 'agent' ? 'settingsNav.agentNeedsProject' : 'settingsNav.mcpNeedsProject')
+                  : t('shell.noProjectsBody')}</p>
+                {projectRequired && userProjects.length > 0 && (
+                  <div className="settings-project-options">
+                    {userProjects.map((project) => (
+                      <button type="button" className="btn btn-ghost" key={project.id} title={project.path} disabled={project.pathMissing}
+                        data-mm-label={t('settingsNav.chooseProject', { name: project.name })}
+                        onClick={() => selectProject(project.id, undefined, true)}>
+                        {t('settingsNav.chooseProject', { name: project.name })}
+                      </button>
+                    ))}
+                  </div>
+                )}
                 <button type="button" className="btn btn-primary" data-mm-label={t('sidebar.addProject')}
-                  onClick={() => void createProject('existing')}>{t('sidebar.addProject')}</button>
+                  onClick={() => void createProject('existing', projectRequired ? settingsCategory : 'home')}>
+                  {t('sidebar.addProject')}
+                </button>
               </section>}
         </main>
       </div>
@@ -3434,7 +2885,7 @@ export function AppShell() {
       }}
     >
       <div
-        className={`app-shell${isWindows ? ' is-platform-win32' : ''}${sidebarCollapsed ? ' is-sidebar-collapsed' : ''}${activeViewId === 'settings' ? ' is-shell-settings' : ''}`}
+        className={`app-shell${isWindows ? ' is-platform-win32' : ''}${sidebarCollapsed && activeViewId !== 'settings' ? ' is-sidebar-collapsed' : ''}${activeViewId === 'settings' ? ' is-shell-settings' : ''}`}
         id="app-shell"
         ref={shellRef}
       >
@@ -3468,6 +2919,13 @@ export function AppShell() {
             activeViewId={activeViewId}
             settingsCategory={settingsCategory}
             projects={userProjects}
+            personalHome={personalHome}
+            personalRecovery={showWorkspace && canRetryPersonal && (
+              <div className="sidebar-personal-recovery">
+                <span role="status">{t(personalRetry === 'failed' ? 'chat.personalStillUnavailable' : 'chat.personalUnavailable')}</span>
+                {retryButton}
+              </div>
+            )}
             projectOrderIds={chatWorkspace.sidebarPrefs.projectOrderIds}
             threads={chatWorkspace.threads}
             threadRunStates={threadRunStates}
@@ -3513,7 +2971,7 @@ export function AppShell() {
             splitterRef={sidebarSplitterRef}
             onSplitterPointerDown={handleSidebarPointerDown}
           />
-          {activeProject ? <AppShellWorkspace
+          {showWorkspace && activeProject ? <AppShellWorkspace
             pageTarget={selectedPage}
             navigationId={menuTarget?.projectId === activeProject.id ? menuTarget.id : undefined}
             publishMenu={publishMenu}
@@ -3549,7 +3007,7 @@ export function AppShell() {
             onResumeDevelopment={activeWorkspaceTab && runtimeDevelopmentEnabled ? () => resumeEditor({ kind: 'workspace-runtime', workspaceTabId: activeWorkspaceTab.id }) : undefined}
             onRepairRuntime={activeWorkspaceTab && runtimeDevelopmentEnabled ? kind => runRuntimeDevelopmentAction({ kind: 'workspace-runtime', workspaceTabId: activeWorkspaceTab.id }, undefined, kind) : undefined}
             onRuntimeDevelopmentAction={activeWorkspaceTab ? (runtimeDevelopmentEnabled ? () => void runRuntimeDevelopmentAction({ kind: 'workspace-runtime', workspaceTabId: activeWorkspaceTab.id }, activeWorkspaceRuntimeDevelopment) : undefined) : undefined}
-            onOpenRuntimeDevelopmentThread={runtimeDevelopmentEnabled ? (threadId) => { void window.desktop?.openRuntimeDevelopmentThread?.(threadId) } : undefined}
+            onOpenRuntimeDevelopmentThread={runtimeDevelopmentEnabled ? async threadId => !!(await window.desktop?.openRuntimeDevelopmentThread?.(threadId))?.ok : undefined}
             projectDefaultModelPick={projectDefaultModelPick}
             projectDefaultStatus={projectDefaultStatus}
             projectHomeModelPick={projectHomeModelPick}
@@ -3705,72 +3163,6 @@ function sameProjectPath(a: string, b: string): boolean {
 
 function normalizeComparablePath(value: string): string {
   return value.replace(/\\/g, '/').replace(/\/+$/, '')
-}
-
-function createInitialModelFormState(): InitialModelFormState {
-  return {
-    presetId: '',
-    name: '',
-    apiKeyUrl: '',
-    authMode: 'apiKey',
-    apiKey: '',
-    baseUrl: '',
-    model: '',
-    modelSupportsImages: false,
-    haikuModel: '',
-    haikuSupportsImages: false,
-    sonnetModel: '',
-    sonnetSupportsImages: false,
-    opusModel: '',
-    opusSupportsImages: false,
-  }
-}
-
-function hasInitialModelInput(form: InitialModelFormState): boolean {
-  return [
-    form.name,
-    form.apiKey,
-    form.baseUrl,
-    form.model,
-    form.haikuModel,
-    form.sonnetModel,
-    form.opusModel,
-  ].some((value) => value.trim())
-}
-
-function buildInitialModelSummary(form: InitialModelFormState): string {
-  return [form.name, form.model || form.sonnetModel || form.opusModel || form.haikuModel, form.baseUrl]
-    .map((value) => value.trim())
-    .filter(Boolean)
-    .join(' · ')
-}
-
-function createInitialModelProvider(): ClaudeAgentModelProvider {
-  return {
-    id: createId('provider'),
-    presetId: '',
-    name: '',
-    apiKeyUrl: '',
-    authMode: 'apiKey',
-    apiKey: '',
-    authToken: '',
-    baseUrl: '',
-    model: '',
-    modelSupportsImages: false,
-    defaultHaikuModel: '',
-    defaultHaikuSupportsImages: false,
-    defaultOpusModel: '',
-    defaultOpusSupportsImages: false,
-    defaultSonnetModel: '',
-    defaultSonnetSupportsImages: false,
-  }
-}
-
-function selectInitialModelProvider(snapshot: ClaudeAgentSettingsSnapshot): ClaudeAgentModelProvider | undefined {
-  return (
-    snapshot.settings.providers.find((provider) => provider.id === snapshot.settings.activeProviderId) ??
-    snapshot.settings.providers[0]
-  )
 }
 
 function firstDefinedModelPickCandidate(

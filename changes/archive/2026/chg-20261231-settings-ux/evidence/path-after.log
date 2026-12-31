@@ -1,0 +1,10 @@
+✔ adding a folder from settings survives workspace readback even if its path resembles the old demo (172.607042ms)
+✔ only the bundled demo and its own conversations are removed, even after moving it (34.450958ms)
+ℹ tests 2
+ℹ suites 0
+ℹ pass 2
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 3388.82275

@@ -140,6 +140,7 @@ export class CodexBackendAdapter implements AgentBackendAdapter {
     let didEmitTerminal = false
     let activeThreadId = resumeSessionId || ''
     let activeTurnId = ''
+    let publishedDiff = false
     let projects = context.textOnly || context.runtimeRoot || context.isolateSettings ? undefined : context.projectLookup
     const libraryEnabled = !context.textOnly && !context.runtimeRoot && !context.isolateSettings && !!context.libraryDispatch
     let lookup = libraryEnabled ? context.libraryDispatch : undefined
@@ -164,13 +165,17 @@ export class CodexBackendAdapter implements AgentBackendAdapter {
           !timeline.handle(method, rec, activeThreadId)) return
 
       if (method === 'turn/diff/updated') {
-        const diffText = readString(rec, 'diff', 'unifiedDiff')
-        const files = diffText ? parseUnifiedDiffToFileDiffs(diffText, context.cwd) : []
-        if (files.length > 0) {
+        const diffText = rec.diff ?? rec.unifiedDiff
+        if (typeof diffText !== 'string') return
+        const files = parseUnifiedDiffToFileDiffs(diffText, context.cwd)
+        // 空快照只用来撤回已展示的差异，纯文本任务收到首个空快照不代表调用了文件工具。
+        if (files.length > 0 || (publishedDiff && !diffText.trim())) {
+          publishedDiff = files.length > 0
           context.emit({
             type: 'file_diff',
             requestId: context.requestId,
             changeSetId: `file-diff-${context.requestId}`,
+            replaceFiles: true,
             backendId: this.id,
             rewindable: false,
             files,

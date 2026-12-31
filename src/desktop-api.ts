@@ -5,6 +5,7 @@ import type {
   AgentKnowledgeSearchProject,
   AgentKnowledgeSearchResult,
   ChatHistorySearchOptions,
+  ChatModelPick,
   ChatHistorySearchResult,
   ClaudeChatAttachmentPickerResult,
   ProjectFileSearchResult,
@@ -251,6 +252,8 @@ export type DesktopAPI = import('./collaboration').CollaborationAPI & import('./
     relativePath: string,
   ) => Promise<ProjectContextResult>
   getChatWorkspace?: () => Promise<ChatWorkspaceState | null>
+  testChatConnection?: (pick: ChatModelPick) => Promise<'replied' | 'cancelled' | 'changed' | 'busy' | 'failed'>
+  preparePersonalChat?: () => Promise<ChatWorkspaceState>
   saveChatWorkspace?: (state: ChatWorkspaceState) => Promise<ChatWorkspaceState>
   /**
    * Main-owned durable workspace intents (`FIX-WS-01`). The renderer never

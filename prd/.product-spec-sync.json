@@ -1,289 +1,331 @@
 {
-  "lastPrdSyncCommit": "73d00e233c022a900e526023470f72d5ab17e1b9",
-  "lastPrdSyncAt": "2026-12-27",
-  "changeId": "chg-20261227-agentos-home",
+  "lastPrdSyncCommit": "48ca620ddce4e30f24dc034932154825559b50fb",
+  "lastPrdSyncAt": "2026-12-31",
+  "changeId": "chg-20261231-voice-workspace",
   "verifyCommit": null,
-  "implementationSnapshot": "c477aa49b47b5d90a2a46a1237e5ab470e4f748f4b3a20deeef7a548e716bbcb",
+  "implementationSnapshot": "eb417f74ab47dd8051c5b60e0a6203e0d0b2d90ce0aa1d378fa21f3298152b51",
   "workflow": "todo-archive",
   "modulesUpdated": [
-    "persistence",
-    "workspace-session",
-    "chat-agent-runtime"
+    "multimodal-voice-control"
   ],
-  "notes": "AgentOS 个人主目录、旧数据迁移、独立群聊和技能范围。 开发自检后归档。提交号为工作区基线，实施指纹包含相关文件已有的差异。",
+  "notes": "项目首页与工作区语音直达。开发自检，包含未提交代码观察。提交号为共享基线，内容以归档的快照清单为准。未验证真实麦克风和外部服务。",
   "previousSync": {
-    "lastPrdSyncCommit": "00edec6f93b615f0cbf26d88ffd2be6a1a83ebcf",
-    "lastPrdSyncAt": "2026-12-27",
-    "changeId": "chg-20261227-sidebar-voice",
-    "verifyCommit": null,
-    "implementationSnapshot": "6ac71b46b26865b99a0155ff1527c1660a92a4683995700e638585ab02b0e088",
+    "lastPrdSyncCommit": "48ca620ddce4e30f24dc034932154825559b50fb",
+    "lastPrdSyncAt": "2026-12-31",
+    "changeId": "chg-20261231-personal-chat",
+    "verifyCommit": "ed48e5999f41a79cc57f80cef5b932a8c1295c2d",
+    "implementationSnapshot": "a4cbb7f2fe7f9d2d7b1b3d15028b77829c327606c040ace72f520a2fe7042569",
     "workflow": "todo-archive",
     "modulesUpdated": [
-      "multimodal-voice-control"
+      "agentos",
+      "workspace-session",
+      "model-settings",
+      "persistence",
+      "chat-agent-runtime"
     ],
-    "notes": "侧栏语音指令与听写助手启动修复。开发自检，未验证真实录音。快照包含相关文件既有差异。",
+    "notes": "个人对话与项目独立。自动查找本机工具，按需求安装、修复和测试。提交号为共享工作区基线，独立验收使用 verifyCommit 所指的本地隔离快照。",
     "previousSync": {
-      "lastPrdSyncCommit": "00edec6f93b615f0cbf26d88ffd2be6a1a83ebcf",
-      "lastPrdSyncAt": "2026-12-27",
-      "changeId": "chg-20261227-project-app-picker",
-      "verifyCommit": null,
-      "implementationSnapshot": "cc274c141aa2f47d8a0e84db889a5434f3a20182126f495d501a3b83d36bbeb0",
+      "lastPrdSyncCommit": "48ca620ddce4e30f24dc034932154825559b50fb",
+      "lastPrdSyncAt": "2026-12-31",
+      "changeId": "chg-20261231-settings-ux",
+      "verifyCommit": "51f03ae783e49890a253d721f9e0f692ee147af8",
+      "implementationSnapshot": "a37d6026215ed167dc1953b82dd964f1a085f69f66f4b0a85883298316b84eea",
       "workflow": "todo-archive",
       "modulesUpdated": [
-        "project-app"
+        "desktop-shell-settings-release",
+        "model-settings",
+        "persistence"
       ],
-      "notes": "项目首页自动识别。开发自检，未独立验收。提交号为基线，快照含相关代码及测试文件已有差异。",
+      "notes": "全局设置新手体验和项目目录读回。修订 1 独立正式验收通过后归档。 当前分支使用同步时基线，独立验收版本保存在归档的 evidence/settings-ux.bundle。",
       "previousSync": {
-        "lastPrdSyncCommit": "00edec6f93b615f0cbf26d88ffd2be6a1a83ebcf",
+        "lastPrdSyncCommit": "73d00e233c022a900e526023470f72d5ab17e1b9",
         "lastPrdSyncAt": "2026-12-27",
-        "changeId": "chg-20261227-remove-last-project",
+        "changeId": "chg-20261227-agentos-home",
         "verifyCommit": null,
-        "implementationSnapshot": "f7153f04550bb16698ef9791726f68556fd74452d4c6c2cb22a05ba9e82297db",
+        "implementationSnapshot": "c477aa49b47b5d90a2a46a1237e5ab470e4f748f4b3a20deeef7a548e716bbcb",
         "workflow": "todo-archive",
         "modulesUpdated": [
-          "workspace-session"
+          "persistence",
+          "workspace-session",
+          "chat-agent-runtime"
         ],
-        "notes": "允许移除最后一个项目。自检后归档，未做独立正式验收。提交号为基线，快照为代码与测试差异的 SHA-256。",
+        "notes": "AgentOS 个人主目录、旧数据迁移、独立群聊和技能范围。 开发自检后归档。提交号为工作区基线，实施指纹包含相关文件已有的差异。",
         "previousSync": {
-          "lastPrdSyncCommit": "eb208f5ea3a44b4475e02f3c2ff00e46de1aad1e",
+          "lastPrdSyncCommit": "00edec6f93b615f0cbf26d88ffd2be6a1a83ebcf",
           "lastPrdSyncAt": "2026-12-27",
-          "changeId": "chg-20261227-runtime-resilience",
+          "changeId": "chg-20261227-sidebar-voice",
           "verifyCommit": null,
-          "implementationSnapshot": "ba81a6be24874f86d1243cd1f47770dfa0fe754d3ef93b373caf530d787e526b",
+          "implementationSnapshot": "6ac71b46b26865b99a0155ff1527c1660a92a4683995700e638585ab02b0e088",
           "workflow": "todo-archive",
           "modulesUpdated": [
-            "chat-agent-runtime",
-            "model-settings",
-            "persistence",
-            "workspace-session"
+            "multimodal-voice-control"
           ],
-          "notes": "同步聊天运行时容错及其与工作区、存储和模型设置的衔接。按用户选择在开发自检后直接归档，未做独立正式验收。HEAD 为工作树基线，implementationSnapshot 为实施差异 SHA-256，逐文件指纹见归档 implementation.sha256。",
+          "notes": "侧栏语音指令与听写助手启动修复。开发自检，未验证真实录音。快照包含相关文件既有差异。",
           "previousSync": {
-            "lastPrdSyncCommit": "af7c7c4f79e5a7efc1145b5d77e037df99dfda5e",
+            "lastPrdSyncCommit": "00edec6f93b615f0cbf26d88ffd2be6a1a83ebcf",
             "lastPrdSyncAt": "2026-12-27",
-            "changeId": "chg-20261227-page-plugins",
-            "verifyCommit": "0f2b7ab73e8c934c43fbbacbf8432eaf37a08d16",
-            "implementationSnapshot": "6ad352f178ca566fb43f56b8eb2fec876c5513b823b92c256a654775cdd40505",
-            "notes": "项目目录发现与外部插件绑定。验证提交在隔离仓库，基线为开发仓库 HEAD。",
+            "changeId": "chg-20261227-project-app-picker",
+            "verifyCommit": null,
+            "implementationSnapshot": "cc274c141aa2f47d8a0e84db889a5434f3a20182126f495d501a3b83d36bbeb0",
+            "workflow": "todo-archive",
+            "modulesUpdated": [
+              "project-app"
+            ],
+            "notes": "项目首页自动识别。开发自检，未独立验收。提交号为基线，快照含相关代码及测试文件已有差异。",
             "previousSync": {
-              "lastPrdSyncCommit": "8ffb04d8b14e0c9fd9dd7e9f3b0a7d814f4e1a2c",
-              "lastPrdSyncAt": "2026-12-26",
-              "changeId": "chg-20261226-library",
+              "lastPrdSyncCommit": "00edec6f93b615f0cbf26d88ffd2be6a1a83ebcf",
+              "lastPrdSyncAt": "2026-12-27",
+              "changeId": "chg-20261227-remove-last-project",
               "verifyCommit": null,
-              "implementationSnapshot": "18d60a5f742602b834b367a347090d7d8800433cc0e321be6f634e15934139cb",
-              "workflow": "incremental",
+              "implementationSnapshot": "f7153f04550bb16698ef9791726f68556fd74452d4c6c2cb22a05ba9e82297db",
+              "workflow": "todo-archive",
               "modulesUpdated": [
-                "file-context",
-                "chat-agent-runtime",
                 "workspace-session"
               ],
-              "notes": "本地资料库与项目聊天、工作区衔接。按开发自检后直接归档的选择同步。基线为本地 HEAD，未提交的文件版本见归档 implementation.sha256。",
+              "notes": "允许移除最后一个项目。自检后归档，未做独立正式验收。提交号为基线，快照为代码与测试差异的 SHA-256。",
               "previousSync": {
-                "lastPrdSyncCommit": "27a3f1f5d4c3c753d7c48050a2239e18011d5bdc",
-                "lastPrdSyncAt": "2026-12-26",
-                "changeId": "chg-20261226-project-app-sdk",
-                "verifyCommit": "c65fcf146010511bd70513a95b485b898c8eb4b3",
-                "implementationSnapshot": "13550a9ab75434de4a4de3e6e5dec71c95a99b36cb5be10f049224a860b8eddb",
-                "workflow": "incremental",
+                "lastPrdSyncCommit": "eb208f5ea3a44b4475e02f3c2ff00e46de1aad1e",
+                "lastPrdSyncAt": "2026-12-27",
+                "changeId": "chg-20261227-runtime-resilience",
+                "verifyCommit": null,
+                "implementationSnapshot": "ba81a6be24874f86d1243cd1f47770dfa0fe754d3ef93b373caf530d787e526b",
+                "workflow": "todo-archive",
                 "modulesUpdated": [
-                  "project-app",
-                  "chat-agent-runtime"
+                  "chat-agent-runtime",
+                  "model-settings",
+                  "persistence",
+                  "workspace-session"
                 ],
-                "notes": "项目应用增加 Web、本机服务与新版调用。项目模型继承、五种交互、群聊与后台任务已同步。 lastPrdSyncCommit 是工作区基线，verifyCommit 是本地隔离提交，文件清单摘要对应归档的 implementation.sha256。",
+                "notes": "同步聊天运行时容错及其与工作区、存储和模型设置的衔接。按用户选择在开发自检后直接归档，未做独立正式验收。HEAD 为工作树基线，implementationSnapshot 为实施差异 SHA-256，逐文件指纹见归档 implementation.sha256。",
                 "previousSync": {
-                  "lastPrdSyncCommit": "57b1823aee0d32e262c7d778c99763b048234634",
-                  "lastPrdSyncAt": "2026-12-26",
-                  "changeId": "chg-20261226-first-use",
-                  "verifyCommit": null,
-                  "implementationSnapshot": "dabb36b73b9b337c4101d4da39922c8d41e8089c682be2945cc3ee8b1108b219",
-                  "workflow": "incremental",
-                  "modulesUpdated": [
-                    "workspace-session",
-                    "chat-agent-runtime",
-                    "agent-mode",
-                    "model-settings",
-                    "file-context",
-                    "persistence",
-                    "project-app",
-                    "local-app-runtime"
-                  ],
-                  "notes": "新手走查 20 项已实施并做开发自检。提交号标记整合时的仓库基线，未提交的实现按归档中 implementation.sha256 的摘要定位。",
+                  "lastPrdSyncCommit": "af7c7c4f79e5a7efc1145b5d77e037df99dfda5e",
+                  "lastPrdSyncAt": "2026-12-27",
+                  "changeId": "chg-20261227-page-plugins",
+                  "verifyCommit": "0f2b7ab73e8c934c43fbbacbf8432eaf37a08d16",
+                  "implementationSnapshot": "6ad352f178ca566fb43f56b8eb2fec876c5513b823b92c256a654775cdd40505",
+                  "notes": "项目目录发现与外部插件绑定。验证提交在隔离仓库，基线为开发仓库 HEAD。",
                   "previousSync": {
-                    "lastPrdSyncCommit": "4169ab2b9bef26c4af46c8541b4527890e439c8c",
+                    "lastPrdSyncCommit": "8ffb04d8b14e0c9fd9dd7e9f3b0a7d814f4e1a2c",
                     "lastPrdSyncAt": "2026-12-26",
-                    "changeId": "chg-20261226-bot-profiles",
-                    "verifyCommit": "cb732acafad3d11b4fcef8bdba7097ae5465901b",
-                    "implementationSnapshot": "01f6337956aef78bc04ef49978a796b392ebd0380ed108fe793a198e5afab9bc",
+                    "changeId": "chg-20261226-library",
+                    "verifyCommit": null,
+                    "implementationSnapshot": "18d60a5f742602b834b367a347090d7d8800433cc0e321be6f634e15934139cb",
                     "workflow": "incremental",
                     "modulesUpdated": [
-                      "workspace-session",
+                      "file-context",
                       "chat-agent-runtime",
-                      "persistence",
-                      "model-settings"
+                      "workspace-session"
                     ],
-                    "notes": "按持久化 Bot 归档同步。包含未提交代码观察，主仓基线用于定位，独立副本用于验收，快照值对应归档 sources.json 的 SHA-256。",
+                    "notes": "本地资料库与项目聊天、工作区衔接。按开发自检后直接归档的选择同步。基线为本地 HEAD，未提交的文件版本见归档 implementation.sha256。",
                     "previousSync": {
-                      "lastPrdSyncCommit": "96958410408125334526ce74e6aceaf626aea39c",
+                      "lastPrdSyncCommit": "27a3f1f5d4c3c753d7c48050a2239e18011d5bdc",
                       "lastPrdSyncAt": "2026-12-26",
-                      "changeId": "chg-20261226-native-columns",
-                      "verifyCommit": null,
-                      "implementationSnapshot": "3c044a3800ec13018e89b2f6d302c6b3bbcbe72a63a753e703525c45e5938fc4",
+                      "changeId": "chg-20261226-project-app-sdk",
+                      "verifyCommit": "c65fcf146010511bd70513a95b485b898c8eb4b3",
+                      "implementationSnapshot": "13550a9ab75434de4a4de3e6e5dec71c95a99b36cb5be10f049224a860b8eddb",
                       "workflow": "incremental",
                       "modulesUpdated": [
-                        "project-app"
+                        "project-app",
+                        "chat-agent-runtime"
                       ],
-                      "notes": "阅读合集的 20 个原生入口、来源核对、共享书桌与写作反馈往返。按工作区文件快照同步，基线不代表本次实现提交。正式验收延后。",
+                      "notes": "项目应用增加 Web、本机服务与新版调用。项目模型继承、五种交互、群聊与后台任务已同步。 lastPrdSyncCommit 是工作区基线，verifyCommit 是本地隔离提交，文件清单摘要对应归档的 implementation.sha256。",
                       "previousSync": {
-                        "lastPrdSyncCommit": "96958410408125334526ce74e6aceaf626aea39c",
+                        "lastPrdSyncCommit": "57b1823aee0d32e262c7d778c99763b048234634",
                         "lastPrdSyncAt": "2026-12-26",
-                        "changeId": "chg-20261226-command-window",
+                        "changeId": "chg-20261226-first-use",
                         "verifyCommit": null,
-                        "implementationSnapshot": "13c45ea5477eff888dc86e04559cef9b7ce962da7568a3fc3882329b55097ae5",
+                        "implementationSnapshot": "dabb36b73b9b337c4101d4da39922c8d41e8089c682be2945cc3ee8b1108b219",
                         "workflow": "incremental",
                         "modulesUpdated": [
-                          "multimodal-voice-control"
+                          "workspace-session",
+                          "chat-agent-runtime",
+                          "agent-mode",
+                          "model-settings",
+                          "file-context",
+                          "persistence",
+                          "project-app",
+                          "local-app-runtime"
                         ],
-                        "notes": "命令窗口精简、目标校验和快捷操作。按本次改动的隔离快照同步，主仓库基线不代表实现提交。本轮为开发自检。",
+                        "notes": "新手走查 20 项已实施并做开发自检。提交号标记整合时的仓库基线，未提交的实现按归档中 implementation.sha256 的摘要定位。",
                         "previousSync": {
-                          "lastPrdSyncCommit": "41e93ccb420d1c98417a126954d6d7152fbff036",
-                          "lastPrdSyncAt": "2026-12-25",
-                          "changeId": "chg-20261224-project-app",
-                          "verifyCommit": null,
-                          "implementationSnapshot": "5a75c1ea2f3d1f37446142e9dbaa79d7d7092c527b611dfdee4114d6d9c5e735",
+                          "lastPrdSyncCommit": "4169ab2b9bef26c4af46c8541b4527890e439c8c",
+                          "lastPrdSyncAt": "2026-12-26",
+                          "changeId": "chg-20261226-bot-profiles",
+                          "verifyCommit": "cb732acafad3d11b4fcef8bdba7097ae5465901b",
+                          "implementationSnapshot": "01f6337956aef78bc04ef49978a796b392ebd0380ed108fe793a198e5afab9bc",
                           "workflow": "incremental",
                           "modulesUpdated": [
-                            "project-app",
                             "workspace-session",
-                            "local-app-runtime",
-                            "desktop-shell-settings-release"
+                            "chat-agent-runtime",
+                            "persistence",
+                            "model-settings"
                           ],
-                          "notes": "原生项目首页、多文件夹项目与独立开发。包含未提交代码观察。同步基线不代表实现提交。正式验收延后。",
+                          "notes": "按持久化 Bot 归档同步。包含未提交代码观察，主仓基线用于定位，独立副本用于验收，快照值对应归档 sources.json 的 SHA-256。",
                           "previousSync": {
-                            "lastPrdSyncCommit": "52782b7c704616268d9ffdec6c788427aea11ae2",
-                            "lastPrdSyncAt": "2026-12-25",
-                            "changeId": "chg-20261225-file-actions",
-                            "verifyCommit": "23023e6661463c321227bdb2807d0ad17ae17c8b",
-                            "notes": "复制路径、定位文件和打开目录。隔离验收，主仓库未提交。",
+                            "lastPrdSyncCommit": "96958410408125334526ce74e6aceaf626aea39c",
+                            "lastPrdSyncAt": "2026-12-26",
+                            "changeId": "chg-20261226-native-columns",
+                            "verifyCommit": null,
+                            "implementationSnapshot": "3c044a3800ec13018e89b2f6d302c6b3bbcbe72a63a753e703525c45e5938fc4",
                             "workflow": "incremental",
                             "modulesUpdated": [
-                              "workspace-session"
+                              "project-app"
                             ],
+                            "notes": "阅读合集的 20 个原生入口、来源核对、共享书桌与写作反馈往返。按工作区文件快照同步，基线不代表本次实现提交。正式验收延后。",
                             "previousSync": {
-                              "lastPrdSyncCommit": "52782b7c704616268d9ffdec6c788427aea11ae2",
-                              "lastPrdSyncAt": "2026-12-25",
-                              "changeId": "chg-20261225-workspace-media",
-                              "verifyCommit": "5b87398e3bdb40138053e4701fd54dba39b69f83",
-                              "notes": "聊天文件预览和终端启动目录。主仓库未提交，隔离快照验收。",
+                              "lastPrdSyncCommit": "96958410408125334526ce74e6aceaf626aea39c",
+                              "lastPrdSyncAt": "2026-12-26",
+                              "changeId": "chg-20261226-command-window",
+                              "verifyCommit": null,
+                              "implementationSnapshot": "13c45ea5477eff888dc86e04559cef9b7ce962da7568a3fc3882329b55097ae5",
                               "workflow": "incremental",
                               "modulesUpdated": [
-                                "workspace-session"
+                                "multimodal-voice-control"
                               ],
+                              "notes": "命令窗口精简、目标校验和快捷操作。按本次改动的隔离快照同步，主仓库基线不代表实现提交。本轮为开发自检。",
                               "previousSync": {
-                                "lastPrdSyncCommit": "5784b9eddbad09c53c40f929eb2c8f65a100a02b",
+                                "lastPrdSyncCommit": "41e93ccb420d1c98417a126954d6d7152fbff036",
                                 "lastPrdSyncAt": "2026-12-25",
-                                "changeId": "chg-20261225-side-tabs",
-                                "verifyCommit": "7fd0d5d6c33a2b0e36764910dd59d75e8f3c6f83",
-                                "notes": "右侧多标签工作区，独立快照验收，主仓库未提交。",
+                                "changeId": "chg-20261224-project-app",
+                                "verifyCommit": null,
+                                "implementationSnapshot": "5a75c1ea2f3d1f37446142e9dbaa79d7d7092c527b611dfdee4114d6d9c5e735",
                                 "workflow": "incremental",
                                 "modulesUpdated": [
-                                  "workspace-session"
+                                  "project-app",
+                                  "workspace-session",
+                                  "local-app-runtime",
+                                  "desktop-shell-settings-release"
                                 ],
+                                "notes": "原生项目首页、多文件夹项目与独立开发。包含未提交代码观察。同步基线不代表实现提交。正式验收延后。",
                                 "previousSync": {
-                                  "lastPrdSyncCommit": "5784b9eddbad09c53c40f929eb2c8f65a100a02b",
+                                  "lastPrdSyncCommit": "52782b7c704616268d9ffdec6c788427aea11ae2",
                                   "lastPrdSyncAt": "2026-12-25",
-                                  "changeId": "chg-20261224-chat-ui",
-                                  "verifyCommit": null,
-                                  "notes": "聊天智能界面开发自检。未提交，正式验收延后。",
+                                  "changeId": "chg-20261225-file-actions",
+                                  "verifyCommit": "23023e6661463c321227bdb2807d0ad17ae17c8b",
+                                  "notes": "复制路径、定位文件和打开目录。隔离验收，主仓库未提交。",
                                   "workflow": "incremental",
                                   "modulesUpdated": [
-                                    "chat-agent-runtime"
+                                    "workspace-session"
                                   ],
                                   "previousSync": {
-                                    "lastPrdSyncCommit": "5784b9eddbad09c53c40f929eb2c8f65a100a02b",
-                                    "lastPrdSyncAt": "2026-12-24",
-                                    "changeId": "chg-20261224-cli-account",
-                                    "verifyCommit": "84e029f2dbd275284e376f51ca39c5da0243e1d1",
-                                    "notes": "同步四工具连接、登录、型号发现和选择。主工作区未提交，验收在独立副本固定版本。",
+                                    "lastPrdSyncCommit": "52782b7c704616268d9ffdec6c788427aea11ae2",
+                                    "lastPrdSyncAt": "2026-12-25",
+                                    "changeId": "chg-20261225-workspace-media",
+                                    "verifyCommit": "5b87398e3bdb40138053e4701fd54dba39b69f83",
+                                    "notes": "聊天文件预览和终端启动目录。主仓库未提交，隔离快照验收。",
                                     "workflow": "incremental",
                                     "modulesUpdated": [
-                                      "model-settings"
+                                      "workspace-session"
                                     ],
                                     "previousSync": {
-                                      "lastPrdSyncCommit": "739cc58b6229cbc9a88dd1e4f1e6e447f4d8c526",
-                                      "lastPrdSyncAt": "2026-12-24",
-                                      "changeId": "chg-20261224-group-threads",
-                                      "verifyCommit": "0d21844736466ce47f1e9397a0a641d2050c3985",
+                                      "lastPrdSyncCommit": "5784b9eddbad09c53c40f929eb2c8f65a100a02b",
+                                      "lastPrdSyncAt": "2026-12-25",
+                                      "changeId": "chg-20261225-side-tabs",
+                                      "verifyCommit": "7fd0d5d6c33a2b0e36764910dd59d75e8f3c6f83",
+                                      "notes": "右侧多标签工作区，独立快照验收，主仓库未提交。",
                                       "workflow": "incremental",
                                       "modulesUpdated": [
-                                        "chat-agent-runtime",
                                         "workspace-session"
                                       ],
-                                      "notes": "同步普通项目聊天的多模型群聊、上下文共享、子对话与关联通信。共享工作区含并行变更，受验提交在隔离仓固定。",
                                       "previousSync": {
-                                        "lastPrdSyncCommit": "739cc58b6229cbc9a88dd1e4f1e6e447f4d8c526",
-                                        "lastPrdSyncAt": "2026-12-24",
-                                        "changeId": "chg-20261224-cli-discovery",
-                                        "verifyCommit": "aa2e11e773e878c7b16b8b5304096d83c3fe3c42",
-                                        "notes": "同步四工具安装来源、版本推荐、路径选择和下载恢复。受验快照独立于未提交的主工作区。",
+                                        "lastPrdSyncCommit": "5784b9eddbad09c53c40f929eb2c8f65a100a02b",
+                                        "lastPrdSyncAt": "2026-12-25",
+                                        "changeId": "chg-20261224-chat-ui",
+                                        "verifyCommit": null,
+                                        "notes": "聊天智能界面开发自检。未提交，正式验收延后。",
                                         "workflow": "incremental",
                                         "modulesUpdated": [
-                                          "model-settings"
+                                          "chat-agent-runtime"
                                         ],
                                         "previousSync": {
-                                          "lastPrdSyncCommit": "5d0e543db6f345995ff4737d2a84e99685237980",
+                                          "lastPrdSyncCommit": "5784b9eddbad09c53c40f929eb2c8f65a100a02b",
                                           "lastPrdSyncAt": "2026-12-24",
-                                          "changeId": "chg-20261224-composer-runtime",
+                                          "changeId": "chg-20261224-cli-account",
+                                          "verifyCommit": "84e029f2dbd275284e376f51ca39c5da0243e1d1",
+                                          "notes": "同步四工具连接、登录、型号发现和选择。主工作区未提交，验收在独立副本固定版本。",
                                           "workflow": "incremental",
                                           "modulesUpdated": [
-                                            "chat-agent-runtime",
-                                            "file-context"
+                                            "model-settings"
                                           ],
-                                          "notes": "包含未提交代码观察。同步输入框、权限策略、当前会话命令、引用范围与四种工具的压缩续聊。 基线为当前 HEAD，具体文件版本见归档记录。",
                                           "previousSync": {
-                                            "lastPrdSyncCommit": "5d0e543db6f345995ff4737d2a84e99685237980",
+                                            "lastPrdSyncCommit": "739cc58b6229cbc9a88dd1e4f1e6e447f4d8c526",
                                             "lastPrdSyncAt": "2026-12-24",
-                                            "changeId": "chg-20261224-thread-collaboration",
-                                            "verifyCommit": "f4ea176acdb73a54b6c266aa38ac3095ce5dc1c0",
+                                            "changeId": "chg-20261224-group-threads",
+                                            "verifyCommit": "0d21844736466ce47f1e9397a0a641d2050c3985",
                                             "workflow": "incremental",
                                             "modulesUpdated": [
-                                              "workspace-session",
-                                              "chat-agent-runtime"
+                                              "chat-agent-runtime",
+                                              "workspace-session"
                                             ],
-                                            "notes": "同步主窗口 BTW、跨项目传信、本次求助与自主讨论。工作区基线与本次独立验收版本分别记录。",
+                                            "notes": "同步普通项目聊天的多模型群聊、上下文共享、子对话与关联通信。共享工作区含并行变更，受验提交在隔离仓固定。",
                                             "previousSync": {
-                                              "lastPrdSyncCommit": "1493afcd4bd6bef3fcceabfec6444eaf1605c724",
+                                              "lastPrdSyncCommit": "739cc58b6229cbc9a88dd1e4f1e6e447f4d8c526",
                                               "lastPrdSyncAt": "2026-12-24",
-                                              "changeId": "chg-20261224-recent-usage",
-                                              "verifyCommit": "056b7412fae973c64cce0ff6e452dcb25a9065ab",
+                                              "changeId": "chg-20261224-cli-discovery",
+                                              "verifyCommit": "aa2e11e773e878c7b16b8b5304096d83c3fe3c42",
+                                              "notes": "同步四工具安装来源、版本推荐、路径选择和下载恢复。受验快照独立于未提交的主工作区。",
                                               "workflow": "incremental",
                                               "modulesUpdated": [
-                                                "workspace-session",
-                                                "chat-agent-runtime",
                                                 "model-settings"
                                               ],
-                                              "notes": "同步最近主对话、聊天内子代理、本机 Token 统计和按模型选择的思考强度。包含未提交代码观察。主工作区起始基线与隔离验收提交分别记录。",
-                                              "mergedBranchSync": {
-                                                "lastPrdSyncCommit": "b0c3592fe55f2db1cfd70f3b8da0323fd4b6210b",
-                                                "lastPrdSyncAt": "2026-12-12",
-                                                "workflow": "incremental",
-                                                "modulesUpdated": [
-                                                  "chat-agent-runtime",
-                                                  "model-settings"
-                                                ],
-                                                "notes": "chg-20261212-harness-interaction-fixes 多后端对话与审批。"
-                                              },
                                               "previousSync": {
-                                                "lastPrdSyncCommit": "1493afcd4bd6bef3fcceabfec6444eaf1605c724",
+                                                "lastPrdSyncCommit": "5d0e543db6f345995ff4737d2a84e99685237980",
                                                 "lastPrdSyncAt": "2026-12-24",
-                                                "changeId": "chg-20261224-claude-current",
-                                                "verifyCommit": "ef8ec28398f85cd241083003935cbba9496b5bbe",
+                                                "changeId": "chg-20261224-composer-runtime",
                                                 "workflow": "incremental",
                                                 "modulesUpdated": [
-                                                  "model-settings",
                                                   "chat-agent-runtime",
-                                                  "multimodal-voice-control"
+                                                  "file-context"
                                                 ],
-                                                "notes": "同步当前 Claude Code 运行要求和统一的更新提示。包含未提交代码观察。主工作区基线和独立验收版本分别记录。"
+                                                "notes": "包含未提交代码观察。同步输入框、权限策略、当前会话命令、引用范围与四种工具的压缩续聊。 基线为当前 HEAD，具体文件版本见归档记录。",
+                                                "previousSync": {
+                                                  "lastPrdSyncCommit": "5d0e543db6f345995ff4737d2a84e99685237980",
+                                                  "lastPrdSyncAt": "2026-12-24",
+                                                  "changeId": "chg-20261224-thread-collaboration",
+                                                  "verifyCommit": "f4ea176acdb73a54b6c266aa38ac3095ce5dc1c0",
+                                                  "workflow": "incremental",
+                                                  "modulesUpdated": [
+                                                    "workspace-session",
+                                                    "chat-agent-runtime"
+                                                  ],
+                                                  "notes": "同步主窗口 BTW、跨项目传信、本次求助与自主讨论。工作区基线与本次独立验收版本分别记录。",
+                                                  "previousSync": {
+                                                    "lastPrdSyncCommit": "1493afcd4bd6bef3fcceabfec6444eaf1605c724",
+                                                    "lastPrdSyncAt": "2026-12-24",
+                                                    "changeId": "chg-20261224-recent-usage",
+                                                    "verifyCommit": "056b7412fae973c64cce0ff6e452dcb25a9065ab",
+                                                    "workflow": "incremental",
+                                                    "modulesUpdated": [
+                                                      "workspace-session",
+                                                      "chat-agent-runtime",
+                                                      "model-settings"
+                                                    ],
+                                                    "notes": "同步最近主对话、聊天内子代理、本机 Token 统计和按模型选择的思考强度。包含未提交代码观察。主工作区起始基线与隔离验收提交分别记录。",
+                                                    "mergedBranchSync": {
+                                                      "lastPrdSyncCommit": "b0c3592fe55f2db1cfd70f3b8da0323fd4b6210b",
+                                                      "lastPrdSyncAt": "2026-12-12",
+                                                      "workflow": "incremental",
+                                                      "modulesUpdated": [
+                                                        "chat-agent-runtime",
+                                                        "model-settings"
+                                                      ],
+                                                      "notes": "chg-20261212-harness-interaction-fixes 多后端对话与审批。"
+                                                    },
+                                                    "previousSync": {
+                                                      "lastPrdSyncCommit": "1493afcd4bd6bef3fcceabfec6444eaf1605c724",
+                                                      "lastPrdSyncAt": "2026-12-24",
+                                                      "changeId": "chg-20261224-claude-current",
+                                                      "verifyCommit": "ef8ec28398f85cd241083003935cbba9496b5bbe",
+                                                      "workflow": "incremental",
+                                                      "modulesUpdated": [
+                                                        "model-settings",
+                                                        "chat-agent-runtime",
+                                                        "multimodal-voice-control"
+                                                      ],
+                                                      "notes": "同步当前 Claude Code 运行要求和统一的更新提示。包含未提交代码观察。主工作区基线和独立验收版本分别记录。"
+                                                    }
+                                                  }
+                                                }
                                               }
                                             }
                                           }
@@ -298,14 +340,14 @@
                         }
                       }
                     }
-                  }
+                  },
+                  "workflow": "incremental",
+                  "modulesUpdated": [
+                    "project-app"
+                  ]
                 }
               }
-            },
-            "workflow": "incremental",
-            "modulesUpdated": [
-              "project-app"
-            ]
+            }
           }
         }
       }

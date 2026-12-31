@@ -1,0 +1,19 @@
+First use · evidence /private/var/folders/q0/kkcvj4p925gcx4ynl13_wptw0000gn/T/agentos-first-use-journey-60zhvW/evidence
+[home] imported { rollouts: 0, ms: 16 }
+[ClaudeAgentSettingsStore] using settings file /private/var/folders/q0/kkcvj4p925gcx4ynl13_wptw0000gn/T/agentos-first-use-journey-60zhvW/profile/claude-agent-settings.json
+[composer-drafts] flush { count: 1 }
+[composer-drafts] flush { count: 1 }
+✓ first UX-19 从空白页选择唯一项目，在 1100 × 720 下发出一条消息，收到一条离线回复
+✓ first UX-19 通过记忆页创建个人笔记，Rust 记忆服务确认仅本机私有
+[ClaudeAgentSettingsStore] using settings file /private/var/folders/q0/kkcvj4p925gcx4ynl13_wptw0000gn/T/agentos-first-use-journey-60zhvW/profile/claude-agent-settings.json
+✓ return UX-19 冷启动后在个人范围搜索并读回同一条私有笔记
+✓ return UX-19 从左栏打开原对话，核对原项目、线程标识、问题和回复
+[composer-drafts] flush { count: 1 }
+[composer-drafts] flush { count: 1 }
+✓ return UX-20 顺便问问只产生一条旁聊，带回时追加到原稿，未发送到主对话
+[ClaudeAgentSettingsStore] using settings file /private/var/folders/q0/kkcvj4p925gcx4ynl13_wptw0000gn/T/agentos-first-use-journey-60zhvW/profile/claude-agent-settings.json
+✓ reopen UX-20 再次冷启动后原稿和旁聊补充仍在，正式对话历史不变
+[ClaudeAgentSettingsStore] using settings file /private/var/folders/q0/kkcvj4p925gcx4ynl13_wptw0000gn/T/agentos-first-use-journey-60zhvW/profile/claude-agent-settings.json
+[composer-drafts] flush { count: 1 }
+✓ storage-project AC-PERSONAL-005 个人存储故障可原处重试，保留历史、草稿和项目入口
+PASS 4 cold starts · /private/var/folders/q0/kkcvj4p925gcx4ynl13_wptw0000gn/T/agentos-first-use-journey-60zhvW/evidence/report.json

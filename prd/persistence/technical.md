@@ -7,6 +7,10 @@
 - [会话转换](../../electron/agent-home-sessions.ts)在副本中更新 JSON、SQLite 和被引用正文的结构化路径，保留用户文字和外部路径。两类会话共用数据库，复制时携带 WAL，重写路径后检查数据库。未关联正文不加入索引。整体迁移主目录后按完成标记里的旧根更新路径。
 - 主聊天由主进程保存。旧版窗口继续写普通对话的退出快照，Bot、群的私有身份不交给浏览器缓存还原。账号和工具配置继续使用 Electron 的 `userData`。
 
+## 个人对话
+
+[主进程](../../electron/personal-chat.ts)在已加载的工作区内准备个人归属和工作目录，不创建空线程。已有项目、线程及其选择不因加入个人入口而改写。创建时和使用前分别检查目录，拒绝被替换的路径和符号链接。清除聊天历史后重新准备空入口，并保持已清除记录为空。
+
 ## 未发输入和查询范围
 
 `electron/composer-draft-store.ts` 将待写入版本在主进程合并，按窗口类别、项目或工作台及对话标识分开存入 `sessions/composer-drafts`。主进程确定归属，正常退出时写完待处理内容。旧版单份草稿按上次选择迁移。`src/components/chat/composer-drafts.ts` 按版本处理切换和回执，重新通过当前窗口的读取接口还原项目引用。
@@ -39,6 +43,7 @@
 
 | 路径 | 作用 |
 | --- | --- |
+| [项目路径](../../src/project-path.ts) | 主进程读回与渲染层恢复均按固定 ID `project-codex-ui-template` 过滤旧示例及其对话。路径名称不参与示例判定。回归见[项目选择](../../electron/settings-project-path.test.mjs)。 |
 | `src/chat-workspace-persistence.ts` | 渲染层工作区状态归一化与 localStorage key。 |
 | `src/workspace-snapshot-resolution.ts` | Workspace Snapshot Resolution：统一 revision、savedAt、完整度、空快照和 adapter 候选选择规则。 |
 | `src/components/workspace-session.ts` | 即时 durable save、防抖保存、flush、clear、close 和 revision 推进时序。 |

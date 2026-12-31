@@ -1,4 +1,5 @@
 import type { VoiceCommandMode } from './desktop-types'
+import { parseWorkspaceCommand } from './multimodal/workspace-commands'
 import { classifyVoiceAutoRoute, normalizeVoiceCommand, voiceSafetyBlock } from './multimodal/voice-routing'
 
 // These are input templates. Selection never invokes an executor or bypasses
@@ -33,6 +34,9 @@ export function quickActions(locale: 'zh' | 'en', skills: string[], query: strin
 
 export function voiceDestination(mode: VoiceCommandMode, text: string) {
   if (mode === 'chat') return 'answer'
-  if (voiceSafetyBlock(normalizeVoiceCommand(text))) return 'blocked'
+  const operation = parseWorkspaceCommand(text)
+  const blocked = voiceSafetyBlock(normalizeVoiceCommand(text), operation?.op)
+  if (blocked) return 'blocked'
+  if (operation) return 'command'
   return mode === 'command' ? 'command' : classifyVoiceAutoRoute(text)
 }

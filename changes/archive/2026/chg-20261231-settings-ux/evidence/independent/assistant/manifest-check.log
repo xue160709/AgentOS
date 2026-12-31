@@ -1,0 +1,4 @@
+dist/index.html: OK
+dist/assets/SettingsPage-BB5HNpHA.js: OK
+dist-electron/main.js: OK
+dist-electron/preload.mjs: OK

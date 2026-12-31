@@ -1,6 +1,8 @@
+import type { VoiceHandlers, VoicePlan } from '../multimodal/workspace-bindings'
+import { activeModal, one, sameName, useVoiceState, useWorkspaceVoice, voiceEdit, voicePlan } from '../multimodal/workspace-voice'
 import type { ProjectAppChoice } from '../project-app/pages'
 import { PageManager } from '../project-app/PagePlugins'
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react'
 import type { ChatModelPick } from '../claude-chat-types'
 import { backendDisplayName, isNativeRow, modelPickFromRow, modelRowForPick, projectModelDraft } from '../model-pick'
 import { useModelSettings } from './useModelSettings'
@@ -18,10 +20,21 @@ type DraftFolder = { path: string; original?: { id: string; path: string } }
 export type ProjectSettingsDraft = {
   project?: WorkspaceProject
   develop?: boolean
-  initialPath?: string
+  webHomeId?: string
 }
 
+// These intents only prefill a local draft. The dialog remains responsible
+// for validation and OS pickers. Only its existing Save button can persist it.
+const draftActions = ['relocateFolder', 'addFolder', 'primaryFolder', 'unbindFolder',
+  'showProjectPage', 'disableNewChat', 'inheritModel'] as const
+type ProjectEditor = {
+  session: object
+  project: WorkspaceProject
+  pendingModel: boolean
+  resolve: (action: typeof draftActions[number], args: string[]) => VoicePlan | false | null | undefined
+}
 type Props = ProjectSettingsDraft & {
+  voiceEditor?: RefObject<ProjectEditor | null>
   pages?: { id: string; title: string }[]
   pageMode?: string
   onClose: () => void
@@ -31,15 +44,50 @@ type Props = ProjectSettingsDraft & {
 
 const basename = (path: string) => path.split(/[\\/]/).filter(Boolean).pop() || path
 
+const matchesPath = (path: string, label: string) => sameName(basename(path), label) || sameName(path, label)
+
+export function useProjectDraftVoice(
+  activeId: string | undefined, projects: WorkspaceProject[], open: (draft: ProjectSettingsDraft) => void,
+) {
+  const editor = useRef<ProjectEditor | null>(null)
+  const handlers: VoiceHandlers = {}
+  for (const action of draftActions) {
+    handlers[action] = args => {
+      const [label] = args
+      const named = action === 'showProjectPage' || action === 'disableNewChat'
+      const project = one(projects, item => named ? sameName(item.name, label) : item.id === activeId)
+      if (!project || (action === 'showProjectPage' && !project.space?.home?.enabled)) return
+      const paths = (project.space?.folders ?? [project]).map(folder => folder.path)
+      const folder = !named && label ? one(paths, path => matchesPath(path, label)) : undefined
+      if (!named && label && !folder) return
+      if (action === 'unbindFolder' && (!folder || paths.indexOf(folder) < 1)) return
+      if (action === 'addFolder' && paths.length >= 32) return
+      if ((action === 'addFolder' || action === 'relocateFolder') && !window.desktop?.pickProjectDirectory) return
+      return voicePlan([project.id, paths, folder], async context => {
+        open({ project })
+        if (!await context.wait(() => editor.current?.project === project)) return false
+        const session = editor.current?.session
+        if (action === 'inheritModel' && !await context.wait(() => !editor.current?.pendingModel, 4500)) return false
+        if (!session || context.cancelled() || editor.current?.session !== session || editor.current.project !== project) return false
+        const plan = editor.current.resolve(action, args)
+        if (!plan) return false
+        return plan.run(context)
+      }, [project.name, folder && basename(folder)].filter(Boolean).join(' · '))
+    }
+  }
+  useWorkspaceVoice(activeId && [activeId, projects.map(p => [p.id, p.name, p.path, p.space?.folders, p.space?.home?.root])], handlers)
+  return editor
+}
+
 /** Keep the entire draft local until Main has validated every folder and accepted the binding. */
-export function ProjectSettingsDialog({ pages = [], pageMode, project, develop, initialPath, onClose, onSave, canDevelop }: Props) {
+export function ProjectSettingsDialog({ pages = [], pageMode, project, develop, webHomeId, onClose, onSave, canDevelop, voiceEditor }: Props) {
   const { t, locale } = useI18n()
   const en = locale === 'en'
   const [showInNavigation, setShow] = useState(project ? inNavigation(project) : false)
   const [allowNewChat, setChat] = useState(project ? allowsChat(project) : true)
   const binding = project?.space?.home
   const [folders, setFolders] = useState<DraftFolder[]>(() => {
-    if (!project) return initialPath ? [{ path: initialPath }] : []
+    if (!project) return []
     return (project.space?.folders ?? [project]).map(original => ({ path: original.path, original }))
   })
   const paths = folders.map(folder => folder.path)
@@ -49,8 +97,9 @@ export function ProjectSettingsDialog({ pages = [], pageMode, project, develop, 
     const ordered = moveProjectFolder(paths, from, to)
     setFolders(ordered.map(path => folders[paths.indexOf(path)]))
   }
-  const [name, setName] = useState(project?.name ?? (initialPath ? basename(initialPath) : ''))
+  const [name, setName] = useState(project?.name ?? '')
   const [home, setHome] = useState<ConfigureProject['home'] | `web:${string}`>(
+    webHomeId && pages.some(p => p.id === webHomeId) ? 'web:' + webHomeId as `web:${string}` :
     develop ? binding ? 'use' : 'create' : binding?.enabled ? 'use' : pages.some(p => 'web:' + p.id === pageMode) ? pageMode as `web:${string}` : 'default',
   )
   const [source, setSource] = useState('')
@@ -84,7 +133,7 @@ export function ProjectSettingsDialog({ pages = [], pageMode, project, develop, 
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
   const [busy, setBusy] = useState(false)
-  const catalog = useModelSettings(true)
+  const catalog = useModelSettings()
   const [savedModel, setSavedModel] = useState<{ path: string; pick?: ChatModelPick; failed?: boolean }>()
   const [modelChoice, setModelChoice] = useState<{ path?: string; pick?: ChatModelPick }>()
   // 用户选中的新目录尚未获准读取。已有项目只读取原主目录的设置，改名不重写默认值。
@@ -172,6 +221,65 @@ export function ProjectSettingsDialog({ pages = [], pageMode, project, develop, 
     if (!name.trim() || (!project && target === 0 && name === basename(primaryPath))) setName(basename(path).slice(0, 120))
   })
 
+  const more = useRef<HTMLDetailsElement>(null)
+  const expandOptions = () => { if (more.current) more.current.open = true }
+  const setDraftHome = (value: typeof home) => {
+    manualHome.current = true
+    setHome(value)
+    setError('')
+    setNotice('')
+  }
+  const draft = useVoiceState({ paths, showInNavigation, allowNewChat, home, modelChoice })
+  const folderByName = (label: string) => one(paths, path => matchesPath(path, label))
+  const handlers: VoiceHandlers = {
+    relocateFolder: ([label]) => {
+      const path = folderByName(label)
+      if (!path || !window.desktop?.pickProjectDirectory) return
+      const index = paths.indexOf(path)
+      return voiceEdit(path, () => choose(index), () => draft.current.paths[index] && draft.current.paths[index] !== path)
+    },
+    addFolder: () => paths.length < 32 && window.desktop?.pickProjectDirectory &&
+      voiceEdit(paths, () => choose(), () => draft.current.paths.length === paths.length + 1),
+    primaryFolder: ([label]) => {
+      const path = folderByName(label)
+      if (path) return voiceEdit(path, () => moveFolder(paths.indexOf(path), 0), () => draft.current.paths[0] === path)
+    },
+    unbindFolder: ([label]) => {
+      const path = folderByName(label)
+      if (path && paths.indexOf(path) > 0) return voiceEdit(path,
+        () => setFolders(folders.filter(item => item.path !== path)), () => !draft.current.paths.includes(path),
+        name + ' · ' + basename(path))
+    },
+    showProjectPage: ([target]) => sameName(name, target) && !!binding?.enabled && voiceEdit(name,
+      () => { expandOptions(); setShow(true) }, () => draft.current.showInNavigation),
+    disableNewChat: ([target]) => sameName(name, target) && voiceEdit(name,
+      () => { expandOptions(); setChat(false) }, () => !draft.current.allowNewChat),
+    websiteHome: ([target]) => {
+      const page = one(pages, p => sameName(p.title, target))
+      if (page) return voiceEdit(page.id, () => setDraftHome(('web:' + page.id) as typeof home), () => draft.current.home === 'web:' + page.id)
+    },
+    inheritModel: () => !loadingModel && !modelUnavailable && !(known && !catalog?.rows.length && !selectedPick) &&
+      voiceEdit(primaryPath, () => { expandOptions(); setModelChoice({ path: primaryPath }) },
+        () => draft.current.modelChoice?.path === primaryPath && !draft.current.modelChoice?.pick),
+  }
+  useWorkspaceVoice(!busy && project && [project.id, paths, name, showInNavigation, allowNewChat, home, selectedPick], handlers, dialog)
+  const session = useRef({})
+  useLayoutEffect(() => {
+    if (!voiceEditor || !project || busy) return
+    const target: ProjectEditor = {
+      session: session.current, project,
+      pendingModel: !!loadingModel,
+      resolve: (action, args) => {
+        const originals = project.space?.folders ?? [project]
+        if (locked.current || activeModal() !== dialog.current || name !== project.name || modelChoice ||
+          paths.length !== originals.length || paths.some((path, index) => path !== originals[index]?.path)) return
+        return handlers[action]?.(args)
+      },
+    }
+    voiceEditor.current = target
+    return () => { if (voiceEditor.current === target) voiceEditor.current = null }
+  })
+
   const importButton = <button type="button" disabled={!primaryPath} data-testid="project-source" className="btn btn-ghost btn-compact"
     data-mm-label={importLabel} onClick={() => void choose('source')}><IconInline name="plus" />{importLabel}</button>
 
@@ -252,7 +360,7 @@ export function ProjectSettingsDialog({ pages = [], pageMode, project, develop, 
             <label>
               <strong>{homeLabel}</strong>
               <select value={home} data-mm-label={homeLabel} data-testid="project-home"
-                onChange={event => { manualHome.current = true; setHome(event.currentTarget.value as ConfigureProject['home']); setError(''); setNotice('') }}>
+                onChange={event => setDraftHome(event.currentTarget.value as typeof home)}>
                 <option value="default">{en ? 'Default home' : '默认首页'}</option>
                 {pages.map(page => <option key={page.id} value={'web:' + page.id}>{en ? 'Web page' : '网页'} · {page.title}</option>)}
                 {binding
@@ -300,7 +408,7 @@ export function ProjectSettingsDialog({ pages = [], pageMode, project, develop, 
                 </div>
               </details>}
             </>}
-            <details className="project-more-settings">
+            <details ref={more} className="project-more-settings">
               <summary data-mm-label={en ? 'More settings' : '更多设置'}>{en ? 'More settings' : '更多设置'}</summary>
               <div className="project-navigation-options">
                 <label><input type="checkbox" data-mm-label={en ? 'Show in navigation' : '显示在导航栏'} checked={showInNavigation} onChange={e => setShow(e.target.checked)} />

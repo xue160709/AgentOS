@@ -1,3 +1,4 @@
+import { one, sameName, useVoiceState, useWorkspaceVoice, voiceEdit } from '../multimodal/workspace-voice'
 import { useEffect, useRef, useState, type MouseEvent } from 'react'
 import { FileText, Layers, MoreHorizontal } from 'lucide-react'
 import type { PageCommand, PageTarget, ProjectPage } from './pages'
@@ -38,11 +39,13 @@ export function usePages(projects?: readonly WorkspaceProject[]) {
 }
 
 export function PageRow({
-  page, open, active, title, en, onMenu,
+  page, open, active, title, en, onMenu, ownerName, onDetails,
 }: {
   page: ProjectPage
   open: (t: PageTarget) => void
   active?: PageTarget
+  ownerName?: string
+  onDetails?: () => void
   title: string
   en: boolean
   onMenu: (event: MouseEvent<HTMLButtonElement>, actions: {
@@ -86,6 +89,33 @@ export function PageRow({
     rename: () => { skipBlur.current = false; edit(true) },
     reset: alias ? () => save(page.name) : undefined,
   })
+  const state = useVoiceState({ name, active, expanded })
+  const matches = (label: string) => sameName(name, label) || sameName(page.name, label)
+  useWorkspaceVoice(!editing && !page.disabled && [page.key, page.version, name, ownerName, expanded, selected, page.navigation], {
+    openPage: ([label]) => !children && matches(label) && voiceEdit(page.key, () => open({ page }),
+      () => state.current.active?.page.key === page.key),
+    expandPage: ([label]) => !!children && matches(label) && voiceEdit(page.key, () => toggle(true), () => state.current.expanded),
+    pageSection: ([label, section]) => {
+      if (!matches(label)) return
+      const item = one(page.navigation ?? [], entry => sameName(entry.label, section))
+      if (!item) return
+      return voiceEdit([page.key, item.id], () => { toggle(true); open({ page, item: item.id }) }, () => {
+        const current = state.current
+        return current.expanded && current.active?.page.key === page.key && current.active.item === item.id
+      })
+    },
+    renamePage: ([owner, old, next]) => sameName(owner, ownerName) && matches(old) && next.length <= 80 &&
+      !/[，,。！？\n]/.test(next) && voiceEdit([page.key, name, next], () => save(next),
+        () => state.current.name === next && (localStorage.getItem(storageKey) || page.name) === next, ownerName + ' · ' + name + ' → ' + next),
+    pageDetails: ([label, unlink]) => matches(label) && (!unlink || page.external) && onDetails &&
+      voiceEdit(page.key, onDetails, () => {
+        const record = Array.from(document.querySelectorAll('.project-settings-dialog[open] .project-pages-settings p'))
+          .find(node => node.textContent === page.root && node.parentElement?.querySelector('strong')?.textContent?.includes(page.version))
+        if (!record) return false
+        record.scrollIntoView({ block: 'nearest' })
+        return true
+      }),
+  }, trigger)
   const Glyph = children ? Layers : FileText
   return (
     <div className="sidebar-page">

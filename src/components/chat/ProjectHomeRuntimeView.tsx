@@ -1,3 +1,4 @@
+import { useVoiceState, useWorkspaceVoice, voiceEdit, voiceShown } from '../../multimodal/workspace-voice'
 import { useRef, useState } from 'react'
 import { useI18n } from '../../i18n/i18n'
 import type { RuntimeDefinition, RuntimeServeOverride, RuntimeSnapshot, WorkspaceProject } from '../types'
@@ -123,6 +124,14 @@ export function ProjectHomeRuntimeView({ controller }: { controller: ProjectHome
     : serveStatus.action === 'update' || serveStatus.action === 'retry'
       ? (controller.onBuild ?? controller.onStart)
       : serveStatus.action === 'start' ? controller.onStart : undefined
+  const logsOpen = useVoiceState(controller.logsOpen)
+  useWorkspaceVoice(!notInitialized && [project.id, runtime?.runtimeId, controller.logsOpen], {
+    runtimeLog: () => voiceEdit(project.id, () => {
+      const log = document.querySelector<HTMLDetailsElement>('.project-runtime-page details')
+      if (!controller.logsOpen) controller.onToggleLogs()
+      else if (log) log.open = true
+    }, () => logsOpen.current && voiceShown('.project-runtime-page details[open] pre')),
+  }, '.project-runtime-page')
   const logs = runtime?.logs?.slice(-20) ?? []
   return <section className="project-runtime-page" data-testid="project-runtime-page" aria-labelledby="project-runtime-title">
     <header className="project-runtime-page__header">

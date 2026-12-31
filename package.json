@@ -47,6 +47,7 @@
     "verify:mcp": "electron scripts/verify-voice-window.cjs --mcp",
     "verify:mcp:main": "electron scripts/verify-mcp-main.cjs",
     "verify:voice-windows": "electron scripts/verify-voice-window.cjs",
+    "verify:voice-workspace": "node scripts/omni/workspace/run.cjs",
     "verify:voice-windows:dev": "node scripts/build-voice-dev-fixture.mjs && electron scripts/verify-voice-window.cjs --dev-fixture",
     "verify:voice-origin": "electron scripts/verify-voice-window.cjs --voice-origin",
     "verify:voice-sequence": "electron scripts/verify-voice-window.cjs --sequence",

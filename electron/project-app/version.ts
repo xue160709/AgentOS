@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { rm } from 'node:fs'
 import path from 'node:path'
 import type { WorkspaceProject } from '../../src/components/types'
-import type { AppCapability } from '../../src/project-app/contract'
+import type { AppBuildStage, AppCapability, AppStartup } from '../../src/project-app/contract'
 import type { AppRunContext, AppRunInput, AppUpdate } from '../../src/project-app/extensions'
 import { AppRuns, type AgentPort } from './runs'
 import { AppServices } from './services'
@@ -42,6 +42,8 @@ export class AppVersion {
   webRoot?: string
   serverDir?: string
   building = true
+  private stage?: AppBuildStage
+  private listeners = new Set<(startup: AppStartup) => void>()
   private services?: AppServices
   private watcher?: ReturnType<typeof setInterval>
   private disposed = false
@@ -122,6 +124,11 @@ export class AppVersion {
         cache: path.join(store.root, 'dependencies'),
         runtime,
         manifest,
+        webIdentity: options.identity,
+        progress: stage => {
+          this.stage = stage
+          if (!this.disposed) for (const notify of this.listeners) notify({ jobId: this.id, stage })
+        },
         signal: this.abort.signal,
         check: this.check,
       })
@@ -133,6 +140,15 @@ export class AppVersion {
       this.building = false
       this.changed()
     })
+  }
+  // 同一版本的打开请求可以共用一次构建，独立的发布任务不占用当前页的进度。
+  async waitForBuild(notify?: (startup: AppStartup) => void) {
+    if (!notify || !this.building) return this.prepared
+    this.listeners.add(notify)
+    try {
+      if (this.stage) notify({ jobId: this.id, stage: this.stage })
+      return await this.prepared
+    } finally { this.listeners.delete(notify) }
   }
   get projectId() {
     return this.options.project.id

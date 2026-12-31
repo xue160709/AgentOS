@@ -1,3 +1,4 @@
+import { fileNamed, one, useVoiceState, useWorkspaceVoice, voiceEdit, voiceOrdinal, voicePlan, voiceVisible } from '../../multimodal/workspace-voice'
 import { submissionNotice, type EditMessageHandler } from '../../chat-recovery'
 import { changedEditHint, editRequiresDraft, guardEdit } from '../../chat-preflight'
 import { startsWithAddress } from '../../group-intent'
@@ -505,6 +506,14 @@ function ProcessTraceBlock({
     ('status' in item && item.status !== 'done' && item.status !== 'info'))
   const canToggle = isOpen || primary.length < processItems.length || visible.length < groups.length ||
     groups.some(group => group.length > 1 && group[0].type === 'thinking')
+  const traceOpen = useVoiceState(isOpen)
+  useWorkspaceVoice(canToggle && processItems.map(item => item.id), {
+    showProcess: () => {
+      const node = section.current
+      if (!node || Array.from(node.closest('.chat-transcript')?.querySelectorAll('.chat-process-group') ?? []).at(-1) !== node) return
+      return voiceEdit(processItems[0]?.id, () => setIsOpen(true), () => traceOpen.current)
+    },
+  }, section)
   const toggle = t(isOpen ? 'chat.traceLess' : 'chat.traceMore')
   const header = <>
     <span>{traceLabel}</span>
@@ -581,6 +590,23 @@ const ChatMessage = memo(function ChatMessage({
     editTextareaRef.current?.focus({ preventScroll: true })
   }, [isEditing])
 
+  const article = useRef<HTMLElement>(null)
+  const beginEdit = () => {
+    editCurrent.current = guardEdit(history.current, item.id)
+    setPreserveEdit(false)
+    setEditError('')
+    setIsEditing(true)
+  }
+  useWorkspaceVoice(canEdit && !readOnly && !isEditing && item.role === 'user' && !!item.content.trim() && [item.id, item.content], {
+    editMessage: ([n]) => {
+      const users = history.current.filter(message => message.type === 'message' && message.role === 'user')
+      if (item.id !== voiceOrdinal(users, n)?.id || article.current?.closest('.agent-pane')) return
+      return voiceEdit(item.id, () => {
+        beginEdit()
+        article.current?.scrollIntoView({ block: 'nearest' })
+      }, () => editTextareaRef.current?.value === item.content)
+    },
+  }, article)
   if (item.role === 'assistant' && !item.content.trim() && item.status === 'streaming') return null
 
   const attachments = item.attachments ?? []
@@ -717,7 +743,7 @@ const ChatMessage = memo(function ChatMessage({
   )
 
   return (
-    <article className={`chat-message chat-message--${item.role} chat-message--${item.status}`} data-transcript-item-id={item.id}>
+    <article ref={article} className={`chat-message chat-message--${item.role} chat-message--${item.status}`} data-transcript-item-id={item.id}>
       <div className="chat-message__stack">
         {item.group?.speaker&&<GroupSpeaker group={item.group}/>}
         {item.bot && !item.group && item.role === 'assistant' &&
@@ -745,7 +771,7 @@ const ChatMessage = memo(function ChatMessage({
               <IconInline name="copy" />
             </button>
             {!readOnly && item.bot && <BotRemember item={item} />}
-            {!readOnly && item.role === 'assistant' ? (
+            {!readOnly && item.role === 'assistant' && onForkMessage ? (
               <button
                 type="button"
                 className="chat-message-action"
@@ -768,12 +794,7 @@ const ChatMessage = memo(function ChatMessage({
                 aria-label={t('chat.editMessage')}
                 data-mm-label={t('chat.editMessage')}
                 data-mm-aliases={t('chat.messageActionsAria')}
-                onClick={() => {
-                  editCurrent.current = guardEdit(history.current, item.id)
-                  setPreserveEdit(false)
-                  setEditError('')
-                  setIsEditing(true)
-                }}
+                onClick={beginEdit}
               >
                 <IconInline name="edit" />
               </button>
@@ -870,6 +891,14 @@ const ToolRow = memo(function ToolRow({ item }: { item: ChatToolItem }) {
   const hasDetails = Boolean(item.inputPreview?.trim() || item.output?.trim() || item.detail?.trim())
   const inlineDetail = failed ? item.output || item.detail : summarizeInlineToolInput(item) ?? item.detail
   const [isOpen, setIsOpen] = useState(false)
+  const detail = useRef<HTMLDetailsElement>(null)
+  useWorkspaceVoice(failed && hasDetails && /^(?:bash|terminal|shell|command|exec_command|powershell|cmd)$/i.test(item.name) && [item.id, item.status], {
+    failedCommand: () => {
+      const node = detail.current
+      if (!node || node.closest('.agent-pane') || Array.from(node.closest('.chat-transcript')?.querySelectorAll('details.tool-row--error,details.tool-row--denied') ?? []).at(-1) !== node) return
+      return voiceEdit(item.id, () => { setIsOpen(true); node.scrollIntoView({ block: 'nearest' }) }, () => node.open && !!node.querySelector('.status-row__body'))
+    },
+  }, detail)
   const label = toolLabel(item.name, t)
   const summary = <>
     <span className={`status-row__chevron${hasDetails ? '' : ' status-row__chevron--hidden'}`} />
@@ -884,7 +913,7 @@ const ToolRow = memo(function ToolRow({ item }: { item: ChatToolItem }) {
   </div>
   const output = item.output || (failed ? item.detail : undefined)
   const show = (value: string) => value.replace(/\n… \[truncated\]$/, '\n… ' + t('chat.stepTruncated'))
-  return <details className={`tool-row tool-row--${item.status}`} data-transcript-item-id={item.id}
+  return <details ref={detail} className={`tool-row tool-row--${item.status}`} data-transcript-item-id={item.id}
     data-testid={testId} data-mm-label={label} data-mm-aliases={statusLabel[item.status]}
     open={isOpen} onToggle={event => handleTranscriptLayoutToggle(event, () => setIsOpen(event.currentTarget.open))}>
     <summary className="status-row__summary" data-mm-label={label} data-mm-aliases={statusLabel[item.status]}>{summary}</summary>
@@ -1074,6 +1103,14 @@ const ContextCompactionRow = memo(function ContextCompactionRow({ item }: { item
     </>
   )
 
+  const record = useRef<HTMLDetailsElement>(null)
+  useWorkspaceVoice(hasDetails && !!item.summary && [item.id, item.status], {
+    summary: () => {
+      const node = record.current
+      if (!node || Array.from(node.closest('.chat-transcript')?.querySelectorAll('details.context-compaction-row') ?? []).at(-1) !== node) return
+      return voiceEdit(item.id, () => { setIsOpen(true); node.scrollIntoView({ block: 'nearest' }) }, () => node.open && !!node.querySelector('pre'))
+    },
+  }, record)
   if (!hasDetails) {
     return (
       <div className={`context-compaction-row context-compaction-row--${item.status}`} data-transcript-item-id={item.id}>
@@ -1083,7 +1120,7 @@ const ContextCompactionRow = memo(function ContextCompactionRow({ item }: { item
   }
 
   return (
-    <details
+    <details ref={record}
       className={`context-compaction-row context-compaction-row--${item.status}`}
       data-transcript-item-id={item.id}
       data-mm-label={title}
@@ -1147,13 +1184,47 @@ const FileDiffRow = memo(function FileDiffRow({
     item.status !== 'reverted' && diffSupportsRewind && (rewindUsesBrokerLookup || item.checkpointId),
   )
   const canReview = item.status !== 'reviewed' && item.status !== 'reverted'
+  const section = useRef<HTMLElement>(null)
+  const currentDiff = () => {
+    const el = section.current
+    if (!el || el.closest('.agent-pane')) return
+    const rows = Array.from(el.closest('.chat-transcript')?.querySelectorAll('.file-diff-row') ?? []).filter(voiceVisible)
+    if (rows.at(-1) === el) return el
+  }
+  useWorkspaceVoice([item.id, item.changeSetId, item.status, item.files.map(file => [file.path, file.additions, file.deletions])], {
+    showChanges: () => {
+      const root = currentDiff()
+      if (root) return voiceEdit(item.id, () => setIsOpen(true), () => !!root.querySelector('.file-diff-row__body'))
+    },
+    showDiff: ([name]) => {
+      const root = currentDiff()
+      const file = one(item.files, f => fileNamed(f.relativePath || f.path, name))
+      if (!root || !file) return
+      return voicePlan([item.changeSetId, file.path], async ({ wait }) => {
+        setIsOpen(true)
+        const index = item.files.indexOf(file)
+        if (!await wait(() => root.querySelectorAll('details.file-diff-file')[index])) return false
+        const node = root.querySelectorAll<HTMLDetailsElement>('details.file-diff-file')[index]
+        if (!node || node.querySelector('summary')?.dataset.mmLabel !== (file.relativePath || file.path)) return false
+        node.open = true
+        node.scrollIntoView({ block: 'nearest' })
+        return node.open
+      })
+    },
+    markReviewed: () => {
+      const root = currentDiff()
+      if (root && canReview && onReviewFileChanges && isOpen) return voiceEdit([item.threadId, item.changeSetId, item.files],
+        () => onReviewFileChanges(item), () => root.classList.contains('file-diff-row--reviewed'),
+        item.files.map(file => file.relativePath || file.path).join(' · '))
+    },
+  }, section)
 
   useEffect(() => {
     if (item.status === 'captured') setIsOpen(true)
   }, [item.status])
 
   return (
-    <section className={`file-diff-row file-diff-row--${item.status}`} data-transcript-item-id={item.id} aria-label={t('chat.fileDiffAria')}>
+    <section ref={section} className={`file-diff-row file-diff-row--${item.status}`} data-transcript-item-id={item.id} aria-label={t('chat.fileDiffAria')}>
       <div className="file-diff-row__header">
         <span className="file-diff-row__icon" aria-hidden="true">
           <IconInline name="files" />
@@ -1241,6 +1312,7 @@ const FileDiffRow = memo(function FileDiffRow({
                 ) : (
                   <p className="file-diff-file__empty">{t('chat.fileDiffEmpty')}</p>
                 )}
+                {file.truncated && <p className="file-diff-file__empty">{t('chat.stepTruncated')}</p>}
               </details>
             ))
           ) : (

@@ -1,0 +1,121 @@
+[home] imported { rollouts: 0, ms: 14 }
+[ClaudeAgentSettingsStore] using settings file /Volumes/macOS/Github/CodeX-UI-Template/test-results/settings-ux-1231/independent-02/layout/runtime/profile/claude-agent-settings.json
+[voice-command] shortcut registration failed { shortcut: 'Option+Space' }
+00-setup 00-start 
+screenshot 00-start
+00-setup click #btn-footer-settings 
+AC-07-zh start AC-07-zh
+AC-07-zh layout zh-light-models 
+AC-07-zh 07-zh-light-models 
+screenshot 07-zh-light-models
+AC-07-zh click .settings-finder input 
+sandbox_extension_issue_file failed for /Volumes/macOS/Github/CodeX-UI-Template/node_modules/electron/dist/Electron.app/Contents/Frameworks/Electron Helper (GPU).app/Contents/Resources: 1 (Operation not permitted)
+AC-07-zh layout zh-wide-match 
+AC-07-zh 07-zh-wide-match 
+screenshot 07-zh-wide-match
+AC-07-zh keyboard Enter 
+AC-07-zh layout zh-wide-focus 
+AC-07-zh 07-zh-wide-focus 
+screenshot 07-zh-wide-focus
+AC-07-zh click [data-settings-category="search"] 
+AC-07-zh layout zh-dark-search 
+AC-07-zh 07-zh-dark-search 
+screenshot 07-zh-dark-search
+AC-07-zh click .settings-navigation-toggle 
+AC-07-zh layout zh-compact-menu 
+AC-07-zh 07-zh-compact-menu 
+screenshot 07-zh-compact-menu
+AC-07-zh keyboard Escape 
+AC-07-zh keyboard Enter 
+AC-07-zh keyboard Tab 
+AC-07-zh layout zh-keyboard-menu 
+AC-07-zh 07-zh-keyboard-menu 
+screenshot 07-zh-keyboard-menu
+AC-07-zh keyboard Enter 
+AC-07-zh layout zh-dark-models 
+AC-07-zh 07-zh-dark-models 
+screenshot 07-zh-dark-models
+AC-07-zh click .settings-navigation-toggle 
+AC-07-zh click .settings-finder input 
+AC-07-zh layout zh-compact-match 
+AC-07-zh 07-zh-compact-match 
+screenshot 07-zh-compact-match
+AC-07-zh keyboard Enter 
+AC-07-zh layout zh-compact-focus 
+AC-07-zh 07-zh-compact-focus 
+screenshot 07-zh-compact-focus
+AC-07-zh click .settings-navigation-toggle 
+AC-07-zh keyboard Escape 
+AC-07-zh keyboard Tab 
+AC-07-zh keyboard Enter 
+AC-07-zh 07-zh-keyboard-return 
+screenshot 07-zh-keyboard-return
+AC-07-zh all automated checks passed AC-07-zh
+AC-07-locale start AC-07-locale
+AC-07-locale click #btn-footer-settings 
+AC-07-locale click [data-settings-category="skills"] 
+AC-07-locale layout zh-restart 
+AC-07-locale 07-zh-restart 
+screenshot 07-zh-restart
+AC-07-locale click dialog[open] .btn-ghost 
+AC-07-locale layout zh-later 
+AC-07-locale 07-zh-later 
+screenshot 07-zh-later
+AC-07-locale click #btn-settings-back-app 
+AC-07-locale 07-en-application 
+screenshot 07-en-application
+AC-07-locale click #btn-footer-settings 
+AC-07-locale all automated checks passed AC-07-locale
+AC-07-en start AC-07-en
+AC-07-en layout en-dark-models 
+AC-07-en 07-en-dark-models 
+screenshot 07-en-dark-models
+AC-07-en click .settings-finder input 
+AC-07-en layout en-wide-match 
+AC-07-en 07-en-wide-match 
+screenshot 07-en-wide-match
+AC-07-en keyboard Enter 
+AC-07-en layout en-wide-focus 
+AC-07-en 07-en-wide-focus 
+screenshot 07-en-wide-focus
+AC-07-en layout en-light-general 
+AC-07-en 07-en-light-general 
+screenshot 07-en-light-general
+AC-07-en click .settings-navigation-toggle 
+AC-07-en click [data-settings-category="general"] 
+AC-07-en layout en-light-models 
+AC-07-en 07-en-light-models 
+screenshot 07-en-light-models
+AC-07-en click .settings-navigation-toggle 
+AC-07-en click [data-settings-category="search"] 
+AC-07-en layout en-light-search 
+AC-07-en 07-en-light-search 
+screenshot 07-en-light-search
+AC-07-en click input[name="web-search-mode"][value="agentos"] 
+AC-07-en click input[name="web-search-provider"][value="brave"] 
+AC-07-en layout en-light-custom 
+AC-07-en 07-en-light-custom 
+screenshot 07-en-light-custom
+AC-07-en click .settings-navigation-toggle 
+AC-07-en click .settings-finder input 
+AC-07-en layout en-compact-match 
+AC-07-en 07-en-compact-match 
+screenshot 07-en-compact-match
+AC-07-en keyboard Enter 
+AC-07-en layout en-compact-focus 
+AC-07-en 07-en-compact-focus 
+screenshot 07-en-compact-focus
+AC-07-en click .settings-navigation-toggle 
+AC-07-en layout en-menu 
+AC-07-en 07-en-menu 
+screenshot 07-en-menu
+AC-07-en keyboard Escape 
+AC-07-en keyboard Tab 
+AC-07-en layout en-return-focus 
+AC-07-en 07-en-return-focus 
+screenshot 07-en-return-focus
+AC-07-en keyboard Enter 
+AC-07-en 07-en-return 
+screenshot 07-en-return
+AC-07-en measured layouts 
+AC-07-en all automated checks passed AC-07-en

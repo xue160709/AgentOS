@@ -11,7 +11,9 @@ import type { ChatState } from '../src/components/types'
 import { foldChatRunEvent } from '../src/project-chat-reducer'
 import {
   projectChatError,
+  type ProjectChatError,
   type ProjectChatPromptPayload,
+  type ProjectChatResult,
   type ProjectChatRunPhase,
 } from '../src/project-chat-contract'
 import { isFileMutationToolName } from './agent-backends/types'
@@ -312,13 +314,26 @@ export class ChatBrokerCore {
     return { phase: run.phase, ...(run.error ? { error: run.error } : {}), finalResult: run.finalResult, messageId: run.assistantMessageId ?? this.routes.get(requestId)?.assistantMessageId }
   }
 
-  async cancel(route: Pick<ChatBrokerRequestRoute, 'scopeKind' | 'scopeId' | 'threadId' | 'routeGeneration'> & { requestId: string }): Promise<boolean> {
-    const registered = this.routes.get(route.requestId)
-    if (!registered || registered.scopeKind !== route.scopeKind || registered.scopeId !== route.scopeId || registered.threadId !== route.threadId || registered.routeGeneration !== route.routeGeneration) return false
-    const turn = this.textTurns.get(route.requestId)
-    if (turn) turn.abort()
-    else await this.options.runner.cancel(route.requestId)
-    return true
+  async cancel(
+    route: Pick<ChatBrokerRequestRoute, 'scopeKind' | 'scopeId' | 'threadId' | 'routeGeneration'> & { requestId: string },
+    validate: () => ProjectChatError | undefined,
+  ): Promise<ProjectChatResult<void>> {
+    // 队列内核对窗口、路由并发出停止。Runner 会同步发布取消事件，进程退出不能占住处理该事件的队列。
+    const stopped = await this.enqueue(() => {
+      const error = validate()
+      if (error) return { error }
+      const registered = this.routes.get(route.requestId)
+      if (!registered || registered.scopeKind !== route.scopeKind || registered.scopeId !== route.scopeId ||
+          registered.threadId !== route.threadId || registered.routeGeneration !== route.routeGeneration) {
+        return { error: projectChatError('request-not-found', 'Run request not found.') }
+      }
+      const turn = this.textTurns.get(route.requestId)
+      if (turn) turn.abort()
+      return { cleanup: turn ? undefined : this.options.runner.cancel(route.requestId) }
+    })
+    if (stopped.error) return { ok: false, error: stopped.error }
+    await stopped.cleanup
+    return { ok: true, value: undefined }
   }
 
   resetThread(threadId: string): Promise<void> {
@@ -527,10 +542,21 @@ export class ChatBrokerCore {
     const context = { now, assistantMessageId:route.assistantMessageId, requestStartedAt:run.startedAt }
     let chatState: ChatState | undefined
     try {
-      const thread = await adapter.readThread(route.scopeId, route.threadId)
-      if (!thread) throw new Error('missing-thread')
-      if (this.routes.get(requestId) !== route) return
-      chatState = foldChatRunEvent(route.unsaved ?? thread.chatState, event, context)
+      let previous = route.unsaved
+      if (!previous) {
+        let thread: ChatBrokerThreadRecord | null
+        try {
+          thread = await adapter.readThread(route.scopeId, route.threadId)
+        } catch {
+          // 只重试一次无副作用的读取。缺少线程或路由已撤销时不能重建旧对话。
+          if (this.routes.get(requestId) !== route) return
+          thread = await adapter.readThread(route.scopeId, route.threadId)
+        }
+        if (this.routes.get(requestId) !== route) return
+        if (!thread) throw new Error('missing-thread')
+        previous = thread.chatState
+      }
+      chatState = foldChatRunEvent(previous, event, context)
       if (event.type === 'result' && this.textTurns.has(requestId)) {
         // Text adapters can revise or trim their preview. The final public answer is authoritative.
         chatState.sessionId = undefined
@@ -548,6 +574,8 @@ export class ChatBrokerCore {
       if (!terminal) {
         // 保留尚未折入存储的分块，下一帧在它之上继续，不能因暂时写盘失败跳过内容。
         if (chatState) route.unsaved = chatState
+        // 读取或折叠失败时没有可重放的状态，继续运行只会把不完整的记录当作成功。
+        else await this.retire(route, run, true)
         await this.notify(() => adapter.broadcast(route.scopeId))
         return
       }

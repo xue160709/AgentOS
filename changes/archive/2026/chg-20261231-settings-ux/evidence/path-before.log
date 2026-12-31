@@ -1,0 +1,60 @@
+✖ adding a folder from settings survives workspace readback even if its path resembles the old demo (97.998084ms)
+✖ only the bundled demo and its own conversations are removed, even after moving it (46.998167ms)
+ℹ tests 2
+ℹ suites 0
+ℹ pass 0
+ℹ fail 2
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 4877.266791
+
+✖ failing tests:
+
+test at electron/settings-project-path.test.mjs:25:1
+✖ adding a folder from settings survives workspace readback even if its path resembles the old demo (97.998084ms)
+  AssertionError [ERR_ASSERTION]: /work/CodeX-UI-Template/读书会
+      at TestContext.<anonymous> (file:///private/tmp/agentos-settings-verify.vK7R2A/release2/electron/settings-project-path.test.mjs:36:12)
+      at Test.runInAsyncScope (node:async_hooks:226:14)
+      at Test.run (node:internal/test_runner/test:1402:25)
+      at Test.start (node:internal/test_runner/test:1262:17)
+      at startSubtestAfterBootstrap (node:internal/test_runner/harness:387:17) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: false,
+    expected: true,
+    operator: '==',
+    diff: 'simple'
+  }
+
+test at electron/settings-project-path.test.mjs:42:1
+✖ only the bundled demo and its own conversations are removed, even after moving it (46.998167ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly deep-equal:
+  + actual - expected
+  
+  + []
+  - [
+  -   {
+  -     id: 'project-user',
+  -     path: '/work/CodeX-UI-Template'
+  -   },
+  -   {
+  -     id: 'personal-home:default',
+  -     path: '/work/CodeX-UI-Template/home'
+  -   }
+  - ]
+  
+      at TestContext.<anonymous> (file:///private/tmp/agentos-settings-verify.vK7R2A/release2/electron/settings-project-path.test.mjs:56:10)
+      at Test.runInAsyncScope (node:async_hooks:226:14)
+      at Test.run (node:internal/test_runner/test:1402:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:974:18)
+      at Test.postRun (node:internal/test_runner/test:1542:19)
+      at Test.run (node:internal/test_runner/test:1467:12)
+      at async startSubtestAfterBootstrap (node:internal/test_runner/harness:387:3) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: [],
+    expected: [ { id: 'project-user', path: '/work/CodeX-UI-Template' }, { id: 'personal-home:default', path: '/work/CodeX-UI-Template/home' } ],
+    operator: 'deepStrictEqual',
+    diff: 'simple'
+  }

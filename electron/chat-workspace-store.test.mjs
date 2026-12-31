@@ -329,7 +329,6 @@ test('Chat Workspace Store does not resurrect stale SQLite rows after an empty w
       projects: [],
       threads: [],
       sidebarPrefs: {
-        projectsCleared: true,
         collapsed: false,
         collapsedProjectIds: [],
         projectOrderIds: [],
@@ -342,8 +341,7 @@ test('Chat Workspace Store does not resurrect stale SQLite rows after an empty w
     await rm(join(userDataPath, 'chat-workspace.json'))
     const fromDatabase = new ChatWorkspaceStore(userDataPath).read()
     assert.equal(fromDatabase.workspaceRevision, 20)
-    assert.equal(restored.sidebarPrefs.projectsCleared, true)
-    assert.equal(fromDatabase.sidebarPrefs.projectsCleared, true)
+    assert.deepEqual(fromDatabase.sidebarPrefs, restored.sidebarPrefs)
     assert.deepEqual(fromDatabase.projects, [])
     assert.deepEqual(restored.projects, [])
     assert.deepEqual(restored.threads, [])

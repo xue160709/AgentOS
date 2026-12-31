@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="zh-CN">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="change-status" content="delivered"><meta name="change-revision" content="1"><meta name="change-stage" content="完成">
+<title>AgentOS · 工作区语音直达</title>
+<style>
+*{box-sizing:border-box}body{background:#f6f7f4;color:#192f31;font:16px/1.75 system-ui,-apple-system,"PingFang SC",sans-serif;margin:0}
+main{max-width:925px;margin:0 auto;padding:6vh 6vw 10vh}header{border-bottom:2px solid #205b54;padding-bottom:28px}
+nav,footer{display:flex;gap:10px 24px;flex-wrap:wrap;align-items:center}nav a{font-weight:600;padding:9px 0}a{color:#065d55;text-underline-offset:.24em;text-decoration-thickness:1px}a:focus-visible{outline:3px solid #bf7100}
+nav a:first-child{padding:10px 17px;color:#fff;background:#175c53;border-radius:7px;text-decoration:none}
+small{color:#485f5b;letter-spacing:.03em}h1{margin:.38em 0;font-size:clamp(27px,4vw,41px);letter-spacing:-.03em;line-height:1.26}
+h2{font-size:19px;margin:0 0 4px}p{margin:.2em 0 .6em}header p{margin:18px 0 22px}section{padding:21px 0;border-bottom:1px solid #cbd8d4}footer{padding:19px 0;font-size:14px}
+</style></head>
+<body><main>
+<header><small>AgentOS　/　2026.12.31　/　开发自检完成</small>
+<h1>在当前项目里，说清要做的那一步</h1>
+<p>原先没走通的 128 项操作和 23 组日常说法已到达预期步骤，另有 5 组原本可用的说法继续通过。156 条模拟原话各测两种模式，共 312 次。</p>
+<nav><a href="复测.html">按原话查看结果与截图</a><a href="复测.csv">下载清单</a><a href="验证记录.md">复现方法与限制</a></nav></header>
+<section><h2>需要你决定什么</h2>
+<p>本次不需要选择配置。替换原文、复制和导出等请求会列出目标，仍由本人确认。预填的任务和草稿需本人保存或发送。</p></section>
+<section><h2>要解决什么问题</h2>
+<p>交班人说“把夜间巡检这张任务卡的配置调出来”，需要看现有执行步骤。核稿人说“把草稿里的「周三」改成「周四」”，要保留其他内容。原先的本地命令都没把他们带到这一步。</p></section>
+<section><h2>打算怎么做</h2>
+<p>用开始说话时的页面和对象确定范围，识别要求后重新核对。只有一个对象符合时，复用原按钮或表单的操作，再检查实际结果。同名、改口、目标变化或确认过期时停下。</p>
+<p><a href="复测.html#F019">预填定时任务</a>　<a href="复测.html#F070">替换草稿中的日期</a>　<a href="复测.html#P23">只刷新指定卡片</a>　<a href="复测.html#G04">两处日期相同时保留原文</a></p></section>
+<section><h2>要动哪些地方</h2>
+<p>修改范围在 AgentOS 主应用，覆盖项目首页、侧栏、对话与搜索、文件、右侧工具、协作和设置。<a href="复测.html#F032">情报中心</a>测的是侧栏展开，<a href="复测.html#F034">写作</a>测的是本机入口改名。两个页面的内部业务和独立的 OmniUI 软件包都没有改动。</p></section>
+<section><h2>代价和风险</h2>
+<p>使用隐藏的 Electron 主窗口和语音窗口，输入模拟转写。外部请求使用模拟接口。未验证麦克风转写、真实账号、远程服务和安装包。跨语言、任意说法和环境差异仍会影响结果。</p>
+<p>原调查的 78 条手动或授权场景和 7 条页面示例保持原边界。归档对话只复测到确认后取消，未归档真实内容。</p></section>
+<footer><a href="product.md">范围</a><a href="design.md">交互约束</a><a href="TODO.md">完成记录</a><a href="manifest.json">代码快照</a><a href="../../../../proposal/voice-access-review-20261231/view.html">原调查</a></footer>
+</main></body></html>

@@ -1,0 +1,21 @@
+{
+  "commit": "51f03ae783e49890a253d721f9e0f692ee147af8",
+  "tree": "ab16758aed78c8aa4c3be7e17c4b26410fc0df37",
+  "clean": true,
+  "ac": "changes/active/chg-20261231-settings-ux/ExampleMapping.md",
+  "revision": 1,
+  "acBlob": "df047441796f230f35807639e0808f3dbc57b9e7",
+  "manifest": "/private/tmp/agentos-settings-verify.vK7R2A/checks-02/dist.sha256",
+  "manifestSha256": "ff848aab15fabe62edf10df56dd67ad7eb7677b51bccb157edeb5a56c2f8159b",
+  "files": 4,
+  "started": "2026-12-30T17:21:53.593Z",
+  "build": "/private/tmp/agentos-settings-verify.vK7R2A/release2",
+  "home": "/Volumes/macOS/Github/CodeX-UI-Template/test-results/settings-ux-1231/independent-02/main/runtime/home",
+  "profile": "/Volumes/macOS/Github/CodeX-UI-Template/test-results/settings-ux-1231/independent-02/main/runtime/profile",
+  "name": "main",
+  "test": "primary",
+  "runner": "5d8e1306ca11d50305719b80a64f36eaa52ed46e9e75a0a8295974edc1a35c30",
+  "suite": "008128a797aa3f18a47d80f8ec33782362b22129f0417ff2c7ecdeae00ef6ee6",
+  "layout": "94bb64041aed63ccbed8a04d40e1849ad3726ea1356884a918620751bb1c6c7d",
+  "addProject": "18f3ef072d4e938492b5423d5acfd03fb4bda9b22e281961e3578f08c110becf"
+}

@@ -3,8 +3,10 @@
  * General preferences: locale restart prompt, tray/login toggles, sidebar skills.
  */
 
+import { useVoiceState, useWorkspaceVoice, voiceEdit } from '../../multimodal/workspace-voice'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { VOICE_COMMAND_SHORTCUT, voiceShortcuts, isVoiceShortcut, type VoiceShortcut } from '../../voice-shortcuts'
+import { SaveStatusIndicator } from '../SaveStatusIndicator'
 import { GeminiLiveSettings } from './GeminiLiveSettings'
 import { IconInline } from '../../icon-inline'
 import { getInitialLocale, LOCALE_STORAGE_KEY, useI18n, type AppLocale } from '../../i18n/i18n'
@@ -27,12 +29,23 @@ export function ProjectSkillsSettingsPage({ enabled, onEnabledChange }: ProjectS
   const [shortcutBusy, setShortcutBusy] = useState(false)
   const [shortcutError, setShortcutError] = useState('')
   const [desktopPrefsHydrated, setDesktopPrefsHydrated] = useState(false)
+  const [loadFailed, setLoadFailed] = useState(false)
+  const [reload, setReload] = useState(0)
+  const [saveState, setSaveState] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle')
+  const [localeError, setLocaleError] = useState(false)
+  const saving = saveState === 'saving'
+  useEffect(() => {
+    if (saveState !== 'saved') return
+    const timeout = window.setTimeout(() => setSaveState('idle'), 2200)
+    return () => window.clearTimeout(timeout)
+  }, [saveState])
 
   const desktopPrefsAvailable = typeof window !== 'undefined' && typeof window.desktop?.getDesktopPreferences === 'function'
 
   useEffect(() => {
     if (!desktopPrefsAvailable) return
     let cancelled = false
+    setLoadFailed(false)
     void window.desktop?.getDesktopPreferences?.().then((prefs) => {
       if (cancelled) return
       setVoiceShortcut(prefs.voiceShortcut ?? VOICE_COMMAND_SHORTCUT)
@@ -42,11 +55,11 @@ export function ProjectSkillsSettingsPage({ enabled, onEnabledChange }: ProjectS
       setEyeComfortMode(prefs.eyeComfortMode)
       applyEyeComfortMode(prefs.eyeComfortMode)
       setDesktopPrefsHydrated(true)
-    })
+    }).catch(() => { if (!cancelled) setLoadFailed(true) })
     return () => {
       cancelled = true
     }
-  }, [desktopPrefsAvailable])
+  }, [desktopPrefsAvailable, reload])
 
   const requestQuit = useCallback(() => {
     const quit = window.desktop?.quitApp
@@ -72,21 +85,23 @@ export function ProjectSkillsSettingsPage({ enabled, onEnabledChange }: ProjectS
     }
   }
 
-  const onCloseToTrayChange = useCallback((next: boolean) => {
-    setCloseToTray(next)
-    void window.desktop?.setDesktopPreferences?.({ closeToTray: next })
-  }, [])
-
-  const onOpenAtLoginChange = useCallback((next: boolean) => {
-    setOpenAtLogin(next)
-    void window.desktop?.setDesktopPreferences?.({ openAtLogin: next })
-  }, [])
-
-  const onEyeComfortModeChange = useCallback((next: boolean) => {
-    setEyeComfortMode(next)
-    applyEyeComfortMode(next)
-    void window.desktop?.setDesktopPreferences?.({ eyeComfortMode: next })
-  }, [])
+  const savePreference = async (key: 'closeToTray' | 'openAtLogin' | 'eyeComfortMode', value: boolean) => {
+    if (saving || !desktopPrefsHydrated) return
+    setSaveState('saving')
+    try {
+      const prefs = await window.desktop?.setDesktopPreferences?.({ [key]: value })
+      if (!prefs || prefs[key] !== value) throw new Error()
+      if (key === 'closeToTray') setCloseToTray(value)
+      if (key === 'openAtLogin') setOpenAtLogin(value)
+      if (key === 'eyeComfortMode') {
+        setEyeComfortMode(value)
+        applyEyeComfortMode(value)
+      }
+      setSaveState('saved')
+    } catch {
+      setSaveState('error')
+    }
+  }
 
   useEffect(() => {
     const el = languageRestartDialogRef.current
@@ -107,20 +122,35 @@ export function ProjectSkillsSettingsPage({ enabled, onEnabledChange }: ProjectS
   const handleLocaleSelectChange = useCallback(
     (next: AppLocale) => {
       if (next === pickerLocale) return
-      setPickerLocale(next)
+      setLocaleError(false)
       try {
         localStorage.setItem(LOCALE_STORAGE_KEY, next)
       } catch {
-        /* ignore */
+        setLocaleError(true)
+        return
       }
-      void window.desktop?.setDesktopPreferences?.({ locale: next })
-      void window.desktop?.syncTrayLocale?.(next)
+      setPickerLocale(next)
+      void window.desktop?.setDesktopPreferences?.({ locale: next }).catch(() => setLocaleError(true))
+      void window.desktop?.syncTrayLocale?.(next).catch(() => setLocaleError(true))
       if (next !== sessionLocale) {
         setLanguageRestartDialogOpen(true)
       }
     },
     [pickerLocale, sessionLocale],
   )
+
+  const preferences = useVoiceState({ pickerLocale, localeError, closeToTray, enabled, saveState })
+  useWorkspaceVoice([pickerLocale, closeToTray, enabled, saving], {
+    language: ([name]) => {
+      const next = /英/.test(name) ? 'en' : 'zh'
+      return next !== pickerLocale && voiceEdit(next, () => handleLocaleSelectChange(next), () =>
+        preferences.current.pickerLocale === next && !preferences.current.localeError &&
+        (next === sessionLocale || !!languageRestartDialogRef.current?.open), name)
+    },
+    keepTray: () => desktopPrefsHydrated && !saving && !closeToTray &&
+      voiceEdit('tray', () => savePreference('closeToTray', true), () => preferences.current.closeToTray && preferences.current.saveState === 'saved'),
+    sidebarSkills: () => !enabled && voiceEdit('skills', () => onEnabledChange(true), () => preferences.current.enabled),
+  }, '#settings-locale-select')
 
   return (
     <section className="app-main-inner settings-page settings-page--models" id="panel-settings" aria-hidden={false}>
@@ -159,6 +189,15 @@ export function ProjectSkillsSettingsPage({ enabled, onEnabledChange }: ProjectS
               </div>
             </div>
           </div>
+          {localeError && <p role="alert" className="settings-inline-notice">{t('settings.general.localeError')}</p>}
+          {pickerLocale !== sessionLocale && !languageRestartDialogOpen && (
+            <p role="status" className="settings-inline-notice">
+              {t('settings.general.languageRestartHint')}
+              <button type="button" className="btn btn-ghost btn-compact" data-mm-label={t('settings.general.languageRestartTitle')} onClick={() => setLanguageRestartDialogOpen(true)}>
+                {t('settings.general.languageRestartTitle')}
+              </button>
+            </p>
+          )}
           <dialog
             ref={languageRestartDialogRef}
             className="settings-restart-dialog"
@@ -197,12 +236,23 @@ export function ProjectSkillsSettingsPage({ enabled, onEnabledChange }: ProjectS
           </dialog>
         </section>
 
-        <GeminiLiveSettings />
         {desktopPrefsAvailable ? (
           <section className="settings-section" aria-labelledby="settings-section-desktop-heading">
-            <h2 id="settings-section-desktop-heading" className="settings-section-heading">
-              {t('settings.general.desktopHeading')}
-            </h2>
+            <div className="settings-section-header">
+              <h2 id="settings-section-desktop-heading" className="settings-section-heading">
+                {t('settings.general.desktopHeading')}
+              </h2>
+              <SaveStatusIndicator status={saveState} message={saveState === 'error' ? t('settings.general.writeError') : null}
+                testId="settings-preference-save" />
+            </div>
+            {loadFailed && (
+              <div className="settings-inline-notice" role="alert">
+                {t('settings.general.loadError')}
+                <button type="button" className="btn btn-ghost btn-compact" data-mm-label={t('settings.autoSave.retry')} onClick={() => setReload(n => n + 1)}>
+                  {t('settings.autoSave.retry')}
+                </button>
+              </div>
+            )}
             <div className="settings-group">
               <div className="settings-select-row">
                 <div className="settings-field-row__meta">
@@ -231,7 +281,7 @@ export function ProjectSkillsSettingsPage({ enabled, onEnabledChange }: ProjectS
                   <span className="settings-select-wrap__chevron" aria-hidden><IconInline name="chevron" /></span>
                 </div>
               </div>
-              <label className="settings-switch-row">
+              <label id="settings-tray" className="settings-switch-row">
                 <span className="settings-field-row__meta">
                   <span className="settings-field-row__label">{t('settings.general.closeToTray')}</span>
                   <span className="settings-field-row__hint">{t('settings.general.closeToTrayHint')}</span>
@@ -242,17 +292,18 @@ export function ProjectSkillsSettingsPage({ enabled, onEnabledChange }: ProjectS
                     className="settings-switch-input"
                     checked={closeToTray}
                     disabled={!desktopPrefsHydrated}
+                    aria-disabled={!desktopPrefsHydrated || saving}
                     data-mm-label={t('settings.general.closeToTray')}
                     data-mm-aliases={t('settings.general.closeToTrayHint')}
                     data-mm-exposure="value"
-                    onChange={(event) => onCloseToTrayChange(event.target.checked)}
+                    onChange={(event) => void savePreference('closeToTray', event.target.checked)}
                   />
                   <span className="settings-switch-track" aria-hidden="true">
                     <span className="settings-switch-thumb" />
                   </span>
                 </span>
               </label>
-              <label className="settings-switch-row">
+              <label id="settings-startup" className="settings-switch-row">
                 <span className="settings-field-row__meta">
                   <span className="settings-field-row__label">{t('settings.general.openAtLogin')}</span>
                   <span className="settings-field-row__hint">{t('settings.general.openAtLoginHint')}</span>
@@ -263,17 +314,18 @@ export function ProjectSkillsSettingsPage({ enabled, onEnabledChange }: ProjectS
                     className="settings-switch-input"
                     checked={openAtLogin}
                     disabled={!desktopPrefsHydrated}
+                    aria-disabled={!desktopPrefsHydrated || saving}
                     data-mm-label={t('settings.general.openAtLogin')}
                     data-mm-aliases={t('settings.general.openAtLoginHint')}
                     data-mm-exposure="value"
-                    onChange={(event) => onOpenAtLoginChange(event.target.checked)}
+                    onChange={(event) => void savePreference('openAtLogin', event.target.checked)}
                   />
                   <span className="settings-switch-track" aria-hidden="true">
                     <span className="settings-switch-thumb" />
                   </span>
                 </span>
               </label>
-              <label className="settings-switch-row">
+              <label id="settings-comfort" className="settings-switch-row">
                 <span className="settings-field-row__meta">
                   <span className="settings-field-row__label">{t('settings.general.eyeComfortMode')}</span>
                   <span className="settings-field-row__hint">{t('settings.general.eyeComfortModeHint')}</span>
@@ -284,10 +336,11 @@ export function ProjectSkillsSettingsPage({ enabled, onEnabledChange }: ProjectS
                     className="settings-switch-input"
                     checked={eyeComfortMode}
                     disabled={!desktopPrefsHydrated}
+                    aria-disabled={!desktopPrefsHydrated || saving}
                     data-mm-label={t('settings.general.eyeComfortMode')}
                     data-mm-aliases={t('settings.general.eyeComfortModeHint')}
                     data-mm-exposure="value"
-                    onChange={(event) => onEyeComfortModeChange(event.target.checked)}
+                    onChange={(event) => void savePreference('eyeComfortMode', event.target.checked)}
                   />
                   <span className="settings-switch-track" aria-hidden="true">
                     <span className="settings-switch-thumb" />
@@ -303,7 +356,7 @@ export function ProjectSkillsSettingsPage({ enabled, onEnabledChange }: ProjectS
             {t('settings.general.sidebarHeading')}
           </h2>
           <div className="settings-group">
-            <label className="settings-switch-row">
+            <label id="settings-sidebar-skills" className="settings-switch-row">
               <span className="settings-field-row__meta">
                 <span className="settings-field-row__label">
                   <IconInline name="chip" />
@@ -327,10 +380,9 @@ export function ProjectSkillsSettingsPage({ enabled, onEnabledChange }: ProjectS
               </span>
             </label>
           </div>
-          <p className="settings-switch-status" role="status">
-            {enabled ? t('settings.general.statusOn') : t('settings.general.statusOff')}
-          </p>
         </section>
+
+        <GeminiLiveSettings />
       </div>
     </section>
   )

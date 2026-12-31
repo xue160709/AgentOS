@@ -1,3 +1,4 @@
+import { useWorkspaceVoice, voiceEdit, voiceNumber } from '../multimodal/workspace-voice'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { useI18n } from '../i18n/i18n'
 import type { RuntimePreviewLayoutSize } from '../desktop-api'
@@ -99,6 +100,7 @@ export function ResizableRuntimePreview({ projectId, children }: { projectId: st
       if (currentProjectRef.current !== targetProjectId || request !== saveRequestRef.current) return
       if (saved) setSize({ width: saved.width ?? next.width, height: saved.height })
       showTransientStatus('saved')
+      return true
     } catch {
       if (currentProjectRef.current !== targetProjectId || request !== saveRequestRef.current) return
       showTransientStatus('failed')
@@ -195,6 +197,19 @@ export function ResizableRuntimePreview({ projectId, children }: { projectId: st
     scheduleKeyboardSave(next)
   }
 
+  useWorkspaceVoice(!dragging && saveStatus !== 'saving' && [projectId, size], {
+    previewWidth: ([value]) => {
+      const width = voiceNumber(value)
+      const next = clampRuntimePreviewSize({ width, height: size.height }, availableWidth())
+      if (next.width !== width || !window.desktop?.saveRuntimePreviewLayout || keyboardSaveRef.current !== null) return
+      return voiceEdit([projectId, next], async () => {
+        loadRequestRef.current++
+        setSize(next)
+        return !!await persist(next)
+      }, () => frameRef.current && Math.abs(frameRef.current.getBoundingClientRect().width - width) < 1)
+    },
+  }, frameRef)
+
   const reset = async () => {
     if (keyboardSaveRef.current !== null) window.clearTimeout(keyboardSaveRef.current)
     const targetProjectId = projectId
@@ -225,6 +240,6 @@ export function ResizableRuntimePreview({ projectId, children }: { projectId: st
     <button data-mm-label={t('runtime.resizePreviewHeight')} type="button" className="runtime-preview-resizer__handle is-height" aria-label={t('runtime.resizePreviewHeight')} onPointerDown={(event) => startDrag('height', event)} onKeyDown={(event) => resizeFromKeyboard('height', event)} />
     <button data-mm-label={t('runtime.resizePreviewHeight')} type="button" className="runtime-preview-resizer__handle is-height-rail" aria-label={t('runtime.resizePreviewHeight')} onPointerDown={(event) => startDrag('height', event)} onKeyDown={(event) => resizeFromKeyboard('height', event)}><span aria-hidden>↕</span></button>
     <button data-mm-label={t('runtime.resizePreviewBoth')} type="button" className="runtime-preview-resizer__handle is-both" aria-label={t('runtime.resizePreviewBoth')} title={t('runtime.resetPreviewSizeHint')} onPointerDown={(event) => startDrag('both', event)} onKeyDown={(event) => resizeFromKeyboard('both', event)} onDoubleClick={() => void reset()}><span aria-hidden>↘</span></button>
-    {(dragging || saveStatus !== 'idle') ? <div className={`runtime-preview-resizer__status is-${saveStatus}`} role={saveStatus === 'failed' ? 'alert' : 'status'}>{saveStatus === 'failed' ? t('runtime.previewSizeSaveFailed') : saveStatus === 'saving' ? t('runtime.previewSizeSaving') : label}</div> : null}
+    {(dragging || saveStatus !== 'idle') ? <div className={`runtime-preview-resizer__status is-${saveStatus}`} data-mm-ignore={!dragging && saveStatus === 'saved' ? 'true' : undefined} role={saveStatus === 'failed' ? 'alert' : 'status'}>{saveStatus === 'failed' ? t('runtime.previewSizeSaveFailed') : saveStatus === 'saving' ? t('runtime.previewSizeSaving') : label}</div> : null}
   </div>
 }

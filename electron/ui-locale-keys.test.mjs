@@ -57,6 +57,12 @@ test('every statically referenced locale key exists in both catalogs', () => {
   assert.deepEqual(missing, [])
 })
 
+test('connection test states are translated in both chat menus', () => {
+  for (const key of ['action', 'testing', 'replied', 'changed', 'busy', 'failed']) {
+    for (const locale of [en, zh]) assert.equal(typeof locale.chat.test[key], 'string', key)
+  }
+})
+
 test('runtime development copy lives in the namespace the renderer reads', () => {
   for (const key of ['modifyWithAi', 'endModification', 'developmentIdle', 'developmentConflict', 'switchToActiveRuntime', 'previewNavigation']) {
     assert.equal(typeof en.runtime[key], 'string', `en runtime.${key}`)

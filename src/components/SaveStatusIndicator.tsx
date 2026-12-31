@@ -20,10 +20,18 @@ export function SaveStatusIndicator({
 }: SaveStatusIndicatorProps) {
   const { t } = useI18n()
 
+  // Keep success announcements available to screen readers. Their two-second
+  // fade must not rename ancestor controls or invalidate a later voice preview.
+  // Saving, validation errors and retry controls remain in the interaction tree.
+  const passive = status === 'idle' || status === 'saved'
+    ? { 'data-mm-ignore': 'true', 'data-mm-exposure': 'none' }
+    : undefined
+
   if (status === 'idle') {
     return (
       <span
         className={`auto-save-status is-idle${className ? ` ${className}` : ''}`}
+        {...passive}
         aria-live="polite"
         data-testid={testId}
         data-status="idle"
@@ -45,6 +53,7 @@ export function SaveStatusIndicator({
   return (
     <span
       className={`auto-save-status is-${status}${className ? ` ${className}` : ''}`}
+      {...passive}
       role={isError || isInvalid ? 'alert' : 'status'}
       aria-live={isError || isInvalid ? 'assertive' : 'polite'}
       data-testid={testId}

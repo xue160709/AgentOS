@@ -1,3 +1,5 @@
+import { fileNamed, useWorkspaceVoice, voicePlan } from '../multimodal/workspace-voice'
+import { workspaceMedia } from '../workspace-media'
 import {
   createContext,
   useCallback,
@@ -17,7 +19,7 @@ import './workspace-file-actions.css'
 
 type Target = FileTarget & { directory?: boolean }
 type Menu = { left: number; top: number; target: Target; origin: HTMLElement; project: string }
-const Run = createContext<(target: Target, action: FileAction) => void>(() => {})
+const Run = createContext<(target: Target, action: FileAction) => Promise<boolean | undefined>>(async () => false)
 const remote = (source: string) => /^https?:\/\//i.test(source)
 
 function targetFor(element: HTMLElement): Target | undefined {
@@ -42,6 +44,26 @@ export function FileActions({ target, menu = false }: { target: Target; menu?: b
   const { locale } = useI18n()
   const zh = locale === 'zh'
   const url = remote(target.source)
+  const actionBar = useRef<HTMLSpanElement>(null)
+  const filePlan = (action: FileAction) => voicePlan([target, action],
+    async () => !!await act(target, action), target.source.split(/[/\\]/).at(-1))
+  useWorkspaceVoice(!menu && !target.directory && [target.source, target.folder], {
+    copyPath: () => !url && !!actionBar.current?.closest('.project-file-preview-header') && filePlan('copy'),
+    revealFile: ([name]) => {
+      if (url || !actionBar.current?.closest('.project-file-preview-header')) return
+      const source = target.source
+      const image = /\.(?:jpe?g|png|webp|gif|svg|avif)$/i.test(source)
+      if (name === '文件' || fileNamed(source, name) ||
+        (image && (name === '图片' || name === '图' || (name.endsWith('图') && source.split(/[/\\]/).at(-1)?.startsWith(name.slice(0, -1)))))) {
+        return filePlan('reveal')
+      }
+    },
+    copyMediaUrl: ([kind]) => {
+      if (!url || !actionBar.current?.closest('.app-file-panel-actions')) return
+      const media = workspaceMedia(target.source)
+      if (media?.kind === (kind === '视频' ? 'video' : 'audio')) return filePlan('copy')
+    },
+  }, actionBar)
   const copy = url
     ? zh
       ? '复制网址'
@@ -73,7 +95,7 @@ export function FileActions({ target, menu = false }: { target: Target; menu?: b
     </button>
   )
   return (
-    <span className="workspace-file-actions">
+    <span ref={actionBar} className="workspace-file-actions">
       {button('copy', copy)}
       {!url && button('reveal', reveal)}
     </span>
@@ -83,13 +105,13 @@ export function FileActions({ target, menu = false }: { target: Target; menu?: b
 export function WorkspaceFileActions({ project, children }: { project: string; children: ReactNode }) {
   const { locale } = useI18n()
   const [menu, show] = useState<Menu>()
-  const [message, notify] = useState('')
+  const [message, notify] = useState<{ text: string; copied: boolean }>()
   const surface = useRef<HTMLDivElement>(null)
   const sequence = useRef(0)
   const timer = useRef<number | undefined>(undefined)
   useEffect(() => {
     show(undefined)
-    notify('')
+    notify(undefined)
     return () => {
       sequence.current++
       window.clearTimeout(timer.current)
@@ -103,22 +125,22 @@ export function WorkspaceFileActions({ project, children }: { project: string; c
       const ok = await window.workspaceMedia?.act(project, target, action).catch(() => false)
       if (ticket !== sequence.current) return
       window.clearTimeout(timer.current)
-      notify(
-        !ok
-          ? zh
-            ? '操作失败，请检查文件是否仍在当前项目中'
-            : 'Unavailable. Check that the file is still in this project.'
-          : action === 'reveal'
-            ? ''
-            : remote(target.source)
-              ? zh
-                ? '网址已复制'
-                : 'URL copied'
-              : zh
-                ? '路径已复制'
-                : 'Path copied',
-      )
-      timer.current = window.setTimeout(() => notify(''), ok ? 1500 : 3200)
+      const text = !ok
+        ? zh
+          ? '操作失败，请检查文件是否仍在当前项目中'
+          : 'Unavailable. Check that the file is still in this project.'
+        : action === 'reveal'
+          ? ''
+          : remote(target.source)
+            ? zh
+              ? '网址已复制'
+              : 'URL copied'
+            : zh
+              ? '路径已复制'
+              : 'Path copied'
+      notify(text ? { text, copied: !!ok } : undefined)
+      timer.current = window.setTimeout(() => notify(undefined), ok ? 1500 : 3200)
+      return !!ok
     },
     [project, locale],
   )
@@ -188,8 +210,8 @@ export function WorkspaceFileActions({ project, children }: { project: string; c
         )}
       {message &&
         createPortal(
-          <div className="workspace-file-notice" role="status">
-            {message}
+          <div className="workspace-file-notice" role="status" data-mm-ignore={message.copied ? 'true' : undefined}>
+            {message.text}
           </div>,
           document.body,
         )}

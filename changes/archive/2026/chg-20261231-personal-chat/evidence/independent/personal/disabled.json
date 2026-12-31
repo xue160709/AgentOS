@@ -1,0 +1,16 @@
+{
+  "phase": "disabled",
+  "pid": 59468,
+  "status": "passed",
+  "checks": [
+    "AC-PERSONAL-006/009 启用后仍在原稿，等待发送"
+  ],
+  "shots": [
+    "disabled-next-action.png"
+  ],
+  "memoryRuns": 0,
+  "requests": [],
+  "confirmations": [],
+  "calls": [],
+  "errors": []
+}

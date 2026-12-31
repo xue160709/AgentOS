@@ -361,7 +361,7 @@ async function run() {
     await snap('19-model-setup')
     const editorFocused = () => headless ? requestedFocus.at(-1) === editor : editor.isFocused()
     requestedFocus.length = 0
-    await click(tid('workbench-tools-back'))
+    await click('#btn-settings-back-app')
     await present(tid('runtime-end-development'))
     await spin(editorFocused, 'return to original editing window')
     await present(tid('runtime-resume-development'))

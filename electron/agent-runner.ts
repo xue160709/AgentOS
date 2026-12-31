@@ -1,3 +1,4 @@
+import { isPersonalHome, PERSONAL_HOME_ID } from '../src/bot-profiles'
 import { runFailure } from '../src/chat-recovery'
 import { awarenessKey, type AwarenessPayload, type AwarenessTurn } from './project-awareness-turn'
 /**
@@ -43,7 +44,7 @@ import type {
 import { isFileMutationToolName, isShellToolName } from './agent-backends/types'
 import { runtimeMutationTargetAllowed } from './chat-broker-core'
 import {
-  botMemoryProposal, botRewindKey, botTurnKey, scopedDigestKey,
+  botMemoryProposal, botRewindKey, botTurnKey, personalTurnKey, scopedDigestKey,
   type BotRewindPayload, type BotSessionOwner, type BotTurnPayload, type ScopedDigestPayload,
 } from './bot-chat'
 import { ClaudeChatEventCoalescer } from './claude-agent-runner/event-coalescer'
@@ -86,6 +87,7 @@ type ActiveHostRequest = {
   permissionMode: ClaudePermissionMode
   effectivePermissionMode: ClaudePermissionMode
   payload: ClaudeChatSubmitPayload
+  ownerStamp?: string
   bot?: BotTurnPayload[typeof botTurnKey]
   scopedDigest?: string
   donePromise?: Promise<void>
@@ -172,7 +174,7 @@ export class AgentRunner {
   }
 
   submit(input: ClaudeChatSubmitPayload & BotTurnPayload & ScopedDigestPayload & AwarenessPayload & LibraryTurnPayload & { runtimeRoot?: string }): ClaudeChatSubmitResult {
-    const { [botTurnKey]: bot, [scopedDigestKey]: scopedDigest, [awarenessKey]: awarenessAllowed, [libraryTurnKey]: libraryAllowed, libraryRefs, ...payload } = input
+    const { [personalTurnKey]: personal, [botTurnKey]: bot, [scopedDigestKey]: scopedDigest, [awarenessKey]: awarenessAllowed, [libraryTurnKey]: libraryAllowed, libraryRefs, ...payload } = input
     const text = payload.text.trim()
     const attachments = normalizeAttachments(payload.attachments)
     const requestId = randomUUID()
@@ -224,12 +226,14 @@ export class AgentRunner {
     const persistedSession = typeof payload.sessionId === 'string' ? payload.sessionId.trim() : ''
     const persistedSessionBackend = resolveBackendId(payload.sessionBackendId)
     const owner = this.botOwner(persistedSession)
-    if ((bot && !bot.stamp) || (threadState.botStamp && threadState.botStamp !== bot?.stamp)
-      || (owner && (owner.threadId !== threadId || !bot || owner.stamp !== bot.stamp))) {
-      throw new Error('会话与当前助手不匹配，请重新打开对话。')
+    const ownerStamp = personal ? PERSONAL_HOME_ID : bot?.stamp
+    if (!!personal !== isPersonalHome(payload.projectId) || (personal && bot) ||
+        (bot && !bot.stamp) || (threadState.botStamp && threadState.botStamp !== ownerStamp) ||
+        (owner && (owner.threadId !== threadId || !ownerStamp || owner.stamp !== ownerStamp))) {
+      throw new Error('会话与当前对话不匹配，请重新打开对话。')
     }
-    if (bot && persistedSession) this.botSessions.set(persistedSession, { threadId, stamp: bot.stamp })
-    threadState.botStamp = bot?.stamp
+    if (ownerStamp && persistedSession) this.botSessions.set(persistedSession, { threadId, stamp: ownerStamp })
+    threadState.botStamp = ownerStamp
     const previousRequestId = this.activeRequestIdsByThread.get(threadId)
     const previousRequest = previousRequestId ? this.activeRequests.get(previousRequestId) : undefined
     if (previousRequest) {
@@ -296,7 +300,7 @@ export class AgentRunner {
       agentModeSettingsOverride: normalizeAgentModeSettingsOverride(payload.agentModeSettingsOverride),
       permissionMode,
       effectivePermissionMode,
-      bot, scopedDigest,
+      bot, ownerStamp, scopedDigest,
       payload,
     }
 
@@ -580,7 +584,10 @@ export class AgentRunner {
         ...(await this.options.resolveAgentModeSettings(activeRequest.cwd, adapter.id)),
         ...(activeRequest.agentModeSettingsOverride ?? {}),
       }
+      // 准备期间也能停止。等待中的读取可以自然结束，但不能再启动下一个上下文操作。
+      if (signal.aborted) return
       const mutedThread = await this.options.memoryIsolated?.(activeRequest.threadId)
+      if (signal.aborted) return
       const skipOnce = /(?:不要|不用|不使用|不写入|别|跳过|关闭|禁用|无).{0,9}(?:记忆|记录|记住|交接)|临时对话|隐私模式|不留痕|独立(?:审查|评审|验收)|\b(?:(?:no|without|disable|do not use|don't use) memory|independent (?:review|audit|verification))\b/i.test(prompt)
       const discussion = activeRequest.payload.privateAudience || !!activeRequest.payload.discussionDelta
       const skipMemory = !!mutedThread || skipOnce || discussion
@@ -590,6 +597,7 @@ export class AgentRunner {
       const isolatedBot = !!(bot || activeRequest.scopedDigest) && !!skipMemory
       if (isolatedBot) {
         await adapter.resetThread?.(activeRequest.threadId)
+        if (signal.aborted) return
         threadState.sessionId = undefined
         threadState.sessionBackendId = undefined
         activeRequest.payload.sessionId = undefined
@@ -603,11 +611,13 @@ export class AgentRunner {
             skipMemory || !!bot,
             discussion ? undefined : bot?.id,
           )
+      if (signal.aborted) return
       this.captureHostContextCatalog(threadState, runtimeContext.catalog)
 
       const projectRuntimeContext = activeRequest.projectRuntimePrompt && !activeRequest.projectApp
         ? await resolveProjectAgentRuntimeContext(activeRequest.projectId, activeRequest.cwd)
         : null
+      if (signal.aborted) return
       // 指南和声明由当前宿主提供。已有项目中的手写 Skill 与类型保留原样，不作为系统指令注入。
       const projectRuntimePrompt = activeRequest.projectApp
         ? [
@@ -649,6 +659,7 @@ export class AgentRunner {
                 ? HOME_PLUGIN_CUSTOMIZATION_SKILL
                 : undefined,
           })
+      if (signal.aborted) return
       // Keep a project's own skill in charge if the name is taken. The two
       // shared shortcuts are ordinary read-only prompts on every other CLI.
       const shortcut = !goal && resolvedPrompt === prompt ? /^\/(plan|review)(?:\s+([\s\S]*))?$/i.exec(prompt.trim()) : null
@@ -795,14 +806,14 @@ export class AgentRunner {
           if ((event.type === 'session_start' || event.type === 'result') && event.sessionId) {
             const id = event.sessionId.trim()
             const owner = this.botOwner(id)
-            if (owner && (!bot || owner.threadId !== activeRequest.threadId || owner.stamp !== bot.stamp)) {
+            if (owner && (!activeRequest.ownerStamp || owner.threadId !== activeRequest.threadId || owner.stamp !== activeRequest.ownerStamp)) {
               this.handleAdapterEvent(activeRequest, adapter, {
                 type: 'error', requestId: event.requestId, code: 'session_missing', message: '会话与当前助手不匹配，请重新打开对话。',
               })
               activeRequest.abortController.abort()
               return
             }
-            if (bot) this.botSessions.set(id, { threadId: activeRequest.threadId, stamp: bot.stamp })
+            if (activeRequest.ownerStamp) this.botSessions.set(id, { threadId: activeRequest.threadId, stamp: activeRequest.ownerStamp })
             session = id || session
           }
           if (event.type === 'session_start') model = event.model || model

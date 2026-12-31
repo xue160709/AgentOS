@@ -12,6 +12,7 @@ import { AppShell } from './components/AppShell'
 import { ProjectChatWindowPage } from './components/chat/ProjectChatWindowPage'
 import { RuntimeDevelopmentWindowPage } from './components/chat/RuntimeDevelopmentWindowPage'
 import { I18nProvider } from './i18n/i18n'
+import { WorkspaceVoiceProvider } from './multimodal/WorkspaceVoiceProvider'
 import { agentOsMultimodalConfig } from './multimodal/config'
 import { applySafeAreaToDocument, installWindowSafeAreaListeners } from './window-safe-area'
 
@@ -64,7 +65,7 @@ createRoot(appRoot).render(
         language="zh-CN"
         device="desktop"
       >
-        {runtimeDevelopmentWindow ? <RuntimeDevelopmentWindowPage /> : projectWindowProjectId ? <ProjectChatWindowPage projectId={projectWindowProjectId} /> : <AppShell />}
+        {runtimeDevelopmentWindow ? <RuntimeDevelopmentWindowPage /> : projectWindowProjectId ? <ProjectChatWindowPage projectId={projectWindowProjectId} /> : <WorkspaceVoiceProvider><AppShell /></WorkspaceVoiceProvider>}
         {import.meta.env.DEV && <DevelopmentInspector />}
       </MultimodalProvider>
     </I18nProvider>

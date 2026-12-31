@@ -265,10 +265,33 @@
   box-sizing: border-box;
 }
 
+/* Let account choices and a growing draft use the available height on small windows. */
+.chat-page:has(> .personal-chat-start) {
+  padding-bottom: 0;
+}
+
+.chat-start-view.personal-chat-start {
+  flex: 1 0 auto;
+  justify-content: center;
+  padding-block: var(--space-3);
+}
+
+.personal-chat-start > .chat-start-view__hero {
+  margin-top: 0;
+}
+
 .chat-start-view__hero {
   width: min(880px, 100%);
   margin: 0 auto calc(var(--spacing) * 3);
   text-align: center;
+}
+
+.chat-start-guide {
+  margin: var(--space-2) 0 var(--space-1);
+  font-size: var(--text-sm);
+  line-height: var(--line-height-normal);
+  color: var(--color-token-text-secondary);
+  overflow-wrap: anywhere;
 }
 
 .chat-start-view__below-composer {

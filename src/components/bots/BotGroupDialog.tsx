@@ -68,9 +68,22 @@ export function BotGroupDialog({ profiles, projects, initialProjectId, initialBo
   const needsNewThread = (!!unconfirmed && key !== unconfirmed) ||
     (standalone && !!created.current && created.current.moderator!==moderator)
   const keepLabel = tr('只邀请这两位','Keep these two guests')
-  const valid = !rosterChanged && !suspended && !failed && !checking && (standalone || !!project) && hostReady &&
-    selected.length >= 2 && selected.length <= 3 && members.length === selected.length &&
-    members.every(p=>modelRowForPick(catalog?.rows ?? [],p)) && !!text.trim()
+  const available = active.filter(p => !p.modelPick || modelRowForPick(rows, p.modelPick))
+  // The hint is also the submit gate so an inactive button always has a reason.
+  const remaining = !standalone && !project ? tr('请重新选择群聊位置。','Choose another chat location.')
+    : failed ? tr('请重试，核对主持和成员。','Retry the moderator and member check.')
+    : checking ? label('loading')
+    : !hostReady ? tr('请先选择可用的主持模型。','Choose an available moderator model.')
+    : rosterChanged ? tr('请核对变动后的成员名单。','Review the changed guest list.')
+    : members.length !== selected.length || members.some(p=>!modelRowForPick(rows,p))
+      ? tr('请取消选择不可用的成员，或在 Bot 管理中更换模型。','Deselect unavailable guests or change their models in Bot manager.')
+    : available.length < 2 ? tr('至少需要两位可用的 Bot。点「添加 Bot」创建，或在 Bot 管理中检查模型。','You need two available bots. Add a bot or check models in Bot manager.')
+    : !selected.length ? tr('先选两位或三位成员。','Choose two or three guests to start.')
+    : selected.length === 1 ? tr('请再选一位成员。','Choose at least one more guest.')
+    : selected.length > 3 ? label('groupLimit')
+    : !text.trim() ? tr('写下想让大家讨论的问题。','Enter a question for the group.')
+    : ''
+  const valid = !suspended && !remaining
   useEffect(() => {
     if (suspended) return
     const modal = dialog.current!
@@ -149,6 +162,8 @@ export function BotGroupDialog({ profiles, projects, initialProjectId, initialBo
   const add = tr('添加 Bot','Add bot')
   const close = () => text || choices.length || manual || projectId !== initialProjectId ? onPause() : onClose()
   const question = tr('讨论什么？','What should the group discuss?')
+  const destination = standalone ? tr('普通群聊','Group chats') : project?.name
+  const showNext = remaining || (!error && !unconfirmed)
   const startLabel = needsNewThread ? tr('新建群聊并发送','Send to new group')
     : unconfirmed ? tr('核对并重试','Check and retry') : tr('发起讨论','Start discussion')
   return <dialog ref={dialog} className="bot-group-dialog no-drag" aria-labelledby="bot-group-title" data-testid="bot-group-dialog"
@@ -157,8 +172,34 @@ export function BotGroupDialog({ profiles, projects, initialProjectId, initialBo
       <header><h2 id="bot-group-title">{title}</h2>
         <button type="button" className="btn btn-toolbar" disabled={busy} data-mm-label={pause} aria-label={pause} title={pause} onClick={close}><X size={16}/></button>
       </header>
-      <p>{tr('通用助手主持讨论。只分享这次群聊的消息，不带入私聊和 Bot 记忆。','General moderates. Only messages in this group are shared. Private chats and bot memories stay out.')}</p>
-      <label>{tr('群聊位置','Chat location')}
+      <p>{tr('第一条消息会请所有选中的成员回答，再由主持汇总。私聊记录和 Bot 记忆不会带入群聊。','Each selected guest answers the first question. The moderator reviews their replies. Private chats and bot memories stay out.')}</p>
+      <fieldset><legend>{tr('选择 2–3 位 Bot','Choose 2–3 bots')}<span>{tr('已选 ','Selected ')}{selected.length}</span></legend>
+        {!checking && !failed && rosterChanged && <div role="status">
+          <p>{selected.length >= 2
+            ? tr('一位成员已不可用。议题已保留，请补选或确认只邀请'+guestNames+'。','One guest is unavailable. Choose another guest or confirm inviting only '+guestNames+'.')
+            : tr('有成员已不可用，议题已保留。请补选至至少两位。','A guest is unavailable. Your question is kept. Choose at least two guests.')}</p>
+          {selected.length >= 2 && <button type="button" className="btn btn-ghost" disabled={busy}
+            data-testid="bot-group-keep" data-mm-label={keepLabel} onClick={() => { choose(selected); setError('') }}>
+            {keepLabel}</button>}
+        </div>}
+        {active.map(p=>{
+          const checked = selected.includes(p.id)
+          const unavailable = !!p.modelPick && !!catalog && !modelRowForPick(catalog.rows,p.modelPick)
+          return <button type="button" className="bot-group-member" key={p.id} aria-pressed={checked}
+            data-testid={'bot-group-member-'+p.id} data-mm-label={p.name}
+            disabled={busy || (!checked && ((unavailable && !!rows.length) || selected.length >= 3))}
+            onClick={()=>{ choose(checked ? selected.filter(id=>p.id!==id) : [...selected,p.id]); setError('') }}>
+            <BotAvatar bot={p}/><span>{p.name}</span><small>{unavailable ? label('botUnavailable') : p.role}</small>
+            {checked && <Check size={15}/>}
+          </button>
+        })}
+        <button type="button" className="btn btn-ghost" data-testid="bot-group-add" disabled={busy} data-mm-label={add} onClick={onAdd}>
+          {add}</button>
+      </fieldset>
+      <label>{question}<textarea data-mm-label={question} data-mm-sensitive="true" data-testid="bot-group-text"
+        maxLength={6000} disabled={busy} rows={3} value={text} onChange={event=>setText(event.target.value)}
+        placeholder={tr('例如，周五办读书会，怎么让每个人都有机会发言？','How can we give everyone a chance to speak at the book club?')} /></label>
+      <label>{tr('群聊保存到','Save chat in')}
         <select data-testid="bot-group-project" data-mm-label={tr('群聊项目','Group project')} value={projectId} disabled={busy}
           onChange={e=>{chooseProject(e.target.value); chooseHost(undefined); setError('')}}>
           <option value="">{tr('普通群聊（不关联项目）','Group chat without a project')}</option>
@@ -186,40 +227,18 @@ export function BotGroupDialog({ profiles, projects, initialProjectId, initialBo
           </div>}
         </>}
       </details>}
-      <fieldset><legend>{tr('选择 2–3 位 Bot','Choose 2–3 bots')}</legend>
-        {!checking && !failed && rosterChanged && <div role="status">
-          <p>{selected.length >= 2
-            ? tr('一位成员已不可用。议题已保留，请补选或确认只邀请'+guestNames+'。','One guest is unavailable. Choose another guest or confirm inviting only '+guestNames+'.')
-            : tr('有成员已不可用，议题已保留。请补选至至少两位。','A guest is unavailable. Your question is kept. Choose at least two guests.')}</p>
-          {selected.length >= 2 && <button type="button" className="btn btn-ghost" disabled={busy}
-            data-testid="bot-group-keep" data-mm-label={keepLabel} onClick={() => { choose(selected); setError('') }}>
-            {keepLabel}</button>}
-        </div>}
-        {active.map(p=>{
-          const checked = selected.includes(p.id)
-          const unavailable = !!p.modelPick && !!catalog && !modelRowForPick(catalog.rows,p.modelPick)
-          return <button type="button" className="bot-group-member" key={p.id} aria-pressed={checked}
-            data-testid={'bot-group-member-'+p.id} data-mm-label={p.name}
-            disabled={busy || (!checked && ((unavailable && !!rows.length) || selected.length >= 3))}
-            onClick={()=>{ choose(checked ? selected.filter(id=>p.id!==id) : [...selected,p.id]); setError('') }}>
-            <BotAvatar bot={p}/><span>{p.name}</span><small>{unavailable ? label('botUnavailable') : p.role}</small>
-            {checked && <Check size={15}/>}
-          </button>
-        })}
-        <button type="button" className="btn btn-ghost" data-testid="bot-group-add" disabled={busy} data-mm-label={add} onClick={onAdd}>
-          {add}</button>
-      </fieldset>
-      <label>{question}<textarea data-mm-label={question} data-mm-sensitive="true" data-testid="bot-group-text"
-        maxLength={6000} disabled={busy} rows={3} value={text} onChange={event=>setText(event.target.value)}
-        placeholder={tr('请从各自的角度评估…','Consider this question from your respective perspectives…')} /></label>
       {unconfirmed && !error && <p role="alert">{needsNewThread
         ? tr('上次讨论可能已经开始。内容或成员有变动，这次将新建群聊，不带入上次记录。','The previous discussion may have started. Your changes will start a separate group without the earlier conversation.')
         : tr('暂时无法确认是否已发出。议题已保留。原样重试不会重复讨论，改动后将新建群聊。','Delivery is unconfirmed. Retry unchanged to avoid a duplicate, or edit to start a separate group.')}</p>}
       {error && <p role="alert">{error}</p>}
+      {showNext && <p id="bot-group-next" role="status" className="bot-group-next">
+        {busy ? tr('正在发起讨论…','Starting discussion…') : remaining ||
+          tr(`将邀请${guestNames}，记录保存在「${destination}」。`,`Inviting ${guestNames}. Saved in ${destination}.`)}
+      </p>}
       <footer>
         <button type="button" className="btn btn-ghost" data-mm-label={discardLabel} data-testid="bot-group-discard" disabled={busy} onClick={()=>setDiscard(true)}>{discardLabel}</button>
         <button type="button" className="btn btn-ghost" data-mm-label={pause} data-testid="bot-group-cancel" disabled={busy} onClick={close}>{pause}</button>
-        <button type="submit" className="btn btn-primary" data-mm-label={startLabel} data-testid="bot-group-start" disabled={!valid || busy}>{busy ? label('loading') : startLabel}</button>
+        <button type="submit" className="btn btn-primary" data-mm-label={startLabel} data-testid="bot-group-start" aria-describedby={showNext ? "bot-group-next" : undefined} disabled={!valid || busy}>{busy ? label('loading') : startLabel}</button>
       </footer>
     </form>
     {discard && <GroupReview title={tr('放弃群聊草稿？','Discard this group draft?')} cancel={()=>setDiscard(false)}>

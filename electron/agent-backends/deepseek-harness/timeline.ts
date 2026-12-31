@@ -3,15 +3,20 @@ import { Timeline, blocks, fields, outputText, preview, stringOf, type Fields } 
 import type { AgentBackendTurnContext } from '../types'
 
 type Call = { name: string; input: Fields }
+type SessionTools = {
+  approvals: AbortController
+  calls: Map<string, Call>
+  launches: Map<string, Fields>
+}
 
 export class DeepSeekTimeline {
   private readonly timeline: Timeline
-  private readonly calls = new Map<string, Call>()
+  private readonly tools = new Map<string, SessionTools>()
   private readonly seen = new Set<string>()
   private readonly finished = new Set<string>()
   private readonly replies = new Map<string, string>()
-  private readonly launches = new Map<string, Fields>()
   private sequence = 0
+  finalBlockId?: string
   ended = false
   failure = ''
 
@@ -21,13 +26,34 @@ export class DeepSeekTimeline {
 
   get result() { return this.replies.get(this.root) ?? '' }
 
-  ownsSession(id: unknown) {
-    return id === undefined || id === this.root ||
-      (typeof id === 'string' && this.timeline.has(id) && !this.finished.has(id))
+  /** 工具参数与确认共用会话生命周期。父子可以复用调用编号，子会话也可以重新启动。 */
+  private sessionTools(id: string) {
+    let tools = this.tools.get(id)
+    if (!tools) {
+      tools = { approvals: new AbortController(), calls: new Map(), launches: new Map() }
+      this.tools.set(id, tools)
+    }
+    return tools
+  }
+
+  approvalSignal(id: unknown): AbortSignal | undefined {
+    if (this.ended || typeof id !== 'string' || (id !== this.root && (!this.timeline.has(id) || this.finished.has(id)))) return
+    return this.sessionTools(id).approvals.signal
+  }
+
+  closeTools() {
+    for (const tools of this.tools.values()) tools.approvals.abort()
+    this.tools.clear()
+  }
+
+  private finishChild(id: string) {
+    this.finished.add(id)
+    this.tools.get(id)?.approvals.abort()
+    this.tools.delete(id)
   }
 
   callInput(session: string, callId: string) {
-    return this.calls.get((session || this.root) + ':' + callId)?.input
+    return this.tools.get(session)?.calls.get(callId)?.input
   }
 
   handle(method: string, rec: Fields) {
@@ -41,7 +67,7 @@ export class DeepSeekTimeline {
         this.timeline.restart(child)
         this.replies.delete(child)
       }
-      if (method === 'subagent.finished') this.finished.add(child)
+      if (method === 'subagent.finished') this.finishChild(child)
       const last = rec.lastAssistantMessage
       const result = stringOf(last) || blocks(fields(last).content ?? last).filter(b => b.type === 'text').map(b => stringOf(b.text)).join('')
       this.timeline.agent(child, method === 'subagent.started' ? { status: 'running' } : {
@@ -69,7 +95,7 @@ export class DeepSeekTimeline {
       const id = stringOf(data.childId)
       if (!id || id === session || id === this.root) return
       const name = stringOf(data.name)
-      const launch = this.launches.get(session + ':' + name)
+      const launch = this.tools.get(session)?.launches.get(name)
       this.timeline.agent(id, { title: preview(data.label || name), task: preview(launch?.prompt) }, agent)
     } else if (event.type === 'subagent/descriptor' && agent) {
       this.timeline.agent(agent, { title: preview(data.label) })
@@ -89,41 +115,47 @@ export class DeepSeekTimeline {
           this.timeline.step(agent, { type: 'thinking_done', requestId, thinkingId, durationMs })
         } else if (block.type === 'text') {
           reply += text
-          this.timeline.step(agent, { type: 'assistant_delta', requestId, messageId: assistantMessageId,
-            blockId: blockId + '-' + index, text })
+          // 一条 assistant/message 的多段正文共同组成答复，不能把前几段降为过程说明。
+          this.timeline.step(agent, { type: 'assistant_delta', requestId, messageId: assistantMessageId, blockId, text })
         }
       }
-      if (reply) this.replies.set(session, reply)
+      if (reply) {
+        this.replies.set(session, reply)
+        if (!agent) this.finalBlockId = blockId
+      }
     } else if (event.type === 'tool/call') {
       const toolUseId = stringOf(data.callId)
       const name = stringOf(data.name)
-      if (!toolUseId || !name) return
+      if (!toolUseId || !name || this.finished.has(session)) return
       let input = fields(data.arguments)
       if (typeof data.arguments === 'string') {
         try { input = fields(JSON.parse(data.arguments)) } catch { /* 不用残缺参数授权 */ }
       }
-      this.calls.set(session + ':' + toolUseId, { name, input })
-      if (name === 'subagent' && input.name) this.launches.set(session + ':' + stringOf(input.name), input)
+      const tools = this.sessionTools(session)
+      tools.calls.set(toolUseId, { name, input })
+      if (name === 'subagent' && input.name) tools.launches.set(stringOf(input.name), input)
       this.context.notifyBeforeTool(toolUseId, name, input)
       this.timeline.step(agent, { type: 'tool_start', requestId, toolUseId, name,
         inputPreview: preview(Object.keys(input).length ? input : data.arguments) })
     } else if (event.type === 'tool/result') {
       const toolUseId = stringOf(message.toolCallId ?? data.callId)
       if (!toolUseId) return
-      const call = this.calls.get(session + ':' + toolUseId)
+      const calls = this.tools.get(session)?.calls
+      const call = calls?.get(toolUseId)
       if (call) this.context.notifyAfterTool(toolUseId, call.name, call.input, !message.isError)
       this.timeline.step(agent, { type: 'tool_done', requestId, toolUseId, status: message.isError ? 'error' : 'done',
         output: outputText(message.content) })
-      this.calls.delete(session + ':' + toolUseId)
+      calls?.delete(toolUseId)
     } else if (event.type === 'turn/end') {
       const reason = fields(data.reason)
       const failure = stringOf(fields(reason.error).message)
       if (agent) {
-        this.finished.add(agent)
+        this.finishChild(agent)
         this.timeline.agent(agent, { status: reason.kind === 'completed' ? 'done' : reason.kind === 'cancelled' ? 'cancelled' : 'error',
           result: preview(failure) || undefined })
       } else {
         this.ended = true
+        this.closeTools()
         if (reason.kind !== 'completed') this.failure = failure || 'dsh 本轮未完成（' + reason.kind + '），请检查后重试。'
       }
     }

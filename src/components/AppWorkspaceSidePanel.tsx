@@ -1,3 +1,4 @@
+import { fileNamed, one, useVoiceState, useWorkspaceVoice, voiceEdit, voiceNumber } from '../multimodal/workspace-voice'
 import { FileActions } from './WorkspaceFileActions'
 import { SideMedia } from './SideMedia'
 import type { Media } from '../workspace-media'
@@ -188,6 +189,31 @@ export function AppWorkspaceSidePanel({
     ...local.map((tab) => ({ id: tab.id, kind: tab.kind, name: tab.title || names[tab.kind] + ' ' + tab.number })),
   ]
   if (activeTab === 'start') items.push({ id: 'start', kind: 'start', name: names.start })
+  const state = useVoiceState({ local, activeTab })
+  const addTool = (kind: 'browser' | 'terminal') => voiceEdit([project.id, kind], () => create(kind), () =>
+    state.current.local.some(tab => tab.kind === kind && tab.id === state.current.activeTab && !local.some(old => old.id === tab.id)) &&
+    (kind === 'browser' || !!panel.current?.querySelector('.app-workspace-side-panel-pane:not([hidden]) .side-terminal[data-started=true]')), project.name)
+  useWorkspaceVoice(open && [project.id, activeTab, local.map(tab => [tab.id, tab.kind, tab.number, tab.title])], {
+    newBrowser: () => addTool('browser'),
+    newTerminal: () => window.sideTerminal && addTool('terminal'),
+    selectTerminal: ([num]) => {
+      const tab = one(local, t => t.kind === 'terminal' && t.number === voiceNumber(num))
+      if (tab) return voiceEdit(tab.id, () => select(tab.id), () => state.current.activeTab === tab.id)
+    },
+    closeSideTab: ([name]) => {
+      const tab = one(local, t => fileNamed(t.title || names[t.kind] + ' ' + t.number, name))
+      if (tab) return voiceEdit(tab.id, () => close(tab.id), () => !state.current.local.some(item => item.id === tab.id),
+        tab.title || names[tab.kind] + ' ' + tab.number)
+    },
+    resizeSide: ([direction]) => {
+      const node = panel.current
+      if (!node) return
+      const current = node.getBoundingClientRect().width
+      const next = Math.max(320, Math.min(window.innerWidth * 0.65, current + (direction === '宽' ? 72 : -72)))
+      if (Math.abs(next - current) < 1) return
+      return voiceEdit([current, next], () => setWidth(next), () => Math.abs(node.getBoundingClientRect().width - next) < 2)
+    },
+  }, panel)
   const add = zh ? '新建标签页' : 'New tab'
   return (
     <aside

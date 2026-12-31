@@ -1,0 +1,4 @@
+{"time":"2026-12-30T17:22:42.384Z","event":"start","data":"AC-06-update"}
+{"time":"2026-12-30T17:22:42.495Z","event":"click [data-settings-category=\"updates\"]","data":{"index":0,"x":150,"y":493,"hit":true,"viewport":[1280,820],"label":"版本更新","blockedBy":null,"enabled":true}}
+{"time":"2026-12-30T17:22:43.537Z","event":"06-updates","data":{"url":"#settings/updates","focus":{"element":"BUTTON","id":"","name":"版本更新","focusVisible":false,"outline":"rgb(24, 24, 24) none 0px","shadow":"none","rect":[10,477,280,32],"window":[1280,820]},"body":"返回应用\n常用\n模型与工具\n常规\n联网搜索\n连接与项目\n微信聊天\n网站连接\n工具连接 (MCP)\n项目助手\n系统\n版本更新\n开发者模式\n版本更新\n版本更新\n\n当前版本\n\n30.5.1\n\n此版本不支持在应用内检查或安装更新。\n\n关于\n\n作者联系方式与开源许可信息。\n\n邮箱\nxue160709@gmail.com\n仓库\ngithub.com/xue160709/AgentOS\n许可证\nMIT\n版权\n© 2026 xuezhirong\n文件\n山海杂志"}}
+{"time":"2026-12-30T17:22:43.891Z","event":"all automated checks passed","data":"AC-06-update"}

@@ -154,12 +154,12 @@ const observer = new MutationObserver(records => {
   }
 })
 observer.observe(find('#root'), { childList:true, subtree:true })
-const draw = (id='A', folder='x') => flushSync(() => root.render(
-  <StrictMode><I18nProvider><ProjectAppHome project={{
+const draw = (id='A', folder='x', navigationId) => flushSync(() => root.render(
+  <StrictMode><I18nProvider><ProjectAppHome navigationId={navigationId} project={{
     id, name:id, path:'/' + folder, space:{folders:[{id:folder,name:folder,path:'/'+folder}],home:{appId:'fixture',root:'/src',enabled:true}},
   }} onDevelop={() => logs.push({op:'develop'})} onSettings={() => logs.push({op:'settings'})}/>
   </I18nProvider></StrictMode>))
-let deferred, enabled = true, result
+let deferred, opening, enabled = true, result
 const failures = []
 window.desktop = {
   onProjectAppNotice(handler) { handlers.add(handler); return () => handlers.delete(handler) },
@@ -170,6 +170,8 @@ window.desktop = {
       if (cmd.resume) enabled = true
       if (!enabled) return {ok:true, value:{stopped:true}}
       if (id === 'denied') return {ok:false, message:'open-denied'}
+      if (id === 'installing' && !calls('cancelRun').length)
+        return await new Promise(done => opening = () => done({ok:false,message:'build-cancelled'}))
       const session = id + '-' + calls('open').length
       issued.push(session)
       const permissions = ['sqlite.write']
@@ -180,8 +182,10 @@ window.desktop = {
         worker: WORKER, script: GUEST + '\n;' + (SCRIPTS[id] || SCRIPTS.regular), revision:session,
       }
       if (id === 'late') await new Promise(done => deferred = done)
+      if (id === 'switching' && cmd.navigationId === 'today') await new Promise(done => opening = done)
       return {ok:true, mount}
     }
+    if (cmd.op === 'cancelRun') opening()
     if (cmd.op === 'ready') {
       if (!find('.project-app-native[hidden]')?.firstElementChild) errors.push('ready before native mount')
       await pause(10)
@@ -283,6 +287,35 @@ try {
   draw('C','y')
   const c2 = await shown('C')
   expect(c1!==c2 && calls('close',c1).length===1,'folder rebind')
+
+  draw('installing')
+  await wait(() => opening, 'pending build')
+  emit({projectId:'installing',startup:{stage:'install',jobId:'this-build'}})
+  emit({projectId:'unrelated',startup:{stage:'client',jobId:'other-build'}})
+  const cancel = '.project-app-home__status[role=status] button'
+  await wait(() => find(cancel), 'long build cancellation')
+  expect(find(cancel).textContent === (locale === 'en' ? 'Cancel build' : '取消构建'), 'localized cancel')
+  click(cancel)
+  await wait(() => find('[role=alert]')?.textContent.includes('build-cancelled'), 'cancelled build')
+  same(calls('cancelRun'), [{op:'cancelRun',id:'this-build'}], 'specific build only')
+  click('.btn-primary')
+  await shown('installing')
+
+  opening = undefined
+  draw('switching','x','today')
+  await wait(() => opening, 'slow first mount')
+  const openingSession = issued.at(-1)
+  draw('switching','x','reports')
+  draw('switching','x','research')
+  await pause(30)
+  const switchRequests = () => calls('open').filter(c => c.projectId==='switching').map(c => c.navigationId)
+  same(switchRequests(), ['today'], 'no parallel opens')
+  const ticket = calls('open').at(-1).openingId
+  same(calls('openingNavigate').map(c=>[c.openingId,c.navigationId]), [[ticket,'reports'],[ticket,'research']], 'update the pending request')
+  opening()
+  await shown('switching')
+  same(switchRequests(), ['today','research'], 'latest requested column')
+  expect(calls('close',openingSession).length===1 && !calls('ready',openingSession).length,'discard outdated column')
 
   draw('protocol')
   await wait(() => calls('call').some(c=>c.args[0]==='blocked'),'protocol rejection replies')

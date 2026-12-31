@@ -9,12 +9,10 @@ import type { ChatWorkspaceState, WorkspaceProject } from './components/types'
 /** 模板内建的旧版示例项目 id（用于迁移识别）/ Legacy bundled seed project id used for migration heuristics */
 export const LEGACY_SEED_PROJECT_ID = 'project-codex-ui-template'
 
-/** 判断是否仍指向模板仓库路径或旧 seed id / Detect legacy template seed project by id or filesystem path */
+// 旧版内置示例有固定 ID。用户选取的同名目录、子目录也会经过这里，
+// 不能用路径识别示例，否则刚添加的项目及其对话会在读取时被过滤。
 export function isLegacySeedProject(project: Pick<WorkspaceProject, 'id' | 'path'>): boolean {
-  if (isInternalHome(project.id)) return false
-  if (project.id === LEGACY_SEED_PROJECT_ID) return true
-  const normalized = project.path.replace(/\\/g, '/').toLowerCase()
-  return normalized.includes('codex-ui-template')
+  return project.id === LEGACY_SEED_PROJECT_ID
 }
 
 /** 从状态中剔除遗留 seed 项目及其线程 / Remove legacy seed projects (and their threads) from persisted state */

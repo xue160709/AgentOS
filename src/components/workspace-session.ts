@@ -1,4 +1,4 @@
-import { isInternalHome } from '../bot-profiles'
+import { isInternalHome, isPersonalHome } from '../bot-profiles'
 import type { ChatModelPick } from '../claude-chat-types'
 import type { ProjectChatClientEvent, ProjectChatSnapshot, ProjectChatThreadSnapshot, ProjectChatTranscriptItem } from '../project-chat-contract'
 import type {
@@ -282,9 +282,11 @@ export function restoreWorkspaceSessionState<S extends WorkspaceMetadataState>(s
     return { ...state, activeProjectId: '', activeThreadId: '' } as S
   }
 
-  // A private chat can be restored and archived like any other thread, but
-  // its internal working directory does not have a selectable project home.
+  // Personal chat has a composer even with no threads. Keep a real project
+  // selected on upgrade and fall back to the composer after the last removal.
+  const hasProject = state.projects.some(project => !isInternalHome(project.id))
   const projects = state.projects.filter(project => !isInternalHome(project.id) ||
+    (isPersonalHome(project.id) && (!hasProject || project.id === state.activeProjectId)) ||
     (project.id === state.activeProjectId && state.activeThreadId &&
       state.threads.some(thread => thread.projectId === project.id && !thread.archivedAt)))
   const activeProject = projects.find((project) => project.id === state.activeProjectId)
@@ -461,7 +463,7 @@ export class WorkspaceSession {
   }
 
   selectProject<S extends WorkspaceMetadataState>(state: S, projectId: string): S {
-    if (isInternalHome(projectId) || !state.projects.some((project) => project.id === projectId)) return state
+    if ((isInternalHome(projectId) && !isPersonalHome(projectId)) || !state.projects.some((project) => project.id === projectId)) return state
     return withActiveWorkspaceTab({
       ...state,
       activeProjectId: projectId,

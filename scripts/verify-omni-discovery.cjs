@@ -17,7 +17,7 @@ function observePage() {
     search: '[data-testid=web-search-mode-options]', mcp: '[data-testid=global-mcp-settings-page] .mcp-header',
     agent: '#agent-mode-user', 'website-bindings': '#website-list-title', updates: '.settings-page .settings-stack',
   }
-  const headings = { general:'模型与工具', search:'搜索', skills:'常规', agent:'Agent模式', updates:'版本更新', 'website-bindings':'网站连接' }
+  const headings = { general:'模型与工具', search:'联网搜索', skills:'常规', agent:'项目助手', updates:'版本更新', 'website-bindings':'网站连接' }
   const scopeNames = { '全部':'all', '文件':'files', '消息':'messages', '记忆':'memory', '对话':'chats', 'Skills':'skills', '任务':'tasks' }
   const view = () => {
     const category = document.querySelector('[data-settings-category].is-active')?.dataset.settingsCategory

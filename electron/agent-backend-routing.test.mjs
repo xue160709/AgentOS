@@ -162,7 +162,7 @@ test('AC-BACKEND-001 & AC-BACKEND-002: CLI settings persist independently and re
 
     const store = new AgentBackendSettingsStore(tmpDir)
     const initial = store.load()
-    assert.equal(initial.backends.codex.enabled, false)
+    assert.equal(initial.backends.codex.enabled, true)
 
     initial.backends.codex.enabled = true
     initial.backends.codex.executablePath = '/custom/bin/codex'
@@ -228,9 +228,13 @@ test('AC-BACKEND-004 & AC-BACKEND-006: model catalog aggregates enabled CLI back
   assert.equal(rows[0].backendId, 'codex')
   assert.equal(rows[0].anthropicModelId, 'gpt-5.4')
 
-  // No Claude credentials -> defaults to first enabled CLI backend
-  const defaultPick = defaultModelPickForSettings(claudeSettings, cliSettings)
-  assert.deepEqual(defaultPick, { backendId: 'codex', providerId: 'codex', anthropicModel: 'gpt-5.4' })
+  // A removed account must not route a new request to another provider.
+  assert.equal(defaultModelPickForSettings(claudeSettings, cliSettings), undefined)
+  const native = { ...claudeSettings, activeProviderId: '@tool-default' }
+  assert.equal(defaultModelPickForSettings(native, cliSettings), undefined)
+  cliSettings.backends['claude-code'] = { enabled: false }
+  assert.deepEqual(defaultModelPickForSettings(native, cliSettings),
+    { backendId: 'codex', providerId: 'codex', anthropicModel: 'gpt-5.4' })
 
   // Legacy pick without backendId normalizes without breaking equality
   assert.deepEqual(normalizeModelPick({ providerId: 'p1', anthropicModel: 'm1' }), { providerId: 'p1', anthropicModel: 'm1' })
@@ -1333,4 +1337,24 @@ test('工具未就绪时保留下一步，不把设置术语和本机路径放�
       assert.match(notice.message,locale==='en'?/installation.*connection/:/检查安装和连接/)
     }
   }
+})
+
+test('stopping while settings load never starts the next memory or adapter operation', async t => {
+  let resume
+  const blocked = new Promise(resolve => { resume = resolve })
+  const calls = []
+  const h = compactHarness('codex', {}, {
+    resolveAgentModeSettings: () => blocked,
+    memoryIsolated: async () => { calls.push('isolation'); return false },
+    memoryTurn: async () => { calls.push('handoff'); return '' },
+  })
+  t.after(() => h.runner.dispose())
+  const pending = h.submit('stop before context', {projectId:'p'})
+  const cancelling = h.runner.cancel()
+  resume({ enabled:false, todoEnabled:false, mcpServers:[] })
+  await cancelling
+  assert.equal((await pending).type, 'cancelled')
+  assert.deepEqual(h.events.map(event => event.type), ['cancelled'])
+  assert.deepEqual(calls, [])
+  assert.equal(h.adapter.calls.length,0)
 })

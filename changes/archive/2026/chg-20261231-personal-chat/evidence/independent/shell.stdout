@@ -1,0 +1,34 @@
+Isolated evidence: /private/var/folders/q0/kkcvj4p925gcx4ynl13_wptw0000gn/T/first-use-shell-iFDgun
+[home] imported { rollouts: 0, ms: 12 }
+[ClaudeAgentSettingsStore] using settings file /private/var/folders/q0/kkcvj4p925gcx4ynl13_wptw0000gn/T/first-use-shell-iFDgun/profile/claude-agent-settings.json
+PASS cold start, configuration round trip, browse with no model
+[ClaudeAgentSettingsStore] using settings file /private/var/folders/q0/kkcvj4p925gcx4ynl13_wptw0000gn/T/first-use-shell-iFDgun/profile/claude-agent-settings.json
+[runtime-development/ipc] enter { operation: 'open' }
+PASS project rename before/after creation failure, local error and page switch
+[Agent Mode] start { action: 'preview' }
+[Agent Mode] result { action: 'preview', ok: true, status: 'preview', count: 7 }
+[Agent Mode] start { action: 'cancel' }
+[Agent Mode] result { action: 'cancel', ok: true, status: 'canceled', count: 0 }
+[Agent Mode] start { action: 'preview' }
+[Agent Mode] result { action: 'preview', ok: true, status: 'preview', count: 7 }
+[Agent Mode] start { action: 'confirm' }
+[Agent Mode] result { action: 'confirm', ok: true, status: 'applied', count: 7 }
+[Agent Mode] start { action: 'cancel' }
+[Agent Mode] result { action: 'cancel', ok: true, status: 'canceled', count: 0 }
+[Agent Mode] start { action: 'preview' }
+[Agent Mode] result { action: 'preview', ok: true, status: 'preview', count: 7 }
+[Agent Mode] start { action: 'confirm' }
+[Agent Mode] result { action: 'confirm', ok: true, status: 'applied', count: 7 }
+[Agent Mode] start { action: 'cancel' }
+[Agent Mode] result { action: 'cancel', ok: true, status: 'canceled', count: 0 }
+PASS file review, cancel, confirm, undo through production preload and main
+PASS find and open files in their owning project
+[ClaudeAgentSettingsStore] using settings file /private/var/folders/q0/kkcvj4p925gcx4ynl13_wptw0000gn/T/first-use-shell-iFDgun/profile/claude-agent-settings.json
+PASS 20 registered project entries, current project rediscovery, old aliases without execution
+[ClaudeAgentSettingsStore] using settings file /private/var/folders/q0/kkcvj4p925gcx4ynl13_wptw0000gn/T/first-use-shell-iFDgun/profile/claude-agent-settings.json
+PASS controlled runtime replies: permissions, one retry clears error, busy opens the matching task
+[ClaudeAgentSettingsStore] using settings file /private/var/folders/q0/kkcvj4p925gcx4ynl13_wptw0000gn/T/first-use-shell-iFDgun/profile/claude-agent-settings.json
+[composer-drafts] flush { count: 1 }
+PASS legacy file lookup by project, duplicate directory names, local preview text find
+[ClaudeAgentSettingsStore] using settings file /private/var/folders/q0/kkcvj4p925gcx4ynl13_wptw0000gn/T/first-use-shell-iFDgun/profile/claude-agent-settings.json
+PASS legacy draft survives a cold start without a new message or conversation

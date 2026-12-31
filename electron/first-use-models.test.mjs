@@ -21,7 +21,7 @@ Function('require', 'module', 'exports', out.outputFiles[0].text)(createRequire(
 const {
   buildAllModelPickRows, validateModelPick, defaultModelPickForSettings, chatModelSelection, projectModelDraft,
   toolSetupTarget, modelSwitchOptions, effectiveChatPermission, projectCliBackends, validateChatSelection,
-  createDefaultCliAgentBackendSettings, normalizeCliAgentBackendSettings, AgentModeSettingsStore,
+  createDefaultCliAgentBackendSettings, normalizeCliAgentBackendSettings, withCliInstallationStatus, AgentModeSettingsStore,
 } = mod.exports
 const global = { providers: [], activeProviderId: '@tool-default', activeAnthropicModel: '' }
 const codex = { backendId: 'codex', providerId: 'codex', anthropicModel: 'gpt-5.4' }
@@ -35,16 +35,43 @@ function tools(...installed) {
 }
 const rows = (cli, providers = []) => buildAllModelPickRows(providers, {}, '', cli)
 
-test('UX-05 new chats use a usable project default before the global model, never the previous thread', () => {
+test('AC-PERSONAL-006 fresh installations participate in discovery while explicit opt-outs survive', () => {
+  for (const id of ['codex', 'antigravity', 'deepseek-harness', 'claude-code']) {
+    const fresh = normalizeCliAgentBackendSettings({})
+    for (const [tool, row] of Object.entries(fresh.backends)) row.installed = tool === id
+    assert.equal(fresh.backends[id].enabled, true)
+    assert.ok(chatModelSelection(rows(fresh), global, {}).pick)
+    const disabled = normalizeCliAgentBackendSettings({ backends: { [id]: { enabled: false, executablePath: '/my/tool' } } })
+    assert.equal(disabled.backends[id].enabled, false)
+    assert.equal(disabled.backends[id].executablePath, '/my/tool')
+  }
+})
+
+test('AC-PERSONAL-007 several native tools require a choice unless there is an explicit default', () => {
   const cli = tools('codex', 'claude-code')
   const list = rows(cli)
-  assert.deepEqual(chatModelSelection(list, global, {}).pick, codex)
+  assert.equal(chatModelSelection(list, global, {}).pick, undefined)
+  assert.equal(defaultModelPickForSettings(global, cli), undefined)
+  assert.deepEqual(modelSwitchOptions(list, global).map(r => r.backendId), ['codex', 'claude-code'])
+  assert.equal(defaultModelPickForSettings({ ...global, activeProviderId: 'removed' }, cli), undefined)
   assert.deepEqual(chatModelSelection(list, global, { project: claude }).pick, claude)
   assert.deepEqual(chatModelSelection(list, global, { thread: codex, project: claude }).pick, codex)
   assert.deepEqual(chatModelSelection(list, global, { draft: codex, project: claude }).pick, codex)
   assert.deepEqual(chatModelSelection(list, global, { legacy: true, project: claude }), {})
   const seeded = { ...global, activeProviderId: 'default-provider' }
   assert.deepEqual(chatModelSelection(rows(tools('codex')), seeded, {}).pick, codex)
+})
+
+test('AC-PERSONAL-006/007 an unverified account remains selectable without displacing confirmed sign-in', () => {
+  const cli = tools('codex', 'claude-code')
+  cli.backends['claude-code'].nativeAccount = 'unknown'
+  cli.backends.codex.nativeAccount = 'signedIn'
+  assert.deepEqual(chatModelSelection(rows(cli), global, {}).pick, codex)
+  cli.backends.codex.nativeAccount = 'configured'
+  assert.equal(chatModelSelection(rows(cli), global, {}).pick, undefined)
+  assert.equal(modelSwitchOptions(rows(cli)).length, 2)
+  assert.equal(normalizeCliAgentBackendSettings(cli).backends.codex.nativeAccount, undefined)
+  assert.equal(projectCliBackends(cli).backends.codex.nativeAccount, 'configured')
 })
 
 test('UX-05 an unavailable selection has explicit one-click alternatives with the account and model intact', () => {
@@ -133,6 +160,22 @@ test('UX-05 first creation and an unread folder distinguish keep from an explici
   assert.equal(projectModelDraft(path, { path }, { path, pick: undefined }).change, undefined)
 })
 
+test('AC-PERSONAL-009 an invalid location offers repair without publishing the local path', t => {
+  const temp = mkdtempSync(join(tmpdir(), 'agentos-path-'))
+  t.after(() => rmSync(temp, { recursive: true, force: true }))
+  const cli = tools()
+  for (const [id, row] of Object.entries(cli.backends)) row.executablePath = join(temp, 'missing-' + id)
+  cli.backends.codex.enabled = true
+  const inspected = withCliInstallationStatus(cli)
+  const projected = projectCliBackends(inspected)
+  assert.equal(projected.backends.codex.nativeIssue, 'path')
+  assert.equal(projected.backends.codex.installed, false)
+  assert.equal(toolSetupTarget(projected), 'codex')
+  assert.equal(JSON.stringify(projected).includes(temp), false)
+  assert.match(validateChatSelection({ modelPick: codex }, global, inspected), /指定位置/)
+  assert.equal(normalizeCliAgentBackendSettings(inspected).backends.codex.nativeIssue, undefined)
+})
+
 test('UX-06 uninstalled, disabled, signed-out, disconnected and connected tools expose the right next step', () => {
   const cli = tools()
   assert.deepEqual(rows(cli), [])
@@ -140,7 +183,7 @@ test('UX-06 uninstalled, disabled, signed-out, disconnected and connected tools 
   assert.equal(toolSetupTarget(cli), 'codex')
   assert.deepEqual(rows(cli), [])
   cli.backends.codex.enabled = true
-  for (const issue of ['login', 'connection']) {
+  for (const issue of ['login', 'connection', 'executable']) {
     cli.backends.codex.nativeIssue = issue
     assert.deepEqual(rows(cli), [])
     assert.equal(toolSetupTarget(cli), 'codex')

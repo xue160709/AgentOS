@@ -1,0 +1,40 @@
+First use · evidence /private/var/folders/q0/kkcvj4p925gcx4ynl13_wptw0000gn/T/agentos-first-use-journey-otfok5/evidence
+[home] imported { rollouts: 0, ms: 11 }
+[ClaudeAgentSettingsStore] using settings file /private/var/folders/q0/kkcvj4p925gcx4ynl13_wptw0000gn/T/agentos-first-use-journey-otfok5/profile/claude-agent-settings.json
+[composer-drafts] flush { count: 1 }
+✓ empty AC-PERSONAL-008 选择 API Key 进入我的模型，确认 Codex 与 DeepSeek 专用依赖说明，取消安装后恢复草稿
+✓ empty AC-PERSONAL-001 无工具和项目，浏览记忆和资料库后，个人草稿保留
+[ClaudeAgentSettingsStore] using settings file /private/var/folders/q0/kkcvj4p925gcx4ynl13_wptw0000gn/T/agentos-first-use-journey-otfok5/profile/claude-agent-settings.json
+✓ disabled AC-PERSONAL-006/009 启用后仍在原稿，等待发送
+[ClaudeAgentSettingsStore] using settings file /private/var/folders/q0/kkcvj4p925gcx4ynl13_wptw0000gn/T/agentos-first-use-journey-otfok5/profile/claude-agent-settings.json
+✓ login AC-PERSONAL-006/009 登录后仍在原稿，等待发送
+[ClaudeAgentSettingsStore] using settings file /private/var/folders/q0/kkcvj4p925gcx4ynl13_wptw0000gn/T/agentos-first-use-journey-otfok5/profile/claude-agent-settings.json
+✓ bad-path AC-PERSONAL-009 清除失效路径后再次自动检测，保留草稿且不发送
+[ClaudeAgentSettingsStore] using settings file /private/var/folders/q0/kkcvj4p925gcx4ynl13_wptw0000gn/T/agentos-first-use-journey-otfok5/profile/claude-agent-settings.json
+✓ choice AC-PERSONAL-007 两个本地工具可用时，选择只更新草稿，不发送或新建对话
+[ClaudeAgentSettingsStore] using settings file /private/var/folders/q0/kkcvj4p925gcx4ynl13_wptw0000gn/T/agentos-first-use-journey-otfok5/profile/claude-agent-settings.json
+[composer-drafts] flush { count: 1 }
+[composer-drafts] flush { count: 1 }
+✓ personal AC-PERSONAL-002 无项目，唯一工具预选，普通个人消息发出且收到回复
+[ClaudeAgentSettingsStore] using settings file /private/var/folders/q0/kkcvj4p925gcx4ynl13_wptw0000gn/T/agentos-first-use-journey-otfok5/profile/claude-agent-settings.json
+[composer-drafts] flush { count: 1 }
+[composer-drafts] flush { count: 1 }
+✓ resume AC-PERSONAL-002 新进程恢复同一对话、草稿及会话，继续追问
+[ClaudeAgentSettingsStore] using settings file /private/var/folders/q0/kkcvj4p925gcx4ynl13_wptw0000gn/T/agentos-first-use-journey-otfok5/profile/claude-agent-settings.json
+[composer-drafts] flush { count: 1 }
+[composer-drafts] flush { count: 1 }
+[composer-drafts] flush { count: 1 }
+[composer-drafts] flush { count: 1 }
+✓ organize AC-PERSONAL-003 置顶、归档、新建和移除最后项目后回到个人草稿
+[ClaudeAgentSettingsStore] using settings file /private/var/folders/q0/kkcvj4p925gcx4ynl13_wptw0000gn/T/agentos-first-use-journey-otfok5/profile/claude-agent-settings.json
+✓ storage AC-PERSONAL-005 个人存储故障可原处重试，保留历史、草稿和项目入口
+[ClaudeAgentSettingsStore] using settings file /private/var/folders/q0/kkcvj4p925gcx4ynl13_wptw0000gn/T/agentos-first-use-journey-otfok5/profile/claude-agent-settings.json
+✓ personal-again AC-PERSONAL-003/005 清空项目后再开，保留原个人对话
+[ClaudeAgentSettingsStore] using settings file /private/var/folders/q0/kkcvj4p925gcx4ynl13_wptw0000gn/T/agentos-first-use-journey-otfok5/profile/claude-agent-settings.json
+[composer-drafts] flush { count: 1 }
+✓ probe AC-PERSONAL-010 取消不扣用量，确认后只发送一次固定短消息，无草稿或项目内容
+[ClaudeAgentSettingsStore] using settings file /private/var/folders/q0/kkcvj4p925gcx4ynl13_wptw0000gn/T/agentos-first-use-journey-otfok5/profile/claude-agent-settings.json
+✓ cleared AC-PERSONAL-005 清空记录后个人对话仍可用，旧记录和草稿未复活
+[ClaudeAgentSettingsStore] using settings file /private/var/folders/q0/kkcvj4p925gcx4ynl13_wptw0000gn/T/agentos-first-use-journey-otfok5/profile/claude-agent-settings.json
+✓ clean-restart AC-PERSONAL-005 清空后冷启动，个人入口和原工具仍可用，旧对话与草稿为空
+PASS 13 cold starts · /private/var/folders/q0/kkcvj4p925gcx4ynl13_wptw0000gn/T/agentos-first-use-journey-otfok5/evidence/report.json

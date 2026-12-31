@@ -36,39 +36,39 @@ export function AppUpdateSection() {
   const [state, setState] = useState<AppUpdaterState | null>(null)
   const [busy, setBusy] = useState(false)
 
-  const desktopUpdaterReady =
-    typeof window !== 'undefined' &&
-    typeof window.desktop?.getAppUpdaterState === 'function' &&
-    typeof window.desktop?.checkForAppUpdates === 'function'
-  const updaterAvailable = desktopUpdaterReady && state?.updatesSupported === true
+  const [failed, setFailed] = useState(false)
+  const [reload, setReload] = useState(0)
+  const desktop = window.desktop
+  const updaterAvailable = !!desktop?.checkForAppUpdates && state?.updatesSupported === true
 
   const applyState = useCallback((next: AppUpdaterState) => {
     setState(next)
+    setFailed(false)
   }, [])
 
   useEffect(() => {
-    if (!desktopUpdaterReady) return
-    const unsubscribe = window.desktop?.onAppUpdaterState?.((next) => {
+    if (!desktop?.getAppUpdaterState) return
+    let pending = true
+    const unsubscribe = desktop.onAppUpdaterState?.(next => {
+      pending = false
       applyState(next)
     })
+    setFailed(false)
+    void desktop.getAppUpdaterState().then(next => {
+      if (pending) applyState(next)
+    }).catch(() => { if (pending) setFailed(true) })
     return () => {
+      pending = false
       unsubscribe?.()
     }
-  }, [applyState, desktopUpdaterReady])
-
-  useEffect(() => {
-    if (!desktopUpdaterReady) return
-    let cancelled = false
-    void window.desktop?.getAppUpdaterState?.().then((next) => {
-      if (!cancelled) applyState(next)
-    })
-    return () => {
-      cancelled = true
-    }
-  }, [applyState, desktopUpdaterReady])
+  }, [applyState, desktop, reload])
 
   const statusText = useMemo(() => {
+    if (failed) return t('settings.general.updateReadError')
+    if (!desktop?.getAppUpdaterState) return t('settings.general.updateDevHint')
     if (!state) return t('settings.general.updateLoading')
+    if (!updaterAvailable) return t('settings.general.updateDevHint')
+    if (state.phase === 'downloaded' && !desktop.quitAndInstallAppUpdate) return t('settings.general.updateInstallUnavailable')
     switch (state.phase) {
       case 'checking':
         return t('settings.general.updateChecking')
@@ -85,7 +85,7 @@ export function AppUpdateSection() {
       default:
         return t('settings.general.updateIdle')
     }
-  }, [state, t])
+  }, [desktop, failed, state, t, updaterAvailable])
 
   const onCheck = useCallback(async () => {
     if (!window.desktop?.checkForAppUpdates) return
@@ -93,6 +93,8 @@ export function AppUpdateSection() {
     try {
       const next = await window.desktop.checkForAppUpdates()
       applyState(next)
+    } catch {
+      setFailed(true)
     } finally {
       setBusy(false)
     }
@@ -104,13 +106,15 @@ export function AppUpdateSection() {
     try {
       const next = await window.desktop.downloadAppUpdate()
       applyState(next)
+    } catch {
+      setFailed(true)
     } finally {
       setBusy(false)
     }
   }, [applyState])
 
   const onInstall = useCallback(() => {
-    void window.desktop?.quitAndInstallAppUpdate?.()
+    void window.desktop?.quitAndInstallAppUpdate?.().catch(() => setFailed(true))
   }, [])
 
   const progressPercent = getProgressPercent(state?.percent)
@@ -131,11 +135,11 @@ export function AppUpdateSection() {
   ].filter(Boolean)
   const showProgress = updaterAvailable && state?.phase === 'downloading'
 
-  const showDownload = updaterAvailable && state?.phase === 'error' && Boolean(state.availableVersion)
-  const showInstall = updaterAvailable && state?.phase === 'downloaded'
+  const showDownload = updaterAvailable && !!desktop?.downloadAppUpdate && state?.phase === 'error' && Boolean(state.availableVersion)
+  const showInstall = updaterAvailable && !!desktop?.quitAndInstallAppUpdate && state?.phase === 'downloaded'
   const showCheck =
     updaterAvailable &&
-    !showInstall &&
+    state?.phase !== 'downloaded' &&
     !showDownload &&
     state?.phase !== 'checking' &&
     state?.phase !== 'downloading' &&
@@ -143,7 +147,7 @@ export function AppUpdateSection() {
   const hasUpdateAction = showCheck || showDownload || showInstall
 
   const currentVersion = state?.currentVersion ?? '—'
-  const statusTone =
+  const statusTone = failed ? 'is-error' : !updaterAvailable ? 'is-idle' :
     state?.phase === 'downloaded'
       ? 'is-ready'
       : state?.phase === 'error'
@@ -156,21 +160,20 @@ export function AppUpdateSection() {
 
   return (
     <section className="settings-section" aria-labelledby="settings-section-update-heading">
-      <h2 id="settings-section-update-heading" className="settings-section-heading">
-        {t('settings.general.updateHeading')}
-      </h2>
-      <p className="settings-section-caption">{t('settings.general.updateCaption')}</p>
+      <h2 id="settings-section-update-heading" className="sr-only">{t('settings.general.updateHeading')}</h2>
+      {updaterAvailable && <p className="settings-section-caption">{t('settings.general.updateCaption')}</p>}
       <div className="settings-update-panel">
         <div className="settings-update-overview">
           <div className="settings-update-version-block">
             <p className="settings-update-kicker">{t('settings.general.updateCurrentVersion')}</p>
             <p className="settings-update-version">{currentVersion}</p>
-            {!updaterAvailable ? <p className="settings-update-dev-hint">{t('settings.general.updateDevHint')}</p> : null}
           </div>
           <div className={`settings-update-status ${statusTone}`} role="status" aria-live="polite">
             <span className="settings-update-status-dot" aria-hidden="true" />
             <div className="settings-update-status-content">
               <p>{statusText}</p>
+              {failed && !state && <button type="button" className="btn btn-ghost btn-compact"
+                data-mm-label={t('settings.autoSave.retry')} onClick={() => setReload(n => n + 1)}>{t('settings.autoSave.retry')}</button>}
               {showProgress ? (
                 <div
                   className="settings-update-progress"

@@ -1,4 +1,6 @@
+import { useWorkspaceVoice, voicePlan } from '../multimodal/workspace-voice'
 import { useEffect, useRef, useState } from 'react'
+import { writeClipboardText } from './chat/clipboard'
 import { browserUrl } from '../side-tools'
 import { useI18n } from '../i18n/i18n'
 import { IconInline } from '../icon-inline'
@@ -10,6 +12,8 @@ export function SideBrowser({ partition, title, initialUrl='' }: { partition: st
   const [src, setSrc] = useState(initialUrl)
   const [error, fail] = useState('')
   const [history, setHistory] = useState({ back: false, forward: false })
+  const host = useRef<HTMLDivElement>(null)
+  const load = useRef({ completed: 0, failed: 0, navigated: 0 })
   const web = useRef<Electron.WebviewTag | null>(null)
   const heading = useRef(title)
   heading.current = title
@@ -19,21 +23,25 @@ export function SideBrowser({ partition, title, initialUrl='' }: { partition: st
     const view = web.current
     if (!view) return
     const navigate = () => {
+      load.current.navigated++
       setAddress(view.getURL())
       setHistory({ back: view.canGoBack(), forward: view.canGoForward() })
       if (view.getURL()) heading.current(view.getTitle() || new URL(view.getURL()).hostname)
     }
     const updateTitle = () => heading.current(view.getTitle() || view.getURL())
     const failed = (e: Electron.DidFailLoadEvent) => {
-      if (e.isMainFrame && e.errorCode !== -3) fail(unavailable)
+      if (e.isMainFrame && e.errorCode !== -3) { load.current.failed++; fail(unavailable) }
     }
     const reset = () => fail('')
+    const completed = () => { load.current.completed++ }
+    view.addEventListener('did-finish-load', completed)
     view.addEventListener('did-start-loading', reset)
     view.addEventListener('did-fail-load', failed)
     view.addEventListener('did-navigate', navigate)
     view.addEventListener('did-navigate-in-page', navigate)
     view.addEventListener('page-title-updated', updateTitle)
     return () => {
+      view.removeEventListener('did-finish-load', completed)
       view.removeEventListener('did-start-loading', reset)
       view.removeEventListener('did-fail-load', failed)
       view.removeEventListener('did-navigate', navigate)
@@ -41,17 +49,46 @@ export function SideBrowser({ partition, title, initialUrl='' }: { partition: st
       view.removeEventListener('page-title-updated', updateTitle)
     }
   }, [src, unavailable])
+  const visit = (url: string) => {
+    fail('')
+    setAddress(url)
+    if (web.current) void web.current.loadURL(url).catch(() => fail(unavailable))
+    else setSrc(url)
+  }
+  const navigation = (key: string, run: () => void, back = false, label?: string) =>
+    voicePlan([partition, src, address, key], async ({ wait }) => {
+      const { completed, navigated, failed } = load.current
+      run()
+      await wait(() => load.current.failed !== failed || load.current.completed > completed ||
+        (back && load.current.navigated > navigated), 6500)
+      return load.current.failed === failed && (load.current.completed > completed || (back && load.current.navigated > navigated))
+    }, label)
+  useWorkspaceVoice([partition, address, src, history, error], {
+    browseSide: ([target]) => {
+      const url = browserUrl(target)
+      if (!url || new URL(url).origin === location.origin) return
+      return navigation(url, () => visit(url), false, url)
+    },
+    copyBrowserUrl: () => {
+      const view = web.current
+      if (!view || !src || error || !load.current.completed || view.isLoading()) return
+      const url = browserUrl(view.getURL())
+      if (!url || url !== address || url !== view.getURL()) return
+      return voicePlan([partition, url, load.current.navigated, load.current.completed],
+        () => view === web.current && !view.isLoading() && view.getURL() === url && writeClipboardText(url),
+        new URL(url).host)
+    },
+    browserBack: () => history.back && web.current && navigation('back', () => web.current?.goBack(), true),
+    browserReload: () => !!src && web.current && navigation('reload', () => web.current?.reload()),
+  }, host)
   return (
-    <div className="side-browser">
+    <div className="side-browser" ref={host}>
       <form
         onSubmit={(event) => {
           event.preventDefault()
           const url = browserUrl(address)
           if (!url || new URL(url).origin === location.origin) return fail(invalid)
-          fail('')
-          setAddress(url)
-          if (web.current) void web.current.loadURL(url).catch(() => fail(unavailable))
-          else setSrc(url)
+          visit(url)
         }}
       >
         <button

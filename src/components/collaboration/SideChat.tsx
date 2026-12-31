@@ -1,3 +1,4 @@
+import { useVoiceState, useWorkspaceVoice, voiceEdit } from '../../multimodal/workspace-voice'
 import { useState, useEffect, useRef, type ReactNode } from 'react'
 import { backendDisplayName, modelRowForPick } from '../../model-pick'
 import type { Aside } from '../../collaboration'
@@ -38,6 +39,16 @@ export function SideChat({
   useEffect(() => {
     if (stick.current && scroll.current) scroll.current.scrollTop = scroll.current.scrollHeight
   }, [last?.answer, turns.length])
+  const restore = (turn: Aside['turns'][number]) => {
+    patch({ question: turn.question, quote: turn.quote ?? '' })
+    editor.current?.focus()
+  }
+  const draft = useVoiceState(fields)
+  useWorkspaceVoice(!running && !pending && !fields.question && !fields.quote && last && [threadId, last.id, last.state], {
+    restoreAside: () => last && (last.state === 'failed' || last.state === 'stopped') && !!last.quote &&
+      voiceEdit([last.id, last.question, last.quote], () => restore(last),
+        () => draft.current.question === last.question && draft.current.quote === last.quote),
+  }, editor)
   const ask = async () => {
     if (!pick || !ready || running || !fields.question.trim()) return
     stick.current = true
@@ -111,10 +122,7 @@ export function SideChat({
                 {label(t.reason ?? t.state)}{' '}
                 <button
                   data-mm-label={label('retry')}
-                  onClick={() => {
-                    patch({ question: t.question, quote: t.quote ?? '' })
-                    editor.current?.focus()
-                  }}
+                  onClick={() => restore(t)}
                 >
                   {label('retry')}
                 </button>

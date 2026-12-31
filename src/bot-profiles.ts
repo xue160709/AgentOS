@@ -62,7 +62,9 @@ export const BOT_CHANNEL = 'agentos:bot-profiles'
 export const GROUP_HOME_PREFIX = 'group-home:'
 export function groupHomeId(id:string) { return GROUP_HOME_PREFIX + id }
 export function isGroupHome(projectId?:string) { return !!projectId?.startsWith(GROUP_HOME_PREFIX) }
-export function isInternalHome(projectId?:string) { return isGroupHome(projectId) || isBotHome(projectId) }
+export const PERSONAL_HOME_ID = 'personal-home:default'
+export function isPersonalHome(projectId?: string) { return projectId === PERSONAL_HOME_ID }
+export function isInternalHome(projectId?:string) { return isPersonalHome(projectId) || isGroupHome(projectId) || isBotHome(projectId) }
 export const BOT_HOME_PREFIX = 'bot-home:'
 export function botHomeId(id: string) { return BOT_HOME_PREFIX + id }
 export function isBotHome(projectId?: string) { return !!projectId?.startsWith(BOT_HOME_PREFIX) }

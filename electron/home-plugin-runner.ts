@@ -115,7 +115,10 @@ export async function runProjectHomePlugin(rootPath: string, options: HomePlugin
       return { ok: false, rootPath: resolvedRootPath, pluginPath: pluginRootPath, message: '当前项目路径不是文件夹' }
     }
 
-    const builtinCards = await runBuiltInHomePluginCards(resolvedRootPath, options)
+    // 精确匹配已发现的卡片，不用语音参数拼路径，也不为单卡运行其它提取器。
+    const slug = options.onlySlug
+    const builtinCards = slug === undefined || slug === TODO_HOME_PLUGIN_SLUG
+      ? await runBuiltInHomePluginCards(resolvedRootPath, options) : []
 
     if (!(await exists(pluginRootPath))) {
       clearPluginHashCache(resolvedRootPath)
@@ -143,7 +146,7 @@ export async function runProjectHomePlugin(rootPath: string, options: HomePlugin
     }
 
     const order = await readHomePluginOrder(pluginRootPath)
-    const plugins = sortPlugins(discovered, order)
+    const plugins = sortPlugins(discovered, order).filter(item => slug === undefined || item.slug === slug)
     const runItems = [
       ...builtinCards,
       ...(await Promise.all(plugins.map((plugin) => runHomePluginCard(resolvedRootPath, plugin, options)))),

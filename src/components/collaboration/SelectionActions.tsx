@@ -1,9 +1,10 @@
+import { useWorkspaceVoice, voiceEdit } from '../../multimodal/workspace-voice'
 import { useEffect, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { useLabels } from './labels'
 import { sideChatAliases } from '../sidebar-navigation'
 
-export function SelectionActions({ open }: { open: (tab: 'btw' | 'team', text: string) => void }) {
+export function SelectionActions({ open }: { open: (tab: 'btw' | 'team', text: string, asTeamGoal?: boolean) => void }) {
   const [selection, set] = useState<{ text: string; left: number; top: number }>()
   const label = useLabels()
   useEffect(() => {
@@ -38,6 +39,17 @@ export function SelectionActions({ open }: { open: (tab: 'btw' | 'team', text: s
       window.removeEventListener('keydown', onKey)
     }
   }, [])
+  const useSelection = (tab: 'btw' | 'team', text: string, asGoal?: boolean) => {
+    open(tab, text, asGoal)
+    window.getSelection()?.removeAllRanges()
+    set(undefined)
+  }
+  useWorkspaceVoice(selection?.text, {
+    selectionGoal: () => selection && selection.text.length <= 6000 && window.getSelection()?.toString().trim() === selection.text &&
+      voiceEdit(selection.text, () => useSelection('team', selection.text, true), () =>
+        !!document.querySelector('[data-testid=mode-team][aria-pressed=true]') &&
+        document.querySelector<HTMLTextAreaElement>('[data-testid=discussion-goal]')?.value === selection.text),
+  }, '.discussion-selection')
   if (!selection) return null
   return createPortal(
     <div
@@ -54,11 +66,7 @@ export function SelectionActions({ open }: { open: (tab: 'btw' | 'team', text: s
           key={tab}
           type="button"
           data-testid={'selection-' + tab}
-          onClick={() => {
-            open(tab, selection.text)
-            window.getSelection()?.removeAllRanges()
-            set(undefined)
-          }}
+          onClick={() => useSelection(tab, selection.text)}
         >
           {label(tab === 'btw' ? 'btw' : 'teamTab')}
         </button>

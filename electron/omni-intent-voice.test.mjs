@@ -569,9 +569,9 @@ test('Settings, search, transcript, and utility controls expose explicit Omni-sa
     assert.match(source, /data-mm-label|SemanticButton|useSemanticNodeRef|useInteractionObject|MultimodalGroup/)
   }
 
-  for (const sensitiveSource of [appShell, modelSettings]) {
-    assert.match(sensitiveSource, /data-mm-sensitive="true"/)
-  }
+  const modelAccountForm = read('src/components/setting/ModelAccountForm.tsx')
+  assert.match(modelAccountForm, /<input id="new-model-key"[^>]*data-mm-sensitive="true"/)
+  assert.match(modelSettings, /data-testid=\{.web-search-key-pool-input-[^>]*data-mm-sensitive="true"/)
   assert.match(searchModal, /data-mm-exposure="value"/)
   assert.match(projectSkills, /data-mm-exposure="value"/)
   assert.match(transcript, /data-mm-exposure="value"/)

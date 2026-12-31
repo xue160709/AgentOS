@@ -1,0 +1,12 @@
+{
+  "id": "mcp",
+  "count": 2,
+  "cancel": [
+    "#settings/mcp",
+    "工具连接 (MCP)\n\n先选择或新增一个项目，再为它连接文档、笔记等外部工具。普通聊天可以跳过这一步。\n\n新增项目"
+  ],
+  "result": [
+    "#settings/mcp",
+    "MCP 工具连接\n\n为「读书会」连接外部工具，让 AI 查文档、读笔记。添加时可选择哪些项目能使用。\n\n添加工具\n推荐工具\n\n第一次使用？选一个免登录工具，连接后可以直接试用。\n\nMicrosoft Learn\n查找 Windows 和 Office 的官方使用指南\n免登录\n连接\nDeep"
+  ]
+}

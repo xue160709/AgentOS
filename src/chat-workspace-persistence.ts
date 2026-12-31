@@ -3,7 +3,7 @@
  * Dual-write chat workspace state (localStorage + Electron) with normalization helpers.
  */
 
-import { isBotHome, isInternalHome, normalizeBotRef, withoutSessionSecrets, type BotBinding } from './bot-profiles'
+import { isBotHome, isInternalHome, isPersonalHome, PERSONAL_HOME_ID, normalizeBotRef, withoutSessionSecrets, type BotBinding } from './bot-profiles'
 import { normalizeProjectSpace } from './project-app/contract'
 import { publicGroup } from './group-chat'
 import { normalizeThreadLinks } from './thread-family'
@@ -111,15 +111,68 @@ function hasBotData(state: ChatWorkspaceState): boolean {
   return state.projects.some(project => isInternalHome(project.id)) || state.threads.some(isBotThread)
 }
 
+// Only store a navigation hint. The transcript and native session are owned by Main.
+const personalLocation = CHAT_WORKSPACE_STORAGE_KEY + ':personal-location'
+export function rememberPersonalSelection(projectId: string, threadId: string) {
+  try {
+    if (isPersonalHome(projectId)) localStorage.setItem(personalLocation, threadId)
+    else localStorage.removeItem(personalLocation)
+  } catch { /* Navigation can still work with storage disabled. */ }
+}
+
+export async function loadMainChatWorkspace(): Promise<ChatWorkspaceState> {
+  // Finish the legacy import first. An empty Main snapshot with a new private
+  // home would otherwise win over an older renderer's only copy of a project.
+  const { state: loaded, ready } = await readChatWorkspace()
+  const desktop = typeof window === 'undefined' ? undefined : window.desktop
+  if (!ready || !desktop?.preparePersonalChat || desktop.legacyChat || !window.projectChat) {
+    return withoutPersonalHome(loaded)
+  }
+  try {
+    const raw = await withDeadline(desktop.preparePersonalChat(), WORKSPACE_LOAD_DEADLINE_MS)
+    if (raw && raw.projects.some(p => isPersonalHome(p.id)) &&
+        loaded.projects.every(p => raw.projects.some(current => current.id === p.id))) {
+      const state = normalizeChatWorkspaceState(raw)
+      const missing = new Set(loaded.projects.filter(p => p.pathMissing).map(p => p.path))
+      state.projects = state.projects.map(p => !isInternalHome(p.id) && missing.has(p.path) ? { ...p, pathMissing: true } : p)
+      let last: string | null = null
+      try { last = localStorage.getItem(personalLocation) } catch { /* optional */ }
+      if (last === '' || (last && state.threads.some(t => t.id === last && isPersonalHome(t.projectId) && !t.archivedAt))) {
+        return { ...state, activeProjectId: PERSONAL_HOME_ID, activeThreadId: last, activeWorkspaceTabId: '', activeLocalAppTabId: '' }
+      }
+      return state
+    }
+  } catch { /* Leave normal projects available and offer a retry in the shell. */ }
+  return withoutPersonalHome(loaded)
+}
+
+function withoutPersonalHome(state: ChatWorkspaceState): ChatWorkspaceState {
+  if (!state.projects.some(p => isPersonalHome(p.id))) return state
+  return restoreWorkspaceSessionState({
+    ...state, projects: state.projects.filter(p => !isPersonalHome(p.id)),
+    threads: state.threads.filter(t => !isPersonalHome(t.projectId)),
+  })
+}
+
 /** 合并 Electron 与本地缓存加载工作区 / Load workspace preferring Electron then local fallback */
 export async function loadChatWorkspaceState(): Promise<ChatWorkspaceState> {
+  return (await readChatWorkspace()).state
+}
+
+async function seedMainWorkspace(state: ChatWorkspaceState): Promise<boolean> {
+  if (!window.desktop?.saveChatWorkspace) return false
+  const saved = await withDeadline(window.desktop.saveChatWorkspace(state), WORKSPACE_LOAD_DEADLINE_MS)
+  return !!saved && state.projects.every(p => saved.projects.some(current => current.id === p.id))
+}
+
+async function readChatWorkspace(): Promise<{ state: ChatWorkspaceState; ready: boolean }> {
   const fromLocal = loadChatWorkspaceFromLocalStorage()
 
   if (typeof window !== 'undefined' && window.desktop?.getChatWorkspace) {
     try {
       const raw = await withDeadline(window.desktop.getChatWorkspace(), WORKSPACE_LOAD_DEADLINE_MS)
       if (raw === undefined) {
-        return finalizeChatWorkspaceState(fromLocal?.state ?? createDefaultChatWorkspaceState())
+        return { state: await finalizeChatWorkspaceState(fromLocal?.state ?? createDefaultChatWorkspaceState(), false), ready: false }
       }
       if (raw != null) {
         const desktop = createChatWorkspaceSnapshot(raw, 'desktop-mirror')
@@ -127,11 +180,9 @@ export async function loadChatWorkspaceState(): Promise<ChatWorkspaceState> {
         // project. Only Main can restore these identities and session handles.
         const selected = hasBotData(desktop.state) || (fromLocal && hasBotData(fromLocal.state))
           ? desktop : resolveChatWorkspaceSnapshot([desktop, fromLocal])
-        const finalized = await finalizeChatWorkspaceState(selected?.state ?? normalizeChatWorkspaceState(raw))
-        if (selected === fromLocal && window.desktop.saveChatWorkspace) {
-          await withDeadline(window.desktop.saveChatWorkspace(finalized), WORKSPACE_LOAD_DEADLINE_MS)
-        }
-        return finalized
+        const importLocal = !!fromLocal && selected === fromLocal
+        const state = await finalizeChatWorkspaceState(selected?.state ?? normalizeChatWorkspaceState(raw), !importLocal)
+        return { state, ready: !importLocal || await seedMainWorkspace(state) }
       }
       // Main has no durable workspace yet (first launch). It is the only writer
       // for project commands, so seed it now or every `project.create` is
@@ -141,28 +192,25 @@ export async function loadChatWorkspaceState(): Promise<ChatWorkspaceState> {
         ...seed,
         projects: seed.projects.filter(project => !isInternalHome(project.id)),
         threads: seed.threads.filter(thread => !isBotThread(thread)),
-      } : seed)
-      if (window.desktop.saveChatWorkspace) {
-        await withDeadline(window.desktop.saveChatWorkspace(finalized), WORKSPACE_LOAD_DEADLINE_MS)
-      }
-      return finalized
+      } : seed, false)
+      return { state: finalized, ready: await seedMainWorkspace(finalized) }
     } catch {
-      /* ignore */
+      // Do not prepare the personal home or write a fallback over a failed import.
     }
   }
 
-  return finalizeChatWorkspaceState(fromLocal?.state ?? createDefaultChatWorkspaceState())
+  return { state: await finalizeChatWorkspaceState(fromLocal?.state ?? createDefaultChatWorkspaceState(), false), ready: false }
 }
 
 /** 迁移旧种子项目、校验路径并修正活动项目 / Migrate legacy seeds, validate paths, fix active project */
-export async function finalizeChatWorkspaceState(state: ChatWorkspaceState): Promise<ChatWorkspaceState> {
+export async function finalizeChatWorkspaceState(state: ChatWorkspaceState, persist = true): Promise<ChatWorkspaceState> {
   let next = migrateLegacySeedProjects(state)
   next = await annotateProjectPathAvailability(next)
   next = restoreWorkspaceSessionState(next)
 
   const changed =
     JSON.stringify(stripRuntimeProjectFields(next)) !== JSON.stringify(stripRuntimeProjectFields(state))
-  if (changed && typeof window !== 'undefined' && window.desktop?.saveChatWorkspace) {
+  if (persist && changed && typeof window !== 'undefined' && window.desktop?.saveChatWorkspace) {
     try {
       next = withNextWorkspaceRevision(next, workspaceRevisionOf(state))
       await withDeadline(window.desktop.saveChatWorkspace(next), WORKSPACE_LOAD_DEADLINE_MS)
@@ -317,7 +365,6 @@ function normalizeSidebarPrefs(value: unknown, projectIds: Set<string>): Workspa
   }
 
   return { collapsed, collapsedProjectIds, projectOrderIds,
-    ...(raw.projectsCleared === true ? { projectsCleared: true } : {}),
   }
 }
 

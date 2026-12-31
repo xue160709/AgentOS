@@ -1,3 +1,5 @@
+import { useRef } from 'react'
+import { useWorkspaceVoice, voiceEdit, voiceVisible } from '../../multimodal/workspace-voice'
 import { backendDisplayName } from '../../model-pick'
 import type { Discussion } from '../../collaboration'
 import type { Send } from './fields'
@@ -29,8 +31,26 @@ export function RecordView({
   const name = (id: string) => people.find((p) => p.threadId === id)?.title ?? '—'
   const conclusion = d.lines.find((l) => l.kind === 'summary')
   const action = d.state === 'decision' ? [...d.lines].reverse().find((l) => l.kind === 'review') : undefined
+  const card = useRef<HTMLDetailsElement>(null)
+  useWorkspaceVoice([threadId, d.id, d.state, d.lines.length], {
+    appendConclusion: () => {
+      if (!card.current?.open || !conclusion?.text.trim()) return
+      const input = document.querySelector<HTMLTextAreaElement>('textarea.chat-input')
+      if (!input || !voiceVisible(input) || input.disabled || input.readOnly) return
+      const before = input.value
+      const expected = before + (before.trim() && !before.endsWith('\n') ? '\n' : '') + conclusion.text.trim()
+      return voiceEdit([d.id, before, conclusion.text], () => insert(conclusion.text), () => input.value === expected)
+    },
+    resumeDiscussion: () => {
+      if (!card.current?.open || d.mode === 'mail' || d.state === 'running' || threadId !== d.owner.threadId) return
+      const expected = (d.lines[0].text + '\n\n' + d.lines[d.lines.length - 1].text + '\n').slice(0, 5000)
+      return voiceEdit([d.id, expected, d.peers], revise, () =>
+        document.querySelector<HTMLTextAreaElement>('[data-testid=discussion-goal]')?.value === expected &&
+        d.peers.every((peer, i) => document.querySelectorAll<HTMLSelectElement>('[data-testid=target-thread]')[i]?.value === peer.threadId))
+    },
+  }, card)
   return (
-    <details className="discussion-card" open={expanded} data-testid="discussion-record">
+    <details ref={card} className="discussion-card" open={expanded} data-testid="discussion-record">
       <summary data-mm-label={label(d.mode)}>
         <small>
           {label(d.mode)} · {label(d.state)}

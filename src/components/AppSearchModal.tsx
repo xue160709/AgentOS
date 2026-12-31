@@ -2,6 +2,7 @@
  * App-level search modal for project files, message history, chats, tasks, and skills.
  */
 
+import { one, sameName, useVoiceState, useWorkspaceVoice, voiceEdit, voiceNumber, voicePlan } from '../multimodal/workspace-voice'
 import {
   useEffect,
   useMemo,
@@ -58,7 +59,7 @@ type AppSearchModalProps = {
   onInsertKnowledgeContext: (item: AgentKnowledgeSearchItem) => void
   onSelectMessage: (threadId: string, itemId?: string) => void
   onSelectThread: (threadId: string) => void
-  onOpenRuntimeDevelopmentThread?: (threadId: string) => void
+  onOpenRuntimeDevelopmentThread?: (threadId: string) => Promise<boolean>
   onOpenProjectInterface?: () => void
   onOpenSideChat?: () => void
 }
@@ -519,7 +520,7 @@ export function AppSearchModal({
     }
     if (hit.kind === 'message') {
       if (hit.message.metadata.scopeKind === 'runtime-development') {
-        onOpenRuntimeDevelopmentThread?.(hit.message.threadId)
+        void onOpenRuntimeDevelopmentThread?.(hit.message.threadId)?.catch(() => false)
         onClose()
         return
       }
@@ -607,6 +608,62 @@ export function AppSearchModal({
       selectHit(activeHit)
     }
   }
+
+  const pickSearchFile = () => {
+    setFindRequest({ term: trimmedQuery, from: scope, folders: [] })
+    setScope('files')
+    setQuery('')
+    inputRef.current?.focus()
+  }
+  const searchView = useVoiceState({ scope, query, projectScope, includeArchived, findRequest, directory,
+    recentFilter, fileRetry, visibleFiles, fileError, fileLoading, messageLoading, knowledgeLoading })
+  const sameQuery = (term?: string) => !term || term === trimmedQuery
+  useWorkspaceVoice([scope, trimmedQuery, targetProjectKey, recentFilter, includeArchived, directory, findRequest?.term,
+    flatHits.map(hit => [hit.id, hit.path])], {
+    allProjects: ([term]) => memorySource === 'project' && sameQuery(term) &&
+      voiceEdit([scope, trimmedQuery], () => {
+        if (findRequest && directory) setFindRequest({ ...findRequest, folders: [] })
+        setProjectScope('all')
+      }, () => searchView.current.projectScope === 'all' && !searchView.current.directory && searchView.current.query === query),
+    includeArchived: ([term, taskRecord]) => memorySource !== 'bot' && (!taskRecord || scope === 'tasks') && sameQuery(term) &&
+      voiceEdit([scope, trimmedQuery], () => setIncludeArchived(true), () => searchView.current.includeArchived && searchView.current.query === query),
+    recentTasks: ([days, term]) => {
+      const n = voiceNumber(days)
+      const range = n === 7 ? '7d' : n === 30 ? '30d' : undefined
+      if (!range || findRequest) return
+      return voiceEdit([range, term], () => { setScope('tasks'); setQuery(term); setRecentFilter(range) },
+        () => searchView.current.scope === 'tasks' && searchView.current.query === term && searchView.current.recentFilter === range)
+    },
+    searchHit: ([n]) => {
+      const hit = flatHits[voiceNumber(n) - 1]
+      if (messageLoading || !hit || hit.kind !== 'message' || !hit.message.itemId || hit.message.metadata.scopeKind === 'runtime-development') return
+      const itemId = hit.message.itemId
+      return voiceEdit([hit.id, hit.message.threadId, itemId], () => selectHit(hit), () =>
+        Array.from(document.querySelectorAll<HTMLElement>('.is-search-highlight')).some(node => node.dataset.transcriptItemId === itemId))
+    },
+    searchDev: ([name]) => {
+      if (messageLoading || !onOpenRuntimeDevelopmentThread) return
+      const hit = one(flatHits, h => h.kind === 'message' && h.message.metadata.scopeKind === 'runtime-development' && sameName(h.title, name))
+      if (hit?.kind !== 'message') return
+      return voicePlan([hit.id, hit.message.threadId], async () => {
+        const ok = await onOpenRuntimeDevelopmentThread(hit.message.threadId)
+        if (ok) onClose()
+        return ok
+      }, hit.title)
+    },
+    pickSearchFile: ([term]) => fileScope && !findRequest && sameQuery(term) && voiceEdit(term, pickSearchFile,
+      () => searchView.current.findRequest?.term === term && searchView.current.query === '' && !searchView.current.fileLoading),
+    pickDirectory: ([name]) => {
+      if (!findRequest || fileLoading) return
+      const hit = one(flatHits, h => h.kind === 'directory' && (sameName(h.file.label, name) || sameName(h.file.relativePath, name)))
+      if (hit?.kind !== 'directory') return
+      return voiceEdit(hit.id, () => selectHit(hit), () => searchView.current.directory !== directory &&
+        searchView.current.findRequest?.term === findRequest.term && !searchView.current.fileLoading)
+    },
+    repeatSearch: ([term]) => fileScope && !fileLoading && sameQuery(term) && voiceEdit(fileRequestKey,
+      () => setFileRetry(n => n + 1), () => searchView.current.fileRetry > fileRetry && !!searchView.current.visibleFiles &&
+        !searchView.current.fileError && searchView.current.query === query && searchView.current.projectScope === projectScope),
+  }, inputRef)
 
   let runningIndex = 0
 
@@ -740,12 +797,7 @@ export function AppSearchModal({
               ) : (
                 <>
                   <span>{t('search.fileLimits')}</span>
-                  <button type="button" className="btn btn-ghost" data-mm-label={t('search.findInFile')} onClick={() => {
-                    setFindRequest({ term: trimmedQuery, from: scope, folders: [] })
-                    setScope('files')
-                    setQuery('')
-                    inputRef.current?.focus()
-                  }}>{t('search.findInFile')}</button>
+                  <button type="button" className="btn btn-ghost" data-mm-label={t('search.findInFile')} onClick={pickSearchFile}>{t('search.findInFile')}</button>
                 </>
               )}
             </div>

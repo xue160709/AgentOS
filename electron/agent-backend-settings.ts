@@ -40,24 +40,24 @@ export function createDefaultCliAgentBackendSettings(): CliAgentBackendSettings 
   return {
     version: 1,
     backends: {
-      // 沿用旧用户的启用偏好。没有本机程序时安装态独立拦截。
+      // 未配置的工具可在本机发现后使用。显式停用由 normalize 保留，安装和账号状态独立检查。
       'claude-code': { enabled: true, executablePath: '', defaultModel: 'sonnet', models: ['sonnet', 'opus', 'haiku'] },
       codex: {
-        enabled: false,
+        enabled: true,
         executablePath: '',
         defaultModel: 'gpt-5.4',
         models: ['gpt-5.4', 'gpt-5.3-codex', 'o3'],
         extraArgs: [],
       },
       antigravity: {
-        enabled: false,
+        enabled: true,
         executablePath: '',
         defaultModel: 'gemini-4-neon-high',
         models: ['gemini-4-neon-high', 'gemini-4-carbon-medium'],
         extraArgs: [],
       },
       'deepseek-harness': {
-        enabled: false,
+        enabled: true,
         executablePath: '',
         defaultModel: 'deepseek-flash',
         models: ['deepseek-flash', 'deepseek-v4-pro'],
@@ -66,6 +66,14 @@ export function createDefaultCliAgentBackendSettings(): CliAgentBackendSettings 
       },
     },
   }
+}
+
+// A damaged/unreadable settings file may contain explicit opt-outs. Discovery
+// defaults apply to a fresh install only, never to a failed read.
+function unavailableCliSettings() {
+  const settings = createDefaultCliAgentBackendSettings()
+  for (const id of CLI_AGENT_BACKEND_IDS) settings.backends[id].enabled = false
+  return settings
 }
 
 let effortCache: { file: string; mtime: number; names:string[]; value: EffortCatalog } | undefined
@@ -108,7 +116,7 @@ function codexEfforts(config: CliAgentBackendConfig) {
 /** 只查找现有文件，不启动工具或探测登录。持久化时 normalize 会去掉安装信息。 */
 export function withCliInstallationStatus(
   settings: CliAgentBackendSettings,
-  tools?: Pick<import('./cli-tools/manager').CliToolManager, 'nativeModelIssue'>,
+  tools?: Pick<import('./cli-tools/manager').CliToolManager, 'nativeModelIssue' | 'nativeAccount'>,
 ): CliAgentBackendSettings {
   const result = cloneSettings(settings)
   for (const id of CLI_AGENT_BACKEND_IDS) {
@@ -117,7 +125,12 @@ export function withCliInstallationStatus(
     config.installed=resolved.found
     delete config.nativeIssue
     const issue = config.enabled && resolved.found && resolved.path && tools?.nativeModelIssue(id, resolved.path)
-    if (issue) config.nativeIssue = issue
+    if (!resolved.found && config.executablePath.trim()) config.nativeIssue = 'path'
+    else if (issue) config.nativeIssue = issue
+    delete config.nativeAccount
+    const account = config.enabled && resolved.found && resolved.path && tools?.nativeAccount(id, resolved.path)
+    if (account) config.nativeAccount = account
+    else if (tools && config.enabled && resolved.found && !issue) config.nativeAccount = 'unknown'
     const live=discovered.get(id)
     if(resolved.found && live && live.path===resolved.path) config.discoveredModels=[...live.names]
     if (config.installed && id === 'codex') {
@@ -198,10 +211,10 @@ export class AgentBackendSettingsStore {
       if (!(error instanceof SyntaxError) && (error as NodeJS.ErrnoException).code !== 'ENOENT') {
         // 临时 I/O 故障不能缓存为默认配置，否则后续自动保存会覆盖真实数据。
         if (options?.forEditing) throw error
-        return createDefaultCliAgentBackendSettings()
+        return unavailableCliSettings()
       }
       // AC-BACKEND-002: 损坏的 JSON 安全回退默认配置，不抛出未捕获异常
-      this.cached = createDefaultCliAgentBackendSettings()
+      this.cached = error instanceof SyntaxError ? unavailableCliSettings() : createDefaultCliAgentBackendSettings()
       return cloneSettings(this.cached)
     }
   }

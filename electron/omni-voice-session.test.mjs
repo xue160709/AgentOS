@@ -14,7 +14,7 @@ import { importTranspiledTsProject } from './omni-audit-utils.mjs'
 
 const root = resolve(import.meta.dirname, '..')
 const { VoiceCommandSession } = await importTranspiledTsProject(root, 'src/multimodal/voice-session.ts',
-  ['config', 'ai-bridge', 'actions', 'voice-selection', 'voice-routing', 'voice-targets', 'voice-result',
+  ['config', 'ai-bridge', 'actions', 'workspace-commands', 'voice-selection', 'voice-routing', 'voice-targets', 'voice-result',
     '../model-pick', '../reasoning-effort', '../shared-models', '../claude-chat-types'].map(name => 'src/multimodal/' + name + '.ts')
     .concat('src/multimodal/catalog-routes.mjs'))
 const actions = await importTranspiledTsProject(root, 'src/multimodal/actions.ts')

@@ -1,3 +1,4 @@
+import { fileNamed, one, sameName, useVoiceState, useWorkspaceVoice, voiceEdit } from '../multimodal/workspace-voice'
 import { FileActions } from './WorkspaceFileActions'
 /**
  * 项目文件树侧栏（Electron `listProjectFiles`）。
@@ -141,6 +142,47 @@ export const AppFileTreePane = forwardRef<AppFileTreePaneHandle, AppFileTreePane
     }),
     [loadProjectFiles],
   )
+
+  const fileView = useVoiceState({ root, folder, result, expandedPaths, activeFilePath })
+  const findDirectory = (name: string) => {
+    if (!result?.ok || result.rootPath !== selectedPath) return
+    const visible: FileTreeNode[] = []
+    const visit = (nodes: FileTreeNode[]) => {
+      for (const node of nodes) {
+        if (node.type !== 'directory') continue
+        visible.push(node)
+        if (node.children && expandedPaths.has(node.path)) visit(node.children)
+      }
+    }
+    visit(result.nodes)
+    return one(visible, item => sameName(item.name, name) || sameName(item.relativePath, name))
+  }
+  useWorkspaceVoice(isVisible && !loading && [project.id, root, selectedPath, [...expandedPaths], activeFilePath], {
+    fileRoot: ([name]) => {
+      if (!folders || folders.length < 2) return
+      const match = one(folders, f => sameName(f.name, name) || sameName(folderLabel(f, folders), name))
+      if (match) return voiceEdit([match.id, match.path], () => {
+        pendingTarget.current = undefined
+        setSelection(match.id)
+      }, () => fileView.current.folder?.id === match.id && fileView.current.result?.ok && fileView.current.result.rootPath === match.path)
+    },
+    refreshFiles: () => voiceEdit(root, () => loadProjectFiles(), () =>
+      fileView.current.root === root && fileView.current.result !== result && !!fileView.current.result?.ok),
+    expandFolder: ([name]) => {
+      const dir = findDirectory(name)
+      if (dir) return voiceEdit(dir.path, () => setExpandedPaths(old => new Set(old).add(dir.path)),
+        () => fileView.current.expandedPaths.has(dir.path))
+    },
+    openChild: ([parent, name]) => {
+      const dir = findDirectory(parent)
+      const file = one(dir?.children ?? [], f => f.type === 'file' && fileNamed(f.name, name))
+      if (!dir || !file || !onOpenFile) return
+      return voiceEdit([dir.path, file.path], () => {
+        setExpandedPaths(old => new Set(old).add(dir.path))
+        onOpenFile(file, folder?.id)
+      }, () => document.querySelector<HTMLElement>('.project-file-preview-header')?.dataset.workspacePath === file.path)
+    },
+  }, '.app-file-tree-pane')
 
   const summary = useMemo(() => (result?.ok ? countTreeNodes(result.nodes) : null), [result])
 

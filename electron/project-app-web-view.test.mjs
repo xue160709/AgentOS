@@ -64,6 +64,7 @@ function fixture(t, extra = {}) {
       wc.emit('dom-ready')
     },
     getURL: () => wc.url,
+    insertCSS: async css => { wc.injectedCSS = css; return 'title-drag' },
     executeJavaScriptInIsolatedWorld: async (id, scripts) => {
       assert.ok(id > 0 && scripts[0].code.includes('root'))
       return rendered.pending
@@ -168,6 +169,7 @@ test('mount and SDK wait for first render AND host acceptance, then stay bound t
   await tick()
   assert.equal(f.view.visible,false)
   assert.equal(f.wc.url, f.base + '/index.html')
+  if (process.platform === 'darwin') assert.match(f.wc.injectedCSS, /-webkit-app-region: drag/)
   assert.equal(f.notified(),0)
   assert.equal(f.calls.length,0)
   f.rendered.release(true)

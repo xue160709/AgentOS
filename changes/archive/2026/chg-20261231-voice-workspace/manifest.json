@@ -1,0 +1,745 @@
+{
+  "base": "48ca620ddce4e30f24dc034932154825559b50fb",
+  "scope": "相对本轮开始前的工作区快照，包含实现、测试与验证脚本。保留当时未提交的工作。",
+  "formula": "sha256 of sorted UTF-8 lines: <after>  <file>\\n",
+  "implementationSnapshot": "eb417f74ab47dd8051c5b60e0a6203e0d0b2d90ce0aa1d378fa21f3298152b51",
+  "counts": {
+    "production": 63,
+    "test": 41,
+    "new": 37,
+    "prior": 22
+  },
+  "fileCount": 104,
+  "isolatedSources": "ad211e8c82c53f69237eb7b6f62c47ee33773dd5e58a6779d2fe3f801dc818f9",
+  "bundles": "894d5486e919c2187158e147c4c84b9ee522d98671cea68a5fba408a1f3343ab",
+  "files": [
+    {
+      "file": "electron/home-plugin-runner.ts",
+      "group": "production",
+      "existingChanges": false,
+      "before": "5a0433971d93d8d85e08452e9eadb7ab8b8f84a60fa492ba704993a812eb35ee",
+      "after": "4c848951682417367f6f713beb0f06ec6e22ce9f6448a58cd97fbd0203f674cb"
+    },
+    {
+      "file": "electron/omni-control-coverage.test.mjs",
+      "group": "test",
+      "existingChanges": false,
+      "before": "28c9041b11c5ba7b34c90db1f80635c0ffe70262dfdb00537c83b8ed68868641",
+      "after": "9a6570dd167b7a94c412fbd7060093598599d0371373058e8a859eb581dbcc62"
+    },
+    {
+      "file": "electron/omni-discovery.mjs",
+      "group": "production",
+      "existingChanges": false,
+      "before": "14bc662e99b6f4c6d219e85b1ad9cb6cedc8c4da13a06e9a9b3e4dbaf85ab025",
+      "after": "8b4de453704acaef388efcb8505bd746b480de6a1615ac985ae8ae76ab60784c"
+    },
+    {
+      "file": "electron/omni-discovery.test.mjs",
+      "group": "test",
+      "existingChanges": false,
+      "before": "996ca608b4b2b8438ec1a8514bcdc566fa1349a73079e71eb113a50a6e125645",
+      "after": "f57e6f87e2292bf8162462a7de2883334f6514dab0e6f00f3303087127dd49f2"
+    },
+    {
+      "file": "electron/omni-voice-session.test.mjs",
+      "group": "test",
+      "existingChanges": false,
+      "before": "7a6c07be7e0d70e0146e0cdd70c69024d71faff7c4e17675d55d1f6180b7f163",
+      "after": "f8d2940936544d01d9702b2892d869661d11a703dd7313cf6ce44503c4ff6d3c"
+    },
+    {
+      "file": "electron/omni-workspace-voice.test.mjs",
+      "group": "test",
+      "existingChanges": false,
+      "before": "-",
+      "after": "8fb9d13bfe1a0dd273fdce77c9d4251e7f2d30f8125b62b86c082d9cc35ff07a"
+    },
+    {
+      "file": "electron/voice-phrases-audit.mjs",
+      "group": "test",
+      "existingChanges": false,
+      "before": "dff47376ddacbb7d7dc9e85dd8f535551b19b4080b2e4a46b8832ed20f607b80",
+      "after": "e57fcb49d92996da097a6ab5b88f106b4beadac68d3603e740b467e212d0272c"
+    },
+    {
+      "file": "electron/voice-window.test.mjs",
+      "group": "test",
+      "existingChanges": false,
+      "before": "0e1629e88a4a6a138cc62efc6dd1f68f9bdfc80a58409e2684336c3fd597003b",
+      "after": "628619163a7520b4236fc2a3382ce70aca1f8e4e46656e9b8a18c926b9246a12"
+    },
+    {
+      "file": "package.json",
+      "group": "test",
+      "existingChanges": false,
+      "before": "2405c72c700d2079fb8b1586e09cb0860a609c0a1c1343e05c4110fba3a05cac",
+      "after": "87fb44754fcf33c65a7b4a19a9fcc5467367b1d504999d5dd8fee097d78a4d3d"
+    },
+    {
+      "file": "scripts/omni/audit-review.mjs",
+      "group": "test",
+      "existingChanges": false,
+      "before": "215a2a8a396753099f30fc95b8518873b52b7e40f93614c96c22addbfa57a5a1",
+      "after": "6801998bbbfd328c4349a5724c0f135e9dc73abab9fdf569e507d7c7bd1c8ccf"
+    },
+    {
+      "file": "scripts/omni/workspace/commands.json",
+      "group": "test",
+      "existingChanges": false,
+      "before": "-",
+      "after": "34dbfa250a611a784d93cf65e5c9f579a0471f5bb39b21feb436b448bd3c242f"
+    },
+    {
+      "file": "scripts/omni/workspace/guards.cjs",
+      "group": "test",
+      "existingChanges": false,
+      "before": "-",
+      "after": "e6a3abe7a71e35daa2279dcf01f26f15c66d1d03dd91045372b321c3badbf1e5"
+    },
+    {
+      "file": "scripts/omni/workspace/natural.cjs",
+      "group": "test",
+      "existingChanges": false,
+      "before": "-",
+      "after": "97028656801b6d88e84f4586f5053ad809f2fbc3d364910ff54fa9a11e64889e"
+    },
+    {
+      "file": "scripts/omni/workspace/natural.json",
+      "group": "test",
+      "existingChanges": false,
+      "before": "-",
+      "after": "4aa6887e7a26a3190f1432dffc05884913542506aea6238ecbfaf0f92f81030e"
+    },
+    {
+      "file": "scripts/omni/workspace/plan.cjs",
+      "group": "test",
+      "existingChanges": false,
+      "before": "-",
+      "after": "97df70880e0be807de28a451304b9c8d5bac4d43226e7ece35e4ab908718cdaa"
+    },
+    {
+      "file": "scripts/omni/workspace/related.json",
+      "group": "test",
+      "existingChanges": false,
+      "before": "-",
+      "after": "1577d8ba4ca3b98513167f79b5a1a1de9231d50ee404e766613f98e7547dfe93"
+    },
+    {
+      "file": "scripts/omni/workspace/run.cjs",
+      "group": "test",
+      "existingChanges": false,
+      "before": "-",
+      "after": "c8e681396fe91359560aabc04eff11f01dc0d0d970f9fdf7061ed4e760ba7d08"
+    },
+    {
+      "file": "scripts/omni/workspace/scenarios/chat.cjs",
+      "group": "test",
+      "existingChanges": false,
+      "before": "-",
+      "after": "a9f7adfe0841d9601ae6fd9285dee6a51fc834411f63e48efcbb36ce7e2243a9"
+    },
+    {
+      "file": "scripts/omni/workspace/scenarios/composer.cjs",
+      "group": "test",
+      "existingChanges": false,
+      "before": "-",
+      "after": "e0b841ff1a13f086d77480ca764e19650e49df17270407d8e791966c9f61ac04"
+    },
+    {
+      "file": "scripts/omni/workspace/scenarios/discussion.cjs",
+      "group": "test",
+      "existingChanges": false,
+      "before": "-",
+      "after": "464ad46ce39d6f9f7277a92665eb87a133e2572d975312c4c6e6230919523352"
+    },
+    {
+      "file": "scripts/omni/workspace/scenarios/draft.cjs",
+      "group": "test",
+      "existingChanges": false,
+      "before": "-",
+      "after": "9ae6acb812ff08b544a07c3f11fb5351d2f439087119073b01f3cfa10874ca6d"
+    },
+    {
+      "file": "scripts/omni/workspace/scenarios/files.cjs",
+      "group": "test",
+      "existingChanges": false,
+      "before": "-",
+      "after": "1624f57f4b7da417beb02bb04b2014a38778c765a89bb7a6d76ccb8f6108c9aa"
+    },
+    {
+      "file": "scripts/omni/workspace/scenarios/home.cjs",
+      "group": "test",
+      "existingChanges": false,
+      "before": "-",
+      "after": "a8da3a1bf88ce38b63ada291e06d4621071a0547a6575fa92d878c7334dbd06d"
+    },
+    {
+      "file": "scripts/omni/workspace/scenarios/homedirect.cjs",
+      "group": "test",
+      "existingChanges": false,
+      "before": "-",
+      "after": "d14c9c692bbc25bb9a88f8b4a6fd360ceb840a068e9c70dba4de484f5fb7e5d2"
+    },
+    {
+      "file": "scripts/omni/workspace/scenarios/layout.cjs",
+      "group": "test",
+      "existingChanges": false,
+      "before": "-",
+      "after": "56a5eba47b5f2abd0378a756fef54be698090388547995aa4c2db22a2653445d"
+    },
+    {
+      "file": "scripts/omni/workspace/scenarios/linked.cjs",
+      "group": "test",
+      "existingChanges": false,
+      "before": "-",
+      "after": "e6192f1039526f817b2e3b75f088bd3655b866243c82efdd4a1d9aa735203d9c"
+    },
+    {
+      "file": "scripts/omni/workspace/scenarios/location.cjs",
+      "group": "test",
+      "existingChanges": false,
+      "before": "-",
+      "after": "24a6450a0f8876a2bde15f1252041f5966336f989e5e348c4e9191728d585729"
+    },
+    {
+      "file": "scripts/omni/workspace/scenarios/more.cjs",
+      "group": "test",
+      "existingChanges": false,
+      "before": "-",
+      "after": "ad5d88bcbf5ce10c9d9667d54d8d57793d650a0adc8fe7f4aa0b6a1752d62b7a"
+    },
+    {
+      "file": "scripts/omni/workspace/scenarios/navigation.cjs",
+      "group": "test",
+      "existingChanges": false,
+      "before": "-",
+      "after": "5191f35b31c5023ac731cba4d7736c54a0a5be510b0d4da62f1bb581881c9fea"
+    },
+    {
+      "file": "scripts/omni/workspace/scenarios/offline.cjs",
+      "group": "test",
+      "existingChanges": false,
+      "before": "-",
+      "after": "bc24ca1e9066e0ac5482fc060c148206ccd2ef3f8741615c76d5ade81f142dd3"
+    },
+    {
+      "file": "scripts/omni/workspace/scenarios/pages.cjs",
+      "group": "test",
+      "existingChanges": false,
+      "before": "-",
+      "after": "7136e38bd3759e10dcf5a0e7de8257c292320fe6da880e61a2b8d14400dc3c53"
+    },
+    {
+      "file": "scripts/omni/workspace/scenarios/review.cjs",
+      "group": "test",
+      "existingChanges": false,
+      "before": "-",
+      "after": "11c2ccdbb124baa54d4d24ad30614d971564fd6d25bf7d04e4c5eed494b8ecac"
+    },
+    {
+      "file": "scripts/omni/workspace/scenarios/search.cjs",
+      "group": "test",
+      "existingChanges": false,
+      "before": "-",
+      "after": "64fe3c478b8dd761549bf10f75acaacb1634161a992942f1273d982232e9ef9b"
+    },
+    {
+      "file": "scripts/omni/workspace/scenarios/settings.cjs",
+      "group": "test",
+      "existingChanges": false,
+      "before": "-",
+      "after": "268fec2eda5e86dc19d7a8b5f3671a04ad04542a45f3431dddb0b6b09fcbdeb9"
+    },
+    {
+      "file": "scripts/omni/workspace/scenarios/shell.cjs",
+      "group": "test",
+      "existingChanges": false,
+      "before": "-",
+      "after": "83a4bde167fde12c911de85e7c1297708742726f1d00865922174195e047e9f7"
+    },
+    {
+      "file": "scripts/omni/workspace/scenarios/tasks.cjs",
+      "group": "test",
+      "existingChanges": false,
+      "before": "-",
+      "after": "14e83ec0f0c214e25079460adf4f83e45c0cc1449c62af3441df4d7eb9239e5c"
+    },
+    {
+      "file": "scripts/omni/workspace/scenarios/team.cjs",
+      "group": "test",
+      "existingChanges": false,
+      "before": "-",
+      "after": "3c31115a409bd38f4223781db3e643ebdd2ef507185217a6c0369d0aac61cd36"
+    },
+    {
+      "file": "scripts/omni/workspace/scenarios/tools.cjs",
+      "group": "test",
+      "existingChanges": false,
+      "before": "-",
+      "after": "eaa570244c86876917f4ea7dbe1d2ee689ebe6b480517293c18291671cfb91f4"
+    },
+    {
+      "file": "scripts/omni/workspace/scenarios/workbench.cjs",
+      "group": "test",
+      "existingChanges": false,
+      "before": "-",
+      "after": "d9b0ab8eae34aa47f28e85b3a3fe423e17c206ff0ee22de586046521fec2c3ea"
+    },
+    {
+      "file": "scripts/omni/workspace/suite.cjs",
+      "group": "test",
+      "existingChanges": false,
+      "before": "-",
+      "after": "c01d5d7a7a7887350c4805970b0b4973c7ce2ee9d0780714390df5fbe4150d48"
+    },
+    {
+      "file": "scripts/omni/workspace/variants.json",
+      "group": "test",
+      "existingChanges": false,
+      "before": "-",
+      "after": "79fd7d36b13659561faa4c61c0d36494302842d06caa6b78bb46d020d4aeeff8"
+    },
+    {
+      "file": "scripts/verify-omni-discovery.cjs",
+      "group": "test",
+      "existingChanges": false,
+      "before": "2397a0e3fbac006c4b611ac6978ad7292b6688b5e08a1a72b456aa7219a01e27",
+      "after": "c7107f4891635457821fc019280d7170e904176bc99a517c6d769f8d94238d25"
+    },
+    {
+      "file": "scripts/verify-voice-window.cjs",
+      "group": "test",
+      "existingChanges": true,
+      "before": "d42ec638833a94babc5baf003c1c6d97201284a606d5d2ec739d24cb576acbba",
+      "after": "8bed3db9debbf6344e742bb54a2410418625bbec17437016c46a420314e0daac"
+    },
+    {
+      "file": "src/components/AppFileTreePane.tsx",
+      "group": "production",
+      "existingChanges": false,
+      "before": "e97dc60b0c96d4805dc5e9e67bad597054b3945cf0ddcbe9cd0803e598511c1c",
+      "after": "269785f9bcb78f747b22db31d6e5ac63245b921d4df7cafeaaf217d95cc5da67"
+    },
+    {
+      "file": "src/components/AppSearchModal.tsx",
+      "group": "production",
+      "existingChanges": false,
+      "before": "ea20298a6cf13153271c9c3e001ed915695e8bf2356d01c4a7ea177745ef3270",
+      "after": "20f4abefca123db2ee2c85749e7d9a1bca149f55874fecccde21cce39b6f2e3b"
+    },
+    {
+      "file": "src/components/AppShell.tsx",
+      "group": "production",
+      "existingChanges": true,
+      "before": "4d66f41303a2c68283b0f69606278d3f233ac47caae9f5347c004b9a1d251f46",
+      "after": "542ee7efb52e41106a99a2510a749c5de2a6d6e9128ab1d2e2843dc0f60e191d"
+    },
+    {
+      "file": "src/components/AppShellSidebar.tsx",
+      "group": "production",
+      "existingChanges": true,
+      "before": "7be89ee947320e0482fcbaa53152a39e78c50d1fe949ab16a9b9d0c214ee30c0",
+      "after": "a12cf2613a1a82528779a679d3b326b8d55c7406ef00e836a9a713159ca50d7a"
+    },
+    {
+      "file": "src/components/AppShellWorkspace.tsx",
+      "group": "production",
+      "existingChanges": true,
+      "before": "088356e03e1ba783952cfcfdee320b9a1dc6292d6a3535a6973bd796b81cef5a",
+      "after": "0a525bdac2afbb7696d6274bc3e0204f6b55711892b4f2f6a557e38d5cf95d10"
+    },
+    {
+      "file": "src/components/AppWorkspaceSidePanel.tsx",
+      "group": "production",
+      "existingChanges": false,
+      "before": "ae396b632dd7f58f93b5bd5808ed94995725600b7575ab38cda254118bf0bba1",
+      "after": "9d98d86259914a96a62630bc1edeed856d2eddadea12e37aab93a09ccdd20bd3"
+    },
+    {
+      "file": "src/components/ProjectFilePreviewOverlay.tsx",
+      "group": "production",
+      "existingChanges": false,
+      "before": "ee82db3aa219c410cade8937d8a40417946db7a6a2ba0b8210ee8f17b06ce88c",
+      "after": "ed114973c58ffad518fc367803a8580c6783032037225229d03054ccf0585755"
+    },
+    {
+      "file": "src/components/ProjectSettingsDialog.tsx",
+      "group": "production",
+      "existingChanges": true,
+      "before": "2f2abd3199a03ff6e794d1b0b33e204ad695b20ec2b0d7daea2029eb7b56ba01",
+      "after": "e7f7f0fd2baafeb590943b0ba8d601cb3d2733c2e525864ad13b0e2257d76d25"
+    },
+    {
+      "file": "src/components/RecentChats.tsx",
+      "group": "production",
+      "existingChanges": false,
+      "before": "d016df254337a6fcd847f07a0d0496415f817bd7f388872a8ff4a9b38a923c86",
+      "after": "515a1680d79619ad8a949b5b22ecdc023e3b8063de297afab7e61f6b41087184"
+    },
+    {
+      "file": "src/components/ResizableRuntimePreview.tsx",
+      "group": "production",
+      "existingChanges": false,
+      "before": "473954f3bc75256072643ae4289ef8b4f4f1d3d679648028d8b11660dc50f55d",
+      "after": "850e2c77c7697e17ffc589279781d06f1caa25c6e471fd87c4f6948fef41a76c"
+    },
+    {
+      "file": "src/components/RuntimePreview.tsx",
+      "group": "production",
+      "existingChanges": false,
+      "before": "a92d6cf8b16e32ad3f90fa0f1ba37341689d05e13b35944743dd6a1f36aad02e",
+      "after": "eb1db648e9148104b4e8a5058b5345a3c4e474bf8468d0577f9070e6373722e2"
+    },
+    {
+      "file": "src/components/SaveStatusIndicator.tsx",
+      "group": "production",
+      "existingChanges": false,
+      "before": "086b54d5380159d927797b59a38ad5cfdf832923260860e233e34eead0bedbd0",
+      "after": "139b987405447c726b3b6e9b3d3f5e80df09ba2d444daff1e15dbbaa2b42a1f5"
+    },
+    {
+      "file": "src/components/SideBrowser.tsx",
+      "group": "production",
+      "existingChanges": false,
+      "before": "7e7201abc998a89c662609bd62331169b8fb0dc13933d3193d4741576ef33f43",
+      "after": "a885c87b94cb6666ade6ef72fe150baa26a8efa3bd7454d724e7eb6db8792883"
+    },
+    {
+      "file": "src/components/SideMedia.tsx",
+      "group": "production",
+      "existingChanges": false,
+      "before": "a4c848994198d97aa95dcc2ae0fa7cadf46731be73689ff9244a7218fc597fae",
+      "after": "068255a279c529d64cb2271a8d90e8e5a01285db327235e909dff54e186b5b39"
+    },
+    {
+      "file": "src/components/SideTerminal.tsx",
+      "group": "production",
+      "existingChanges": false,
+      "before": "dab5500b192b35e37adaaf29d788ee3e63f27bde179c53b9c4bb228d1729a94b",
+      "after": "b464157a2f6117aa58856f5b28b8c20e88eb427712369ea9b01e97f508b533fe"
+    },
+    {
+      "file": "src/components/WorkspaceFileActions.tsx",
+      "group": "production",
+      "existingChanges": false,
+      "before": "057d867231ff7923f1353c0b856b68938f0f4c92bf9588dc1c5972e6e269b4e2",
+      "after": "2da555c13503b215a647e0b3fe43c7790751fd8166f6f72343299ceb5531517d"
+    },
+    {
+      "file": "src/components/bots/BotManager.tsx",
+      "group": "production",
+      "existingChanges": false,
+      "before": "313e86097ae52c6587368336273e62994a5364add82b933fda55b06c6f4f93da",
+      "after": "556a014136587da177a361d912869a1a6c478fb360b98825061a76172888c4d2"
+    },
+    {
+      "file": "src/components/bots/BotRail.tsx",
+      "group": "production",
+      "existingChanges": true,
+      "before": "6345c62107cb135424eea1b9f97aa1fdd8559623a740552f85b14cdc569d0ac9",
+      "after": "1a760fbc86e2b01ed34029fd3019f1442c02065de755602772b3e0344cd361b2"
+    },
+    {
+      "file": "src/components/bots/BotWorkspace.tsx",
+      "group": "production",
+      "existingChanges": true,
+      "before": "722d9115390db22c35aeab28a10436e8a57d7d745a317e8cb9d8e131cb9c8068",
+      "after": "119bd63ee03aa3da7a64e7a9e39756d1a1ae87c8cea755ce27aa70e65197a5b3"
+    },
+    {
+      "file": "src/components/chat/ChatPage.tsx",
+      "group": "production",
+      "existingChanges": true,
+      "before": "029df2f95c703c355c0fef47aa72b706799e91a3c5899f32782727e478c4233c",
+      "after": "9d71946cf0dcc8532176b6c8bb388bf3cc381ef700b3ab23f7235ffeacc5c4e2"
+    },
+    {
+      "file": "src/components/chat/ChatStartView.tsx",
+      "group": "production",
+      "existingChanges": true,
+      "before": "df0f808199a64773fddad5c5feca1388e132ecee3e3abe22ef46d045d9258075",
+      "after": "e97d730f07b2afd6533d57042b325170ec2e70f110b68885c196b4dff4eb08cb"
+    },
+    {
+      "file": "src/components/chat/Composer.tsx",
+      "group": "production",
+      "existingChanges": true,
+      "before": "c74a0447e765c72a7ab98ae8d4bd0e41dbefcad14f58f315112237c83bf8214b",
+      "after": "e2e60919943077e37cc3aff8e34f9a3dc05ef86f5da957a0e85d86ace1439ab6"
+    },
+    {
+      "file": "src/components/chat/GenerativeWidget.tsx",
+      "group": "production",
+      "existingChanges": false,
+      "before": "32cd24e8997ccd0c2fb92f9a88ee0aabb0c267dd22db91f12e054e9f2a7f2c3b",
+      "after": "7d74892a87332314853a0586fff5fc9a3cb22246b66b3ccd167ced1e4a5fe121"
+    },
+    {
+      "file": "src/components/chat/ProjectHomeRuntimeView.tsx",
+      "group": "production",
+      "existingChanges": false,
+      "before": "aeba0b5978523094e16a01b14387c982b9f2a9285e11fefc9f391c776baffd34",
+      "after": "1eb9f6c7e4e1cca49fb2ca58c1f01fc614ce0956d03e60ab1b74f6a78fa0f32d"
+    },
+    {
+      "file": "src/components/chat/ProjectHomeSurface.tsx",
+      "group": "production",
+      "existingChanges": false,
+      "before": "402c0ca8747bd66c813c39ffae8dec942cd59d313ae854cfbabcfc766573d6d2",
+      "after": "9f8244b111e7e81a6d98be6bacc066301b15f137202c283fa64d5d41bcdd7f64"
+    },
+    {
+      "file": "src/components/chat/RichCodeBlock.tsx",
+      "group": "production",
+      "existingChanges": false,
+      "before": "000f66c9d932f69af46d731b2a30aba79bcbddf626bf8063b2f5701d144b73d1",
+      "after": "56a95215d86c13f0871ed9e28532c451a2c18cf21ab9bbce2496d7e4b54d4d88"
+    },
+    {
+      "file": "src/components/chat/SubagentPanel.tsx",
+      "group": "production",
+      "existingChanges": false,
+      "before": "9e7c73a6c18b95a2acfd92806bb08bb1f49c04cbc068afc7c65dbebaf6fcd9dd",
+      "after": "a177344a6194817454cf9d2c977a8337db4e69ea8137d79c6e19466fdd2e7256"
+    },
+    {
+      "file": "src/components/chat/Transcript.tsx",
+      "group": "production",
+      "existingChanges": true,
+      "before": "8c641fce0fd16fde2c30e096604d701ead3beed9e4abf629ed86068b7ec27507",
+      "after": "40f23c5b39670ebb6b1b9890b4ce15c808c3fb6dd9e042fbb06a258be8f6f614"
+    },
+    {
+      "file": "src/components/chat/task-draft-voice.ts",
+      "group": "production",
+      "existingChanges": false,
+      "before": "-",
+      "after": "cb7e0cbaf3c94676551e94c26151f721b969218e3d2d2fc34734e91b1a7b4a2f"
+    },
+    {
+      "file": "src/components/collaboration/GroupComposer.tsx",
+      "group": "production",
+      "existingChanges": true,
+      "before": "3780439c795adf4020f15796b8ff4d4ef80c03f2a9b3d47b65ee6ee90f7d25d6",
+      "after": "a0434b44c119fabbc86773cb331ecd10a3e7c11e26a26d3f7c20bd885b758d69"
+    },
+    {
+      "file": "src/components/collaboration/GroupSpeaker.tsx",
+      "group": "production",
+      "existingChanges": true,
+      "before": "da63396ad5b74797f5614c9f9c6d740d265b68e34128afe70548a77e4fc9cdb0",
+      "after": "55324e78bbdfafad19ce0d35263d79ac345c55cdaeda2ee6044053ef4e3b4b34"
+    },
+    {
+      "file": "src/components/collaboration/Panel.tsx",
+      "group": "production",
+      "existingChanges": false,
+      "before": "54d409d10dcee3cb155d5bc73b185ef95249ead36969222493e324fc1194ae11",
+      "after": "98a888406862d813b4a66461083bffcb07de2ae7f873be724ec9465fe69cd5b2"
+    },
+    {
+      "file": "src/components/collaboration/RecordView.tsx",
+      "group": "production",
+      "existingChanges": false,
+      "before": "38de1178baf5332173b60d38eaf964cfd6a83e4321ffe2439eee8896baaf6c7d",
+      "after": "b1dc1f4177240c47c28e03c128d9f7b102103c3a691b8511469f508a604d5b50"
+    },
+    {
+      "file": "src/components/collaboration/SelectionActions.tsx",
+      "group": "production",
+      "existingChanges": false,
+      "before": "e535f734926d94b3339a5779d41fe10045a049ad87ff5ea77c6f3533a8a88fc6",
+      "after": "0024b33a00c72237762b3c7754f69ecf6d340fd49be389d6ff70fc87a488a642"
+    },
+    {
+      "file": "src/components/collaboration/SideChat.tsx",
+      "group": "production",
+      "existingChanges": false,
+      "before": "bb0fbe0814ea7490c964c42a557c80a393c093a0c42f22338e602da7fc4fa028",
+      "after": "1e695b1caac240d1b70216107267ff975a1b674a7746fbdecfe59ebe1892210b"
+    },
+    {
+      "file": "src/components/collaboration/fields.ts",
+      "group": "production",
+      "existingChanges": false,
+      "before": "4288a44a0920691afcec645dd8913220ca06ff12ac579fe4c821d8da57c0013e",
+      "after": "67de67ff64e8cf53479958615879aa5adfd5b47469240dfa5af67b922bf20fca"
+    },
+    {
+      "file": "src/components/setting/AgentBackendsSettingsPage.tsx",
+      "group": "production",
+      "existingChanges": true,
+      "before": "2ef441cc56ab0f12e6f47798bfdc404c2628bf6d8603c72b6ea040f73c9ebed8",
+      "after": "1fb75e1e51bf02d1e01a54a7e83d63c986540cf367d66ec14dfb7d8d24d1b085"
+    },
+    {
+      "file": "src/components/setting/ClaudeAgentSettingsPage.tsx",
+      "group": "production",
+      "existingChanges": true,
+      "before": "ca09f820aa9fb87c39fed1254e97e23b6995c6d5c3ae80c54554e33ee1dce842",
+      "after": "ebd0271f937e43b4bb093e48de47d6db6918005a353ef61088ca95fd4e62e65d"
+    },
+    {
+      "file": "src/components/setting/McpSettingsPage.tsx",
+      "group": "production",
+      "existingChanges": true,
+      "before": "a2b798a329ac730912acef19e3526ae6c3ff53e9e43bb6126c09c64a832bee0d",
+      "after": "ca26155d1ab68c17602bf2dab97350b67e400ca859d6aa636845235c91048784"
+    },
+    {
+      "file": "src/components/setting/ProjectSkillsSettingsPage.tsx",
+      "group": "production",
+      "existingChanges": true,
+      "before": "0ede309ecda7695ef190017f853cd77827db9fef3adc31b7ba8ef16901989296",
+      "after": "334403941ec8402565f07205da42bdd93e2a19f42eefe2b275dc60c5c1d4273d"
+    },
+    {
+      "file": "src/components/setting/TokenUsageSection.tsx",
+      "group": "production",
+      "existingChanges": true,
+      "before": "84d7cb81481d150ac2b236885d737451e679bd0f6e87e5381e1d9864cb6e134a",
+      "after": "de9ff6df6861516568eb9dc1f1af03dea584835dbbc1002638b043d85a76d7ed"
+    },
+    {
+      "file": "src/desktop-types.ts",
+      "group": "production",
+      "existingChanges": false,
+      "before": "4c58d6d9ff362e37355a978102275d174ed0c947e76810120ea158acbf13de79",
+      "after": "e60fbb738c40e7bdda9f14006b6e9944f12c8eec670c7ec04f54dd5eb7b51265"
+    },
+    {
+      "file": "src/icon-inline.tsx",
+      "group": "production",
+      "existingChanges": false,
+      "before": "c8ca5840d9b129e9565eb224de58ee8ec84941cedeb86b98fe7cd170e7f8e7f4",
+      "after": "3e68c3155b5d61839d3b4d68650248a003eebefbcd22f456faf7ff8925efbca1"
+    },
+    {
+      "file": "src/locales/en.json",
+      "group": "production",
+      "existingChanges": true,
+      "before": "d09401aa19bf7f27cc4240301d3891653c230a7d354011465aa8713ea8016e66",
+      "after": "a419f68c397d544c6fb628fe2d7d30224da2db54e2d9e4862826c2f441238b30"
+    },
+    {
+      "file": "src/locales/zh.json",
+      "group": "production",
+      "existingChanges": true,
+      "before": "3ac0d99e74c4fe7b4d20ad5ee7547c072d28af6280e29b8ab21ea621f488352b",
+      "after": "335ca19e88d83398a17a983b727c5b3e6e07ac4de50dfccd8773f1d738c2f013"
+    },
+    {
+      "file": "src/main.tsx",
+      "group": "production",
+      "existingChanges": false,
+      "before": "6776b462a2228688aeea99f209d4d2da9690a24c3140595a7a06388a9c0b234d",
+      "after": "a8d094fb7ca8935272eb4c49b81fac9c59c08883bcd92a3d3e7b0a780a08e1de"
+    },
+    {
+      "file": "src/multimodal/AgentOsMultimodal.tsx",
+      "group": "production",
+      "existingChanges": false,
+      "before": "282a2ef5611965a1f5632149e551ee90fa6912cb41517756b1129c5ee3186109",
+      "after": "4bbb2f6c1b721101d6b649c3c5ef0e2605d741251033602a23e4f50b98fa5204"
+    },
+    {
+      "file": "src/multimodal/WorkspaceVoiceProvider.tsx",
+      "group": "production",
+      "existingChanges": false,
+      "before": "-",
+      "after": "130846c1857d6060158eec10649aeca2bb71a082079768900217ed1c3eea4de2"
+    },
+    {
+      "file": "src/multimodal/catalog-routes.mjs",
+      "group": "production",
+      "existingChanges": false,
+      "before": "fa5de276b13a795ebad05673eb91c758e203c85f58c4a7d30bc27fa51870989a",
+      "after": "ed2ca9ab42a8fe36901e315925514a07175bb181e0ebf84eb66818b8e3d38994"
+    },
+    {
+      "file": "src/multimodal/config.ts",
+      "group": "production",
+      "existingChanges": false,
+      "before": "3512279ed02b76051edf7cf5e366ca7a70535d080c6e272708fcb057b79aa6fc",
+      "after": "5557736796cd862a01083fa6ff935eb82fef85199b5f910b799ee8245c119637"
+    },
+    {
+      "file": "src/multimodal/coverage-summary.ts",
+      "group": "production",
+      "existingChanges": true,
+      "before": "e32dd16ecd61d36743ca711716b6eb1778eba290b77da0089e7c40de5c3d0eae",
+      "after": "a4028874d92f76079f9e095082e03319dff6f2aa31d7f06838c817feaba81bcb"
+    },
+    {
+      "file": "src/multimodal/voice-routing.ts",
+      "group": "production",
+      "existingChanges": false,
+      "before": "ac379c4965168f987a59900925e78bae4d0f78a5c7323a43473708bbe4e0ac89",
+      "after": "f5fb1211b624dd9c64d9673c4efdf516bec4543bda71b7ea102cbe8cf5d0bed9"
+    },
+    {
+      "file": "src/multimodal/voice-selection.ts",
+      "group": "production",
+      "existingChanges": false,
+      "before": "c84428086c66d3bd475a20d39fa7b45d12af48e4a8d7472cc2a1f54a2fd81f7e",
+      "after": "8c865256614074ad1266b45d6520b0f27d2c8e6bfba35b3d29f1ca9f8ce83d4e"
+    },
+    {
+      "file": "src/multimodal/voice-session.ts",
+      "group": "production",
+      "existingChanges": false,
+      "before": "fffcc023ab6162ce21a99939711422ca59443160e961d717062987b9307b65c5",
+      "after": "f09d79b6373e4dd68fd4a091fdaebf342663fa2caa28743c58a6b34fd1ae6c84"
+    },
+    {
+      "file": "src/multimodal/workspace-bindings.ts",
+      "group": "production",
+      "existingChanges": false,
+      "before": "-",
+      "after": "745b2a811405ff2a142ce5aa351a169aeceab86c1a529dc13a3081f123da393f"
+    },
+    {
+      "file": "src/multimodal/workspace-commands.ts",
+      "group": "production",
+      "existingChanges": false,
+      "before": "-",
+      "after": "6155dd2a2b046b4ea75cfd3d854c07a43fc18863d21353fdb0eafd73883f5aa3"
+    },
+    {
+      "file": "src/multimodal/workspace-voice.ts",
+      "group": "production",
+      "existingChanges": false,
+      "before": "-",
+      "after": "7485b3c259978136721e8d07f996fb449d03e1bf543caa1ff7c0f7f07b05a530"
+    },
+    {
+      "file": "src/project-app/BackgroundRuns.tsx",
+      "group": "production",
+      "existingChanges": false,
+      "before": "71914f003f20626fc8a4ac5adb242f1f551ea81c543b48a87339485fbda99fa0",
+      "after": "a83b55ce1ff5190d2196d9fdf194a1d94caddc940001df0ecc657c7dbd071e4b"
+    },
+    {
+      "file": "src/project-app/PagePlugins.tsx",
+      "group": "production",
+      "existingChanges": false,
+      "before": "46bf0465b32cffa24711f4ce3bad2b11a74ebdf45973a37590add1505d0f132d",
+      "after": "ce302a29a0595e4334eb050a37cb6ea32422b82dc8f3b6b4957e7b03ff7130ba"
+    },
+    {
+      "file": "src/project-app/ProjectAppHome.tsx",
+      "group": "production",
+      "existingChanges": true,
+      "before": "4ab31ca3a06dfdb64ab2c41fe2e9026ba6a523088584d58c365d5495a5402953",
+      "after": "4461f1b9a27c35b100a3aaed77dc3448a12ae38cecbfc9d74c9c3236e03e1225"
+    },
+    {
+      "file": "src/voice-actions.ts",
+      "group": "production",
+      "existingChanges": false,
+      "before": "b9a8cf35acc5fa28fa2a0cff018d67071a9e05dfbe03f1ef80a91fac9142be58",
+      "after": "8b3c6e22d67015a3bf089997567d1b79cdf9c2f4652e9b2d1ecceecb8c0c8ec3"
+    }
+  ]
+}

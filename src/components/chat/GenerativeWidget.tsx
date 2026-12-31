@@ -1,4 +1,5 @@
-import { createContext, memo, useContext, useMemo, useState } from 'react'
+import { useVoiceState, useWorkspaceVoice, voiceEdit } from '../../multimodal/workspace-voice'
+import { useRef, createContext, memo, useContext, useMemo, useState } from 'react'
 import DOMPurify from 'dompurify'
 import { useI18n } from '../../i18n/i18n'
 import { evaluate, type GenerativeUiSegment } from './generative-ui'
@@ -60,6 +61,16 @@ export const GenerativeWidget = memo(function GenerativeWidget({ widget }: { wid
   const [edits, setEdits] = useState<Map<string, string>>(() => new Map())
   const allowHtml = useContext(ChatHtmlFallback)
   const { nodes, fallback } = widget
+  const card = useRef<HTMLElement>(null)
+  const values = useVoiceState(edits)
+  const reset = () => setEdits(new Map())
+  useWorkspaceVoice(edits.size > 0 && [widget.source, [...edits]], {
+    resetWidget: () => {
+      const node = card.current
+      if (node?.closest('#chat-transcript')) return voiceEdit(widget.source, reset,
+        () => !values.current.size, node.getAttribute('aria-label') ?? undefined)
+    },
+  }, card)
   if (fallback && allowHtml) return <HtmlIllustration {...fallback} />
   const error = fallback ? 'invalid' : widget.error
   if (error) return <details className="generative-widget aui-source">
@@ -77,7 +88,7 @@ export const GenerativeWidget = memo(function GenerativeWidget({ widget }: { wid
   const update = (id: string, value: string) => setEdits(old => new Map(old).set(id, value))
   const format = (n: number, digits = 2) => Number.isFinite(n) ? n.toLocaleString(locale, { maximumFractionDigits: digits }) : '—'
   const title = nodes.find(n => n.type === 'title')
-  return <section className="generative-widget aui" aria-label={title && 'text' in title ? title.text : t('chat.generativeUiAria')}>
+  return <section ref={card} className="generative-widget aui" aria-label={title && 'text' in title ? title.text : t('chat.generativeUiAria')}>
     {nodes.map((node, i) => {
       const key = 'id' in node ? node.id : i
       switch (node.type) {
@@ -110,6 +121,6 @@ export const GenerativeWidget = memo(function GenerativeWidget({ widget }: { wid
       }
     })}
     {state.size > 0 && <button type="button" className="btn btn-toolbar" data-mm-label={t('chat.uiReset')}
-      onClick={() => setEdits(new Map())}>{t('chat.uiReset')}</button>}
+      onClick={reset}>{t('chat.uiReset')}</button>}
   </section>
 })

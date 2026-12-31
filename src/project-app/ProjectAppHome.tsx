@@ -1,7 +1,8 @@
+import { sameName, useWorkspaceVoice, voiceEdit, voiceName } from '../multimodal/workspace-voice'
 import { Component, Suspense, useLayoutEffect, useRef, useState } from 'react'
 import type { WorkspaceProject } from '../components/types'
 import { useI18n, type AppLocale } from '../i18n/i18n'
-import { PROJECT_APP_METHODS, type AppCommand, type AppCapability, type AppResponse } from './contract'
+import { PROJECT_APP_METHODS, type AppCommand, type AppCapability, type AppResponse, type AppStartup } from './contract'
 import { renderProject, type ProjectRender } from './NativeTree'
 import { draftQueue, pendingRecovery, privateSaveKey } from './draft-queue'
 import { watchWebLayout } from './web-layout'
@@ -9,6 +10,7 @@ import './ProjectAppHome.css'
 
 type Props = {
   hidden?: boolean
+  isProjectHome?: boolean
   navigationId?: string
   publishMenu?: (projectId: string, items: import('./navigation').NavigationItem[]) => void
   project: WorkspaceProject
@@ -20,12 +22,26 @@ type Props = {
 const copy = {
   zh: {
     loading: '正在打开项目界面…', failed: '项目界面未能打开', stopped: '项目界面已停用',
+    preparing: '正在检查项目文件和授权…',
+    stage: {
+      restore: '正在检查已构建的页面…', dependencies: '正在准备本地依赖…', install: '正在安装依赖，可能需要连接网络…',
+      client: '正在构建页面…', server: '正在构建本地服务…', backend: '正在启动本地服务…',
+    },
+    cancel: '取消构建', cancelling: '正在取消…', rendering: '正在显示页面…',
+    cancelFailed: '未能取消构建，请在后台任务中查看进度。',
     resume: '重新启用', retry: '重新打开', develop: '开发界面', settings: '项目设置', dismiss: '关闭提示',
     timeout: '界面启动超时。请重新打开，或在开发窗口修复。',
     unavailable: '无法连接 AgentOS。请重新打开项目。', rejected: '无法执行这项请求。', error: '项目界面运行出错。',
   },
   en: {
     loading: 'Opening project interface…', failed: 'Couldn’t open the project interface', stopped: 'Project interface disabled',
+    preparing: 'Checking project files and permissions…',
+    stage: {
+      restore: 'Checking the saved page build…', dependencies: 'Preparing local dependencies…', install: 'Installing dependencies. This may require a network connection…',
+      client: 'Building the page…', server: 'Building the local service…', backend: 'Starting the local service…',
+    },
+    cancel: 'Cancel build', cancelling: 'Cancelling…', rendering: 'Displaying the page…',
+    cancelFailed: 'Couldn’t cancel the build. Check its progress in Background tasks.',
     resume: 'Enable again', retry: 'Reopen', develop: 'Develop interface', settings: 'Project settings', dismiss: 'Dismiss',
     timeout: 'Startup timed out. Reopen the interface or repair it in the development window.',
     unavailable: 'Couldn’t connect to AgentOS. Reopen this project.', rejected: 'Request unavailable.', error: 'Project interface error.',
@@ -57,6 +73,40 @@ class NativeBoundary extends Component<{ view: Mounted }, { failed: boolean }> {
   render() { return this.state.failed ? null : this.props.view.content }
 }
 
+function Opening({ name, locale, startup }: { name: string; locale: AppLocale; startup?: AppStartup }) {
+  const [slow, setSlow] = useState(false)
+  const [request, setRequest] = useState<{ id: string; state: 'pending' | 'failed' }>()
+  const strings = copy[locale]
+  const jobId = startup && 'jobId' in startup ? startup.jobId : undefined
+  const cancel = request && request.id === jobId ? request.state : undefined
+  useLayoutEffect(() => {
+    const timer = window.setTimeout(() => setSlow(true), 800)
+    return () => window.clearTimeout(timer)
+  }, [])
+  async function stop() {
+    if (!jobId || cancel === 'pending') return
+    setRequest({ id: jobId, state: 'pending' })
+    try {
+      const result = await window.desktop?.projectApp?.({ op: 'cancelRun', id: jobId })
+      if (result?.ok) return
+    } catch { /* Show only the host's own description of the transport failure. */ }
+    setRequest({ id: jobId, state: 'failed' })
+  }
+  return <div className="project-app-home__status" role="status">
+    {!slow ? (locale === 'zh' ? `正在打开「${name}」…` : `Opening ${name}…`) : <>
+      <strong>{name}</strong>
+      <p>{startup ? strings.stage[startup.stage] : strings.preparing}</p>
+      {jobId && <div className="project-app-home__actions">
+        <button type="button" className="btn btn-ghost btn-compact" disabled={cancel === 'pending'}
+          data-mm-label={strings.cancel} data-mm-sensitive="true" onClick={() => void stop()}>
+          {cancel === 'pending' ? strings.cancelling : strings.cancel}
+        </button>
+      </div>}
+      {jobId && cancel === 'failed' && <p>{strings.cancelFailed}</p>}
+    </>}
+  </div>
+}
+
 function WebSurface({ view, label }: { view: WebView; label: string }) {
   const host = useRef<HTMLDivElement>(null)
   const [ready, setReady] = useState(false)
@@ -74,14 +124,17 @@ function WebSurface({ view, label }: { view: WebView; label: string }) {
   </div>
 }
 
-function ProjectSurface({ project, navigationId: target, publishMenu, locale, resume, initial, onRetry, onDevelop, onSettings, onWarning, entryUrl, onPeer }: HomeProps) {
+function ProjectSurface({ project, isProjectHome, navigationId: target, publishMenu, locale, resume, initial, onRetry, onDevelop, onSettings, onWarning, entryUrl, onPeer }: HomeProps) {
   const [initialEntry] = useState(entryUrl)
-  const [navigationId] = useState(target)
+  const latestTarget = useRef(target)
+  latestTarget.current = target
+  const pending = useRef<{ id: string; target?: string } | undefined>(undefined)
   const previousTarget = useRef(target)
   const navigate = useRef(onPeer)
   navigate.current = onPeer
   const strings = copy[locale]
   const [view, setView] = useState<View>(initial)
+  const [startup, setStartup] = useState<AppStartup>()
   const projectId = project.id
 
   // Legacy and native pages still mount with their requested navigation ID.
@@ -89,6 +142,16 @@ function ProjectSurface({ project, navigationId: target, publishMenu, locale, re
   const retryRef = useRef(onRetry)
   retryRef.current = onRetry
   useLayoutEffect(() => {
+    if (view.state === 'loading') {
+      const opening = pending.current
+      if (opening && target && target !== opening.target && !initialEntry) {
+        opening.target = target
+        // 只更新这一次打开的栏目。若后端已启动或请求未送达，收到挂载结果后再处理。
+        void window.desktop?.projectApp?.({ op: 'openingNavigate', projectId, openingId: opening.id, navigationId: target })
+          .catch(() => {})
+      }
+      return
+    }
     if (previousTarget.current === target) return
     previousTarget.current = target
     if (!target || view.state !== 'web' || initialEntry) {
@@ -104,12 +167,13 @@ function ProjectSurface({ project, navigationId: target, publishMenu, locale, re
         if (!result.ok || result.value !== true) fallback()
       }, fallback)
     return () => { current = false; window.clearTimeout(timer) }
-  }, [target, view, initialEntry])
+  }, [target, view, initialEntry, projectId])
 
   useLayoutEffect(() => {
     if (initial.state !== 'loading') return
     let live = true
     let session: string | undefined
+    let stopProgress: (() => void) | undefined
     let worker: Worker | undefined
     let timeout: number | undefined
     let confirming = false
@@ -129,6 +193,8 @@ function ProjectSurface({ project, navigationId: target, publishMenu, locale, re
     }
     function release() {
       live = false
+      stopProgress?.()
+      stopProgress = undefined
       window.clearTimeout(timeout)
       worker?.terminate()
       worker = undefined
@@ -216,15 +282,33 @@ function ProjectSurface({ project, navigationId: target, publishMenu, locale, re
         error => worker?.postMessage({ id, ok: false, message: error instanceof Error ? error.message : strings.rejected }),
       )
     }
-    async function start() {
+    async function start(shouldResume = resume) {
       const closing = pendingRecovery(projectId)
       if (closing) await closing
       if (!live) return
-      const result = await invoke({ op: 'open', projectId, resume, navigationId, entryUrl: initialEntry })
+      const navigationId = latestTarget.current
+      const opening = { id: crypto.randomUUID(), target: navigationId }
+      pending.current = opening
+      previousTarget.current = navigationId
+      setStartup(undefined)
+      stopProgress = window.desktop?.onProjectAppNotice?.(notice => {
+        if (live && notice.projectId === projectId && notice.startup) setStartup(notice.startup)
+      })
+      const result = await invoke({ op: 'open', projectId, resume: shouldResume, navigationId, entryUrl: initialEntry, openingId: opening.id })
+      if (pending.current === opening) pending.current = undefined
+      stopProgress?.()
+      stopProgress = undefined
       if (!live) {
         if (result.ok && result.mount) await invoke({ op: 'close', session: result.mount.session })
         return
       }
+      // 正在安装时快速切栏目只保留最后一次选择。不要再次询问授权或让旧栏目闪现。
+      if (result.ok && result.mount && (result.mount.navigationId ?? navigationId) !== latestTarget.current) {
+        await invoke({ op: 'close', session: result.mount.session })
+        if (live) void start(false)
+        return
+      }
+      previousTarget.current = latestTarget.current
       if (!result.ok) return fail(result.message)
       if (!result.mount) {
         if ((result.value as { stopped?: boolean } | undefined)?.stopped) return setView({ state: 'stopped' })
@@ -264,8 +348,17 @@ function ProjectSurface({ project, navigationId: target, publishMenu, locale, re
       const current = release()
       if (current) drafts.close(() => invoke({ op: 'close', session: current }))
     }
-  }, [projectId, locale, resume, initial, strings, onWarning, initialEntry, publishMenu, navigationId])
+  }, [projectId, locale, resume, initial, strings, onWarning, initialEntry, publishMenu])
 
+  const retryButton = useRef<HTMLButtonElement>(null)
+  useWorkspaceVoice(view.state === 'failed' && [projectId, isProjectHome, project.name, view.message], {
+    retryPage: ([name]) => {
+      if (!name && !isProjectHome) return
+      if (name && !sameName(project.name, name) && !(name.length >= 2 && voiceName(project.name).endsWith(voiceName(name)))) return
+      const button = retryButton.current
+      if (button) return voiceEdit(projectId, () => onRetry(false), () => !button.isConnected)
+    },
+  }, retryButton)
   if (view.state === 'failed' || view.state === 'stopped') {
     const stopped = view.state === 'stopped'
     const label = stopped ? strings.resume : strings.retry
@@ -273,13 +366,14 @@ function ProjectSurface({ project, navigationId: target, publishMenu, locale, re
       <strong>{stopped ? strings.stopped : strings.failed}</strong>
       {view.state === 'failed' && <p>{view.message}</p>}
       <div className="project-app-home__actions">
-        <button type="button" className="btn btn-primary" data-mm-label={label} onClick={() => onRetry(stopped)}>{label}</button>
+        <button type="button" className="btn btn-primary" data-mm-label={label} ref={retryButton} onClick={() => onRetry(stopped)}>{label}</button>
         <button type="button" className="btn btn-ghost" data-mm-label={strings.develop} onClick={onDevelop}>{strings.develop}</button>
         <button type="button" className="btn btn-ghost" data-mm-label={strings.settings} onClick={onSettings}>{strings.settings}</button>
       </div>
     </div>
   }
-  if (view.state === 'web') return <WebSurface view={view} label={strings.loading} />
+  if (view.state === 'web') return <WebSurface view={view} label={strings.rendering} />
+  if (view.state === 'loading') return <Opening name={project.name} locale={locale} startup={startup} />
   const loading = <div className="project-app-home__status" role="status">{strings.loading}</div>
   if (view.state !== 'native') return loading
   return <>

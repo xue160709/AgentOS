@@ -3,6 +3,7 @@
  * Empty-state starter grid feeding canned prompts into the composer.
  */
 
+import { useVoiceState, useWorkspaceVoice, voiceEdit, voiceShown } from '../../multimodal/workspace-voice'
 import { useSyncExternalStore, type ReactNode } from 'react'
 import type { ClaudeAgentStatusSnapshot } from '../../claude-chat-types'
 import { useI18n } from '../../i18n/i18n'
@@ -55,6 +56,7 @@ type ChatStartViewProps = {
   threadRunStates: Record<string, ThreadRunState>
   hiddenSkillPaths: string[]
   heading?: string
+  chatBlocked?: boolean
   onStartDataCardDraft: () => void
   onCreateProject: (mode: 'scratch' | 'existing') => void | Promise<void>
   onSelectProject: (projectId: string) => void
@@ -76,6 +78,7 @@ export function ChatStartView({
   agentModeEnabled,
   agentModeLoading,
   heading,
+  chatBlocked,
   onCreateProject,
   onSelectProject,
   ...homeProps
@@ -84,6 +87,11 @@ export function ChatStartView({
   const context = useProjectHomeRuntimeContext()
   const runtimeContext = context?.project.id === project.id ? context : null
   const projectHomeViewMode = runtimeContext?.viewMode ?? 'overview'
+  const currentMode = useVoiceState(projectHomeViewMode)
+  useWorkspaceVoice(!settingsOnly && runtimeContext && [project.id, projectHomeViewMode], {
+    projectInterface: () => runtimeContext && voiceEdit(project.id,
+      () => runtimeContext.onViewModeChange('runtime'), () => currentMode.current === 'runtime' && voiceShown('.project-home-runtime-panel')),
+  }, '.project-home-view-tabs')
   const interfaceLabel = t(projectInterfaceTab(runtimeContext))
 
   const showCards = !settingsOnly && agentModeEnabled && projectHomeViewMode === 'overview'
@@ -114,6 +122,9 @@ export function ChatStartView({
       {!showCards && homeProps.agentSettingsOpen ? surface : null}
       <div className="chat-start-view__hero" id="chat-project-home">
         <h1>{heading ?? t('chat.emptyHeading')}</h1>
+        {!heading && !chatBlocked && !project.pathMissing && <p className="chat-start-guide">
+          {t('chat.projectChatGuide', { name: project.name })}
+        </p>}
       </div>
       {composer}
       <div className="chat-start-view__below-composer">

@@ -32,6 +32,13 @@ const conditional = process.env.AGENTOS_OMNI_CONDITIONAL
 if (conditional && (!background || !['workspace','decisions','panels','developer'].includes(conditional))) {
   throw Error('Conditional checks require a supported suite in background mode')
 }
+const scenarioName = process.env.AGENTOS_VOICE_SCENARIO
+if (scenarioName && (!discoveryChecks || conditional !== 'workspace' || !background || dev)) {
+  throw Error('Workspace scenarios require isolated, built, offscreen discovery checks')
+}
+const scenario = scenarioName
+  ? require('./omni/workspace/suite.cjs').scenario(scenarioName, process.env.AGENTOS_VOICE_MODE)
+  : undefined
 if (background) {
   app.dock?.hide()
   if (process.platform === 'darwin') app.setActivationPolicy('accessory')
@@ -193,7 +200,9 @@ const sendVoice = (result) => {
 const gate = new VoiceCommandGate((id, waiting) => {
   main.webContents.send(events.onVoiceCommandResponse, { id, action: 'cancel' })
   sendVoice({ id, status: 'failed', message: waiting ? '选择已过期' : '结果未知' })
-}, 12000, 10000)
+// The workspace scenario exercises real user deliberation beyond 15s.
+// Keep the production decision deadline there and the legacy short fixture elsewhere.
+}, 12000, scenario ? undefined : 10000)
 
 function handlers() {
   const { createVoiceWindowBridge, fitVoiceWindow } = load('electron/voice-window.ts')
@@ -224,8 +233,19 @@ function handlers() {
     }),
     listRecentChats: () => ({ rows: [], more: false, loading: false, unavailable: [] }),
     getChatWorkspace: () => workspace,
+    preparePersonalChat: () => {
+      if (!workspace.projects.length) {
+        const id = 'personal-home:default'
+        workspace = { ...workspace, activeProjectId: id,
+          projects: [{ id, name: '个人对话', path: path.join(profile, 'personal'), createdAt: 1, updatedAt: 1 }] }
+      }
+      return workspace
+    },
     saveChatWorkspace: (_, state) => { workspace = state },
     validateProjectPaths: () => ({}),
+    getGlobalWebSearchSettings: () => ({
+      ok: true, settings: { mode: 'native', provider: 'duckduckgo', braveApiKey: '', tavilyApiKey: '', braveApiKeys: [], tavilyApiKeys: [] },
+    }),
     listAgentContext: () => ({ ok: true, files: [], skills, commands: [], agents: [], instructions: [] }),
     listProjectFiles: () => ({ ok: true, files: [], nodes: [], entries: [] }),
     searchAgentKnowledge: (_, ...args) => { lookups.push(args); return { ok: true, items: [] } },
@@ -350,6 +370,7 @@ function handlers() {
       profiles: liveChecks ? ['A','B','C'].map((name,i) => ({ id:name, name, role:'', instructions:'', revision:1, archived:i===2 })) : [],
     })
   }
+  scenario?.fixture({ adapter, ipcMain, workspace, profile, load, skills, agentSettings, settings })
   const registered = new Set()
   for (const [name, channel] of Object.entries(invoke)) {
     if (name === 'getAppVersion' || registered.has(channel)) continue
@@ -397,7 +418,8 @@ function handlers() {
     return { ok: true, value: await composerDrafts.request(['main-window', data.projectId], request) }
   })
   app.once('before-quit', () => composerDrafts.flush())
-  // Only a missing getSnapshot channel selects the fallback chat transport.
+  // Non-broker suites opt in to the desktop's legacy transport in createWindow.
+  // A missing IPC handler alone is a connection failure in the current app.
   // In broker mode acknowledge the write and broadcast the new projection.
   if (broker) {
     let sequence = 1
@@ -415,6 +437,11 @@ function handlers() {
       })
     }
     ipcMain.handle(channel.getSnapshot, (_, id) => {
+      if (scenario && id === 'p2') {
+        const project = workspace.projects.find(row => row.id === id)
+        return { ok: true, value: { ...snapshot(), projectId: id, project: { id, name: project.name },
+          threads: workspace.threads.filter(t => t.projectId === id) } }
+      }
       assert.equal(id, 'p1')
       return { ok: true, value: snapshot() }
     })
@@ -547,6 +574,7 @@ function handlers() {
     if (modelChecks) main.webContents.send('claude-agent-settings:catalog-changed')
     return saved
   })
+  scenario?.afterFixture?.({ ipcMain, load, workspace, adapter, profile, backends, settings })
 }
 
 function createWindow(kind) {
@@ -555,6 +583,8 @@ function createWindow(kind) {
     ...(kind === 'voice' ? { minWidth: 320, minHeight: 64 } : {}),
     ...(background ? { opacity: 0, focusable: false, skipTaskbar: true, hasShadow: false } : {}),
     show: false, frame: false, resizable: kind === 'main', webPreferences: {
+      webviewTag: kind === 'main' && !!scenario?.webview,
+      ...(!broker ? { additionalArguments: ['--agentos-legacy-chat'] } : {}),
       preload: dev ? path.join(renderer, 'preload.cjs') : path.join(root, 'dist-electron/preload.mjs'),
       backgroundThrottling: false, contextIsolation: true,
       ...(background ? { offscreen: true } : {}),
@@ -1090,7 +1120,8 @@ async function run() {
   console.log('Ready:', (await body(main)).slice(0, 165))
 
   if (conditional) {
-    await require('./omni/verify-conditional.cjs').verify(conditional, {
+    const suite = scenario ?? require('./omni/verify-conditional.cjs')
+    await suite.verify(conditional, {
       main, voice, js, click, body, count, value, setValue, until, wait, capture, pass, out,
       getWorkspace: () => workspace, getRefreshCount: () => countRefresh, getStatusCount: () => statusReads,
       chat, operations, agentSettings, urls, applications, setup: sent, confirm, cancel, respond,
@@ -1124,7 +1155,7 @@ async function run() {
       empty: () => {
         const fresh = load('src/chat-workspace-persistence.ts').createDefaultChatWorkspaceState()
         // 正常路径覆盖首次启动，兼容路径覆盖移除最后一个项目后保留全局导航。
-        workspace = broker ? fresh : { ...fresh, workspaceRevision: 2, sidebarPrefs: { ...fresh.sidebarPrefs, projectsCleared: true } }
+        workspace = broker ? fresh : { ...fresh, workspaceRevision: 2 }
         return { firstRun: broker }
       },
     })

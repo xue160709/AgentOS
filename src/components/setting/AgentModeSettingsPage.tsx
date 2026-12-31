@@ -25,6 +25,7 @@ export function AgentModeSettingsPage({ project }: AgentModeSettingsPageProps) {
   const { t } = useI18n()
   const [user, setUser] = useState('')
   const [identity, setIdentity] = useState('')
+  const [loading, setLoading] = useState(false)
   const [loadNotice, setLoadNotice] = useState('')
   const [hydrated, setHydrated] = useState(false)
 
@@ -67,6 +68,7 @@ export function AgentModeSettingsPage({ project }: AgentModeSettingsPageProps) {
 
     const seq = ++loadSeqRef.current
     setHydrated(false)
+    setLoading(true)
     setLoadNotice(t('settings.agentMode.loading'))
     try {
       const result = await getAgentModeSettings(projectPath)
@@ -83,6 +85,8 @@ export function AgentModeSettingsPage({ project }: AgentModeSettingsPageProps) {
     } catch (error) {
       if (seq !== loadSeqRef.current || activeProjectPathRef.current !== projectPath) return
       setLoadNotice(error instanceof Error ? error.message : String(error))
+    } finally {
+      if (seq === loadSeqRef.current) setLoading(false)
     }
   }, [t])
 
@@ -141,6 +145,16 @@ export function AgentModeSettingsPage({ project }: AgentModeSettingsPageProps) {
           </h2>
           <p className="settings-section-caption">{t('settings.agentMode.contextCaption')}</p>
 
+          {loadNotice && (
+            <div className="settings-inline-notice" role={loading ? 'status' : 'alert'}>
+              {loadNotice}
+              {!loading && bridgeAvailable && (
+                <button type="button" className="btn btn-ghost btn-compact" data-mm-label={t('settings.autoSave.retry')} onClick={() => void loadProject(project.path)}>
+                  {t('settings.autoSave.retry')}
+                </button>
+              )}
+            </div>
+          )}
           <div className="settings-group">
             <div className="settings-field-row settings-field-row--textarea">
               <div className="settings-field-row__meta">
@@ -153,7 +167,7 @@ export function AgentModeSettingsPage({ project }: AgentModeSettingsPageProps) {
               <textarea
                 id="agent-mode-user"
                 className="settings-input settings-textarea"
-                rows={10}
+                rows={5}
                 value={user}
                 disabled={!hydrated || !bridgeAvailable}
                 spellCheck={false}
@@ -177,7 +191,7 @@ export function AgentModeSettingsPage({ project }: AgentModeSettingsPageProps) {
               <textarea
                 id="agent-mode-identity"
                 className="settings-input settings-textarea"
-                rows={10}
+                rows={5}
                 value={identity}
                 disabled={!hydrated || !bridgeAvailable}
                 spellCheck={false}
@@ -191,12 +205,6 @@ export function AgentModeSettingsPage({ project }: AgentModeSettingsPageProps) {
             </div>
           </div>
         </section>
-
-        {loadNotice ? (
-          <p className="settings-switch-status" role="status" aria-live="polite">
-            {loadNotice}
-          </p>
-        ) : null}
       </div>
     </section>
   )

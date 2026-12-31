@@ -1,0 +1,4 @@
+{"time":"2026-12-30T17:22:38.382Z","event":"start","data":"AC-05-weixin"}
+{"time":"2026-12-30T17:22:38.490Z","event":"click [data-settings-category=\"weixin\"]","data":{"index":0,"x":150,"y":322,"hit":true,"viewport":[1280,820],"label":"微信聊天","blockedBy":null,"enabled":true}}
+{"time":"2026-12-30T17:22:39.895Z","event":"05-weixin","data":{"url":"#settings/weixin","focus":{"element":"BUTTON","id":"","name":"微信聊天","focusVisible":false,"outline":"rgb(24, 24, 24) none 0px","shadow":"none","rect":[10,306,280,32],"window":[1280,820]},"body":"返回应用\n常用\n模型与工具\n常规\n联网搜索\n连接与项目\n微信聊天\n网站连接\n工具连接 (MCP)\n项目助手\n系统\n版本更新\n开发者模式\n微信聊天\n\n用微信扫码登录后，就能在微信里与当前选用的 AI 对话。\n\n在侧栏顶部显示微信聊天\n隐藏入口后仍会接收微信消息。\n微信账号\n微信连接失败，请检查网络或手机提示。\n获取新二维码\n仅连接本人的微信。对话文字会发送给当前模型，微信来信的回复会发回手机。\n文件\n山海杂志"}}
+{"time":"2026-12-30T17:22:40.262Z","event":"all automated checks passed","data":"AC-05-weixin"}

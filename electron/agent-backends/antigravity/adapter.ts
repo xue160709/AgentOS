@@ -165,10 +165,21 @@ export class AntigravityBackendAdapter implements AgentBackendAdapter {
     let thoughtSource = ''
     let sequence = 0
     let messageBlock = ''
+    const sourceBlocks = new Map<string, string>()
+    const interruptMessage = () => {
+      messageBlock = ''
+      sourceBlocks.clear()
+    }
     let subagents: AgySubagents | undefined
     const { requestId } = context
     const calls = new Map<string, { name: string; input: Record<string, unknown>; delegated: boolean }>()
     const completed = new Set<string>()
+    const approvals = new Map<string, AbortController>()
+    const finishPrompt = () => {
+      accepting = false
+      for (const owner of approvals.values()) owner.abort()
+      approvals.clear()
+    }
     const closeThought = () => {
       if (thought) context.emit({ type: 'thinking_done', requestId, thinkingId: thought })
       thought = ''
@@ -201,16 +212,21 @@ export class AntigravityBackendAdapter implements AgentBackendAdapter {
         if (type === 'agent_message_chunk' || type === 'message_chunk') {
           if (!text) return
           closeThought()
-          const blockId = source || messageBlock || 'message-' + ++sequence
-          if (messageBlock !== blockId) accumulatedText = ''
-          messageBlock = blockId
-          accumulatedText += text
+          // 同一阶段的迟到分块回到原说明。思考或工具之后，ACP 可能复用之前的消息编号。
+          const known = source ? sourceBlocks.get(source) : messageBlock
+          const blockId = known || 'message-' + ++sequence
+          if (!known) {
+            if (source) sourceBlocks.set(source, blockId)
+            messageBlock = blockId
+            accumulatedText = ''
+          }
+          if (messageBlock === blockId) accumulatedText += text
           context.emit({ type: 'assistant_delta', requestId, messageId: context.assistantMessageId, blockId, text })
           return
         }
         if (type === 'agent_thought_chunk' || type === 'thought_chunk') {
           if (!text) return
-          messageBlock = ''
+          interruptMessage()
           if (source && source !== thoughtSource) closeThought()
           if (!thought) {
             thought = 'thought-' + ++sequence
@@ -231,7 +247,7 @@ export class AntigravityBackendAdapter implements AgentBackendAdapter {
         if (previous && delegated && Object.keys(input).length) subagents?.start(toolUseId, input)
         if (!previous) {
           closeThought()
-          messageBlock = ''
+          interruptMessage()
           context.notifyBeforeTool(toolUseId, name, input)
           if (delegated) subagents?.start(toolUseId, input)
           else context.emit({ type: 'tool_start', requestId, toolUseId, name,
@@ -248,6 +264,8 @@ export class AntigravityBackendAdapter implements AgentBackendAdapter {
         const detail = preview(readString(update, 'detail', 'error')) || undefined
         if (['completed', 'failed', 'cancelled', 'denied'].includes(status)) {
           completed.add(toolUseId)
+          approvals.get(toolUseId)?.abort()
+          approvals.delete(toolUseId)
           const mapped = status === 'completed' ? 'done' : status === 'denied' || status === 'cancelled' ? status : 'error'
           context.notifyAfterTool(toolUseId, name, input, mapped === 'done', Boolean(diffText))
           if (delegated) subagents?.settle(toolUseId, mapped !== 'done', output || detail || '')
@@ -257,14 +275,15 @@ export class AntigravityBackendAdapter implements AgentBackendAdapter {
             inputPreview: Object.keys(input).length ? preview(input) : undefined })
         }
       },
-      onServerRequest: async (method, params) => {
+      onServerRequest: async (method, params, id) => {
         if (method !== 'session/request_permission') throw new Error('Unsupported ACP method')
         const rec = asRecord(params)
         const current = () => accepting && !context.textOnly && !context.abortSignal.aborted
           && (rec.sessionId === undefined || rec.sessionId === activeSessionId)
         if (!current()) return { outcome: { outcome: 'cancelled' } }
         const toolCall = asRecord(rec.toolCall)
-        const toolUseId = readString(toolCall, 'toolCallId', 'id') || `acp-perm-${Date.now()}`
+        const toolUseId = readString(toolCall, 'toolCallId', 'id') || `acp-perm-${id}`
+        if (completed.has(toolUseId)) return { outcome: { outcome: 'cancelled' } }
         const toolName = readString(toolCall, 'kind', 'name', 'title') || 'tool'
         const displayName = readString(toolCall, 'title', 'name') || 'Antigravity 工具执行'
         const rawInput = asRecord(toolCall.rawInput ?? toolCall.input ?? rec)
@@ -279,13 +298,16 @@ export class AntigravityBackendAdapter implements AgentBackendAdapter {
             title: '此工具没有一次性授权选项，已取消请求。', status: 'error' })
           return { outcome: { outcome: 'cancelled' } }
         }
+        const owner = approvals.get(toolUseId) ?? new AbortController()
+        approvals.set(toolUseId, owner)
         const decision = await evaluateCliApprovalRequest({ ...context, effectivePermissionMode: effectiveMode }, {
+          signal: owner.signal,
           toolUseId, toolName, title: displayName, displayName,
           description: [readString(rec, 'description', 'reason') || displayName, note].filter(Boolean).join(' '),
           input: rawInput,
         })
         const selected = decision.behavior === 'allow' ? allow : reject
-        if (!current() || !selected) return { outcome: { outcome: 'cancelled' } }
+        if (owner.signal.aborted || !current() || !selected) return { outcome: { outcome: 'cancelled' } }
         return { outcome: { outcome: 'selected', optionId: selected.optionId } }
       },
     })
@@ -428,7 +450,7 @@ export class AntigravityBackendAdapter implements AgentBackendAdapter {
             prompt: [{ type: 'text', text: nativeGoal ? '/goal ' + finalPrompt : finalPrompt }],
             ...(effectiveModel ? { model: effectiveModel } : {}),
           },
-          { signal: context.abortSignal, timeoutMs: 0, onResponse: () => { accepting = false } },
+          { signal: context.abortSignal, timeoutMs: 0, onResponse: finishPrompt },
         ),
       )
 
@@ -459,6 +481,7 @@ export class AntigravityBackendAdapter implements AgentBackendAdapter {
           requestId: context.requestId,
           sessionId: activeSessionId,
           result: accumulatedText,
+          finalBlockId: messageBlock || undefined,
         })
       }
 
@@ -478,7 +501,7 @@ export class AntigravityBackendAdapter implements AgentBackendAdapter {
       })
       return { retryWithoutSession: false }
     } finally {
-      accepting = false
+      finishPrompt()
       subagents?.stop()
       context.abortSignal.removeEventListener('abort', onAbort)
       await client.close()

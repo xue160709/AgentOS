@@ -1,0 +1,165 @@
+{
+  "build": "/private/tmp/agentos-personal-check.J3gwKl/verifier-5",
+  "started": "2026-12-30T18:25:40.682Z",
+  "script": "d525fa893c3c873218cf5449b171886ef49bcfa40491e422bdd38fc8f2ed9aaf",
+  "sha256": {
+    "dist/index.html": "e30856c73174a3b882698fa468958896984d27fbe1c39e8f1b7d9623ed4a61eb",
+    "dist-electron/main.js": "a45cde1620dc6ddaf33e3bf7d91d341c013a4abe7cae1c4d25f89b287bf893b5",
+    "dist-electron/preload.mjs": "b8a6a1174c78439dea3c41b123955c80207cdfedbccfa4504a35038b43a22283",
+    "native/memory/target/debug/agentos-memory": "2b9a3a7b4cd4748beef111e94fd27d9a40c298483409c82845bcaf8a856a8829",
+    "native/memory/target/debug/agentos-memory-desktop": "14bb7e69e3dcc44b9bcc4811ea3c75fc83c7a853ef42d594da7e016bb2172707"
+  },
+  "phases": [
+    {
+      "phase": "first",
+      "pid": 62182,
+      "status": "passed",
+      "checks": [
+        "UX-19 从空白页选择唯一项目，在 1100 × 720 下发出一条消息，收到一条离线回复",
+        "UX-19 通过记忆页创建个人笔记，Rust 记忆服务确认仅本机私有"
+      ],
+      "shots": [
+        "first-start.png",
+        "first-project.png",
+        "first-message.png",
+        "first-reply.png",
+        "first-private-note.png"
+      ],
+      "memoryRuns": 4,
+      "requests": [
+        "chat"
+      ],
+      "confirmations": [],
+      "calls": [
+        {
+          "labels": [
+            "question"
+          ],
+          "model": "gpt-5.4",
+          "project": "周末读书会",
+          "firstFile": false,
+          "secondFile": false
+        }
+      ],
+      "errors": []
+    },
+    {
+      "phase": "return",
+      "pid": 62448,
+      "status": "passed",
+      "checks": [
+        "UX-19 冷启动后在个人范围搜索并读回同一条私有笔记",
+        "UX-19 从左栏打开原对话，核对原项目、线程标识、问题和回复",
+        "UX-20 顺便问问只产生一条旁聊，带回时追加到原稿，未发送到主对话"
+      ],
+      "shots": [
+        "return-restored-note.png",
+        "return-side-question.png",
+        "return-append-only.png"
+      ],
+      "memoryRuns": 2,
+      "requests": [
+        "aside"
+      ],
+      "confirmations": [],
+      "calls": [
+        {
+          "labels": [
+            "question"
+          ],
+          "model": "gpt-5.4",
+          "project": "周末读书会",
+          "firstFile": false,
+          "secondFile": false
+        },
+        {
+          "labels": [
+            "question",
+            "answer",
+            "aside"
+          ],
+          "model": "gpt-5.4",
+          "project": "agentos-side-uQ0cF7",
+          "firstFile": false,
+          "secondFile": false
+        }
+      ],
+      "errors": []
+    },
+    {
+      "phase": "reopen",
+      "pid": 62779,
+      "status": "passed",
+      "checks": [
+        "UX-20 再次冷启动后原稿和旁聊补充仍在，正式对话历史不变"
+      ],
+      "shots": [
+        "reopen-restored-draft.png"
+      ],
+      "memoryRuns": 0,
+      "requests": [],
+      "confirmations": [],
+      "calls": [
+        {
+          "labels": [
+            "question"
+          ],
+          "model": "gpt-5.4",
+          "project": "周末读书会",
+          "firstFile": false,
+          "secondFile": false
+        },
+        {
+          "labels": [
+            "question",
+            "answer",
+            "aside"
+          ],
+          "model": "gpt-5.4",
+          "project": "agentos-side-uQ0cF7",
+          "firstFile": false,
+          "secondFile": false
+        }
+      ],
+      "errors": []
+    },
+    {
+      "phase": "storage-project",
+      "pid": 62925,
+      "status": "passed",
+      "checks": [
+        "AC-PERSONAL-005 个人存储故障可原处重试，保留历史、草稿和项目入口"
+      ],
+      "shots": [
+        "storage-project-unavailable.png",
+        "storage-project-recovered.png"
+      ],
+      "memoryRuns": 0,
+      "requests": [],
+      "confirmations": [],
+      "calls": [
+        {
+          "labels": [
+            "question"
+          ],
+          "model": "gpt-5.4",
+          "project": "周末读书会",
+          "firstFile": false,
+          "secondFile": false
+        },
+        {
+          "labels": [
+            "question",
+            "answer",
+            "aside"
+          ],
+          "model": "gpt-5.4",
+          "project": "agentos-side-uQ0cF7",
+          "firstFile": false,
+          "secondFile": false
+        }
+      ],
+      "errors": []
+    }
+  ]
+}

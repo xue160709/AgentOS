@@ -1267,6 +1267,28 @@ html[data-windows-titlebar-overlay='true'] .app-sidebar-search {
 .app-project-group.is-active .app-project-name {
   font-weight: var(--font-weight-semibold);
 }
+.sidebar-personal-recovery {
+  display: grid;
+  justify-items: start;
+  gap: 4px;
+  padding: 8px;
+  color: var(--color-token-text-secondary);
+  font-size: 12px;
+}
+.sidebar-personal .personal-chat-link {
+  width: 100%;
+  background: transparent;
+  border: none;
+  border-radius: var(--radius-md);
+  color: var(--color-token-text-secondary);
+  cursor: pointer;
+}
+.personal-chat-link:hover, .personal-chat-link[aria-current] {
+  background: var(--color-token-bg-secondary);
+  color: var(--color-token-text-primary);
+}
+.sidebar-personal .app-thread-list { padding-inline-start: 0; }
+
 .app-thread-list:empty { padding: 0; }
 .sidebar-secondary {
   flex: none;

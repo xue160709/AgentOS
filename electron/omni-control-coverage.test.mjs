@@ -42,6 +42,10 @@ function fixture({ pages = [], expandedOrBusy = false } = {}) {
   const desktop = { async projectApp(command) { calls.push(command); return { ok: true, value: pages } } }
   let firstBoolean = true
   const react = {
+    createContext: require('react').createContext,
+    memo: require('react').memo,
+    useContext: () => null, // native controls without a mounted voice provider
+    useLayoutEffect() {},
     useEffect() {},
     useRef(current) { return { current } },
     useState(initial) {

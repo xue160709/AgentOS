@@ -34,13 +34,13 @@ const SETTINGS_SIDEBAR_NAV_BASE: {
   icon: IconName
   disabled?: boolean
 }[] = [
-  { id: 'general', labelKey: 'settingsCategory.models', icon: 'settings' },
+  { id: 'general', labelKey: 'settingsCategory.models', icon: 'chip' },
+  { id: 'skills', labelKey: 'settingsCategory.general', icon: 'settings' },
   { id: 'search', labelKey: 'settingsCategory.search', icon: 'search' },
   { id: 'weixin', labelKey: 'wx.title', icon: 'weixin' },
-  { id: 'mcp', labelKey: 'settingsCategory.mcp', icon: 'server' },
-  { id: 'skills', labelKey: 'settingsCategory.general', icon: 'chip' },
-  { id: 'agent', labelKey: 'settingsCategory.agentMode', icon: 'agent' },
   { id: 'website-bindings', labelKey: 'settingsCategory.websiteBindings', icon: 'globe' },
+  { id: 'mcp', labelKey: 'settingsCategory.mcp', icon: 'server' },
+  { id: 'agent', labelKey: 'settingsCategory.agentMode', icon: 'agent' },
   { id: 'updates', labelKey: 'settingsCategory.updates', icon: 'refresh' },
 ]
 

@@ -17,6 +17,8 @@
 
 - [清单](../../electron/project-app/source-manifest.ts)保留 `api: 1` 原生入口，`api: 2` 明确选择 `native` 或 `web`。绑定原有应用时保留 ID。[开发指南](../../src/project-app/catalog.ts)和配套声明由宿主提供。已存在的手写指南不会被直接覆盖，恢复开发会话也能获知现行接口。
 - `client` 和 `server` 各自管理 npm 清单。存在依赖时要求 v2 或 v3 锁文件及匹配的官方源与完整性信息。[安装器](../../electron/project-app/npm-install.ts)按锁和环境校验缓存。默认关闭安装脚本，声明 `installScripts` 后还要单独批准。系统软件缺失时提示处理，不自动安装系统软件。
+- [Web 构建缓存](../../electron/project-app/build-cache.ts)只保存前端编译产物，每个页面最多三份。每次打开仍核对授权和锁文件。项目、版本、目录身份、依赖环境、构建器与 SDK 一致时，将产物复制到独立运行目录，校验通过后使用。缓存缺失或损坏会重新构建。含安装脚本的页面不复用产物。后端独立准备，阅读资料仍由插件按当前请求读取。
+- [打开页面](../../src/project-app/ProjectAppHome.tsx)超过 800 毫秒时显示当前步骤，构建中可取消。构建期间连续点选侧栏栏目时，[宿主](../../electron/project-app/engine.ts)按本次打开请求记录最后选择，在启动后端前从清单确认栏目。已显示的 Web 页面优先在原视图内切换。插件未接管的栏目会重新挂载，保留各自的资料源和设置。
 - [源码快照](../../electron/project-app/source.ts)区分源码与依赖、缓存、数据目录。授权绑定来源、项目目录和版本，授权后再核对源码。候选暂存后须有可见内容并通过首屏检查才成为当前版本。[开发回执](../../electron/project-app/build-feedback.ts)在开发流程记录 `.agentos-build.json`，按构建、暂存、预览与就绪区分结果。回退保留业务数据和工作目录修改。
 
 ## 目录与能力

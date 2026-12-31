@@ -1,6 +1,7 @@
+import { one, useVoiceState, useWorkspaceVoice, voiceEdit, voiceNumber, voiceShown } from '../../multimodal/workspace-voice'
 import { forwardRef, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { CliAgentBackendSettings } from '../../claude-chat-types'
-import { isBotHome, type BotProfile } from '../../bot-profiles'
+import { isBotHome, isGroupHome, type BotProfile } from '../../bot-profiles'
 import {
   groupBotPicks,
   groupHost,
@@ -44,6 +45,7 @@ type Props = {
   focus: () => void
   locked: boolean
 }
+const tokenLimits = [50000, 120000, 250000]
 const memoryKey = 'agentos.group.model-aliases.v1' + (typeof window!=='undefined' && window.desktop?.workspaceNamespace ? ':'+window.desktop.workspaceNamespace : '')
 function preferences(): Record<string, string> {
   try {
@@ -118,12 +120,13 @@ export const GroupComposer = forwardRef<GroupHandle, Props>(function GroupCompos
   const currentPick = (p: Pick) => (p.bot ? (botPicks.find((q) => sameParticipant(p, q)) ?? p) : p)
   const roster = currentGuests(last, host).map(currentPick)
   const privateChat = isBotHome(thread?.projectId)
+  const standalone = isGroupHome(thread?.projectId)
   const [mode, setMode] = useState<'invite' | 'branch'>()
   const [choice, choose] = useState<Pick>()
   const [title, rename] = useState('')
   const [invited, setManual] = useState<Pick[]>()
   const manual = invited?.map(currentPick)
-  const previous = useRef<Pick[] | undefined>(undefined)
+  const previous = useRef<{ manual?: Pick[]; budget: number; rounds: number } | undefined>(undefined)
   const [budget, setBudget] = useState(120000)
   const [rounds, setRounds] = useState(1)
   const [problem, fail] = useState('')
@@ -183,10 +186,14 @@ export const GroupComposer = forwardRef<GroupHandle, Props>(function GroupCompos
     return [...unique.values(), ...botPicks]
   }, [catalog, settings, botPicks])
   const guests = rosterOf([...roster, ...(manual ?? [])], host)
-  const recipients = (body: string) => isCompactCommand(body)
-    ? discussionRecipients(body, undefined, [])
-    : discussionRecipients(body, groupIntent(body, candidates, guests, host, prefs), manual, progress ? roster : undefined)
-  const { request: intent, targets: selected, unresolved } = recipients(text)
+  const recipients = (body: string) => {
+    const compact = isCompactCommand(body)
+    const typed = compact ? undefined : groupIntent(body, candidates, guests, host, prefs)
+    const result = discussionRecipients(body, typed, compact ? [] : manual, !compact && progress ? roster : undefined)
+    // Explicit names in the message take precedence. Never let a click appear to widen that audience.
+    return { ...result, fromText: !!typed && !typed.branch && !typed.leave }
+  }
+  const { request: intent, targets: selected, unresolved, missing, fromText } = recipients(text)
   const visible = rosterOf([...guests, ...selected], host)
   const audience = JSON.stringify([id, host, guests, selected, manual, unresolved, ended?.round, budget, rounds])
   const liveAudience = useRef(audience)
@@ -272,7 +279,7 @@ export const GroupComposer = forwardRef<GroupHandle, Props>(function GroupCompos
 
   const open = (next: 'branch' | 'invite', p?: Pick) => {
     if (privateChat) return
-    if (next === 'invite') previous.current = manual
+    if (next === 'invite' && mode !== 'invite') previous.current = { manual, budget, rounds }
     setMode(next)
     fail('')
     choose(p ?? (next === 'branch' ? hostPick : undefined))
@@ -280,6 +287,7 @@ export const GroupComposer = forwardRef<GroupHandle, Props>(function GroupCompos
   }
   const branch = async (p = host, name = '', brief?: string, created?: () => void) => {
     const model = normalizeModelPick(p)
+    if (standalone) { fail(label('projectBranchOnly')); return false }
     if (!id || !model || privateChat) {
       fail(label('unavailableOwner'))
       return false
@@ -411,6 +419,33 @@ export const GroupComposer = forwardRef<GroupHandle, Props>(function GroupCompos
       return 'sent'
     },
   }))
+  const advanced = useRef<HTMLDetailsElement>(null)
+  const root = useRef<HTMLDivElement>(null)
+  const groupState = useVoiceState({ mode, budget, choice, title, review })
+  const askAgain = () => { fail(''); setReview('reinvite') }
+  const showGroup = !!(last || progress || intent || manual || mode === 'invite')
+  useWorkspaceVoice(!privateChat && !locked && !pending && !review && [id, mode, budget, ended?.round, parent?.id, roster.map(participantKey)], {
+    reinviteList: () => !!ended && !showGroup && voiceEdit(ended.round, askAgain,
+      () => groupState.current.review === 'reinvite' && voiceShown('dialog[open] .group-review-member')),
+    parentDraft: () => parent && !!link.parentThreadId && messageThread && voiceEdit(parent.id, () => messageThread(parent), () =>
+      voiceShown('[data-testid=mode-mail][aria-pressed=true]') &&
+      document.querySelector<HTMLSelectElement>('[data-testid=target-thread]')?.value === parent.id),
+    childDraft: () => {
+      const guest = one(roster, member => !member.bot)
+      if (!guest || !id || standalone || mode !== 'invite') return
+      return voiceEdit(participantKey(guest), () => open('branch', guest), () => groupState.current.mode === 'branch' &&
+        groupState.current.choice === guest && voiceShown('[data-testid=group-branch-title]'))
+    },
+    tokenLimit: ([amount]) => {
+      const limit = voiceNumber(amount)
+      if (mode !== 'invite' || !advanced.current || !tokenLimits.includes(limit)) return
+      return voiceEdit(limit, () => {
+        if (!advanced.current) return false
+        advanced.current.open = true
+        setBudget(limit)
+      }, () => advanced.current?.open && groupState.current.budget === limit)
+    },
+  }, root)
   if (privateChat) return null
   if (!mode && !history && !progress && !problem && !intent && !manual && !link.parentThreadId && !parent) return null
   const blocked = locked || pending
@@ -420,9 +455,19 @@ export const GroupComposer = forwardRef<GroupHandle, Props>(function GroupCompos
       : last && !last.outcome && !progress && ready
         ? label('groupInterrupted')
         : ''
-  const showGroup = !!(last || progress || intent || manual || mode === 'invite')
+  const hostOnly = manual?.length === 0
+  const branchIntent = intent?.branch && !manual
+  const ending = !!intent?.leave && !hostOnly
+  const selectionLocked = fromText || ending
+  const conflict = !!manual?.length && declinedInvitation(text) && !ending
+  const targetWarning = branchIntent && standalone ? label('projectBranchOnly') : missing ? label('missingGuest') : unresolved.length ? label('resolveHint')
+    : conflict ? label('invitationConflict') : ''
+  const warning = problem || (!progress && message)
+  const waiting = progress?.pending.map(speakerName).join(' / ')
+  const reply = ending ? label('checkEnd') : targetWarning || (branchIntent ? label('branchReady')
+    : selected.length ? label('addressed') : hostOnly ? label('hostOnly') : label('defaultReply'))
   return (
-    <div className="group-composer" data-testid="group-composer">
+    <div ref={root} className="group-composer" data-testid="group-composer">
       {review === 'leave' && <GroupReview title={label('endQuestion')} cancel={() => answer(false)}>
         <p>{label('endNotice')}</p>
         <p>{label('recipient')} · {host?.bot?.name ?? label('ordinaryAssistant')}{host && ' · ' + host.anthropicModel}</p>
@@ -446,7 +491,7 @@ export const GroupComposer = forwardRef<GroupHandle, Props>(function GroupCompos
             {host && ' · ' + host.anthropicModel}
           </span>
           <button type="button" className="group-reinvite" data-mm-label={label('reinvite')}
-            data-testid="group-reinvite" disabled={blocked} onClick={() => { fail(''); setReview('reinvite') }}>
+            data-testid="group-reinvite" disabled={blocked} onClick={askAgain}>
             {label('reinvite')}
           </button>
         </div>
@@ -490,7 +535,7 @@ export const GroupComposer = forwardRef<GroupHandle, Props>(function GroupCompos
         </div>
       )}
       {showGroup && (
-        <div className="group-line">
+        <div className="group-line group-audience">
           <span title={host && identity(host)}>
             {label('host')} · <strong>{host ? speakerName(host) : '—'}</strong>
           </span>
@@ -502,8 +547,8 @@ export const GroupComposer = forwardRef<GroupHandle, Props>(function GroupCompos
               data-bot-id={p.bot?.id}
               data-addressed={selected.some((x) => sameParticipant(x, p))}
               data-mm-label={identity(p)}
-              title={identity(p)}
-              disabled={blocked}
+              title={fromText ? label('typedAudience') : identity(p)}
+              disabled={blocked || selectionLocked}
               aria-pressed={selected.some((x) => sameParticipant(x, p))}
               onClick={() => {
                 const next = selected.some((x) => sameParticipant(x, p))
@@ -517,7 +562,7 @@ export const GroupComposer = forwardRef<GroupHandle, Props>(function GroupCompos
               {speakerName(p)}
             </button>
           ))}
-          {!progress && (selected.length > 0 || unresolved.length > 0 || !!manual) && (
+          {(selected.length > 0 || unresolved.length > 0 || !!manual) && (
             <button
               type="button"
               data-mm-label={label('hostOnly')}
@@ -533,11 +578,13 @@ export const GroupComposer = forwardRef<GroupHandle, Props>(function GroupCompos
               {label('hostOnly')}
             </button>
           )}
-          {!progress && visible.length > 0 && (
+          {visible.length > 1 && (
             <button
               type="button"
               data-mm-label={label('askGroup')}
-              disabled={blocked}
+              data-testid="group-ask-everyone"
+              title={fromText ? label('typedAudience') : label('askGroup')}
+              disabled={blocked || selectionLocked}
               onClick={() => {
                 setManual(visible)
                 focus()
@@ -550,6 +597,8 @@ export const GroupComposer = forwardRef<GroupHandle, Props>(function GroupCompos
             <button
               type="button"
               data-mm-label={label('groupDetails')}
+              className="group-manage"
+              aria-expanded={mode === 'invite'}
               data-testid="group-manage"
               disabled={blocked}
               onClick={() => (mode === 'invite' ? setMode(undefined) : open('invite'))}
@@ -579,6 +628,29 @@ export const GroupComposer = forwardRef<GroupHandle, Props>(function GroupCompos
               {label('leaveGroup')}
             </button>
           )}
+        </div>
+      )}
+      {showGroup && (
+        <div className="group-status">
+          <div role="status" data-testid="group-audience">
+            {progress && <strong>{waiting ? label('pendingGuest') + ' · ' + waiting : label('discussing')}</strong>}
+            {progress && !ending && !branchIntent && !targetWarning && <span className="group-warning">{label('redirectWarning')}</span>}
+            {(!progress || text.trim() || selected.length > 0) && <>
+              <strong>{reply}{!targetWarning && !ending && selected.length > 0 && ' · ' + selected.map(speakerName).join(' / ')}</strong>
+              {!targetWarning && !ending && !branchIntent && <>
+                {selected.length > 1 && <span>{label('moderatorReview')}</span>}
+                {fromText ? <span>{label(hostOnly ? 'hostOverride' : 'typedAudience')}</span>
+                  : !selected.length && !hostOnly && visible.length > 0 && <span>{label(visible.length > 1 ? 'groupHint' : 'singleHint')}</span>}
+                {selected.length > 0 && <span>{label(ended ? 'reinviteScope' : 'sharedHistory')}</span>}
+              </>}
+            </>}
+          </div>
+          <details className="group-info">
+            <summary data-mm-label={label('groupUsage')}>{label('groupUsage')}</summary>
+            {progress ? <span>{progress.calls} {label('calls')} · {progress.spent.toLocaleString()} / {progress.budget.toLocaleString()} Token · </span>
+              : !!history?.total && <span>{label('lastRound')} {history.total.toLocaleString()} Token · </span>}
+            {label(ended ? 'reinviteScope' : 'share')}
+          </details>
         </div>
       )}
       {unresolved.map(({ name, choices }) => (
@@ -634,9 +706,10 @@ export const GroupComposer = forwardRef<GroupHandle, Props>(function GroupCompos
             <GroupBotInvite
               profiles={bots}
               candidates={botPicks.filter((p) => !sameParticipant(p, host))}
-              selected={manual ?? selected}
+              selected={selected}
               rows={rows}
               disabled={blocked}
+              selectionLocked={selectionLocked}
               onToggle={toggleBot}
               onDone={() => {
                 setMode(undefined)
@@ -652,38 +725,44 @@ export const GroupComposer = forwardRef<GroupHandle, Props>(function GroupCompos
             }}
             value={choice}
             change={choose}
-            disabled={blocked}
+            disabled={blocked || (mode === 'invite' && selectionLocked)}
           />
           {mode === 'invite' && (
             <>
-              <div className="group-line">
-                <label>
-                  {label('budgetLabel')}{' '}
-                  <select
-                    data-mm-label={label('budgetLabel')}
-                    value={budget}
-                    onChange={(e) => setBudget(Number(e.target.value))}
-                  >
-                    {[50000, 120000, 250000].map((n) => (
-                      <option key={n} value={n}>
-                        {n.toLocaleString()}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-                <label>
-                  {label('rounds')}{' '}
-                  <select
-                    data-mm-label={label('rounds')}
-                    value={rounds}
-                    onChange={(e) => setRounds(Number(e.target.value))}
-                  >
-                    {[0, 1, 2].map((n) => (
-                      <option key={n}>{n}</option>
-                    ))}
-                  </select>
-                </label>
-              </div>
+              <details ref={advanced} className="group-advanced">
+                <summary data-mm-label={label('groupSettings')}>{label('groupSettings')}</summary>
+                <div className="group-line">
+                  <label>
+                    {label('budgetLabel')}{' '}
+                    <select
+                      data-mm-label={label('budgetLabel')}
+                      disabled={blocked}
+                      value={budget}
+                      onChange={(e) => setBudget(Number(e.target.value))}
+                    >
+                      {tokenLimits.map((n) => (
+                        <option key={n} value={n}>
+                          {n.toLocaleString()}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <label>
+                    {label('rounds')}{' '}
+                    <select
+                      data-mm-label={label('rounds')}
+                      disabled={blocked}
+                      value={rounds}
+                      onChange={(e) => setRounds(Number(e.target.value))}
+                    >
+                      {[0, 1, 2].map((n) => (
+                        <option key={n}>{n}</option>
+                      ))}
+                    </select>
+                  </label>
+                </div>
+                <span>{label('cap')}</span>
+              </details>
               {id &&
                 roster.map((p) => (
                   <div key={participantKey(p)} className="group-line">
@@ -692,12 +771,12 @@ export const GroupComposer = forwardRef<GroupHandle, Props>(function GroupCompos
                       type="button"
                       data-mm-label={label('removeGuest')}
                       data-testid="group-remove"
-                      disabled={blocked || !!progress}
+                      disabled={blocked || !!progress || selectionLocked}
                       onClick={() => void exclude(p)}
                     >
                       {label('removeGuest')}
                     </button>
-                    {!p.bot && (
+                    {!standalone && !p.bot && (
                       <button
                         type="button"
                         data-mm-label={label('branchFrom')}
@@ -717,7 +796,7 @@ export const GroupComposer = forwardRef<GroupHandle, Props>(function GroupCompos
               className="group-primary"
               data-mm-label={label(mode === 'invite' ? 'addGuest' : 'create')}
               data-testid="group-confirm"
-              disabled={blocked || !choice}
+              disabled={blocked || !choice || (mode === 'invite' && selectionLocked)}
               onClick={() => {
                 if (mode === 'branch') {
                   void branch(choice, title)
@@ -740,8 +819,14 @@ export const GroupComposer = forwardRef<GroupHandle, Props>(function GroupCompos
             <button
               type="button"
               data-mm-label={label('cancel')}
+              data-testid="group-options-cancel"
+              disabled={blocked}
               onClick={() => {
-                if (mode === 'invite') setManual(previous.current)
+                if (mode === 'invite' && previous.current) {
+                  setManual(previous.current.manual)
+                  setBudget(previous.current.budget)
+                  setRounds(previous.current.rounds)
+                }
                 setMode(undefined)
                 fail('')
                 focus()
@@ -749,39 +834,13 @@ export const GroupComposer = forwardRef<GroupHandle, Props>(function GroupCompos
             >
               {label('cancel')}
             </button>
-            <span>{label(mode === 'branch' ? 'branchNote' : 'cap')}</span>
+            {mode === 'branch' && <span>{label('branchNote')}</span>}
           </div>
         </div>
       )}
-      {showGroup && (
-        <div className="group-status" role="status">
-          {progress ? (
-            <>
-              {label('pendingGuest')} · {progress.pending.map(speakerName).join(' / ') || '…'} · {progress.calls}{' '}
-              {label('calls')} · {progress.spent.toLocaleString()} / {progress.budget.toLocaleString()} Token
-            </>
-          ) : (
-            <>
-              {manual?.length === 0 ? (
-                label('hostOnly')
-              ) : selected.length > 0 || mode === 'invite' ? (
-                <>
-                  {intent?.branch ? label('branchReady') : label('addressed')}
-                  {selected.length ? ' · ' + selected.map(speakerName).join(' / ') + ' · ' : ''}
-                  {label(ended ? 'reinviteScope' : 'share')}
-                </>
-              ) : (
-                <>
-                  {label('groupHint')} {history?.total ? history.total.toLocaleString() + ' Token' : ''}
-                </>
-              )}
-            </>
-          )}
-        </div>
-      )}
-      {(problem || message) && (
+      {warning && warning !== targetWarning && (
         <div role="alert" className="group-error">
-          {problem || message}
+          {warning}
           {!problem && last?.failed?.length ? ' · ' + last.failed.map(speakerName).join(' / ') : ''}
         </div>
       )}

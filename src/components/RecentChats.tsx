@@ -1,3 +1,5 @@
+import { one, sameName, useVoiceState, useWorkspaceVoice, voiceEdit, voiceNumber, voiceShown } from '../multimodal/workspace-voice'
+import { dayStart } from '../cli-activity'
 import { Fragment, memo, useMemo, useCallback, useEffect, useState } from 'react'
 import type { ActivityPeriod, NativeChat, RecentChat, RecentQuery, ToolId } from '../cli-activity'
 import { CLI_AGENT_BACKEND_IDS } from '../claude-chat-types'
@@ -39,6 +41,43 @@ export const RecentChats = memo(function RecentChats({ current, threads, onOpen,
     [search, navigation, threads],
   )
   const { data, error, refresh } = useActivity(load, !collapsed, search ? undefined : navigation)
+  const visible = useVoiceState({ current, data, group, sort, period, tool, error })
+  const matchesTool = (id: ToolId, name: string) => sameName(id, name) || sameName(backendDisplayName(id), name)
+  useWorkspaceVoice(window.desktop?.listRecentChats && [current, navigation, collapsed, search,
+    data?.rows.map(row => [row.key, row.title, row.updatedAt])], {
+    recentGroup: () => voiceEdit(group, () => { collapse(false); setArrange(true); setGroup('time'); show(3) },
+      () => visible.current.group === 'time' && (!data?.rows.length || voiceShown('.recent-group'))),
+    recentSort: ([order]) => {
+      const next = order === '最早' ? 'oldest' : 'newest'
+      return voiceEdit(next, () => { collapse(false); setArrange(true); setSort(next); show(initial) },
+        () => visible.current.sort === next && (sort === next || visible.current.data !== data) && !visible.current.error)
+    },
+    recentFilter: ([n, name]) => {
+      const id = one(CLI_AGENT_BACKEND_IDS, id => matchesTool(id, name))
+      const days = voiceNumber(n)
+      const range = days === 1 ? 'today' : days === 7 ? 'week' : days === 30 ? 'month' : undefined
+      if (!id || !range) return
+      return voiceEdit([id, range], () => {
+        collapse(false)
+        showFilters(true)
+        setTool(id)
+        setPeriod(range)
+        show(initial)
+      }, () => visible.current.tool === id && visible.current.period === range && !visible.current.error &&
+        ((id === tool && range === period) || visible.current.data !== data))
+    },
+    recentRefresh: () => !data?.loading && voiceEdit(navigation, () => { collapse(false); refresh() },
+      () => visible.current.data !== data && !visible.current.error),
+    recentOpen: ([day, name, title]) => {
+      if (!data || data.loading || collapsed) return
+      const date = new Date()
+      date.setDate(date.getDate() - (day === '昨天' ? 1 : day === '前天' ? 2 : 0))
+      const item = one(data.rows, row => !row.threadId && !!row.tool && matchesTool(row.tool, name) &&
+        sameName(row.title, title) && (!day || dayStart(row.updatedAt) === dayStart(date.getTime())))
+      if (item) return voiceEdit(item.key, () => onOpen(item), () => visible.current.current === item.key &&
+        voiceShown('.recent-reader .recent-readonly'))
+    },
+  }, '.recent-chats')
   if (!window.desktop?.listRecentChats) return null
   const name = t('activity.recent')
   return (

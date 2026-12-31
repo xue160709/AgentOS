@@ -82,6 +82,8 @@ export type ProjectAppMethod = keyof typeof PROJECT_APP_METHODS
 export type AppManifest = { replaces?: Record<string,string>; navigation?: NavigationItem[]; id: string; name: string; version: string; api: 1 | 2; permissions: AppCapability[] } & AppExtensions
 export type AppMount = {
   session: string
+  /** Sidebar choice used when starting this session, before the first Web view. */
+  navigationId?: string
   manifest: AppManifest
   script: string
   /** Trusted, shipped QuickJS Web Worker. Never concatenated with project code. */
@@ -92,7 +94,8 @@ export type AppMount = {
 }
 export type AppCommand =
   | import("./pages").PageCommand
-  | { op: 'open'; entryUrl?: string; navigationId?: string; projectId: string; resume?: boolean }
+  | { op: 'open'; entryUrl?: string; navigationId?: string; projectId: string; resume?: boolean; openingId?: string }
+  | { op: 'openingNavigate'; projectId: string; openingId: string; navigationId: string }
   | { op: 'ready' | 'failed'; session: string; message?: string }
   | { op: 'update' | 'rollback' | 'revoke' | 'stop'; projectId: string }
   | { op: 'close'; session: string }
@@ -102,4 +105,6 @@ export type AppCommand =
   | { op: 'cancelRun'; id: string }
   | { op: 'call'; session: string; method: string; args: unknown[] }
 export type AppResponse = { ok: true; mount?: AppMount; value?: unknown } | { ok: false; message: string }
-export type AppNotice = { projectId: string; openPage?: { id:string; url:string }; sourceChanged?: boolean; webReady?: string; runsChanged?: boolean; error?: string; failed?: boolean; stopped?: boolean; changed?: boolean }
+export type AppBuildStage = 'restore' | 'dependencies' | 'install' | 'client' | 'server'
+export type AppStartup = { stage: AppBuildStage; jobId: string } | { stage: 'backend' }
+export type AppNotice = { projectId: string; startup?: AppStartup; openPage?: { id:string; url:string }; sourceChanged?: boolean; webReady?: string; runsChanged?: boolean; error?: string; failed?: boolean; stopped?: boolean; changed?: boolean }

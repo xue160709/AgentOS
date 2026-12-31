@@ -1,0 +1,14 @@
+{
+  "phase": "bad-path",
+  "pid": 59837,
+  "status": "passed",
+  "checks": [
+    "AC-PERSONAL-009 清除失效路径后再次自动检测，保留草稿且不发送"
+  ],
+  "shots": [],
+  "memoryRuns": 0,
+  "requests": [],
+  "confirmations": [],
+  "calls": [],
+  "errors": []
+}

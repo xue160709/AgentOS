@@ -41,7 +41,16 @@ const answer = '离线检查已完成。'
 function codexFixture(drafts, answer, firstProject, secondProject, sideAnswer) {
   const send = row => console.log(JSON.stringify({ jsonrpc: '2.0', ...row }))
   if (process.argv.includes('--version')) { console.log('codex-cli 0.177.3'); return }
-  if (process.argv.includes('login') && process.argv.includes('status')) { console.log('Logged in using ChatGPT'); return }
+  if (process.argv.includes('login')) {
+    const fixture = require('node:path').join(__dirname, 'login-state.json')
+    if (!process.argv.includes('status')) {
+      if (!require('node:fs').existsSync(fixture)) throw Error('Unexpected login')
+      require('node:fs').writeFileSync(fixture, JSON.stringify({ signedOut: false, interactive: true }))
+      return
+    }
+    if (require('node:fs').existsSync(fixture) && JSON.parse(require('node:fs').readFileSync(fixture, 'utf8')).signedOut) { console.error('Not logged in'); process.exitCode = 1; return }
+    console.log('Logged in using ChatGPT'); return
+  }
   require('node:readline').createInterface({ input: process.stdin }).on('line', line => {
     const { id, method, params } = JSON.parse(line)
     if (method === 'initialize') send({ id, result: { userAgent: 'local-draft-fixture' } })
@@ -53,7 +62,7 @@ function codexFixture(drafts, answer, firstProject, secondProject, sideAnswer) {
       const text = params.input.map(part => part.text ?? '').join('\n')
       const labels = Object.keys(drafts).filter(key => text.includes(drafts[key]))
       require('node:fs').appendFileSync(require('node:path').join(__dirname, 'calls.jsonl'),
-        JSON.stringify({ labels, model: params.model, project: require('node:path').basename(process.cwd()),
+        JSON.stringify({ labels, ...(process.env.FIRST_USE_PERSONAL === '1' ? { session: params.threadId } : {}), model: params.model, project: require('node:path').basename(process.cwd()),
           firstFile: text.includes('# ' + firstProject + ' ·'), secondFile: text.includes('# ' + secondProject + ' ·') }) + '\n')
       send({ id, result: { turn: { id: 'fixture-turn' } } })
       send({ method: 'turn/completed', params: { threadId: params.threadId, turn: {

@@ -1,0 +1,10 @@
+2026-12-30T18:14:10Z
+/private/tmp/agentos-personal-check.J3gwKl/verifier-5
+ed48e5999f41a79cc57f80cef5b932a8c1295c2d
+revision: 1
+v26.8.1
+darwin arm64 Electron 30.5.1 Vite 5.4.21
+/private/tmp/agentos-personal-check.J3gwKl/verifier-5/node_modules/electron/dist/Electron.app/Contents/MacOS/Electron
+f3e863958fc6707530077b5f3867b8ec353d8c13b98b36090b028963eef08a51  ../candidate6-results/build.sha256
+     472 test-results/personal-formal/start-artifacts.log
+git clean, SHA and revision verified, SHA-256 verify exit 0

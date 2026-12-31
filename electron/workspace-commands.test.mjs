@@ -132,7 +132,7 @@ test('project.remove allows an empty workspace and subsequent creation', () => {
   assert.equal(last.ok, true)
   assert.equal(last.changed, true)
   assert.deepEqual(last.state.projects, [])
-  assert.equal(last.state.sidebarPrefs.projectsCleared, true)
+  assert.ok(!('projectsCleared' in last.state.sidebarPrefs))
   assert.deepEqual(last.state.threads, [])
   assert.deepEqual(last.state.sidebarPrefs.projectOrderIds, [])
   assert.equal(last.state.activeProjectId, '')

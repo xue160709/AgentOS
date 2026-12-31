@@ -1,4 +1,5 @@
-import { useCallback, useState } from 'react'
+import { useVoiceState, useWorkspaceVoice, voiceEdit, voiceNumber } from '../../multimodal/workspace-voice'
+import { useCallback, useRef, useState } from 'react'
 import { dayStart, periodStart, tokenDimensions, type ActivityPeriod, type UsageGroup } from '../../cli-activity'
 import { CLI_AGENT_BACKEND_IDS } from '../../claude-chat-types'
 import { useI18n } from '../../i18n/i18n'
@@ -48,7 +49,25 @@ function TokenUsage() {
     const index = Math.max(0, Math.min(barCount - 1, Math.round(((d.date - start) * (barCount - 1)) / span)))
     bars[index] += d.total
   }
+  const detail = useRef<HTMLDetailsElement>(null)
+  const usage = useVoiceState({ period, data, error })
+  useWorkspaceVoice(period, {
+    usagePeriod: ([amount]) => {
+      const days = voiceNumber(amount)
+      const value = days === 30 ? 'month' : days === 7 ? 'week' : undefined
+      return value && voiceEdit(value, () => setPeriod(value), () => usage.current.period === value &&
+        usage.current.data?.period === value && !usage.current.error)
+    },
+    usageModels: () => {
+      const node = detail.current
+      return node && voiceEdit(period, () => {
+        node.open = true
+        node.scrollIntoView({ block: 'nearest' })
+      }, () => node.open && !!node.querySelector('.usage-rank'))
+    },
+  }, '.usage-section')
   const peak = Math.max(1, ...bars)
+  const empty = data && !data.loading && !error && !total && !data.unknown && !data.partial && !data.undated && !data.days.length
   return (
     <section className="settings-section usage-section" aria-labelledby="usage-heading" data-testid="token-overview">
       <div className="settings-section-header">
@@ -60,6 +79,9 @@ function TokenUsage() {
           <RefreshActivity refresh={refresh} busy={data?.loading} />
         </div>
       </div>
+      {empty ? (
+        <p className="settings-section-caption usage-empty" role="status">{t('settings.models.noUsage')}</p>
+      ) : (
       <div className="usage-surface">
         <div className="usage-top">
           <div>
@@ -107,7 +129,7 @@ function TokenUsage() {
           </div>
         )}
         {data && (
-          <details className="usage-detail">
+          <details ref={detail} className="usage-detail">
             <summary data-mm-aliases="Token|Token 用量|Token usage" data-mm-label={t('activity.detail')}>{t('activity.detail')}</summary>
             <div className="usage-tools">
               {CLI_AGENT_BACKEND_IDS.map((id) => {
@@ -166,6 +188,7 @@ function TokenUsage() {
           </details>
         )}
       </div>
+      )}
       <div className="usage-foot">
         {error ? (
           <small role="alert">{t('activity.error')}</small>
@@ -177,7 +200,7 @@ function TokenUsage() {
           !data.loading &&
           (data.unknown || data.partial ? (
             <small>{t('activity.gaps', { missing: data.unknown, partial: data.partial })}</small>
-          ) : !total ? (
+          ) : !total && !empty ? (
             <small>{t('activity.noCount')}</small>
           ) : null)}
       </div>

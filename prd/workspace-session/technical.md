@@ -1,8 +1,12 @@
 # 工作区与会话技术文档
 
+## 个人对话的恢复顺序
+
+[工作区恢复](../../src/chat-workspace-persistence.ts)先读取主进程和旧缓存，再由主窗口调用 `preparePersonalChat`。[个人工作区](../../electron/personal-chat.ts)通过工作区队列准备唯一的 `personal-home:default`，复用线程、草稿和历史机制。迁移或读取失败时不抢先写入空工作区。该内部标识从用户项目、文件授权和项目窗口中过滤。
+
 ## 资料库导航
 
-[主窗口](../../src/components/AppShell.tsx)在独立引导页和常规工作区分别提供资料库入口，导航历史记录页面身份。[工作区](../../src/components/AppShellWorkspace.tsx)接收已解析的来源定位，只让可用的普通项目对话接收手动引用，成功写入原草稿后才返回对话。定位目标不包含本机路径，内容由资料库重新读取。
+[主窗口](../../src/components/AppShell.tsx)在统一侧栏提供资料库入口，导航历史记录页面身份。[工作区](../../src/components/AppShellWorkspace.tsx)接收已解析的来源定位，只让可用的普通项目对话接收手动引用，成功写入原草稿后才返回对话。定位目标不包含本机路径，内容由资料库重新读取。
 
 ## 侧栏和搜索别名
 

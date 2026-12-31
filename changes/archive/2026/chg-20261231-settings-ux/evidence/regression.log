@@ -1,0 +1,672 @@
+✔ agent mode settings keep MCP definitions global and project switches local (2948.93525ms)
+✔ agent mode settings persist global web search settings (1142.305208ms)
+✔ agent mode settings cache MCP probe snapshots only for matching global configs (1270.336291ms)
+✔ AC-SAVE-003: a scoped catalog reads only the current project default and observes reset (837.890791ms)
+✔ a voice approval cannot switch a changed MCP config, target or project at the write boundary (255.453584ms)
+✔ a guarded MCP write merges the latest unrelated project switches without storing approval metadata (1028.729375ms)
+✔ local directory build without an update feed stays idle and makes no update request (42.997625ms)
+✔ configured release still checks for updates while development stays offline (24.916875ms)
+✔ AC-SAVE-001/014: saveNow persists immediately and transitions saving -> saved -> idle (265.570333ms)
+✔ AC-SAVE-005: scheduleSave debounces rapid typing into a single save of the latest value (73.302083ms)
+✔ AC-SAVE-005/006: flush and dispose flush pending debounced edits immediately without waiting (44.458ms)
+✔ AC-SAVE-007 & DI-SAVE-02: serialized coalescing queue merges in-flight edits and marks stale responses isLatest=false (55.668833ms)
+✔ AC-SAVE-009 & DI-SAVE-03: snapshot binds target projectPath so project switch flush writes to original project (0.645417ms)
+✔ AC-SAVE-010/011 & DI-SAVE-04: validate blocks invalid intermediate states and resumes when valid (90.4095ms)
+✔ AC-SAVE-016 & DI-SAVE-06: text/form failure preserves retry capability and retry succeeds (1.396084ms)
+✔ AC-SAVE-017 & Q-002: discrete switch failure runs rollback and hides retry button (0.370334ms)
+✔ Q-003: in-flight failure with newer queued snapshot automatically continues saving latest snapshot (22.752ms)
+✔ AC-SAVE-001..015 & DI-SAVE-01/03/04/05: all 10 settings surfaces wire shared useAutoSave and SaveStatusIndicator (8.944584ms)
+✔ Model-switching & cross-window sync regressions are fixed across renderer and Electron IPC (9.919042ms)
+✔ AC-SAVE-008/009: unmount with an active write drains the final project snapshot (0.46775ms)
+✔ AC-SAVE-007/008/015: newer input supersedes queued work and stale success or failure (0.482792ms)
+✔ AC-SAVE-017: repeated failure rolls back to the last confirmed value (0.30475ms)
+✔ AC-SAVE-010: empty and duplicate manual MCP names never remove an existing deny policy (16.697458ms)
+✔ AC-SAVE-009: project document patches leave untouched files intact and validate before writing (621.73925ms)
+✔ AC-SAVE-016: StrictMode effect replay still publishes failure and supports retry (604.322542ms)
+✔ web search request normalization accepts Claude-style snake case fields (1615.915042ms)
+✔ web search results are deduped and filtered by domain rules (274.37575ms)
+✔ web search provider status prefers Brave when configured and otherwise falls back (1006.853667ms)
+✔ web search provider executes through fetch and returns normalized results (94.933708ms)
+✔ DuckDuckGo provider decodes HTML search results directly (135.668875ms)
+✔ DuckDuckGo provider returns an empty result instead of a tool error when HTML search fails (15.191459ms)
+✔ web search provider executes Tavily through POST and returns normalized results (583.969875ms)
+✔ web search provider falls back through Brave API key pool (19.387458ms)
+✔ web search provider maps HTTP quota errors and does not leak credentials (300.204208ms)
+✔ web search provider aggregates API key pool failures without leaking credentials (29.419542ms)
+✔ web search provider test resolves environment references before probing (249.780166ms)
+✔ web search provider test reports key pool fallback metadata (401.988708ms)
+✔ web search provider test reports unresolved environment references without fetching (319.83025ms)
+✔ web search runtime leaves native WebSearch untouched (737.498458ms)
+✔ web search runtime aliases WebSearch to AgentOS provider when enabled (303.006334ms)
+✔ web search runtime tool errors include recovery hints (156.80775ms)
+[ClaudeAgentSettingsStore] using settings file /var/folders/q0/kkcvj4p925gcx4ynl13_wptw0000gn/T/agentos-settings-m2hfyw/claude-agent-settings.json
+[ClaudeAgentSettingsStore] using settings file /var/folders/q0/kkcvj4p925gcx4ynl13_wptw0000gn/T/agentos-settings-gq1wi7/claude-agent-settings.json
+[ClaudeAgentSettingsStore] using settings file /var/folders/q0/kkcvj4p925gcx4ynl13_wptw0000gn/T/agentos-settings-rQjtbx/claude-agent-settings.json
+[ClaudeAgentSettingsStore] using settings file /var/folders/q0/kkcvj4p925gcx4ynl13_wptw0000gn/T/agentos-settings-ssBhLx/claude-agent-settings.json
+[ClaudeAgentSettingsStore] saved settings {
+  configSource: 'settings',
+  activeProviderId: 'one',
+  activeProviderName: 'one',
+  activeAnthropicModel: '',
+  providerCount: 2,
+  providers: [
+    {
+      id: 'one',
+      presetId: '',
+      name: 'one',
+      authMode: 'apiKey',
+      hasApiKey: true,
+      model: 'test',
+      defaultHaikuModel: '',
+      defaultSonnetModel: '',
+      defaultOpusModel: '',
+      imageSupport: [Object]
+    },
+    {
+      id: 'two',
+      presetId: '',
+      name: 'two',
+      authMode: 'authToken',
+      hasApiKey: true,
+      model: 'test',
+      defaultHaikuModel: '',
+      defaultSonnetModel: '',
+      defaultOpusModel: '',
+      imageSupport: [Object]
+    }
+  ]
+}
+[ClaudeAgentSettingsStore] saved settings {
+  configSource: 'settings',
+  activeProviderId: 'two',
+  activeProviderName: 'two',
+  activeAnthropicModel: '',
+  providerCount: 2,
+  providers: [
+    {
+      id: 'one',
+      presetId: '',
+      name: 'one',
+      authMode: 'apiKey',
+      hasApiKey: true,
+      model: 'test',
+      defaultHaikuModel: '',
+      defaultSonnetModel: '',
+      defaultOpusModel: '',
+      imageSupport: [Object]
+    },
+    {
+      id: 'two',
+      presetId: '',
+      name: 'two',
+      authMode: 'authToken',
+      hasApiKey: true,
+      model: 'test',
+      defaultHaikuModel: '',
+      defaultSonnetModel: '',
+      defaultOpusModel: '',
+      imageSupport: [Object]
+    }
+  ]
+}
+[ClaudeAgentSettingsStore] saved settings {
+  configSource: 'settings',
+  activeProviderId: 'two',
+  activeProviderName: 'renamed',
+  activeAnthropicModel: '',
+  providerCount: 2,
+  providers: [
+    {
+      id: 'two',
+      presetId: '',
+      name: 'renamed',
+      authMode: 'authToken',
+      hasApiKey: true,
+      model: 'test',
+      defaultHaikuModel: '',
+      defaultSonnetModel: '',
+      defaultOpusModel: '',
+      imageSupport: [Object]
+    },
+    {
+      id: 'one',
+      presetId: '',
+      name: 'one',
+      authMode: 'apiKey',
+      hasApiKey: true,
+      model: 'test',
+      defaultHaikuModel: '',
+      defaultSonnetModel: '',
+      defaultOpusModel: '',
+      imageSupport: [Object]
+    }
+  ]
+}
+[ClaudeAgentSettingsStore] resolved settings config {
+  settingsFilePath: '/var/folders/q0/kkcvj4p925gcx4ynl13_wptw0000gn/T/agentos-settings-ssBhLx/claude-agent-settings.json',
+  activeProviderId: 'two',
+  activeProviderName: 'renamed',
+  activeAnthropicModel: '',
+  providerModels: { model: 'test', haiku: '', sonnet: '', opus: '' },
+  resolved: {
+    configSource: 'settings',
+    hasApiKey: false,
+    hasAuthToken: true,
+    model: 'test',
+    supportsImages: false,
+    defaultHaikuModel: '',
+    defaultSonnetModel: '',
+    defaultOpusModel: ''
+  }
+}
+[ClaudeAgentSettingsStore] saved settings {
+  configSource: 'settings',
+  activeProviderId: 'one',
+  activeProviderName: 'one',
+  activeAnthropicModel: '',
+  providerCount: 2,
+  providers: [
+    {
+      id: 'one',
+      presetId: '',
+      name: 'one',
+      authMode: 'apiKey',
+      hasApiKey: false,
+      model: 'test',
+      defaultHaikuModel: '',
+      defaultSonnetModel: '',
+      defaultOpusModel: '',
+      imageSupport: [Object]
+    },
+    {
+      id: 'two',
+      presetId: '',
+      name: 'renamed',
+      authMode: 'authToken',
+      hasApiKey: true,
+      model: 'test',
+      defaultHaikuModel: '',
+      defaultSonnetModel: '',
+      defaultOpusModel: '',
+      imageSupport: [Object]
+    }
+  ]
+}
+[ClaudeAgentSettingsStore] using settings file /var/folders/q0/kkcvj4p925gcx4ynl13_wptw0000gn/T/agentos-settings-u3SG2a/claude-agent-settings.json
+[ClaudeAgentSettingsStore] saved settings {
+  configSource: 'settings',
+  activeProviderId: 'a',
+  activeProviderName: '',
+  activeAnthropicModel: '',
+  providerCount: 1,
+  providers: [
+    {
+      id: 'a',
+      presetId: '',
+      name: '',
+      authMode: 'apiKey',
+      hasApiKey: true,
+      model: 'm',
+      defaultHaikuModel: '',
+      defaultSonnetModel: '',
+      defaultOpusModel: '',
+      imageSupport: [Object]
+    }
+  ]
+}
+✔ new installations start with one empty provider instead of the entire preset catalog (215.238542ms)
+✔ legacy preset-catalog pollution is removed while the configured provider is preserved (11.784625ms)
+✔ connection tests send the visible primary model before tier fallbacks (27.152625ms)
+✔ AC-VOICE-009: public snapshots never return credentials, editing preserves by id and clearing is explicit (209.922542ms)
+✔ AC-VOICE-009: test connection reuses only the bound endpoint, never echoes provider errors (12.473542ms)
+✔ inclusive and exclusive caches, missing counts, monotonic totals (1.070916ms)
+✔ UX-19 application exit stops the recent index once, refuses late reads and preserves late usage (32.064625ms)
+✔ AC-REC-1/2 four real layouts, only main conversations in Recent, one child with output and tools inside each parent (614.774958ms)
+✔ AC-REC-1 linked, archived and dedicated-window conversations cannot surface as external records (555.305583ms)
+✔ AC-REC-3 totals match per-tool sums, cache restart and duplicate receipt replay; Claude receipt includes child (1427.195417ms)
+✔ AC-REC-3 first resumed cumulative counter is not current consumption, per-turn deltas and unknown values stay separate (0.403583ms)
+[activity] index unavailable codex
+✔ AC-REC-4 invalid requests, traversal and symlinks are denied; a broken file or source does not hide other tools (978.383833ms)
+✔ AC-REC-2 agy preserves the confirmed subagent message when a later step only announces delivery (0.308708ms)
+✔ AC-REC-3 native fork skips inherited tokens, including counter reset and ambiguous ancestry (0.217834ms)
+✔ AC-REC-3 valid partial details do not become complete totals or zero (0.103834ms)
+✔ AC-REC-4 recent-only, expanded index and idle restart all resolve the same root with one child (820.485833ms)
+✔ AC-REC-3 Codex database fallback keeps the parent total when only child token events remain (387.932459ms)
+✔ usage cache restores before discovery, reuses unchanged logs and replaces changed sessions (677.035666ms)
+✔ usage index refresh skips unchanged SQLite indexes and notices a changed database (1074.455875ms)
+✔ corrupt cache rebuilds and a new session is counted once on concurrent refresh (565.441542ms)
+✔ legacy byte and millisecond cache upgrades without parsing unchanged transcripts (1330.976333ms)
+✔ first scan shows a deduplicated subtotal before the last file and keeps the final total on refresh (1157.759459ms)
+✔ paginated Codex counters exclude parent history on both paths and retain a same-thread continuation (277.130042ms)
+✔ older paginated user threads cache only their own usage and skip repeat header reads (1982.037625ms)
+✔ embedded parent metadata cannot replace the child baseline or turn boundary (4.7785ms)
+✔ late counters do not double-count the same usage on receipts and native continuation (0.463125ms)
+✔ quit lets an in-flight activity read settle within a short grace period without accepting new work (72.22575ms)
+✔ Desktop seam exposes only named adapters to the renderer (12.58575ms)
+✔ Desktop interface does not leak generic IPC primitives (2.12325ms)
+✔ Project Chat production composition is Main-only and preserves legacy rollback handlers (2.955292ms)
+✔ Runtime Chat creation is composed through the Project Chat seam and targets the dedicated window (0.93575ms)
+✔ Runtime development cutover keeps scopes independent and conflicts only at the Main-owned root lease (29.199541ms)
+✔ Main uses one workspace coordinator and locks the Runtime trust commit before fresh read/save (986.616292ms)
+✔ runtime scoped services remain authority-free while Main composes them (5.344125ms)
+✔ Desktop seam contract drives preload forwarding and main registration (297.114167ms)
+✔ Static build keeps last-good Preview alive and cancellation uses the build seam (5.69925ms)
+✔ independent tab operations are retired and removing a project stops its pages (1.946167ms)
+✔ migrated pages follow project selection and native preview visibility (1.323792ms)
+✔ migration completes before shell access and page recovery keeps its busy guard (115.949666ms)
+✔ Local App relocation gates the Main revision after renderer flush and returns authoritative workspace (3.660083ms)
+✔ Main Preview creation returns before native loading and revalidates from the in-memory authority (1.060792ms)
+✔ Web search settings expose provider test seam and UI status hooks (0.698959ms)
+✔ Global MCP settings distinguish auto-test busy state from saving copy (2.461041ms)
+✔ Project MCP settings separate testing from saving and ignore stale async results (3.060167ms)
+✔ UX-05 new chats use a usable project default before the global model, never the previous thread (3.662917ms)
+✔ UX-05 an unavailable selection has explicit one-click alternatives with the account and model intact (0.55775ms)
+✔ UX-05 an explicit global model wins over the first advertised model, and a project overrides it (0.215ms)
+✔ UX-05 saving, reopening and clearing a model with Agent mode disabled never writes project files (282.910292ms)
+✔ UX-05 changing the primary folder keeps its preference unless the user explicitly selects global (22.318375ms)
+✔ UX-05 first creation and an unread folder distinguish keep from an explicit global default (0.372625ms)
+✔ UX-06 uninstalled, disabled, signed-out, disconnected and connected tools expose the right next step (3.22125ms)
+✔ UX-06 a native login issue does not disable an independent compatible personal account or select it automatically (0.379375ms)
+✔ UX-06 submission rechecks a stale native choice and leaves separately authorized accounts usable (0.527708ms)
+✖ the rail keeps one shortcut row above chats and projects, without a standalone website section (752.718833ms)
+✔ the search dialog only offers the side-chat destination for an eligible conversation (471.751333ms)
+✔ side chat explains its context and offers an explicit draft append only after a reply (77.079125ms)
+✔ page names and historical identifiers do not override project preferences (112.559375ms)
+✔ interface actions follow the current project and a resumable edit, never imply a saving session can resume (0.424208ms)
+✔ both the friendly name and legacy slash command find the same side chat without bypassing eligibility (22.175541ms)
+✔ navigation aliases are exact and available only in the current context and global search (0.427958ms)
+✔ settings render the migrated web page as the selected project home (200.270708ms)
+✔ AC-02: static navigation matches the real hash router and installed action schemas (1143.240166ms)
+✔ AC-02: public browse tree and SDK index resolve exactly the same reviewed declarations (2249.5805ms)
+✔ AC-02: every reviewed navigation name reaches one stable ID via the desktop reader (1372.991333ms)
+✔ AC-02: local bindings, live values and raw audit data stay out of the public tree (437.68075ms)
+✔ AC-02: missing details, an unsafe destination and foreign llms.txt are rejected (1968.8895ms)
+✔ AC-03 settings wait for the real lazy panel, exact hash and selected subcategory (164.841917ms)
+✔ AC-03 settings need loaded content even with no configured accounts (109.071ms)
+✔ AC-03 search must use the literal query in the requested scope, without replay (50.458667ms)
+✔ AC-03 do not acknowledge a loading view, hidden panel, or another project (70.452416ms)
+✔ AC-03 a stale status panel cannot stand in for a refresh acknowledgment (51.395875ms)
+✔ AC-03 a plugin mounted in the project workspace is not the project home (1.014541ms)
+✔ AC-03 sidebar class changes alone are insufficient and a different drawer stays open (44.445041ms)
+✔ AC-05 blocked navigation does not flush, unmount or discard a pending settings draft (2.083ms)
+✔ AC-05 invalid, failed and simultaneous controls keep separate, disposable blockers (1.078042ms)
+✔ AC-03/05: returning from settings requires the original conversation or runtime, not just the home hash (23.147916ms)
+✔ AC-05: restoring a hidden page preserves settings drafts and never exempts destructive switches (0.666417ms)
+[ClaudeAgentSettingsStore] using settings file /var/folders/q0/kkcvj4p925gcx4ynl13_wptw0000gn/T/agentos-models-l9URr0/claude-agent-settings.json
+[ClaudeAgentSettingsStore] resolved model-pick config {
+  settingsFilePath: '/var/folders/q0/kkcvj4p925gcx4ynl13_wptw0000gn/T/agentos-models-l9URr0/claude-agent-settings.json',
+  requestedProviderId: 'old',
+  requestedModel: 'legacy',
+  providerName: '',
+  resolved: {
+    configSource: 'settings',
+    hasApiKey: true,
+    hasAuthToken: false,
+    model: 'legacy',
+    supportsImages: false,
+    defaultHaikuModel: '',
+    defaultSonnetModel: '',
+    defaultOpusModel: ''
+  }
+}
+[ClaudeAgentSettingsStore] saved settings {
+  configSource: 'settings',
+  activeProviderId: 'old',
+  activeProviderName: '',
+  activeAnthropicModel: '',
+  providerCount: 1,
+  providers: [
+    {
+      id: 'old',
+      presetId: '',
+      name: '',
+      authMode: 'apiKey',
+      hasApiKey: true,
+      model: 'legacy',
+      defaultHaikuModel: '',
+      defaultSonnetModel: '',
+      defaultOpusModel: '',
+      imageSupport: [Object]
+    }
+  ]
+}
+[ClaudeAgentSettingsStore] using settings file /var/folders/q0/kkcvj4p925gcx4ynl13_wptw0000gn/T/agentos-models-l9URr0/claude-agent-settings.json
+[ClaudeAgentSettingsStore] resolved settings config {
+  settingsFilePath: '/var/folders/q0/kkcvj4p925gcx4ynl13_wptw0000gn/T/agentos-models-l9URr0/claude-agent-settings.json',
+  activeProviderId: 'old',
+  activeProviderName: '',
+  activeAnthropicModel: '',
+  providerModels: { model: 'legacy', haiku: '', sonnet: '', opus: '' },
+  resolved: {
+    configSource: 'settings',
+    hasApiKey: true,
+    hasAuthToken: false,
+    model: 'legacy',
+    supportsImages: false,
+    defaultHaikuModel: '',
+    defaultSonnetModel: '',
+    defaultOpusModel: ''
+  }
+}
+[ClaudeAgentSettingsStore] saved settings {
+  configSource: 'settings',
+  activeProviderId: 'work',
+  activeProviderName: 'Work',
+  activeAnthropicModel: '',
+  providerCount: 1,
+  providers: [
+    {
+      id: 'work',
+      presetId: '',
+      name: 'Work',
+      authMode: 'authToken',
+      hasApiKey: true,
+      model: 'same',
+      defaultHaikuModel: '',
+      defaultSonnetModel: '',
+      defaultOpusModel: '',
+      imageSupport: [Object]
+    }
+  ]
+}
+[ClaudeAgentSettingsStore] using settings file /var/folders/q0/kkcvj4p925gcx4ynl13_wptw0000gn/T/agentos-models-Glurge/claude-agent-settings.json
+[ClaudeAgentSettingsStore] saved settings {
+  configSource: 'settings',
+  activeProviderId: 'old',
+  activeProviderName: 'Old',
+  activeAnthropicModel: '',
+  providerCount: 1,
+  providers: [
+    {
+      id: 'old',
+      presetId: '',
+      name: 'Old',
+      authMode: 'authToken',
+      hasApiKey: true,
+      model: 'same',
+      defaultHaikuModel: '',
+      defaultSonnetModel: '',
+      defaultOpusModel: '',
+      imageSupport: [Object]
+    }
+  ]
+}
+[ClaudeAgentSettingsStore] resolved model-pick config {
+  settingsFilePath: '/var/folders/q0/kkcvj4p925gcx4ynl13_wptw0000gn/T/agentos-models-Glurge/claude-agent-settings.json',
+  requestedProviderId: 'old',
+  requestedModel: 'same',
+  providerName: 'Old',
+  resolved: {
+    configSource: 'settings',
+    hasApiKey: false,
+    hasAuthToken: true,
+    model: 'same',
+    supportsImages: false,
+    defaultHaikuModel: '',
+    defaultSonnetModel: '',
+    defaultOpusModel: ''
+  }
+}
+[ClaudeAgentSettingsStore] saved settings {
+  configSource: 'settings',
+  activeProviderId: 'old',
+  activeProviderName: 'Old',
+  activeAnthropicModel: '',
+  providerCount: 1,
+  providers: [
+    {
+      id: 'old',
+      presetId: '',
+      name: 'Old',
+      authMode: 'authToken',
+      hasApiKey: true,
+      model: 'same',
+      defaultHaikuModel: '',
+      defaultSonnetModel: '',
+      defaultOpusModel: '',
+      imageSupport: [Object]
+    }
+  ]
+}
+[ClaudeAgentSettingsStore] saved settings {
+  configSource: 'settings',
+  activeProviderId: 'old',
+  activeProviderName: 'Old',
+  activeAnthropicModel: '',
+  providerCount: 1,
+  providers: [
+    {
+      id: 'old',
+      presetId: '',
+      name: 'Old',
+      authMode: 'authToken',
+      hasApiKey: true,
+      model: 'same',
+      defaultHaikuModel: '',
+      defaultSonnetModel: '',
+      defaultOpusModel: '',
+      imageSupport: [Object]
+    }
+  ]
+}
+[ClaudeAgentSettingsStore] resolved model-pick config {
+  settingsFilePath: '/var/folders/q0/kkcvj4p925gcx4ynl13_wptw0000gn/T/agentos-models-Glurge/claude-agent-settings.json',
+  requestedProviderId: 'old',
+  requestedModel: 'same',
+  providerName: 'Old',
+  resolved: {
+    configSource: 'settings',
+    hasApiKey: false,
+    hasAuthToken: true,
+    model: 'same',
+    supportsImages: false,
+    defaultHaikuModel: '',
+    defaultSonnetModel: '',
+    defaultOpusModel: ''
+  }
+}
+[ClaudeAgentSettingsStore] saved settings {
+  configSource: 'settings',
+  activeProviderId: 'old',
+  activeProviderName: 'Old',
+  activeAnthropicModel: '',
+  providerCount: 1,
+  providers: [
+    {
+      id: 'old',
+      presetId: '',
+      name: 'Old',
+      authMode: 'authToken',
+      hasApiKey: true,
+      model: 'same',
+      defaultHaikuModel: '',
+      defaultSonnetModel: '',
+      defaultOpusModel: '',
+      imageSupport: [Object]
+    }
+  ]
+}
+[ClaudeAgentSettingsStore] using settings file /var/folders/q0/kkcvj4p925gcx4ynl13_wptw0000gn/T/agentos-models-ReXwLW/claude-agent-settings.json
+[ClaudeAgentSettingsStore] saved settings {
+  configSource: 'settings',
+  activeProviderId: 'old',
+  activeProviderName: 'Old',
+  activeAnthropicModel: '',
+  providerCount: 1,
+  providers: [
+    {
+      id: 'old',
+      presetId: '',
+      name: 'Old',
+      authMode: 'apiKey',
+      hasApiKey: true,
+      model: 'same',
+      defaultHaikuModel: '',
+      defaultSonnetModel: '',
+      defaultOpusModel: '',
+      imageSupport: [Object]
+    }
+  ]
+}
+[ClaudeAgentSettingsStore] using settings file /var/folders/q0/kkcvj4p925gcx4ynl13_wptw0000gn/T/agentos-models-tGiIMn/claude-agent-settings.json
+[ClaudeAgentSettingsStore] using settings file /var/folders/q0/kkcvj4p925gcx4ynl13_wptw0000gn/T/agentos-models-EmvrXS/claude-agent-settings.json
+[ClaudeAgentSettingsStore] using settings file /var/folders/q0/kkcvj4p925gcx4ynl13_wptw0000gn/T/agentos-models-pdjIUo/claude-agent-settings.json
+[ClaudeAgentSettingsStore] saved settings {
+  configSource: 'settings',
+  activeProviderId: 'work',
+  activeProviderName: 'Work',
+  activeAnthropicModel: '',
+  providerCount: 1,
+  providers: [
+    {
+      id: 'work',
+      presetId: '',
+      name: 'Work',
+      authMode: 'authToken',
+      hasApiKey: true,
+      model: 'same',
+      defaultHaikuModel: '',
+      defaultSonnetModel: '',
+      defaultOpusModel: '',
+      imageSupport: [Object]
+    }
+  ]
+}
+[ClaudeAgentSettingsStore] saved settings {
+  configSource: 'settings',
+  activeProviderId: 'work',
+  activeProviderName: 'Work',
+  activeAnthropicModel: '',
+  providerCount: 1,
+  providers: [
+    {
+      id: 'work',
+      presetId: '',
+      name: 'Work',
+      authMode: 'authToken',
+      hasApiKey: true,
+      model: 'same',
+      defaultHaikuModel: '',
+      defaultSonnetModel: '',
+      defaultOpusModel: '',
+      imageSupport: [Object]
+    }
+  ]
+}
+[ClaudeAgentSettingsStore] resolved model-pick config {
+  settingsFilePath: '/var/folders/q0/kkcvj4p925gcx4ynl13_wptw0000gn/T/agentos-models-pdjIUo/claude-agent-settings.json',
+  requestedProviderId: 'work',
+  requestedModel: 'same',
+  providerName: 'Work',
+  resolved: {
+    configSource: 'settings',
+    hasApiKey: false,
+    hasAuthToken: true,
+    model: 'same',
+    supportsImages: true,
+    defaultHaikuModel: 'same',
+    defaultSonnetModel: 'same',
+    defaultOpusModel: 'same'
+  }
+}
+[ClaudeAgentSettingsStore] resolved model-pick config {
+  settingsFilePath: '/var/folders/q0/kkcvj4p925gcx4ynl13_wptw0000gn/T/agentos-models-pdjIUo/claude-agent-settings.json',
+  requestedProviderId: 'work',
+  requestedModel: 'same',
+  providerName: 'Work',
+  resolved: {
+    configSource: 'settings',
+    hasApiKey: false,
+    hasAuthToken: true,
+    model: 'same',
+    supportsImages: true,
+    defaultHaikuModel: 'same',
+    defaultSonnetModel: 'same',
+    defaultOpusModel: 'same'
+  }
+}
+[ClaudeAgentSettingsStore] using settings file /var/folders/q0/kkcvj4p925gcx4ynl13_wptw0000gn/T/agentos-models-LCSeIZ/claude-agent-settings.json
+[ClaudeAgentSettingsStore] saved settings {
+  configSource: 'settings',
+  activeProviderId: 'work',
+  activeProviderName: 'Work',
+  activeAnthropicModel: '',
+  providerCount: 2,
+  providers: [
+    {
+      id: 'work',
+      presetId: '',
+      name: 'Work',
+      authMode: 'authToken',
+      hasApiKey: true,
+      model: 'same',
+      defaultHaikuModel: '',
+      defaultSonnetModel: '',
+      defaultOpusModel: '',
+      imageSupport: [Object]
+    },
+    {
+      id: 'other',
+      presetId: '',
+      name: 'Work',
+      authMode: 'authToken',
+      hasApiKey: false,
+      model: 'same',
+      defaultHaikuModel: '',
+      defaultSonnetModel: '',
+      defaultOpusModel: '',
+      imageSupport: [Object]
+    }
+  ]
+}
+✔ AC-KEY-003: shared and native picks round trip without merging accounts, tools or capabilities (17.605667ms)
+✔ AC-KEY-001/004: adding a personal account, removing a default or hiding a model never assigns another paid default (2.346875ms)
+✔ AC-KEY-006: legacy migration, address binding, encrypted persistence and fail closed recovery (19.863458ms)
+✔ AC-KEY-006: adding a protocol requires a fresh key even on the original preset domain (10.634708ms)
+✔ AC-KEY-006: legacy endpoint aliases cannot redirect a credential with an implicit base URL (1.616958ms)
+✔ AC-KEY-002: per-model protocol checks reject invalid response bodies and never echo keys (2.102208ms)
+✔ AC-KEY-004: changing tools retains the same account and model only, never the first similarly named option (0.212791ms)
+✔ AC-KEY-002/007: cancel aborts outstanding probes, skips queued ones, and a late reply cannot mark anything valid (4.995625ms)
+✔ AC-KEY-006: rotating a key keeps the account ID, binds it to the new address, and never permits insecure fallback (1.772458ms)
+✔ AC-KEY-003: scoped catalogs share the verified selection and never return hidden models, keys or private service addresses (288.180375ms)
+✔ AC-KEY-003/005: file detection is transient, and personal tool status neither probes nor reports a CLI default account (643.105375ms)
+[ClaudeAgentSettingsStore] using settings file /var/folders/q0/kkcvj4p925gcx4ynl13_wptw0000gn/T/agentos-models-Km55sk/claude-agent-settings.json
+✔ AC-KEY-007: concurrent relays reject crossed tokens, wrong models, injected headers, redirects and raw server errors (1076.612ms)
+✔ AC-KEY-007: closing an active relay cancels the associated upstream request (272.215083ms)
+✔ AC-KEY-007: CLI launch arguments and DSH patch exclude upstream credentials and temporary resources close on throw (3.963ms)
+✔ the style entry only orders imports, and every imported area file exists (11.46575ms)
+✔ every area stylesheet is either imported by the entry or by exactly one component (909.225541ms)
+✔ a route-lazy stylesheet never styles a class that the first-paint sheet also styles (34.119ms)
+✔ route-lazy stylesheets stay behind their own lazy import boundary (97.34175ms)
+✔ every statically referenced locale key exists in both catalogs (195.210834ms)
+✔ runtime development copy lives in the namespace the renderer reads (0.294375ms)
+ℹ tests 138
+ℹ suites 0
+ℹ pass 137
+ℹ fail 1
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 31969.485583
+
+✖ failing tests:
+
+test at electron/first-use-navigation.test.mjs:48:1
+✖ the rail keeps one shortcut row above chats and projects, without a standalone website section (752.718833ms)
+  AssertionError [ERR_ASSERTION]: The input was expected to not match the regular expression /btn-sidebar-new-thread|btn-sidebar-voice|btn-sidebar-search|bot-create-group/. Input:
+  
+  '<div data-mm-root=""><aside class="app-sidebar draggable" aria-label="侧栏导航"><div class="app-sidebar-scroll"><div class="app-sidebar-inner"><nav class="sidebar-shortcuts no-drag" aria-label="工具"><button type="button" data-testid="memory-nav" title="记忆" data-mm-label="记忆" class="app-nav-item"><svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-book-open" aria-hidden="true"><path d="M12 5v16"></path><path d="M20.001 19A2 2 0 0 0 22 17V5a2 2 0 0 0-1.999-2L16 3.002A5 5 0 0 0 12 5a5 5 0 0 0-4-2H4a2 2 0 0 0-2 2v12a2 2 0 0 0 1.999 2H8a5 5 0 0 1 4 2 5 5 0 0 1 4-2z"></path></svg><span>记忆</span></button><button type="button" data-testid="library-nav" title="资料库" data-mm-label="资料库" class="app-nav-item"><svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-library" aria-hidden="true"><path d="m16 6 4 14"></path><path d="M12 6v14"></path><path d="M8 8v12"></path><path d="M4 4v16"></path></svg><span>资料库</span></button><button type="button" data-testid="bot-manage" class="app-nav-item" data-mm-label="Bot 管理" title="Bot 管理" aria-label="Bot 管理"><svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-bot" aria-hidden="true"><path d="M12 8V4H8"></path><rect width="16" height="12" x="4" y="8" rx="2"></rect><path d="M2 14h2"></path><path d="M20 14h2"></path><path d="M15 13v2"></path><path d="M9 13v2"></path></svg><span>Bot 管理</span></button><button data-mm-label="微信聊天" type="button" data-testid="weixin-nav" title="微信聊天" class="app-nav-item"><span><svg class="icon-xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" aria-hidden="true"><path d="M8 16l-4 2 1-4C-1 8 5 2 11 3c4 0 7 2 8 5"/><path d="M22 15c0-3-3-5-6.5-5S9 12 9 15s3 5 6.5 5l2-.2L21 21l-.7-2.6A5 5 0 0022 15Z"/><path stroke-linecap="round" d="M7.5 8.5h.1m5 0h.1m1 6h.1m3.5 0h.1"/></svg></span><span>微信聊天</span></button></nav><section class="sidebar-action-group" aria-labelledby="sidebar-chats"><h2 class="app-sidebar-section-label" id="sidebar-chats">聊天</h2><div class="sidebar-action-pair"><button type="button" data-testid="bot-create-group" class="app-nav-item" title="新建群聊" data-mm-label="新建群聊"><svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-users-round lucide-users-2" aria-hidden="true"><path d="M18 21a8 8 0 0 0-16 0"></path><circle cx="10" cy="8" r="5"></circle><path d="M22 20c0-3.37-2-6.5-4-8a5 5 0 0 0-.45-8.3"></path></svg><span>新建群聊</span></button></div></section><div class="app-project-list"><div class="app-sidebar-section-heading sidebar-project-heading"><h2 class="app-sidebar-section-label" id="sidebar-projects">项目</h2><button type="button" class="app-sidebar-section-action" data-testid="project-add" title="新增项目" aria-label="新增项目"><svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-plus" aria-hidden="true"><path d="M5 12h14"></path><path d="M12 5v14"></path></svg></button></div><section class="bot-rail" aria-label="我的 Bot"><div class="app-sidebar-section-heading"><h2 class="app-sidebar-section-label">我的 Bot</h2><button class="app-sidebar-section-action" type="button" data-testid="bot-rail-add" data-mm-label="添加 Bot" aria-label="添加 Bot" title="添加 Bot"><svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-plus" aria-hidden="true"><path d="M5 12h14"></path><path d="M12 5v14"></path></svg></button></div></section><section class="recent-chats no-drag" data-testid="recent-chats" aria-label="最近"><div class="app-sidebar-section-heading"><button type="button" class="app-sidebar-section-label recent-title" aria-expanded="true" data-mm-label="最近">最近<span><svg class="icon-xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M6 9l6 6 6-6"/></svg></span></button><button type="button" class="app-sidebar-section-action" aria-label="筛选最近的对话" title="筛选最近的对话" data-mm-label="筛选最近的对话" aria-expanded="false"><span><svg class="icon-xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="11" cy="11" r="6.25"/><path stroke-linecap="round" d="M16 16l4 4"/></svg></span></button><button type="button" class="app-sidebar-section-action recent-arrange" aria-label="分组与排序" title="分组与排序" data-mm-label="分组与排序" aria-expanded="false" data-active="false"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><path d="M4 13V3m-3 3 3-3 3 3m5-3v10m-3-3 3 3 3-3"></path></svg></button><button type="button" class="app-sidebar-section-action" data-mm-label="刷新本机记录" title="刷新本机记录" aria-label="刷新本机记录"><span><svg class="icon-xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M20 6v5h-5"/><path stroke-linecap="round" stroke-linejoin="round" d="M4 18v-5h5"/><path stroke-linecap="round" stroke-linejoin="round" d="M18.5 9A7 7 0 006.3 6.7L4 9m2 6a7 7 0 0012.2 2.3L20 15"/></svg></span></button></div></section></div></div></div><footer class="app-sidebar-footer"><button type="button" class="app-sidebar-footer-settings" id="btn-footer-settings" title="全局设置" aria-label="全局设置"><span><svg class="icon-xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z"/><path stroke-linecap="round" stroke-linejoin="round" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"/></svg></span><span>全局设置</span></button></footer></aside><div class="app-sidebar-splitter no-drag" id="app-sidebar-splitter" role="separator" aria-orientation="vertical" aria-label="调整侧栏宽度" data-mm-label="调整侧栏宽度" data-mm-aliases="切换侧栏"></div><div class="app-chrome-toolbar no-drag" aria-label="窗口导航"><button type="button" class="btn btn-toolbar no-drag" id="btn-toggle-sidebar" title="切换侧栏" aria-label="切换侧栏"><span><svg class="icon-xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M4 6h16M4 12h10M4 18h16"/></svg></span></button><button type="button" class="btn btn-toolbar no-drag" id="btn-back" title="后退" aria-label="后退" disabled=""><span><svg class="icon-xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M15 18l-6-6 6-6"/></svg></span></button><button type="button" class="btn btn-toolbar no-drag" id="btn-forward" title="前进" aria-label="前进" disabled=""><span><svg class="icon-xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true" style="transform:scaleX(-1)"><path stroke-linecap="round" stroke-linejoin="round" d="M15 18l-6-6 6-6"/></svg></span></button></div></div>'
+  
+      at TestContext.<anonymous> (file:///private/tmp/agentos-settings-verify.vK7R2A/release2/electron/first-use-navigation.test.mjs:61:10)
+      at Test.runInAsyncScope (node:async_hooks:226:14)
+      at Test.run (node:internal/test_runner/test:1402:25)
+      at Test.start (node:internal/test_runner/test:1262:17)
+      at startSubtestAfterBootstrap (node:internal/test_runner/harness:387:17)
+      at process.processTicksAndRejections (node:internal/process/task_queues:104:5) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: '<div data-mm-root=""><aside class="app-sidebar draggable" aria-label="侧栏导航"><div class="app-sidebar-scroll"><div class="app-sidebar-inner"><nav class="sidebar-shortcuts no-drag" aria-label="工具"><button type="button" data-testid="memory-nav" title="记忆" data-mm-label="记忆" class="app-nav-item"><svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-book-open" aria-hidden="true"><path d="M12 5v16"></path><path d="M20.001 19A2 2 0 0 0 22 17V5a2 2 0 0 0-1.999-2L16 3.002A5 5 0 0 0 12 5a5 5 0 0 0-4-2H4a2 2 0 0 0-2 2v12a2 2 0 0 0 1.999 2H8a5 5 0 0 1 4 2 5 5 0 0 1 4-2z"></path></svg><span>记忆</span></button><button type="button" data-testid="library-nav" title="资料库" data-mm-label="资料库" class="app-nav-item"><svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-library" aria-hidden="true"><path d="m16 6 4 14"></path><path d="M12 6v14"></path><path d="M8 8v12"></path><path d="M4 4v16"></path></svg><span>资料库</span></button><button type="button" data-testid="bot-manage" class="app-nav-item" data-mm-label="Bot 管理" title="Bot 管理" aria-label="Bot 管理"><svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-bot" aria-hidden="true"><path d="M12 8V4H8"></path><rect width="16" height="12" x="4" y="8" rx="2"></rect><path d="M2 14h2"></path><path d="M20 14h2"></path><path d="M15 13v2"></path><path d="M9 13v2"></path></svg><span>Bot 管理</span></button><button data-mm-label="微信聊天" type="button" data-testid="weixin-nav" title="微信聊天" class="app-nav-item"><span><svg class="icon-xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" aria-hidden="true"><path d="M8 16l-4 2 1-4C-1 8 5 2 11 3c4 0 7 2 8 5"/><path d="M22 15c0-3-3-5-6.5-5S9 12 9 15s3 5 6.5 5l2-.2L21 21l-.7-2.6A5 5 0 0022 15Z"/><path stroke-linecap="round" d="M7.5 8.5h.1m5 0h.1m1 6h.1m3.5 0h.1"/></svg></span><span>微信聊天</span></button></nav><section class="sidebar-action-group" aria-labelledby="sidebar-chats"><h2 class="app-sidebar-section-label" id="sidebar-chats">聊天</h2><div class="sidebar-action-pair"><button type="button" data-testid="bot-create-group" class="app-nav-item" title="新建群聊" data-mm-label="新建群聊"><svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-users-round lucide-users-2" aria-hidden="true"><path d="M18 21a8 8 0 0 0-16 0"></path><circle cx="10" cy="8" r="5"></circle><path d="M22 20c0-3.37-2-6.5-4-8a5 5 0 0 0-.45-8.3"></path></svg><span>新建群聊</span></button></div></section><div class="app-project-list"><div class="app-sidebar-section-heading sidebar-project-heading"><h2 class="app-sidebar-section-label" id="sidebar-projects">项目</h2><button type="button" class="app-sidebar-section-action" data-testid="project-add" title="新增项目" aria-label="新增项目"><svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-plus" aria-hidden="true"><path d="M5 12h14"></path><path d="M12 5v14"></path></svg></button></div><section class="bot-rail" aria-label="我的 Bot"><div class="app-sidebar-section-heading"><h2 class="app-sidebar-section-label">我的 Bot</h2><button class="app-sidebar-section-action" type="button" data-testid="bot-rail-add" data-mm-label="添加 Bot" aria-label="添加 Bot" title="添加 Bot"><svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-plus" aria-hidden="true"><path d="M5 12h14"></path><path d="M12 5v14"></path></svg></button></div></section><section class="recent-chats no-drag" data-testid="recent-chats" aria-label="最近"><div class="app-sidebar-section-heading"><button type="button" class="app-sidebar-section-label recent-title" aria-expanded="true" data-mm-label="最近">最近<span><svg class="icon-xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M6 9l6 6 6-6"/></svg></span></button><button type="button" class="app-sidebar-section-action" aria-label="筛选最近的对话" title="筛选最近的对话" data-mm-label="筛选最近的对话" aria-expanded="false"><span><svg class="icon-xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="11" cy="11" r="6.25"/><path stroke-linecap="round" d="M16 16l4 4"/></svg></span></button><button type="button" class="app-sidebar-section-action recent-arrange" aria-label="分组与排序" title="分组与排序" data-mm-label="分组与排序" aria-expanded="false" data-active="false"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><path d="M4 13V3m-3 3 3-3 3 3m5-3v10m-3-3 3 3 3-3"></path></svg></button><button type="button" class="app-sidebar-section-action" data-mm-label="刷新本机记录" title="刷新本机记录" aria-label="刷新本机记录"><span><svg class="icon-xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M20 6v5h-5"/><path stroke-linecap="round" stroke-linejoin="round" d="M4 18v-5h5"/><path stroke-linecap="round" stroke-linejoin="round" d="M18.5 9A7 7 0 006.3 6.7L4 9m2 6a7 7 0 0012.2 2.3L20 15"/></svg></span></button></div></section></div></div></div><footer class="app-sidebar-footer"><button type="button" class="app-sidebar-footer-settings" id="btn-footer-settings" title="全局设置" aria-label="全局设置"><span><svg class="icon-xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z"/><path stroke-linecap="round" stroke-linejoin="round" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"/></svg></span><span>全局设置</span></button></footer></aside><div class="app-sidebar-splitter no-drag" id="app-sidebar-splitter" role="separator" aria-orientation="vertical" aria-label="调整侧栏宽度" data-mm-label="调整侧栏宽度" data-mm-aliases="切换侧栏"></div><div class="app-chrome-toolbar no-drag" aria-label="窗口导航"><button type="button" class="btn btn-toolbar no-drag" id="btn-toggle-sidebar" title="切换侧栏" aria-label="切换侧栏"><span><svg class="icon-xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M4 6h16M4 12h10M4 18h16"/></svg></span></button><button type="button" class="btn btn-toolbar no-drag" id="btn-back" title="后退" aria-label="后退" disabled=""><span><svg class="icon-xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M15 18l-6-6 6-6"/></svg></span></button><button type="button" class="btn btn-toolbar no-drag" id="btn-forward" title="前进" aria-label="前进" disabled=""><span><svg class="icon-xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true" style="transform:scaleX(-1)"><path stroke-linecap="round" stroke-linejoin="round" d="M15 18l-6-6 6-6"/></svg></span></button></div></div>',
+    expected: /btn-sidebar-new-thread|btn-sidebar-voice|btn-sidebar-search|bot-create-group/,
+    operator: 'doesNotMatch',
+    diff: 'simple'
+  }

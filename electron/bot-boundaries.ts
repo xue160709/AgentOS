@@ -1,7 +1,7 @@
 import path from 'node:path'
 import { agentHome, insidePath } from './agent-home-paths'
 import { realpathSync } from 'node:fs'
-import { isInternalHome } from '../src/bot-profiles'
+import { isInternalHome, isPersonalHome, PERSONAL_HOME_ID } from '../src/bot-profiles'
 import type { ChatWorkspaceState } from '../src/components/types'
 import type { ClaudeAgentStatusRequest } from '../src/claude-chat-types'
 import type { WorkspaceCommand } from '../src/workspace-commands'
@@ -48,7 +48,7 @@ export function forbiddenBotProject(userData: string, command: WorkspaceCommand)
 export function botSessionOwner(state: ChatWorkspaceState | null | undefined, id?: string) {
   if (!id?.trim()) return
   const match = state?.threads.find(t => (t.bot?.active || isInternalHome(t.projectId)) && t.chatState.sessionId === id.trim())
-  return match ? {threadId:match.id, stamp:match.bot?.sessionStamp ?? ''} : undefined
+  return match ? {threadId:match.id, stamp:isPersonalHome(match.projectId) ? PERSONAL_HOME_ID : match.bot?.sessionStamp ?? ''} : undefined
 }
 
 // Old IPC accepts native session handles for legacy conversations. Bot sessions

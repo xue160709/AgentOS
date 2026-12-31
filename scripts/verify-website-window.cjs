@@ -234,7 +234,7 @@ exports.verify = async ({ main, js, count, body, click, setValue, capture, until
   ipcMain.handle(desktop.getChatWorkspace, () => ({ ...workspace, projects: [], threads: [], activeProjectId: '', activeThreadId: '' }))
   await run('localStorage.setItem("CodeX-UI-Template-locale-v1","zh")')
   await main.loadFile(path.join(renderer, 'index.html'))
-  await find('.app-shell-empty')
+  await find('[data-testid=memory-nav]')
   await pair()
   await see('添加第一个项目')
   assert.equal(await count(main, '.agentos-pairing-dialog select'), 0)

@@ -1,3 +1,4 @@
+import { useWorkspaceVoice, voiceEdit } from '../multimodal/workspace-voice'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { useI18n } from '../i18n/i18n'
 import { IconInline } from '../icon-inline'
@@ -125,6 +126,10 @@ export function BackgroundRuns() {
     if (dialog.current?.open && !dialog.current.contains(document.activeElement)) close.current?.focus()
   }, [open, jobs])
 
+  const openJobs = () => { setOpen(true); actions.current?.refresh() }
+  useWorkspaceVoice(!!jobs.length && !open && [jobs.map(job => job.id)], {
+    pageJobs: () => voiceEdit('jobs', openJobs, () => dialog.current?.open),
+  }, trigger)
   if (!jobs.length && !open) return null
   const title = text.title + ' (' + jobs.length + ')'
   return <>
@@ -132,7 +137,7 @@ export function BackgroundRuns() {
       <SemanticButton type="button" ref={trigger} className="app-sidebar-footer-settings"
         aria-label={title} title={title} aria-haspopup="dialog" aria-expanded={open}
         semantic={{ id: 'agentos.control.sidebar.backgroundRuns', role: 'button', label: title, actions: ['press'] }}
-        onClick={() => { setOpen(true); actions.current?.refresh() }}>
+        onClick={openJobs}>
         <IconInline name="checklist" />
         <span>{text.title}</span>
         <strong>{jobs.length}</strong>

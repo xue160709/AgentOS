@@ -707,5 +707,19 @@ window.testPromise=(async()=>{
     labels[2].includes('已取消') && labels[3].includes('已处理'),'misleading terminal label')
   for(const type of ['error','cancelled','result']) check(document.body.innerText.includes('keep-'+type),'partial output lost')
   passed.push('PASS terminal labels with and without trace, early stop and partial output')
+  const diff={type:'file_diff',backendId:'codex',changeSetId:'diff',replaceFiles:true}
+  const file={path:'/project/file.txt',relativePath:'file.txt',status:'modified',additions:901,deletions:0,truncated:true,
+    hunks:[{oldStart:11,oldLines:0,newStart:12,newLines:901,lines:[{kind:'add',content:'new',newLineNumber:12}]}]}
+  feed({...diff,files:[file]},'diff')
+  feed({...diff,files:[file]},'diff')
+  root.render(<I18nProvider><Transcript items={state.items}/></I18nProvider>)
+  await until(()=>find('.file-diff-file'),'file preview unavailable')
+  check(find('.file-diff-row__stats .file-diff-row__stat--add').textContent==='+901' &&
+    find('.file-diff-line').textContent.includes('12') && find('.file-diff-file').textContent.includes('已截断'),
+    'duplicate diff stats, missing line number or hidden truncation')
+  feed({...diff,files:[]},'diff')
+  root.render(<I18nProvider><Transcript items={state.items}/></I18nProvider>)
+  await until(()=>!find('.file-diff-row'),'obsolete file preview survived empty snapshot')
+  passed.push('PASS diff replacement, line numbers, truncation and clearing')
   return {ok:true,passed}
 })().catch(e=>({ok:false,error:e.stack}))

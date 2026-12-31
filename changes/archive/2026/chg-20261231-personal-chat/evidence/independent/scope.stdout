@@ -1,0 +1,19 @@
+▲ [WARNING] "import.meta" is not available with the "cjs" output format and will be empty [empty-import-meta]
+
+    electron/agent-context.ts:632:54:
+      632 │ ...(path.dirname(fileURLToPath(import.meta.url)), '..'), '.agents'),
+          ╵                                ~~~~~~~~~~~
+
+  You need to set the output format to "esm" for "import.meta" to work correctly.
+
+✔ DI-1 AC-PERSONAL-004/005 personal identity is not a project runtime, web tab, settings target or collaboration destination (29.76975ms)
+✔ DI-1 AC-PERSONAL-005 legacy empty list restores one personal entry and preserves saved sidebar preferences (1.409209ms)
+✔ AC-PERSONAL-005 DI-1 storage retry is atomic across conflicts with a separate runtime scope and late snapshots (1.030209ms)
+ℹ tests 3
+ℹ suites 0
+ℹ pass 3
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 3086.517167

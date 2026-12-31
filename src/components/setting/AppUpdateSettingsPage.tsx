@@ -12,10 +12,9 @@ export function AppUpdateSettingsPage() {
   const { t } = useI18n()
 
   return (
-    <section className="app-main-inner settings-page" id="panel-settings" aria-hidden={false}>
+    <section className="app-main-inner settings-page settings-page--updates" id="panel-settings" aria-hidden={false}>
       <header className="settings-page-header">
         <h1 className="app-main-heading">{t('settings.updates.pageTitle')}</h1>
-        <p className="settings-lede">{t('settings.updates.pageLede')}</p>
       </header>
 
       <div className="settings-stack">

@@ -31,7 +31,7 @@ export const navigationRoutes = Object.freeze([
     aliases: ['常规', '通用设置', '应用偏好', '技能设置', '项目技能设置', 'Skills 设置', 'skill settings', 'skills settings', 'preferences', 'application preferences'],
     action: 'settings.open', params: { category: 'skills' } },
   { id: 'settings.agent', label: '智能体设置', path: '/settings/agent',
-    aliases: ['Agent 设置', 'Agent 模式', 'Agent 模式设置', 'Agent Mode 设置', '项目 Agent 设置', 'agent settings', 'agent mode', 'agent mode settings'],
+    aliases: ['项目助手设置', '项目助手', 'Project assistant settings', 'Project assistant', 'Agent 设置', 'Agent 模式', 'Agent 模式设置', 'Agent Mode 设置', '项目 Agent 设置', 'agent settings', 'agent mode', 'agent mode settings'],
     action: 'settings.open', params: { category: 'agent' } },
   { id: 'settings.website-bindings', label: '网站连接设置', path: '/settings/website-bindings',
     aliases: ['网站连接', '网站绑定', '网站绑定设置', 'website connections', 'website bindings', 'website settings'],

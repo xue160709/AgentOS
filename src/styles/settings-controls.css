@@ -745,3 +745,59 @@
     transition: none;
   }
 }
+
+/* Settings columns can be far narrower than the window beside a resized sidebar. */
+:where(.app-shell.is-shell-settings .settings-page) {
+  /* MCP 与网站连接各有自己的具名容器，保留其窄窗规则。 */
+  container: preferences / inline-size;
+  overflow-wrap: anywhere;
+  scroll-padding-block: 16px;
+}
+
+.settings-page .settings-lede { max-width: 52rem; text-wrap: pretty; }
+.settings-page .app-main-heading { font-size: 18px; line-height: 1.4; }
+.settings-page .settings-section-heading { font-size: 14px; line-height: 1.5; }
+.settings-page .settings-section-caption,
+.settings-page .settings-field-row__hint {
+  font-size: 12px;
+  line-height: 1.55;
+  color: var(--color-token-text-secondary);
+}
+
+.settings-page .settings-section-caption { margin: 0 0 10px; }
+.settings-page .settings-page-header--with-status {
+  flex-wrap: wrap;
+  row-gap: 6px;
+}
+
+.settings-page .auto-save-status.is-idle { display: none; }
+.settings-page .auto-save-status { max-width: 100%; white-space: normal; }
+.settings-page .settings-switch-row { cursor: pointer; grid-template-columns: minmax(0, 1fr) auto; }
+.settings-page .settings-switch-row:focus,
+.settings-page .settings-select-row:focus-within,
+.settings-page .settings-switch-row:focus-within {
+  outline: 2px solid var(--settings-focus-border);
+  outline-offset: -2px;
+  background: var(--settings-row-surface-strong);
+}
+
+.settings-page .settings-section-heading:focus {
+  outline: 2px solid var(--settings-focus-border);
+  outline-offset: 3px;
+  border-radius: var(--radius-sm);
+}
+
+.settings-page--search .settings-stack, .settings-page--updates .settings-stack { max-width: none; }
+.search-test .btn { flex: none; }
+.search-test .settings-field-row__hint { margin: 0; }
+
+@container preferences (max-width: 630px) {
+  .settings-page .settings-field-row--textarea,
+  .settings-page .settings-update-overview { grid-template-columns: minmax(0, 1fr); }
+  .settings-page .settings-page-header--with-status .settings-page-header__main { flex-basis: 100%; }
+}
+
+@container preferences (max-width: 480px) {
+  .settings-page .settings-select-row { grid-template-columns: minmax(0, 1fr); gap: 6px; }
+  .settings-page .settings-select-wrap { width: 100%; min-width: 0; }
+}

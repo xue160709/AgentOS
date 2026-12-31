@@ -1,4 +1,5 @@
-import { BOT_HOME_PREFIX, GROUP_HOME_PREFIX, isBotHome, isInternalHome, isBotId } from '../src/bot-profiles'
+import { matchesPersonalHome } from './personal-chat'
+import { isPersonalHome, BOT_HOME_PREFIX, GROUP_HOME_PREFIX, isBotHome, isInternalHome, isBotId } from '../src/bot-profiles'
 import { agentHome } from './agent-home-paths'
 import { lstatSync } from 'node:fs'
 import { projectAppCatalog } from '../src/project-app/catalog'
@@ -52,6 +53,7 @@ type ProjectFileServices = Pick<ProjectChatScopedReadOptions, 'workspace' | 'sea
 
 // 内部目录没有普通项目的文件夹授权。搜索、上下文和附件都要重新确认归属。
 function matchesInternalFolder(projectId:string, directory:string) {
+  if (isPersonalHome(projectId)) return matchesPersonalHome({ id: projectId, path: directory })
   const bot = isBotHome(projectId)
   const id = projectId.slice((bot ? BOT_HOME_PREFIX : GROUP_HOME_PREFIX).length)
   if (!isBotId(id)) return false
@@ -91,6 +93,7 @@ function createProjectFileAccess(options: ProjectFileServices) {
     return canonical
   }
   async function searchProjectFiles(input: SearchProjectChatFilesInput, onPartial?: () => void): Promise<ProjectChatFileSearchItem[]> {
+    if (isPersonalHome(input.projectId)) return []
     const { project, folders, check } = fileScope(input.projectId)
     if (!folders) {
       const files = projectFiles(await options.searchProjectFiles(project.path, input.query), onPartial)
@@ -164,7 +167,7 @@ export function createProjectChatScopedReadCollaborator(options: ProjectChatScop
   }
   return {
     async getModelCatalog(projectId?: string): Promise<ProjectChatModelCatalog> {
-      const root = projectId && options.readProjectDefault ? projectPath(projectId)?.path : undefined
+      const root = projectId && !isInternalHome(projectId) && options.readProjectDefault ? projectPath(projectId)?.path : undefined
       const projectDefaultModelPick = root ? options.readProjectDefault?.(root) : undefined
       const { settings } = options.settings.getSnapshot()
       const cliBackends = options.backendSettings?.load()
@@ -181,7 +184,7 @@ export function createProjectChatScopedReadCollaborator(options: ProjectChatScop
     async getAgentContext(projectId: string, threadId?: string, mainWindow=false): Promise<ProjectChatAgentContext> {
       const scope = await conversationScope(projectId, threadId)
       const context = await options.discoverAgentContext(scope.cwd, {
-        botId: mainWindow && !scope.discussion ? scope.botId : undefined, skipMemory:!!scope.botId || !!scope.discussion,
+        botId: mainWindow && !scope.discussion ? scope.botId : undefined, skipMemory:isPersonalHome(projectId) || !!scope.botId || !!scope.discussion,
       })
       await scope.check()
       return projectContext(context)

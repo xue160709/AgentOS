@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { readFileSync, rm, watch } from 'node:fs'
 import path from 'node:path'
 import type { WorkspaceProject } from '../../src/components/types'
-import { PROJECT_APP_METHODS, type AppCapability, type AppCommand, type AppNotice, type AppResponse } from '../../src/project-app/contract'
+import { PROJECT_APP_METHODS, type AppCapability, type AppCommand, type AppNotice, type AppResponse, type AppStartup } from '../../src/project-app/contract'
 import { starterApp } from '../../src/project-app/catalog'
 import { AppData } from './data'
 import { startAppBackend } from './backend'
@@ -104,6 +104,7 @@ export class ProjectAppEngine {
   // project. Only a change to authorization can invalidate its publication.
   private publishing = new Map<string, symbol>()
   private mounting = new Map<string, number>()
+  private openings = new Map<string, { openingId: string; navigationId?: string }>()
   private buildWarnings = new Map<string, string>()
   private previews = new Map<string, { root: string; revision: string; current(): boolean }>()
 
@@ -139,6 +140,7 @@ export class ProjectAppEngine {
   hasDirtyPages() { return [...this.sessions.values()].some(s=>s.dirty) }
 
   private invalidateMount(id: string) {
+    this.openings.delete(id)
     this.epochs.set(id, (this.epochs.get(id) ?? 0) + 1)
     for (const session of this.sessions.values()) if (session.project.id === id) this.close(session)
   }
@@ -202,7 +204,8 @@ export class ProjectAppEngine {
     return output
   }
 
-  private async prepare(project:WorkspaceProject,store:AppReleases,snapshot:SourceSnapshot,grant:ReturnType<typeof prepareAppGrant>) {
+  private async prepare(project:WorkspaceProject,store:AppReleases,snapshot:SourceSnapshot,grant:ReturnType<typeof prepareAppGrant>,
+    notify?: (startup: AppStartup) => void) {
     if (snapshot.manifest.api!==2) return
     const key=grantKey(project,snapshot.revision)
     const id=project.id
@@ -215,7 +218,7 @@ export class ProjectAppEngine {
         known.dispose()
       }
       if (!known.abort.signal.aborted) {
-        await known.prepared
+        await known.waitForBuild(notify)
         known.check()
         return known
       }
@@ -240,7 +243,7 @@ export class ProjectAppEngine {
     this.versions.set(key,version)
     this.opts.notice({projectId:id,runsChanged:true})
     try {
-      await version.prepared
+      await version.waitForBuild(notify)
       version.check()
       return version
     } catch (error) {
@@ -421,7 +424,7 @@ export class ProjectAppEngine {
     }
   }
 
-  private async mount(id: string, resume: boolean, warning?: string, navigationId?: string, entryUrl?: string): Promise<AppResponse> {
+  private async mount(id: string, resume: boolean, warning?: string, navigationId?: string, entryUrl?: string, openingId?: string): Promise<AppResponse> {
     this.invalidateMount(id)
     const { project, binding, store, check } = this.context(id)
     const state = store.read()
@@ -430,6 +433,9 @@ export class ProjectAppEngine {
     const selected = changedSource ? undefined : state.staged || state.active
     let attempted = selected
     let session: Session | undefined
+    // 授权和构建针对整个页面。后端按栏目选择资料源，所以在启动它之前才确定最终栏目。
+    const opening = openingId && !entryUrl ? { openingId, navigationId } : undefined
+    if (opening) this.openings.set(id, opening)
     this.mounting.set(id, (this.mounting.get(id) ?? 0) + 1)
     try {
       const snapshot = selected ? store.get(selected, binding.appId) : snapshotApp(binding.root, binding.appId)
@@ -444,7 +450,10 @@ export class ProjectAppEngine {
         store.cache(snapshot)
       }
       if (!grant.unchanged()) throw new AuthorizationDenied(changedFolders)
-      const version=await this.prepare(project,store,snapshot,grant)
+      const epoch = this.epochs.get(id)
+      const version = await this.prepare(project, store, snapshot, grant, startup => {
+        if (this.epochs.get(id) === epoch) this.opts.notice({ projectId: id, startup })
+      })
       check()
       if (!selected && version && snapshotApp(binding.root,binding.appId).revision!==snapshot.revision) throw new Error('构建期间源码已变化，请重新打开')
       const latest = store.read()
@@ -452,6 +461,10 @@ export class ProjectAppEngine {
       store.write({ ...latest, linkedRoot: binding.root, origins: { ...latest.origins, [snapshot.revision]: origin }, paused: false, staged: snapshot.revision === latest.active ? undefined : snapshot.revision,
         ...grant.update(latest) })
 
+      if (opening) {
+        navigationId = opening.navigationId
+        this.openings.delete(id)
+      }
       const token = randomUUID()
       const active = () => {
         check()
@@ -476,6 +489,7 @@ export class ProjectAppEngine {
         folders:binding.folders.map((folder,index)=>({...folder,primary:index===0})),
       })
       if (snapshot.manifest.permissions.includes('node')) {
+        this.opts.notice({ projectId: id, startup: { stage: 'backend' } })
         if (state.active && state.active !== snapshot.revision) session.backup = store.backup(state.active)
         const directory = version ? version.serverDir : (session.processDir = store.server(snapshot, output))
         if (!directory) throw Error('没有可用的后端构建')
@@ -520,7 +534,7 @@ export class ProjectAppEngine {
       }
       session.buildWarning = this.buildWarnings.get(id)
       return { ok: true, mount: {
-        session: token, manifest: snapshot.manifest, revision: snapshot.revision, previous: state.previous,
+        session: token, navigationId: session.navigationId, manifest: snapshot.manifest, revision: snapshot.revision, previous: state.previous,
         warning: [warning, session.buildWarning].filter(Boolean).join('\n') || undefined,
         script: session.web ? '' : readFileSync(path.join(runtime, 'guest.js'), 'utf8') + '\n;' + output.script,
         worker: session.web ? '' : readFileSync(path.join(runtime, 'worker.js'), 'utf8'),
@@ -538,10 +552,11 @@ export class ProjectAppEngine {
       }
       if (changedSource || (state.staged && state.active && state.staged !== state.active)) {
         store.write({ ...store.read(), staged: undefined })
-        return this.mount(id, false, this.recoveryMessage(shortError(error), session?.backup), navigationId,entryUrl)
+        return this.mount(id, false, this.recoveryMessage(shortError(error), session?.backup), opening?.navigationId ?? navigationId, entryUrl, openingId)
       }
       throw error
     } finally {
+      if (opening && this.openings.get(id) === opening) this.openings.delete(id)
       const count = (this.mounting.get(id) ?? 1) - 1
       if (count) this.mounting.set(id, count)
       else this.mounting.delete(id)
@@ -696,7 +711,13 @@ export class ProjectAppEngine {
       }
       if ('projectId' in command) {
         const id = command.projectId
-        if (command.op === 'open') return await this.mount(id, command.resume === true, undefined, command.navigationId, command.entryUrl)
+        if (command.op === 'open') return await this.mount(id, command.resume === true, undefined, command.navigationId, command.entryUrl, command.openingId)
+        if (command.op === 'openingNavigate') {
+          const opening = this.openings.get(id)
+          if (!opening || opening.openingId !== command.openingId || !command.navigationId) return { ok: true, value: false }
+          opening.navigationId = command.navigationId
+          return { ok: true, value: true }
+        }
         if (command.op === 'update' || command.op === 'rollback') await this.publish(id, undefined, command.op === 'rollback')
         else if (command.op === 'revoke' || command.op === 'stop') {
           const { store } = this.context(id)

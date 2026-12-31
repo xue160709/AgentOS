@@ -1,0 +1,32 @@
+✖ development takeover terminates only the process holding this project Next lock (1247.334834ms)
+ℹ tests 1
+ℹ suites 0
+ℹ pass 0
+ℹ fail 1
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 9658.850792
+
+✖ failing tests:
+
+test at electron/local-app-runtime.test.mjs:388:1
+✖ development takeover terminates only the process holding this project Next lock (1247.334834ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly deep-equal:
+  + actual - expected
+  
+  + []
+  - [
+  -   6449
+  - ]
+  
+      at TestContext.<anonymous> (file:///private/tmp/agentos-personal-check.J3gwKl/lock-baseline/electron/local-app-runtime.test.mjs:401:12)
+      at async Test.run (node:internal/test_runner/test:1409:7)
+      at async startSubtestAfterBootstrap (node:internal/test_runner/harness:387:3) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: [],
+    expected: [ 6449 ],
+    operator: 'deepStrictEqual',
+    diff: 'simple'
+  }

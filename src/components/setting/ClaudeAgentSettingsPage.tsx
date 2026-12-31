@@ -3,6 +3,7 @@
  * Multi-provider Claude Agent credentials UI backed by `claudeChat.getSettings`.
  */
 
+import { one, sameName, useWorkspaceVoice, voiceEdit, voicePlan, voiceShown } from '../../multimodal/workspace-voice'
 import { TokenUsageSection } from './TokenUsageSection'
 import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode } from 'react'
 import { MultimodalGroup, useInteractionObjects, type InteractionObject } from '@xue160709/omni-ui-react'
@@ -378,11 +379,14 @@ export function ClaudeAgentSettingsPage({cliSettings,children,onFindTool}: {
     }
     setAccountEditor(provider)
   }
+  const accountTrigger = useRef<HTMLElement | null>(null)
   const openAddProviderDialog = useCallback(() => {
+    accountTrigger.current = document.activeElement instanceof HTMLElement ? document.activeElement : null
     setAccountEditor(undefined)
     setAddProviderDialogOpen(true)
   }, [])
   const editAccount = (provider: ClaudeAgentModelProvider) => {
+    accountTrigger.current = document.activeElement instanceof HTMLElement ? document.activeElement : null
     setAccountEditor(provider)
     setAddProviderDialogOpen(true)
   }
@@ -390,6 +394,10 @@ export function ClaudeAgentSettingsPage({cliSettings,children,onFindTool}: {
     if (committingAccount.current) return
     setAccountEditor(undefined)
     setAddProviderDialogOpen(false)
+    const trigger = accountTrigger.current
+    requestAnimationFrame(() => {
+      if (trigger?.isConnected && document.activeElement === document.body) trigger.focus()
+    })
   }, [])
   useEffect(() => {
     if (saveDisabled) return
@@ -583,6 +591,12 @@ export function ClaudeAgentSettingsPage({cliSettings,children,onFindTool}: {
   )
 
   const busy = autoSave.isSaving
+  useWorkspaceVoice(!busy && !saveDisabled && !addProviderDialogOpen, {
+    newProvider: () => voiceEdit('custom', () => {
+      openAddProviderDialog()
+      addProvider()
+    }, () => voiceShown('dialog[open] form.model-account')),
+  }, '#settings-section-providers-heading')
   const isDirty = autoSave.hasPendingWork()
   const modelSettingsSummaryObjects = useMemo<InteractionObject[]>(() => {
     const visible = providers.filter(visibleAccount)
@@ -1259,6 +1273,8 @@ export function GlobalWebSearchSettingsPage() {
   const [testingProvider, setTestingProvider] = useState(false)
   const [providerTestResult, setProviderTestResult] = useState<AgentWebSearchProviderTestResult | null>(null)
   const searchLoadSeq = useRef(0)
+  const testing = useRef(false)
+  const [shownKey, setShownKey] = useState<number | null>(null)
   const [searchReady, setSearchReady] = useState(false)
   const draftRef = useRef<AgentWebSearchSettings>(DEFAULT_WEB_SEARCH_SETTINGS)
   const hydratedRef = useRef(false)
@@ -1268,6 +1284,7 @@ export function GlobalWebSearchSettingsPage() {
   const activeKeyProvider = draftSettings.provider === 'brave' || draftSettings.provider === 'tavily' ? draftSettings.provider : null
   const activeApiKeys = activeKeyProvider ? getWebSearchApiKeyPool(draftSettings, activeKeyProvider) : []
   const visibleApiKeys = activeApiKeys.length > 0 ? activeApiKeys : ['']
+  const missingKey = usingAgentOs && !!activeKeyProvider && !activeApiKeys.some(key => key.trim())
   const credentialHint = getWebSearchCredentialHint(draftSettings, providerTestResult, t)
 
   const searchAutoSave = useAutoSave<AgentWebSearchSettings>({
@@ -1295,6 +1312,8 @@ export function GlobalWebSearchSettingsPage() {
       const next = updater(prev)
       draftRef.current = next
       setProviderTestResult(null)
+      setStatus('')
+      if (mode !== 'debounced') setShownKey(null)
       setDraftSettings(next)
       if (!hydratedRef.current || mode === 'local-only') return
       if (mode === 'immediate') {
@@ -1326,12 +1345,14 @@ export function GlobalWebSearchSettingsPage() {
       applyDraftUpdate(
         (current) => withWebSearchApiKeyPool(current, provider, updater(getWebSearchApiKeyPool(current, provider))),
         mode,
+        { discreteRollback: true },
       )
     },
     [applyDraftUpdate],
   )
 
   const loadWebSearchSettings = useCallback(async () => {
+    setStatus('')
     const seq = ++searchLoadSeq.current
     const getGlobalWebSearchSettings = window.desktop?.getGlobalWebSearchSettings
     if (!getGlobalWebSearchSettings) {
@@ -1356,275 +1377,221 @@ export function GlobalWebSearchSettingsPage() {
     }
   }, [t])
 
-  const testWebSearchProvider = useCallback(async () => {
-    const testGlobalWebSearchProvider = window.desktop?.testGlobalWebSearchProvider
-    if (!testGlobalWebSearchProvider) {
+  const testWebSearchProvider = async () => {
+    if (!searchReady || !usingAgentOs || missingKey || testing.current) return
+    const test = window.desktop?.testGlobalWebSearchProvider
+    if (!test) {
       setStatus(t('settings.search.testBridgeUnavailable'))
       return
     }
-    if (!usingAgentOs) {
-      setProviderTestResult(null)
-      setStatus(t('settings.search.nativeTestUnavailable'))
-      return
-    }
-    await searchAutoSave.flush()
+    testing.current = true
     setTestingProvider(true)
-    setStatus(t('settings.search.testing'))
+    setProviderTestResult(null)
+    setStatus('')
     try {
-      const result = await testGlobalWebSearchProvider(normalizeWebSearchSettingsDraft(draftRef.current))
+      await searchAutoSave.flush()
+      if (searchAutoSave.getState().status === 'error' || !hydratedRef.current) return
+      const result = await test(normalizeWebSearchSettingsDraft(draftRef.current))
       setProviderTestResult(result)
-      setStatus(formatWebSearchProviderTestStatus(result, t))
-    } catch (error) {
-      setProviderTestResult(null)
-      setStatus(error instanceof Error ? error.message : String(error))
+    } catch {
+      setStatus(t('settings.search.testError'))
     } finally {
+      testing.current = false
       setTestingProvider(false)
     }
-  }, [searchAutoSave.flush, t, usingAgentOs])
+  }
 
   useEffect(() => {
     void loadWebSearchSettings()
+    return () => {
+      hydratedRef.current = false
+      ++searchLoadSeq.current
+    }
   }, [loadWebSearchSettings])
 
+  const locked = !searchReady || testingProvider
+  const chooseProvider = (provider: AgentWebSearchProviderId) =>
+    applyDraftUpdate(current => ({ ...current, provider }), 'immediate', { discreteRollback: true })
+  useWorkspaceVoice(usingAgentOs && !locked && !searchAutoSave.isSaving && [draftSettings.provider], {
+    searchService: ([name]) => {
+      const provider = one(WEB_SEARCH_PROVIDERS, id => sameName(id, name) || sameName(t(`settings.search.provider.${id}.title`), name))
+      if (!provider || !hydratedRef.current || searchAutoSave.hasPendingWork() || provider === draftRef.current.provider) return
+      return voicePlan(provider, async () => {
+        chooseProvider(provider)
+        await searchAutoSave.flush()
+        return draftRef.current.provider === provider && searchAutoSave.getState().status !== 'error'
+      }, t(`settings.search.provider.${provider}.title`))
+    },
+  }, '[data-testid=web-search-provider-options]')
+  const moveKey = (index: number, step: number) => {
+    if (!activeKeyProvider) return
+    updateWebSearchApiKeyPool(activeKeyProvider, keys => {
+      const next = [...keys]
+      next[index] = keys[index + step]
+      next[index + step] = keys[index]
+      return next
+    }, 'immediate')
+  }
+
   return (
-    <section
-      className="app-main-inner settings-page settings-page--search"
-      id="panel-settings-search"
-      data-testid="global-web-search-settings-page"
-      aria-hidden={false}
-    >
+    <section className="app-main-inner settings-page settings-page--search"
+      id="panel-settings-search" data-testid="global-web-search-settings-page">
       <header className="settings-page-header settings-page-header--with-status">
         <div className="settings-page-header__main">
           <h1 className="app-main-heading">{t('settings.search.pageTitle')}</h1>
           <p className="settings-lede">{t('settings.search.pageLede')}</p>
         </div>
         <SaveStatusIndicator
-          status={searchAutoSave.status}
+          status={missingKey && searchAutoSave.status === 'saved' ? 'idle' : searchAutoSave.status}
           message={searchAutoSave.message}
           canRetry={searchAutoSave.canRetry}
           onRetry={() => void searchAutoSave.retry()}
           testId="global-web-search-save-status"
         />
       </header>
-
-      <section className="settings-mcp-boundary settings-mcp-boundary--global" aria-labelledby="settings-search-mode-heading">
-        <div className="settings-mcp-boundary__header">
-          <div className="settings-mcp-boundary__copy">
-            <span className="settings-mcp-boundary__eyebrow">{t('settings.search.boundaryEyebrow')}</span>
-            <h2 id="settings-search-mode-heading">{t('settings.search.boundaryHeading')}</h2>
-            <p>{t('settings.search.boundaryCaption')}</p>
-          </div>
+      {!searchReady ? (
+        <div role={status ? 'alert' : 'status'} className="settings-inline-notice">
+          {status || t('settings.agentMode.loading')}
+          {status && <button className="btn btn-ghost" type="button" data-mm-label={t('settings.autoSave.retry')} onClick={() => void loadWebSearchSettings()}>
+            {t('settings.autoSave.retry')}
+          </button>}
         </div>
-
-        <div className="agent-mcp-list" role="radiogroup" aria-label={t('settings.search.modeAria')} data-testid="web-search-mode-options">
-          {(['native', 'agentos'] as AgentWebSearchMode[]).map((mode) => (
-            <label className="agent-mcp-checkbox" key={mode}>
-              <input
-                type="radio"
-                name="web-search-mode"
-                value={mode}
-                checked={draftSettings.mode === mode}
-                data-mm-label={t(`settings.search.mode.${mode}.title`)}
-                data-mm-aliases={t('settings.search.modeAria')}
-                data-mm-exposure="value"
-                disabled={!searchReady || testingProvider}
-                onChange={() => applyDraftUpdate((current) => ({ ...current, mode }), 'immediate', { discreteRollback: true })}
-              />
-              <span>
-                <strong>{t(`settings.search.mode.${mode}.title`)}</strong>
-                <small>{t(`settings.search.mode.${mode}.description`)}</small>
-              </span>
-            </label>
-          ))}
-        </div>
-
-        <div className="agent-mcp-policy" data-testid="web-search-provider-options">
-          <div className="agent-mcp-policy__head">
-            <div>
-              <h4>{t('settings.search.providerHeading')}</h4>
-              <p>{t('settings.search.providerCaption')}</p>
+      ) : (
+        <div className="settings-stack">
+          <section aria-labelledby="settings-search-mode-heading">
+            <h2 id="settings-search-mode-heading" className="settings-section-heading">
+              {t('settings.search.boundaryHeading')}
+            </h2>
+            <div className="search-choices" role="radiogroup" aria-label={t('settings.search.modeAria')} data-testid="web-search-mode-options">
+              {(['native', 'agentos'] as AgentWebSearchMode[]).map(mode => (
+                <label className="search-choice" key={mode}>
+                  <input type="radio" name="web-search-mode" value={mode} checked={draftSettings.mode === mode}
+                    data-mm-label={t(`settings.search.mode.${mode}.title`)}
+                    data-mm-aliases={t('settings.search.modeAria')} data-mm-exposure="value" disabled={locked}
+                    onChange={() => applyDraftUpdate(current => ({ ...current, mode }), 'immediate', { discreteRollback: true })} />
+                  <span>
+                    <strong>{t(`settings.search.mode.${mode}.title`)}</strong>
+                    <small>{t(`settings.search.mode.${mode}.description`)}</small>
+                  </span>
+                </label>
+              ))}
             </div>
-            <button
-              type="button"
-              className="btn btn-ghost btn-compact"
-              data-testid="web-search-provider-test"
-              data-mm-label={testingProvider ? t('settings.search.testingShort') : t('settings.search.test')}
-              data-mm-aliases={t('settings.search.providerHeading')}
-              disabled={!searchReady || testingProvider || !usingAgentOs}
-              onClick={() => void testWebSearchProvider()}
-            >
-              <IconInline name={providerTestResult?.ok ? 'check' : 'refresh'} />
-              <span>{testingProvider ? t('settings.search.testingShort') : t('settings.search.test')}</span>
-            </button>
-          </div>
+          </section>
 
-          <div className="agent-mcp-list" role="radiogroup" aria-label={t('settings.search.providerAria')}>
-            {WEB_SEARCH_PROVIDERS.map((provider) => (
-              <label className="agent-mcp-checkbox" key={provider}>
-                <input
-                  type="radio"
-                  name="web-search-provider"
-                  value={provider}
-                  checked={draftSettings.provider === provider}
-                  data-mm-label={t(`settings.search.provider.${provider}.title`)}
-                  data-mm-aliases={t('settings.search.providerAria')}
-                  data-mm-exposure="value"
-                  disabled={!searchReady || testingProvider || !usingAgentOs}
-                  onChange={() => applyDraftUpdate((current) => ({ ...current, provider }), 'immediate', { discreteRollback: true })}
-                />
-                <span>
-                  <strong>{t(`settings.search.provider.${provider}.title`)}</strong>
-                  <small>{t(`settings.search.provider.${provider}.description`)}</small>
-                </span>
-              </label>
-            ))}
-          </div>
-
-          {activeKeyProvider ? (
-            <div className="agent-mcp-row__grid">
-              <div className="agent-mcp-field agent-mcp-field--wide" data-testid="web-search-key-pool">
-                <span>{t(`settings.search.${activeKeyProvider}ApiKeyPool`)}</span>
-                <div
-                  className="web-search-key-pool"
-                  role="list"
-                  aria-label={t('settings.search.apiKeyPoolAria', { provider: t(`settings.search.provider.${activeKeyProvider}.title`) })}
-                >
-                  {visibleApiKeys.map((apiKey, index) => {
-                    const rowId = `web-search-${activeKeyProvider}-key-${index}`
-                    const moveDisabled = testingProvider || !usingAgentOs
-                    return (
-                      <div className="web-search-key-pool__row" role="listitem" key={`${activeKeyProvider}-${index}`}>
-                        <label className="sr-only" htmlFor={rowId}>
-                          {t('settings.search.apiKeyPoolItemLabel', { index: index + 1 })}
-                        </label>
-                        <input
-                          id={rowId}
-                          className="settings-input web-search-key-pool__input"
-                          data-testid={`web-search-key-pool-input-${index}`}
-                          value={apiKey}
-                          disabled={!searchReady || testingProvider || !usingAgentOs}
-                          spellCheck={false}
-                          placeholder={activeKeyProvider === 'brave' ? '${BRAVE_SEARCH_API_KEY}' : '${TAVILY_API_KEY}'}
-                          data-mm-label={t('settings.search.apiKeyPoolItemLabel', { index: index + 1 })}
-                          data-mm-sensitive="true"
-                          onChange={(event) => {
-                            const nextVal = event.target.value
-                            updateWebSearchApiKeyPool(
-                              activeKeyProvider,
-                              (keys) => {
-                                const next = keys.length > 0 ? [...keys] : ['']
-                                next[index] = nextVal
-                                return next
-                              },
-                              'debounced',
-                            )
-                          }}
-                          onBlur={() => void searchAutoSave.flush()}
-                        />
-                        <div className="web-search-key-pool__actions">
-                          <button
-                            type="button"
-                            className="btn btn-ghost btn-compact web-search-key-pool__button"
-                            aria-label={t('settings.search.apiKeyMoveUp', { index: index + 1 })}
-                            disabled={moveDisabled || index === 0}
-                            data-mm-label={t('settings.search.apiKeyMoveUp', { index: index + 1 })}
-                            onClick={() =>
-                              updateWebSearchApiKeyPool(
-                                activeKeyProvider,
-                                (keys) => {
-                                  const next = [...keys]
-                                  const previous = next[index - 1]
-                                  next[index - 1] = next[index]
-                                  next[index] = previous
-                                  return next
-                                },
-                                'immediate',
-                              )
-                            }
-                          >
-                            <IconInline name="arrowUp" />
-                          </button>
-                          <button
-                            type="button"
-                            className="btn btn-ghost btn-compact web-search-key-pool__button"
-                            aria-label={t('settings.search.apiKeyMoveDown', { index: index + 1 })}
-                            disabled={moveDisabled || index >= visibleApiKeys.length - 1}
-                            data-mm-label={t('settings.search.apiKeyMoveDown', { index: index + 1 })}
-                            onClick={() =>
-                              updateWebSearchApiKeyPool(
-                                activeKeyProvider,
-                                (keys) => {
-                                  const next = [...keys]
-                                  const currentValue = next[index]
-                                  next[index] = next[index + 1]
-                                  next[index + 1] = currentValue
-                                  return next
-                                },
-                                'immediate',
-                              )
-                            }
-                          >
-                            <IconInline name="arrowDown" />
-                          </button>
-                          <button
-                            type="button"
-                            className="btn btn-ghost btn-compact web-search-key-pool__button web-search-key-pool__button--danger"
-                            aria-label={t('settings.search.apiKeyRemove', { index: index + 1 })}
-                            data-mm-label={t('settings.search.apiKeyRemove', { index: index + 1 })}
-                            disabled={!searchReady || testingProvider || !usingAgentOs}
-                            onClick={() =>
-                              updateWebSearchApiKeyPool(
-                                activeKeyProvider,
-                                (keys) => keys.filter((_key, keyIndex) => keyIndex !== index),
-                                'immediate',
-                              )
-                            }
-                          >
-                            <IconInline name="trash" />
-                          </button>
-                        </div>
-                      </div>
-                    )
-                  })}
-                </div>
-                <div className="web-search-key-pool__footer">
-                  <small className="settings-field-row__hint" data-testid="web-search-key-status">{credentialHint}</small>
-                  <button
-                    type="button"
-                    className="btn btn-ghost btn-compact"
-                    data-mm-label={t('settings.search.apiKeyAdd')}
-                    disabled={!searchReady || testingProvider || !usingAgentOs}
-                    onClick={() => updateWebSearchApiKeyPool(activeKeyProvider, (keys) => [...keys, ''], 'local-only')}
-                  >
-                    <IconInline name="plus" />
-                    <span>{t('settings.search.apiKeyAdd')}</span>
-                  </button>
-                </div>
+          {usingAgentOs && (
+            <section aria-labelledby="settings-search-provider-heading" data-testid="web-search-provider-options">
+              <h2 id="settings-search-provider-heading" className="settings-section-heading">{t('settings.search.providerHeading')}</h2>
+              <div className="search-choices search-choices--services" role="radiogroup" aria-label={t('settings.search.providerAria')}>
+                {WEB_SEARCH_PROVIDERS.map(provider => (
+                  <label className="search-choice" key={provider}>
+                    <input type="radio" name="web-search-provider" value={provider}
+                      checked={draftSettings.provider === provider} disabled={locked}
+                      data-mm-label={t(`settings.search.provider.${provider}.title`)}
+                      data-mm-aliases={t('settings.search.providerAria')} data-mm-exposure="value"
+                      onChange={() => chooseProvider(provider)} />
+                    <span>
+                      <strong>{t(`settings.search.provider.${provider}.title`)}</strong>
+                      <small>{t(`settings.search.provider.${provider}.description`)}</small>
+                    </span>
+                  </label>
+                ))}
               </div>
-            </div>
-          ) : null}
-
-          {usingAgentOs && draftSettings.provider === 'duckduckgo' ? (
-            <p className="settings-provider-test-status" data-testid="web-search-key-status">{credentialHint}</p>
-          ) : null}
-
-          {providerTestResult ? (
-            <p
-              className={`settings-provider-test-status ${providerTestResult.ok ? 'is-success' : 'is-error'}`}
-              data-testid="web-search-provider-test-status"
-            >
-              {formatWebSearchProviderTestStatus(providerTestResult, t)}
-            </p>
-          ) : null}
+              {activeKeyProvider && (
+                <div className="search-credentials" data-testid="web-search-key-pool">
+                  <div className="settings-field-row__label">
+                    {t(`settings.search.${activeKeyProvider}ApiKeyPool`)}
+                  </div>
+                  <div className={'settings-field-row__hint' + (missingKey ? ' is-incomplete' : '')}
+                    role="status" id="search-key-help" data-testid="web-search-key-status">{credentialHint}</div>
+                  <div className="web-search-key-pool" role="list"
+                    aria-label={t('settings.search.apiKeyPoolAria', { provider: t(`settings.search.provider.${activeKeyProvider}.title`) })}>
+                    {visibleApiKeys.map((apiKey, index) => {
+                      const keyLabel = t('settings.search.apiKeyPoolItemLabel', { index: index + 1 })
+                      const revealed = shownKey === index
+                      return (
+                        <div className="web-search-key-pool__row" role="listitem" key={activeKeyProvider + index}
+                          onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget)) setShownKey(null) }}>
+                          <input id={`web-search-${activeKeyProvider}-key-${index}`}
+                            className="settings-input web-search-key-pool__input"
+                            type={revealed ? 'text' : 'password'} autoComplete="off" autoCapitalize="none"
+                            aria-label={keyLabel} aria-describedby="search-key-help" data-mm-label={keyLabel}
+                            data-testid={`web-search-key-pool-input-${index}`} data-mm-sensitive="true"
+                            value={apiKey} disabled={locked} spellCheck={false}
+                            placeholder={t('settings.search.keyPlaceholder')}
+                            onChange={event => {
+                              const value = event.target.value
+                              updateWebSearchApiKeyPool(activeKeyProvider, keys => {
+                                const next = [...keys]
+                                next[index] = value
+                                return next
+                              }, 'debounced')
+                            }}
+                            onBlur={() => void searchAutoSave.flush()} />
+                          <div className="web-search-key-pool__actions">
+                            <button type="button" className="btn btn-ghost btn-compact"
+                              aria-pressed={revealed} data-mm-sensitive="true" disabled={locked || !apiKey}
+                              onClick={() => setShownKey(revealed ? null : index)}>
+                              {t(revealed ? 'settings.search.hideKey' : 'settings.search.showKey')}
+                            </button>
+                            {visibleApiKeys.length > 1 && ([-1, 1] as const).map(step => {
+                              const title = t(step < 0 ? 'settings.search.apiKeyMoveUp' : 'settings.search.apiKeyMoveDown', { index: index + 1 })
+                              return <button type="button" key={step} className="btn btn-ghost web-search-key-pool__button"
+                                aria-label={title} title={title} data-mm-label={title}
+                                disabled={locked || index + step < 0 || index + step >= visibleApiKeys.length}
+                                onClick={() => moveKey(index, step)}>
+                                <IconInline name={step < 0 ? 'arrowUp' : 'arrowDown'} />
+                              </button>
+                            })}
+                            {(apiKey || visibleApiKeys.length > 1) && (
+                              <button type="button" disabled={locked}
+                                className="btn btn-ghost web-search-key-pool__button web-search-key-pool__button--danger"
+                                aria-label={t('settings.search.apiKeyRemove', { index: index + 1 })}
+                                title={t('settings.search.apiKeyRemove', { index: index + 1 })}
+                                data-mm-label={t('settings.search.apiKeyRemove', { index: index + 1 })}
+                                onClick={() => updateWebSearchApiKeyPool(activeKeyProvider, keys => keys.filter((_, i) => i !== index), 'immediate')}>
+                                <IconInline name="trash" />
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      )
+                    })}
+                  </div>
+                  <div className="web-search-key-pool__footer">
+                    <small className="settings-field-row__hint">{t('settings.search.providerCaption')}</small>
+                    {visibleApiKeys.every(key => key.trim()) && (
+                      <button type="button" className="btn btn-ghost btn-compact" disabled={locked}
+                        data-mm-label={t('settings.search.apiKeyAdd')}
+                        onClick={() => {
+                          updateWebSearchApiKeyPool(activeKeyProvider, keys => [...keys, ''], 'local-only')
+                          requestAnimationFrame(() => document.getElementById(`web-search-${activeKeyProvider}-key-${visibleApiKeys.length}`)?.focus())
+                        }}>
+                        <IconInline name="plus" />{t('settings.search.apiKeyAdd')}
+                      </button>
+                    )}
+                  </div>
+                </div>
+              )}
+              <div className="search-test">
+                <button type="button" className="btn btn-secondary" data-testid="web-search-provider-test"
+                  data-mm-label={testingProvider ? t('settings.search.testingShort') : t('settings.search.test')}
+                  disabled={locked || missingKey || searchAutoSave.status === 'error'}
+                  onClick={() => void testWebSearchProvider()}>
+                  <IconInline name={providerTestResult?.ok ? 'check' : 'refresh'} />
+                  {testingProvider ? t('settings.search.testingShort') : t('settings.search.test')}
+                </button>
+                <span role="status" className="settings-field-row__hint">
+                  {providerTestResult ? (
+                    <span className={providerTestResult.ok ? 'is-success' : 'is-error'} data-testid="web-search-provider-test-status">
+                      {formatWebSearchProviderTestStatus(providerTestResult, t)}
+                    </span>
+                  ) : status || (testingProvider ? t('settings.search.testing') : t('settings.search.testHint'))}
+                </span>
+              </div>
+            </section>
+          )}
         </div>
-
-              data-mm-label={t('settings.search.save')}
-        {status ? (
-          <div className="settings-footer settings-footer--inline">
-            <span role="status" aria-live="polite">{status}</span>
-          </div>
-        ) : null}
-      </section>
+      )}
     </section>
   )
 }

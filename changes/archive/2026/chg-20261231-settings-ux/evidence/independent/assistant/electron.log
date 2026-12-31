@@ -1,0 +1,39 @@
+[home] imported { rollouts: 0, ms: 6 }
+[ClaudeAgentSettingsStore] using settings file /Volumes/macOS/Github/CodeX-UI-Template/test-results/settings-ux-1231/independent-02/assistant/runtime/profile/claude-agent-settings.json
+[voice-command] shortcut registration failed { shortcut: 'Option+Space' }
+00-setup 00-empty-start 
+screenshot 00-empty-start
+00-setup click [data-testid="initial-bots"] 
+00-setup 00-start 
+screenshot 00-start
+00-setup click #btn-footer-settings 
+AC-05-empty-agent start AC-05-empty-agent
+AC-05-empty-agent click [data-settings-category="agent"] 
+AC-05-empty-agent 05-empty-agent 
+screenshot 05-empty-agent
+AC-05-empty-agent empty-on-disk 
+AC-05-empty-agent click [data-testid="project-list-empty"] button.btn-primary 
+AC-05-empty-agent cancelled-picker 
+AC-05-empty-agent 05-picker-cancel 
+screenshot 05-picker-cancel
+AC-05-empty-agent click [data-testid="project-list-empty"] button.btn-primary 
+AC-05-empty-agent picked-absolute-directory 
+sandbox_extension_issue_file failed for /Volumes/macOS/Github/CodeX-UI-Template/node_modules/electron/dist/Electron.app/Contents/Frameworks/Electron Helper (GPU).app/Contents/Resources: 1 (Operation not permitted)
+AC-05-empty-agent 05-added-disk 
+AC-05-empty-agent 05-added 
+screenshot 05-added
+AC-05-empty-agent click #btn-settings-back-app 
+AC-05-empty-agent 05-back-in-app 
+screenshot 05-back-in-app
+AC-05-empty-agent click #btn-footer-settings 
+AC-05-empty-agent click [data-settings-category="agent"] 
+AC-05-empty-agent 05-reopened-disk 
+AC-05-empty-agent 05-reopened 
+screenshot 05-reopened
+AC-05-empty-agent click #btn-settings-back-app 
+AC-05-empty-agent click #btn-footer-settings 
+AC-05-empty-agent click [data-settings-category="agent"] 
+AC-05-empty-agent 05-after-reload-disk 
+AC-05-empty-agent 05-after-reload 
+screenshot 05-after-reload
+AC-05-empty-agent all automated checks passed AC-05-empty-agent

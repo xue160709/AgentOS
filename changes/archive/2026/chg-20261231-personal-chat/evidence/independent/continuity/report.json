@@ -1,0 +1,168 @@
+{
+  "build": "/private/tmp/agentos-personal-check.J3gwKl/verifier-5",
+  "started": "2026-12-30T18:28:43.587Z",
+  "script": "c5acf2b7be8235a534b9ebfc5a3ab3a3d6d544aea666d85ab986211708af6126",
+  "sha256": {
+    "dist/index.html": "e30856c73174a3b882698fa468958896984d27fbe1c39e8f1b7d9623ed4a61eb",
+    "dist-electron/main.js": "a45cde1620dc6ddaf33e3bf7d91d341c013a4abe7cae1c4d25f89b287bf893b5",
+    "dist-electron/preload.mjs": "b8a6a1174c78439dea3c41b123955c80207cdfedbccfa4504a35038b43a22283",
+    "native/memory/target/debug/agentos-memory": "2b9a3a7b4cd4748beef111e94fd27d9a40c298483409c82845bcaf8a856a8829",
+    "native/memory/target/debug/agentos-memory-desktop": "14bb7e69e3dcc44b9bcc4811ea3c75fc83c7a853ef42d594da7e016bb2172707"
+  },
+  "phases": [
+    {
+      "phase": "login",
+      "pid": 65314,
+      "status": "passed",
+      "checks": [
+        "AC-PERSONAL-009 login preserves draft and makes zero requests until a single explicit send",
+        "AC-PERSONAL-003/004 session and content ownership preserved during alternating project and personal sends",
+        "AC-PERSONAL-003 same-process send works after removing the last project",
+        "AC-PERSONAL-005 same-process send works after clearing all chat records"
+      ],
+      "shots": [
+        "login-next-action.png",
+        "login-after-login.png",
+        "login-project.png",
+        "login-project-chat.png",
+        "login-alongside-project.png",
+        "login-after-project-removed.png",
+        "login-after-clear.png"
+      ],
+      "memoryRuns": 0,
+      "requests": [
+        "chat",
+        "chat",
+        "chat",
+        "chat",
+        "chat"
+      ],
+      "confirmations": [],
+      "calls": [
+        {
+          "labels": [
+            "question"
+          ],
+          "session": "88ec2adb-eee3-4d5d-b11a-5c1b99ce3fae",
+          "model": "gpt-5.4",
+          "project": "workspace",
+          "firstFile": false,
+          "secondFile": false
+        },
+        {
+          "labels": [
+            "original",
+            "projectName"
+          ],
+          "session": "0ef8eba0-b4e2-4660-a436-cf064bb17cce",
+          "model": "gpt-5.4",
+          "project": "周末读书会",
+          "firstFile": false,
+          "secondFile": false
+        },
+        {
+          "labels": [
+            "aside"
+          ],
+          "session": "88ec2adb-eee3-4d5d-b11a-5c1b99ce3fae",
+          "model": "gpt-5.4",
+          "project": "workspace",
+          "firstFile": false,
+          "secondFile": false
+        },
+        {
+          "labels": [
+            "afterDelete"
+          ],
+          "session": "4158f6e9-9a26-44ef-8518-e6386d4657d1",
+          "model": "gpt-5.4",
+          "project": "workspace",
+          "firstFile": false,
+          "secondFile": false
+        },
+        {
+          "labels": [
+            "afterReset"
+          ],
+          "session": "de5255f4-93a6-4d61-9ef1-2f091615c361",
+          "model": "gpt-5.4",
+          "project": "workspace",
+          "firstFile": false,
+          "secondFile": false
+        }
+      ],
+      "errors": []
+    },
+    {
+      "phase": "recovery",
+      "pid": 65582,
+      "status": "passed",
+      "checks": [
+        "DI-1 AC-PERSONAL-005 blank storage and failed retry keep one primary retry without suggesting a new project or sending",
+        "DI-1 AC-PERSONAL-005 unavailable private directory keeps sidebar. Retry restores only the post-clear conversation"
+      ],
+      "shots": [
+        "recovery-unavailable.png",
+        "recovery-still-unavailable.png",
+        "recovery-reopened.png"
+      ],
+      "memoryRuns": 0,
+      "requests": [],
+      "confirmations": [],
+      "calls": [
+        {
+          "labels": [
+            "question"
+          ],
+          "session": "88ec2adb-eee3-4d5d-b11a-5c1b99ce3fae",
+          "model": "gpt-5.4",
+          "project": "workspace",
+          "firstFile": false,
+          "secondFile": false
+        },
+        {
+          "labels": [
+            "original",
+            "projectName"
+          ],
+          "session": "0ef8eba0-b4e2-4660-a436-cf064bb17cce",
+          "model": "gpt-5.4",
+          "project": "周末读书会",
+          "firstFile": false,
+          "secondFile": false
+        },
+        {
+          "labels": [
+            "aside"
+          ],
+          "session": "88ec2adb-eee3-4d5d-b11a-5c1b99ce3fae",
+          "model": "gpt-5.4",
+          "project": "workspace",
+          "firstFile": false,
+          "secondFile": false
+        },
+        {
+          "labels": [
+            "afterDelete"
+          ],
+          "session": "4158f6e9-9a26-44ef-8518-e6386d4657d1",
+          "model": "gpt-5.4",
+          "project": "workspace",
+          "firstFile": false,
+          "secondFile": false
+        },
+        {
+          "labels": [
+            "afterReset"
+          ],
+          "session": "de5255f4-93a6-4d61-9ef1-2f091615c361",
+          "model": "gpt-5.4",
+          "project": "workspace",
+          "firstFile": false,
+          "secondFile": false
+        }
+      ],
+      "errors": []
+    }
+  ]
+}

@@ -19,6 +19,7 @@ export type Prefill = {
   tab: 'btw' | 'team'
   text: string
   asQuestion?: boolean
+  asTeamGoal?: boolean
   target?: Destination
 }
 export type Send = (c: CollaborationCommand) => Promise<CollaborationView | undefined>

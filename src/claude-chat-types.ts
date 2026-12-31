@@ -60,8 +60,9 @@ export type CliAgentBackendConfig = {
   enabled: boolean
   /** Only included in the settings IPC response. Never persisted or treated as a successful login. */
   installed?: boolean
-  /** 自带模型的本机检测状态。与个人账号分开，保存配置时丢弃。 */
-  nativeIssue?: 'checking' | 'login' | 'connection'
+  /** 仅说明本机检测结果，与个人账号分开，不代表模型已回复。保存配置时丢弃。 */
+  nativeAccount?: 'signedIn' | 'configured' | 'unknown'
+  nativeIssue?: 'checking' | 'login' | 'connection' | 'path' | 'executable'
   /** 本机发现的公开型号，只读，不随编辑写回。 */
   discoveredModels?: string[]
   /** 本机工具公布的模型档位。仅随目录读取返回，不采信界面写入值。 */
@@ -889,6 +890,8 @@ export type ClaudeChatEventBase =
       type: 'file_diff'
       requestId: string
       changeSetId: string
+      /** 本轮完整快照会替换先前的文件集合，空快照撤销全部可见变更。其它工具默认增量合并。 */
+      replaceFiles?: boolean
       checkpointId?: string
       backendId?: AgentBackendId
       rewindable?: boolean

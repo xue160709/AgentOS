@@ -6,10 +6,12 @@ import { join } from 'node:path'
 import electron from 'electron'
 import { build } from 'esbuild'
 
+// --experience exercises recovery, privacy and state transitions on the current settings screens.
+const fixture = process.argv.includes('--experience') ? 'settings-experience' : 'settings-autosave'
 const dir = mkdtempSync(join(tmpdir(), 'settings-autosave-'))
 try {
   await build({
-    entryPoints: ['scripts/settings-autosave.fixture.jsx'],
+    entryPoints: [`scripts/${fixture}.fixture.jsx`],
     bundle: true, jsx: 'automatic', outfile: join(dir, 'ui.js'),
     define: { 'import.meta.env': '{"DEV":true}', 'process.env.NODE_ENV': '"development"' },
     loader: { '.svg': 'dataurl', '.png': 'dataurl', '.woff2': 'dataurl', '.woff': 'dataurl', '.ttf': 'dataurl' },
@@ -17,6 +19,7 @@ try {
   writeFileSync(join(dir, 'index.html'), '<meta charset="utf-8"><link rel="stylesheet" href="ui.css"><div id="app"></div><script src="ui.js"></script>')
   writeFileSync(join(dir, 'main.cjs'), `
     const { app, BrowserWindow, session } = require('electron')
+    app.setActivationPolicy?.('prohibited')
     app.whenReady().then(async () => {
       session.defaultSession.webRequest.onBeforeRequest({ urls: ['http://*/*', 'https://*/*'] }, (_, cb) => cb({ cancel: true }))
       const win = new BrowserWindow({ show: false, width: 960, height: 740, webPreferences: { backgroundThrottling: false } })

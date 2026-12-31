@@ -13,7 +13,7 @@
  * its own store, so a redacted renderer projection can never be written back.
  */
 
-import { isInternalHome } from './bot-profiles'
+import { isInternalHome, isPersonalHome } from './bot-profiles'
 import { usesBotHomePath } from './project-path'
 import type { ChatWorkspaceState, ProjectHomeViewMode, WorkspaceMetadataState, WorkspaceProject } from './components/types'
 
@@ -282,11 +282,10 @@ export function removeWorkspaceProject<S extends WorkspaceMetadataState>(state: 
       (definition) => !removed.has(definition.id) && (definition.owner?.kind !== 'project' || definition.owner.projectId !== projectId),
     ),
     projectHomeViewModes,
-    activeProjectId: state.activeProjectId === projectId ? projects.find(project => !isInternalHome(project.id))?.id ?? '' : state.activeProjectId,
+    activeProjectId: state.activeProjectId === projectId ? projects.find(project => !isInternalHome(project.id))?.id ?? projects.find(project => isPersonalHome(project.id))?.id ?? '' : state.activeProjectId,
     activeThreadId: state.activeProjectId === projectId ? '' : state.activeThreadId,
     sidebarPrefs: {
       ...state.sidebarPrefs,
-      ...(!projects.some(project => !isInternalHome(project.id)) ? { projectsCleared: true } : {}),
       collapsedProjectIds: state.sidebarPrefs.collapsedProjectIds.filter((id) => id !== projectId),
       projectOrderIds: state.sidebarPrefs.projectOrderIds.filter((id) => id !== projectId),
     },

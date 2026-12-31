@@ -1,0 +1,6 @@
+sandbox_extension_issue_file failed for /Volumes/macOS/Github/CodeX-UI-Template/node_modules/electron/dist/Electron.app/Contents/Frameworks/Electron Helper (GPU).app/Contents/Resources: 1 (Operation not permitted)
+AC-03 PASS read failure, disabled defaults, retry, write failure, recovery, explicit voice-key save
+AC-04 PASS native, rollback, missing key, mask, backups, testing, service change, return and deletion
+AC-06 PASS unsupported, supported, failed check, in-progress and downloaded states without installing
+
+exit code: 0

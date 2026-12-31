@@ -1,0 +1,11 @@
+✔ AC-PERSONAL-004/005 DI-1 DI-2 no project default, attachment access, project search or awareness through personal identity (30.23125ms)
+✔ AC-PERSONAL-007 DI-3 single native tool with three models preselects default, never substitutes for missing draft or bound session (2.088958ms)
+✔ AC-PERSONAL-010 DI-4 explicit retry only, failure then success, no extra call when target changes (274.480041ms)
+ℹ tests 3
+ℹ suites 0
+ℹ pass 3
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 11236.907

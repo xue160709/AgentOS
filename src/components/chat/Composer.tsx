@@ -3,6 +3,7 @@
  * Composer chrome managing textarea attachments plus portal pickers.
  */
 
+import { fileNamed, one, useVoiceState, useWorkspaceVoice, voiceEdit } from '../../multimodal/workspace-voice'
 import { agyVariant, isEffort, type ReasoningEffort } from '../../reasoning-effort'
 import { backendDisplayName, isNativeRow } from '../../model-pick'
 import { createPortal } from 'react-dom'
@@ -18,6 +19,7 @@ import type {
   ClipboardEvent,
 } from 'react'
 import type {
+  ChatModelPick,
   ClaudeChatAttachment,
   ClaudeAgentStatusContextUsage,
   ClaudePermissionMode,
@@ -46,6 +48,9 @@ type ComposerProps = {
   libraryError?: boolean
   draftNotice?: React.ReactNode
   blockAddReason?: string
+  placeholder?: string
+  projectFiles?: boolean
+  onManageBot?: () => void
   groupControls?: React.ReactNode
   botControls?: React.ReactNode
   fixedBotModel?: boolean
@@ -62,6 +67,11 @@ type ComposerProps = {
   searching: boolean
   showSettings: boolean
   noTools: boolean
+  setupLabel: string
+  chooseAccount: boolean
+  unbound: boolean
+  testScope: string
+  testPick?: ChatModelPick
   switchOptions: ChatModelMenuRow[]
   permissionForRow: (row: ChatModelMenuRow) => string
   backendOptionLabel: (id: string) => string
@@ -132,10 +142,10 @@ type ComposerProps = {
 /** 主composer表单容器 / Primary composer form rendering portals */
 export function Composer({
   backend, switching, pickerLocked, permissionManaged, submitIssue, hint, searching, lookupPending, showSettings, showHandoff,
-  noTools, switchOptions, permissionForRow, backendOptionLabel,
+  noTools, setupLabel, chooseAccount, unbound, testScope, testPick, switchOptions, permissionForRow, backendOptionLabel,
   onBackendChange,
   backendOptions, onConfigure, submitting, submitError, onReload,
-  botControls,fixedBotModel,groupControls,onInvite,onBranch,draftNotice,blockAddReason,libraryEnabled,libraryError,
+  placeholder, projectFiles = true, onManageBot, botControls,fixedBotModel,groupControls,onInvite,onBranch,draftNotice,blockAddReason,libraryEnabled,libraryError,
   inputValue,
   isRunning,
   disabled = false,
@@ -215,16 +225,60 @@ export function Composer({
     requestAnimationFrame(() => { input.focus(); input.setSelectionRange(next, next) })
   }
   useEffect(() => {
-    if (permissionModeOpen) setAdvanced(permissionMode === 'acceptEdits' || permissionMode === 'bypassPermissions')
+    if (!permissionModeOpen) setAdvanced(false)
+    else if (permissionMode === 'acceptEdits' || permissionMode === 'bypassPermissions') setAdvanced(true)
   }, [permissionModeOpen, permissionMode])
-  const toolLabel = backendDisplayName(backend)
+  const toolLabel = unbound ? '' : backendDisplayName(backend)
+  const [showAccounts, setShowAccounts] = useState(false)
+  const [testState, setTestState] = useState<'testing' | 'replied' | 'changed' | 'busy' | 'failed'>()
+  const shown = useVoiceState({ showAccounts, advanced, permissionModeOpen, preview, pendingAttachments })
+  useWorkspaceVoice([testScope, testPick, chooseAccount, permissionMode, pendingAttachments.map(file => file.id)], {
+    listAccounts: () => chooseAccount && !disabled && !pickerLocked &&
+      voiceEdit(testScope, () => setShowAccounts(true), () => shown.current.showAccounts),
+    showPermissions: () => !disabled && !pickerLocked && !permissionManaged && !isRunning &&
+      voiceEdit(permissionMode, () => {
+        setModelPickerOpen(false)
+        setPermissionModeOpen(true)
+        setAdvanced(true)
+      }, () => shown.current.permissionModeOpen && shown.current.advanced &&
+        permissionModePopoverSurfaceRef.current?.querySelector('.composer-advanced[aria-expanded=true]')),
+    previewAttachment: ([name]) => {
+      const file = one(pendingAttachments, item => fileNamed(item.name, name))
+      return file && voiceEdit(file.id, () => setPreview(file), () => shown.current.preview === file, file.name)
+    },
+    removeAttachment: ([name]) => {
+      const file = one(pendingAttachments, item => fileNamed(item.name, name))
+      return file && !disabled && !submitting && voiceEdit(file.id, () => onRemoveComposerAttachment(file.id),
+        () => !shown.current.pendingAttachments.some(item => item.id === file.id), file.name)
+    },
+  }, chatInputRef)
+  const testGeneration = useRef(0)
+  const testTarget = JSON.stringify([testScope, testPick])
+  useLayoutEffect(() => {
+    setTestState(undefined)
+    setShowAccounts(false)
+    return () => { testGeneration.current++ }
+  }, [testTarget, chooseAccount])
+  const configure = (target?: string) => {
+    if (chooseAccount && !target) { setShowAccounts(open => !open); return }
+    setShowAccounts(false)
+    onConfigure(target)
+  }
+  const testConnection = async () => {
+    if (!testPick || !window.desktop?.testChatConnection || testState === 'testing') return
+    setModelPickerOpen(false)
+    const generation = ++testGeneration.current
+    setTestState('testing')
+    const result = await window.desktop.testChatConnection(testPick).catch(() => 'failed' as const)
+    if (generation === testGeneration.current) setTestState(result === 'cancelled' ? undefined : result)
+  }
   const effortLabel = !switching && (effort || defaultEffort) ? t(`effort.${effort || defaultEffort}`) : ''
   const modelLabel = [toolLabel, displayModelName, effortLabel].filter(Boolean).join(' · ')
   const [dragDepth, setDragDepth] = useState(0)
   const hasSendText = inputValue.trim().length > 0
   const hasComposerAttachments = pendingAttachments.length > 0
   const hasLibrary = pendingAttachments.some(file => draftReference(file).kind === 'library')
-  const libraryLookup = activeComposerTrigger?.kind === 'mention' && mentionQuery(activeComposerTrigger.query).filter === 'library'
+  const lookup = activeComposerTrigger?.kind === 'mention' ? mentionQuery(activeComposerTrigger.query).filter : undefined
   const hasUnsupportedImageAttachment =
     !activeModelSupportsImages && pendingAttachments.some((attachment) => attachment.kind === 'image')
   const speechRecognitionActive =
@@ -355,7 +409,8 @@ export function Composer({
           className="chat-input"
           id="chat-input"
           rows={1}
-          placeholder={blockAddReason ? t('chat.appFollowupPlaceholder') : t('chat.composerPlaceholder')}
+          placeholder={blockAddReason ? t('chat.appFollowupPlaceholder') : placeholder ?? t('chat.composerPlaceholder')}
+          aria-label={t('omni.controls.composerInput')}
           autoComplete="off"
           aria-description={blockAddReason}
           aria-autocomplete={blockAddReason ? undefined : "list"}
@@ -392,7 +447,8 @@ export function Composer({
                 }}
               >
                 {!composerSuggestions.length && <div className="composer-model-empty" role="status">
-                  {t(searching ? 'chat.searchingReferences' : !libraryLookup ? 'chat.noMentions'
+                  {t(lookup === 'file' && !projectFiles ? 'chat.projectFilesUnavailable'
+                    : searching ? 'chat.searchingReferences' : lookup !== 'library' ? 'chat.noMentions'
                     : !libraryEnabled || libraryError ? 'chat.libraryUnavailable' : 'chat.libraryEmpty')}
                 </div>}
                 {composerSuggestions.map((suggestion, index) => (
@@ -438,25 +494,52 @@ export function Composer({
               document.body,
             )
           : null}
-        {(submitIssue || submitError || hint || switching || showHandoff) && (
+        {(submitIssue || submitError || hint || switching || showHandoff || testState) && (
           <div className="composer-notices" role="status">
             {submitIssue && <span>{submitIssue}</span>}
-            {hint && !submitIssue && <span>{hint}</span>}
+            {hint && hint !== submitIssue && <span>{hint}</span>}
             {switching && <button data-mm-label={t('chat.cancelBackend')} type="button" disabled={pickerLocked} onClick={() => onBackendChange()}>{t('chat.cancelBackend')}</button>}
             {submitError && !submitIssue && <span>{submitError}</span>}
             {onReload && <button data-mm-label={t('chat.retryLoad')} type="button" onClick={onReload}>{t('chat.retryLoad')}</button>}
             {switchOptions.map(row => {
-              const label = [t('chat.switchToTool', { tool: backendDisplayName(row.backendId) }),
+              const label = [unbound ? backendDisplayName(row.backendId) : t('chat.switchToTool', { tool: backendDisplayName(row.backendId) }),
                 !isNativeRow(row) && row.metaLine, row.headline, permissionForRow(row)].filter(Boolean).join(' · ')
               return <button key={row.pickKey} type="button" className="composer-model-switch"
                 data-testid={'switch-model-' + row.backendId} data-mm-label={label}
                 disabled={pickerLocked || disabled || fixedBotModel} onClick={() => onPickChatMenuRow(row)}>{label}</button>
             })}
-            {showSettings && <button data-mm-label={t(noTools ? 'chat.connectTool' : 'chat.configureBackend')}
-              data-mm-aliases={t('chat.configureBackend')} type="button" onClick={()=>onConfigure()}>
-              {t(noTools ? 'chat.connectTool' : 'chat.configureBackend')}
+            {onManageBot && <button type="button" data-testid="composer-manage-bot" disabled={pickerLocked}
+              data-mm-label={t('chat.manageBot')} onClick={onManageBot}>{t('chat.manageBot')}</button>}
+            {showSettings && <button data-mm-label={setupLabel} data-testid="chat-connect"
+              aria-expanded={chooseAccount ? showAccounts : undefined}
+              data-mm-aliases={t('chat.configureBackend')} type="button" onClick={() => configure()}>
+              {setupLabel}
             </button>}
+            {testState && <span data-testid="chat-test-result">{t(`chat.test.${testState}`)}</span>}
+            {testState === 'failed' && <button type="button" onClick={() => configure(backend)}
+              data-mm-label={t('chat.configureBackend')}>{t('chat.configureBackend')}</button>}
             {showHandoff && <span>{t('chat.handoffNotice')}</span>}
+          </div>
+        )}
+        {chooseAccount && showAccounts && (
+          <div className="composer-accounts" data-testid="connection-choices"
+            onKeyDown={event => { if (event.key === 'Escape') { event.stopPropagation(); setShowAccounts(false); chatInputRef.current?.focus() } }}>
+            <div className="composer-accounts-title">
+              <span>{t('chat.chooseAccount')}</span>
+              <button type="button" className="btn btn-ghost btn-compact" onClick={() => setShowAccounts(false)}
+                data-mm-label={t('chat.closeChoices')} aria-label={t('chat.closeChoices')}><IconInline name="x" /></button>
+            </div>
+            <div className="composer-account-options">
+              {[
+                ['codex', 'ChatGPT', 'Codex'], ['claude-code', 'Claude', 'Claude Code'],
+                ['antigravity', 'Google', 'Antigravity'], ['deepseek-harness', 'DeepSeek', 'DeepSeek Harness'],
+                ['add', 'API Key', t('chat.addAccount')],
+              ].map(([id, name, detail]) => (
+                <button type="button" key={id} data-testid={'connect-' + id} data-mm-label={name + ' · ' + detail}
+                  onClick={() => configure(id)}><strong>{name}</strong><span>{detail}</span></button>
+              ))}
+            </div>
+            <small>{t('chat.accountHint')}</small>
           </div>
         )}
         {hasLibrary && <div className="composer-notices" role="status" data-testid="library-reference-notice">
@@ -468,7 +551,7 @@ export function Composer({
             {blockAddReason
               ? <button type="button" className="composer-icon-button composer-add" disabled
                   data-mm-label={t('chat.addContext')} title={blockAddReason} aria-label={blockAddReason}><IconInline name="plus" /></button>
-              : <ComposerAddMenu onInvite={onInvite} onBranch={onBranch} libraryEnabled={libraryEnabled} disabled={isRunning || disabled || submitting}
+              : <ComposerAddMenu projectFiles={projectFiles} onInvite={onInvite} onBranch={onBranch} libraryEnabled={libraryEnabled} disabled={isRunning || disabled || submitting}
                   images={activeModelSupportsImages} onAttach={onAddComposerAttachments} onLookup={startLookup} />}
             {botControls}
             <div className="composer-model-picker" ref={modelPickerRef}>
@@ -477,19 +560,20 @@ export function Composer({
                 type="button"
                 className={`composer-model-button${modelPickerOpen ? ' is-open' : ''}`}
                 id="composer-model-trigger"
-                data-backend={backend}
+                data-backend={unbound ? undefined : backend}
                 title={t('chat.modelPickerTitle') + ' · ' + modelLabel}
                 aria-label={t('chat.modelPickerAria') + ' · ' + modelLabel}
-                aria-expanded={modelPickerOpen}
-                aria-haspopup="menu"
+                aria-expanded={chooseAccount ? showAccounts : modelPickerOpen}
+                aria-haspopup={chooseAccount ? undefined : 'menu'}
                 disabled={pickerLocked || disabled || fixedBotModel}
                 onClick={() => {
                   if (pickerLocked) return
+                  if (chooseAccount) { configure(); return }
                   if (modelPickerOpen && switching) { onBackendChange(); return }
                   setModelPickerOpen((open) => !open)
                 }}
               >
-                <span className="composer-tool-label">{toolLabel}</span>
+                {toolLabel && <span className="composer-tool-label">{toolLabel}</span>}
                 <span id="composer-model">{displayModelName}</span>
                 <IconInline name="chevron" />
               </button>
@@ -584,6 +668,9 @@ export function Composer({
                         )
                       })}
                       <div className="composer-model-links">
+                        {testPick && <button type="button" className="btn btn-ghost btn-compact" role="menuitem"
+                          data-testid="chat-test-connection" data-mm-label={t('chat.test.action')} disabled={testState === 'testing'}
+                          onClick={() => void testConnection()}>{t('chat.test.action')}</button>}
                         {backend!=='antigravity' && <button type="button" className="btn btn-ghost btn-compact" role="menuitem" data-mm-label={t('settings.models.add')} onClick={()=>onConfigure('add')}>
                           <IconInline name="plus"/>{t('settings.models.add')}
                         </button>}
@@ -991,7 +1078,8 @@ function ComposerAttachmentPreview({
     </div>
   )
 }
-function ComposerAddMenu({ disabled, images, onAttach, onLookup,onInvite,onBranch,libraryEnabled }: {
+function ComposerAddMenu({ projectFiles, disabled, images, onAttach, onLookup,onInvite,onBranch,libraryEnabled }: {
+  projectFiles: boolean
   libraryEnabled?: boolean
   onInvite?:()=>void
   onBranch?:()=>void
@@ -1060,6 +1148,7 @@ function ComposerAddMenu({ disabled, images, onAttach, onLookup,onInvite,onBranc
       {onBranch&&<button type="button" role="menuitem" data-mm-label={labels('branch')} data-testid="branch-thread" onClick={()=>choose(onBranch)}>
         <IconInline name="fork"/>{labels('branch')}</button>}
       {([['file', '@file:', 'mention_file'], ['database', '@library:', 'mention_library'], ['message', '@chat:', 'mention_chat'], ['chip', '/', 'browseCommands']] as const)
+        .filter(([,prefix]) => prefix !== '@file:' || projectFiles)
         .filter(([,prefix]) => prefix !== '@library:' || libraryEnabled)
         .map(([icon, prefix, key]) => <button type="button" role="menuitem" key={prefix}
           data-prefix={prefix} data-mm-label={t(`chat.${key}`)} onClick={() => choose(() => onLookup(prefix))}>

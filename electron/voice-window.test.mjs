@@ -14,6 +14,7 @@ function load(file, imports = {}) {
 
 const { createVoiceWindowBridge, fitVoiceWindow } = load('./voice-window.ts')
 const { quickActions, voiceDestination } = load('../src/voice-actions.ts', {
+  './multimodal/workspace-commands': load('../src/multimodal/workspace-commands.ts'),
   './multimodal/voice-routing': load('../src/multimodal/voice-routing.ts'),
 })
 
@@ -101,6 +102,7 @@ test('preview follows actual auto routing without claiming an action has succeed
 
 test('a Live proposal includes already visible hover controls but never accepts later target changes', async () => {
   const { VoiceCommandSession } = load('../src/multimodal/voice-session.ts', {
+    './workspace-commands': load('../src/multimodal/workspace-commands.ts'),
     './voice-routing': load('../src/multimodal/voice-routing.ts'),
   })
   const sent = [], receipts = []

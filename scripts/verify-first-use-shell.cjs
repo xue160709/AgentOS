@@ -88,7 +88,7 @@ export default function App() {
       }))
     }
     const child = spawnSync(require('electron'), [__filename, phase], {
-      cwd: dir, timeout: 80000, stdio: 'inherit',
+      cwd: dir, timeout: 180000, killSignal: 'SIGKILL', stdio: 'inherit',
       env: {
         HOME: home, USERPROFILE: home, TMPDIR: join(dir, 'tmp'), PATH: [join(dir, 'bin'), '/bin', '/usr/bin'].join(path.delimiter),
         FIRST_USE_TOKEN: token, LANG: 'zh_CN.UTF-8', npm_config_offline: 'true',
@@ -144,6 +144,16 @@ async function desktop() {
   app.whenReady().then(() => session.defaultSession.webRequest.onBeforeRequest(
     { urls: ['https://*/*','http://*/*'] }, (_, cb) => cb({ cancel: true })))
   globalThis.fetch = async () => { throw Error('Offline fixture') }
+  // A developer machine may have native clients outside PATH. Never probe them.
+  const stat = fs.statSync
+  fs.statSync = (file, ...args) => {
+    if (typeof file === 'string' && /[\\/](?:claude|codex|agy|dsh)(?:\.exe|\.cmd)?$/i.test(file)) {
+      if (args[0]?.throwIfNoEntry === false) return
+      throw Object.assign(new Error('fixture: missing tool'), { code: 'ENOENT' })
+    }
+    return stat(file, ...args)
+  }
+  require('node:module').syncBuiltinESMExports()
   if (phase === 'navigation') {
     const workers = new Set()
     let started = 0
@@ -157,6 +167,18 @@ async function desktop() {
     })
   }
   const errors = []
+  // The activity worker is owned by main. Don't quit midway through a read
+  // that was triggered by restoring a conversation in this hidden window.
+  let activityReads = 0
+  const handle = ipcMain.handle.bind(ipcMain)
+  ipcMain.handle = (channel, handler) => {
+    if (!channel.startsWith('desktop:activity:')) return handle(channel, handler)
+    return handle(channel, async (...args) => {
+      activityReads++
+      try { return await handler(...args) }
+      finally { activityReads-- }
+    })
+  }
   app.on('browser-window-created', (_event, window) => {
     window.show = window.showInactive = () => {
       if (phase !== 'navigation' || !window.isModal() || window.getTitle() !== 'AgentOS · 项目应用授权' ||
@@ -183,8 +205,8 @@ async function desktop() {
   const evaluate = code => win.webContents.executeJavaScript(code, true)
   const q = selector => 'document.querySelector(' + json(selector) + ')'
   const id = name => '[data-testid="' + name + '"]'
-  const until = async (check, why) => {
-    const deadline = Date.now() + 12000
+  const until = async (check, why, timeout = 30000) => {
+    const deadline = Date.now() + timeout
     while (Date.now() < deadline) {
       if (await (typeof check === 'function' ? check() : evaluate(check))) return
       await wait(80)
@@ -229,22 +251,28 @@ async function desktop() {
     win.setBackgroundColor(phase === 'initial' ? '#f8f8f8' : '#242424')
     await until('document.readyState==="complete" && !!document.getElementById("app")?.children.length')
     if (phase === 'initial') {
-      await present(id('initial-connect-tool'))
-      await click('.app-shell-empty__project-preview')
-      await until(q('.app-shell-empty__project-preview') + '.innerText.includes("周末茶歇")')
-      assert.equal(await evaluate(q('.app-shell-empty__project-preview strong') + '.innerText'), '周末茶歇')
-      await shot('01-initial')
-      await click(id('initial-connect-tool'))
-      await present(id('initial-tools-back'))
+      await present(id('personal-start'))
+      await present(id('chat-connect'))
+      await shot('01-personal')
+      await click(id('chat-connect'))
+      await present(id('connection-choices'))
+      for (const option of ['codex','claude-code','antigravity','deepseek-harness','add']) await present(id('connect-' + option))
+      await shot('01-connections')
+      await click(id('connect-codex'))
+      await present('#btn-settings-back-app')
       await present('[data-testid^="install-"]')
       await until(`[...document.querySelectorAll('[data-testid^="install-"]')].some(el => {
         const { top, bottom } = el.getBoundingClientRect()
         return !el.disabled && top >= 0 && bottom <= innerHeight && el.contains(document.elementFromPoint(el.getBoundingClientRect().left + 5, top + 8))
       })`, 'an install action is visible and clickable above the fold')
       await shot('02-tools')
-      await click(id('initial-tools-back'))
-      await until(q('.app-shell-empty__project-preview strong') + '?.innerText==="周末茶歇"')
-      await click('.app-shell-empty__submit')
+      await click('#btn-settings-back-app')
+      await present(id('personal-start'))
+      await click(id('project-add'))
+      await click(id('project-folder-add'))
+      await until(q(id('project-folder')) + '?.innerText.includes("周末茶歇")')
+      await click(id('project-save'))
+      await gone(id('project-settings'))
       await present('#chat-input')
       assert.equal(await evaluate(q('#btn-send') + '.disabled'),true)
       assert.deepEqual(fs.readdirSync(folder), ['活动安排.md'])
@@ -431,6 +459,8 @@ async function desktop() {
       await shot('07-open-other-project')
       console.log('PASS find and open files in their owning project')
     }
+    await wait(350)
+    await until(() => activityReads === 0, 'pending activity reads', 65000)
     assert.deepEqual(errors, [])
     fs.writeFileSync(join(dir,phase+'.pass'),token)
     app.quit()

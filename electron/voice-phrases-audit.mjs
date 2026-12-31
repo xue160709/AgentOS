@@ -38,7 +38,7 @@ async function fixture(root) {
   const settings = { mcpServers: normalizeAgentMcpServers(mcpServers), mcpServerOverrides: {}, mcpToolPolicies: {} }
   const load = (entry, deps = []) => importTranspiledTsProject(root, 'src/multimodal/' + entry + '.ts',
     deps.map((dep) => 'src/multimodal/' + dep + (dep.endsWith('.mjs') ? '' : '.ts')))
-  const { VoiceCommandSession } = await load('voice-session', ['config', 'ai-bridge', 'catalog-routes.mjs', 'voice-selection',
+  const { VoiceCommandSession } = await load('voice-session', ['config', 'ai-bridge', 'catalog-routes.mjs', 'workspace-commands', 'voice-selection',
     'voice-routing', 'voice-targets', 'actions', 'voice-result', '../model-pick', '../reasoning-effort', '../shared-models', '../claude-chat-types'])
   const { previewCommand } = await load('voice-preview', ['actions', 'voice-targets', '../model-pick', '../reasoning-effort', '../shared-models', '../claude-chat-types'])
   const { agentOsMultimodalConfig: config } = await load('config', ['actions', 'catalog-routes.mjs'])

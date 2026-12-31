@@ -81,3 +81,8 @@ package-lock.json
 !/changes/archive/2026/chg-20261227-agentos-home/
 
 !/changes/active/chg-20261224-weixin/
+!/changes/archive/2026/chg-20261231-settings-ux/
+!/changes/archive/2026/chg-20261231-settings-ux/evidence/**/*.log
+!/changes/archive/2026/chg-20261231-personal-chat/
+!/changes/archive/2026/chg-20261231-personal-chat/evidence/**/*.log
+!/changes/archive/2026/chg-20261231-voice-workspace/

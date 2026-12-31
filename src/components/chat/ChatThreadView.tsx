@@ -24,7 +24,7 @@ type ChatThreadViewProps = {
   showScrollButton: boolean
   onScrollToBottom: (behavior: ScrollBehavior) => void
   onCopyMessage: (text: string) => void
-  onForkMessage: (messageId: string) => void
+  onForkMessage?: (messageId: string) => void
   groupEnabled: boolean
   onEditUserMessage: EditMessageHandler
   onUserMessageEditDismissed?: () => void

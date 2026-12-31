@@ -219,6 +219,8 @@ export const agentOsMultimodalConfig = defineMultimodalConfig({
       id: 'settings.open.search',
       patterns: [
         '打开搜索设置',
+        '打开联网搜索设置',
+        '进入联网搜索设置',
         '进入搜索设置',
         '配置搜索',
         '配置搜索设置',
@@ -254,7 +256,7 @@ export const agentOsMultimodalConfig = defineMultimodalConfig({
     },
     {
       id: 'settings.open.agent',
-      patterns: ['打开 Agent 设置', '打开Agent设置', '打开 Agent Mode 设置', '打开Agent Mode设置', '打开智能体设置', '打开项目 Agent 设置', '进入 Agent 模式设置', 'open Agent settings', 'open Agent Mode settings', 'open project Agent settings'],
+      patterns: ['打开 Agent 设置', '打开Agent设置', '打开 Agent Mode 设置', '打开Agent Mode设置', '打开智能体设置', '打开项目助手设置', '打开项目助手', 'open project assistant settings', '打开项目 Agent 设置', '进入 Agent 模式设置', 'open Agent settings', 'open Agent Mode settings', 'open project Agent settings'],
       target: 'page.current',
       actionId: settingsOpenAction.id,
       params: { category: 'agent' },

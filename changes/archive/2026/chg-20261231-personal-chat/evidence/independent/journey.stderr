@@ -1,0 +1,12 @@
+[voice-command] shortcut registration failed { shortcut: 'Option+Space' }
+[voice-command] shortcut registration failed { shortcut: 'Option+Space' }
+[voice-command] shortcut registration failed { shortcut: 'Option+Space' }
+[voice-command] shortcut registration failed { shortcut: 'Option+Space' }
+Error occurred in handler for 'chat-workspace:personal': Error: unsafe-home-directory
+    at ms (file:///private/var/folders/q0/kkcvj4p925gcx4ynl13_wptw0000gn/T/agentos-first-use-journey-60zhvW/dist-electron/main.js:66:90)
+    at k0e (file:///private/var/folders/q0/kkcvj4p925gcx4ynl13_wptw0000gn/T/agentos-first-use-journey-60zhvW/dist-electron/main.js:69636:22)
+    at file:///private/var/folders/q0/kkcvj4p925gcx4ynl13_wptw0000gn/T/agentos-first-use-journey-60zhvW/dist-electron/main.js:84990:38
+Error occurred in handler for 'chat-workspace:personal': Error: unsafe-home-directory
+    at ms (file:///private/var/folders/q0/kkcvj4p925gcx4ynl13_wptw0000gn/T/agentos-first-use-journey-60zhvW/dist-electron/main.js:66:90)
+    at k0e (file:///private/var/folders/q0/kkcvj4p925gcx4ynl13_wptw0000gn/T/agentos-first-use-journey-60zhvW/dist-electron/main.js:69636:22)
+    at file:///private/var/folders/q0/kkcvj4p925gcx4ynl13_wptw0000gn/T/agentos-first-use-journey-60zhvW/dist-electron/main.js:84990:38

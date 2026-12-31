@@ -1,3 +1,4 @@
+import { one, sameName, useVoiceState, useWorkspaceVoice, voicePlan } from '../../multimodal/workspace-voice'
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { useI18n } from '../../i18n/i18n'
@@ -19,6 +20,25 @@ export function AgentGroup({ agents, selectedId, select }: {
   const { t } = useI18n()
   const toggle = useRef<HTMLButtonElement>(null)
   const [open, setOpen] = useState(true)
+  const chosen = useVoiceState(selectedId)
+  const selectAgent = (id: string, trigger: HTMLButtonElement) =>
+    select({ id, trigger, fallback: toggle.current, host: trigger.closest('.chat-page') ?? document.body })
+  useWorkspaceVoice(agents.map(agent => [agent.id, agent.title]), {
+    subagentDetail: ([name]) => {
+      const agent = one(agents, a => sameName(a.title, name) || sameName(a.agentKey, name))
+      if (!agent) return
+      const find = () => Array.from(toggle.current?.parentElement?.querySelectorAll<HTMLButtonElement>('.agent-group__item') ?? [])
+        .find(node => node.dataset.transcriptItemId === agent.id)
+      return voicePlan(agent.id, async ({ wait }) => {
+        setOpen(true)
+        if (!await wait(find)) return false
+        const button = find()
+        if (!button) return false
+        selectAgent(agent.id, button)
+        return wait(() => chosen.current === agent.id && !!document.querySelector('.agent-pane'))
+      })
+    },
+  }, toggle)
   const running = agents.filter(a => a.status === 'running').length
   const errors = agents.filter(a => a.status === 'error').length
   const title = t('chat.agentCount', { count: agents.length })
@@ -41,8 +61,7 @@ export function AgentGroup({ agents, selectedId, select }: {
         return <button key={agent.id} type="button" className="agent-group__item" data-status={agent.status}
           data-testid="transcript-agent" data-transcript-item-id={agent.id} data-mm-label={label}
           aria-label={label + ' · ' + t(statusKeys[agent.status])} aria-expanded={agent.id === selectedId}
-          onClick={event => select({ id: agent.id, trigger: event.currentTarget, fallback: toggle.current,
-            host: event.currentTarget.closest('.chat-page') ?? document.body })}>
+          onClick={event => selectAgent(agent.id, event.currentTarget)}>
           <span className="agent-group__text">
             <span className="agent-group__name" title={name}>{name}
               {parent && <small>{t('chat.childOf', { parent: parent.title || parent.agentKey })}</small>}

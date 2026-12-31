@@ -5,7 +5,7 @@ const INTERNAL_COMMAND_PATTERNS = [
   /^(new|create|start).*(thread|chat)$/i,
   /^(打开|回到|返回|进入).*(首页|项目首页|主页面|文档页|文档|帮助文档)$/i,
   /^(open|go|back).*(home|workspace|docs|documentation)$/i,
-  /^(打开|进入|配置|检查).*(模型设置|搜索设置|websearch|mcp|技能设置|skills|agent mode|agent 设置|智能体设置|更新设置|版本更新|开发者设置|调试设置)$/i,
+  /^(打开|进入|配置|检查).*(模型设置|搜索设置|websearch|mcp|技能设置|skills|agent mode|agent 设置|智能体设置|项目助手(?:设置)?|更新设置|版本更新|开发者设置|调试设置)$/i,
   /^(open|configure|check).*(settings|model settings|search settings|websearch|mcp|skills|agent settings|updates|developer|debug)$/i,
   /^(打开|搜索|查找).*(全局搜索|搜索窗口|搜索当前项目|项目文件|文件搜索|对话搜索|聊天搜索|消息搜索|聊天记录|记忆搜索|知识|技能搜索|任务搜索)$/i,
   /^(open|search|find).*(search|files|chats|threads|messages|history|memory|knowledge|skills|tasks)$/i,
@@ -91,10 +91,10 @@ function searchPayload(name: string, raw: string):
 
 export function parseVoiceSearch(utterance: string) {
   const text = stripRequestWords(utterance)
-  const located = /^在\s*(\S+?)\s*(?:里|中)(?:面)?\s*(?:帮我|请你?|给我|替我|麻烦你?)?\s*(?:搜索|搜|查找|找)(?:一下)?([\s\S]*)$/u.exec(text)
+  const located = /^在\s*(\S+?)\s*(?:里|中)(?:面)?\s*(?:帮我|请你?|给我|替我|麻烦你?)?\s*(?:搜索|搜|查找|找|查(?=一下))(?:一下)?([\s\S]*)$/u.exec(text)
   if (located) return searchPayload(located[1], located[2])
 
-  const command = /^(全局搜索|搜索|搜|查找|找|search\b|find\b)(?:一下)?([\s\S]*)$/iu.exec(text)
+  const command = /^(全局搜索|全局搜|搜索|搜|查找|找|search\b|find\b)(?:一下)?([\s\S]*)$/iu.exec(text)
   if (!command) return
   const [, verb, raw] = command
   const tail = raw.trim()
@@ -106,7 +106,7 @@ export function parseVoiceSearch(utterance: string) {
   const about = /^(?:有关|关于|包含)\s*([「『“‘"'][\s\S]*?)\s*的\s*(\S+?)[。！？.!?]?$/u.exec(tail)
   if (about) return searchPayload(about[2], about[1])
   const area = scopePrefix.exec(tail)?.[1]
-  if (area && verb !== '全局搜索') {
+  if (area && !verb.startsWith('全局搜')) {
     const rest = tail.slice(area.length)
     if (!rest || /^[。！？.!?，,]+$/u.test(rest)) return
     const within = /^(?:里|中)(?:面)?(?:的|(?=[\s:：「『“‘"']|$))([\s\S]*)$/u.exec(rest)
@@ -120,7 +120,7 @@ export function parseVoiceSearch(utterance: string) {
   // Questions and bare scope names are not requests for a literal query.
   if (/(?:有什么用|是做什么的|有什么功能|支持哪些范围)[?？。]?$/u.test(tail) ||
       ANSWER_PATTERNS.some(pattern => pattern.test(tail)) || AGENT_TASK_PATTERNS.some(pattern => pattern.test(text))) return
-  if (verb === '全局搜索' || (!area && /^\s/u.test(raw))) return searchPayload('全局', tail)
+  if (verb.startsWith('全局搜') || (!area && /^\s/u.test(raw))) return searchPayload('全局', tail)
 }
 
 export function isComposerQuestion(text: string) {
@@ -142,7 +142,13 @@ export function classifyVoiceAutoRoute(utterance: string): VoiceAutoRoute {
   return 'command'
 }
 
-export function voiceSafetyBlock(text: string): 'negative' | 'multiple' | 'externalRecipient' | undefined {
+export function voiceSafetyBlock(text: string, workspaceOp?: string): 'negative' | 'multiple' | 'externalRecipient' | undefined {
+  // An unquoted dictated correction has no reliable boundary for the new
+  // text. Do not offer to replace it with the correction itself.
+  if (workspaceOp === 'replaceDraft' && !/[「『“"]/u.test(text)) {
+    if (/(?:不对|算了|等一下|不要|先别|取消)(?:再|还是|先|别)?(?:改|换|替换|发|删|清|$)/u.test(text)) return 'negative'
+    if (/(?:改成|改为|替换成|替换为|换成).+(?:改成|改为|替换成|替换为|换成)/u.test(text)) return 'multiple'
+  }
   // A fully quoted payload is literal. A trailing correction after its closing
   // quote still takes priority over the request to send.
   if (composerPrefix.test(text) && /^\s*[:：]?\s*(?:「[^」]*」|『[^』]*』|“[^”]*”|"[^"]*"|'[^']*')$/u.test(text.replace(composerPrefix, ''))) return
@@ -156,13 +162,16 @@ export function voiceSafetyBlock(text: string): 'negative' | 'multiple' | 'exter
   if (negative.test(text) || correction.test(text)) return 'negative'
   if (/^(?:打开|启动).+?(?:后|再|然后)给.+?发/.test(text)) return 'multiple'
   if (/^(?:发送(?:消息)?|提交消息)\s*(?:给|至|到|附件|.{1,15}一条(?:消息|短信)|[这那上下一](?:个|张|条|一份|一个|一张|份)?(?:文件|图片|照片|附件|截图))|^send(?: message)?\s+to\s+|^给.+?(?:发微信|发短信|发邮件|发(?:一条|个)?消息)|^发(?:邮件|微信|短信)给/i.test(text)) return 'externalRecipient'
+  // This exact, argument-free request only opens the existing question for
+  // editing. Its final clause describes the destination of that single action.
+  if (workspaceOp === 'resumeDiscussion') return
   const several = /(?:然后|接着|顺便|[，,；;]\s*(?:再|并)?|并且|并|再|同时)\s*(?:帮我)?(?:打开|发送|输入|归档|关掉|关闭|置顶|取消置顶|切换|运行|执行|删除|新建|创建|保存|启动|修改|启用|禁用|把|将|搜索|收起|展开|显示|隐藏|刷新)|\b(?:and then|and)\s+(?:open|send|archive|pin|delete|run|close)\b/i
   if (several.test(text) || /^(?:打开|关闭|启动|运行|置顶|归档|删除)[^「“"」”]+(?:以及|和|、).+/u.test(text)) return 'multiple'
 }
 
 function stripRequestWords(value: string) {
   return value.trim()
-    .replace(/^(?:(?:嗯|呃|那个|麻烦(?:你)?|劳驾|请(?:你)?|能不能|可以|能否|能(?=帮我)|帮我|替我|给我|我想要?|我需要|我要)[，,\s]*)+(?=打开|看|查|配置|搜|显示|隐藏|收|展开|关|刷新|更新|检查|切|换|回|返|进|新|建|创|开|再|设置|把|将|置顶|取消|归档|输入|在输入框|发|运行|执行|用|启|禁|访问|截|调|解释|总结|帮我|来|去|找|跳|到|让我|不要|别|先|跑|带我|另起|另开|改用|在.+(?:里|中)(?:面)?\s*(?:帮我|请你?|给我|替我|麻烦你?)?\s*(?:搜|查找|找))/u, '')
+    .replace(/^(?:(?:嗯|呃|那个|麻烦(?:你)?|劳驾|请(?:你)?|能不能|可以|能否|能(?=帮我)|帮我|替我|给我|我想要?|我需要|我要)[，,\s]*)+(?=打开|看|查|配置|搜|全局搜|显示|隐藏|收|展开|关|刷新|更新|检查|切|换|回|返|进|新|建|创|开|再|设置|把|将|置顶|取消|归档|输入|在输入框|发|运行|执行|用|启|禁|访问|截|调|解释|总结|帮我|来|去|找|跳|到|让我|不要|别|先|跑|带我|另起|另开|改用|在.+(?:里|中)(?:面)?\s*(?:帮我|请你?|给我|替我|麻烦你?)?\s*(?:搜|查找|找|查一下))/u, '')
     .replace(/^(?:please\s+|(?:could|can|would) you (?:please )?)/i, '')
     .trim()
 }
@@ -196,7 +205,22 @@ export function normalizeVoiceCommand(value: string): string {
 }
 
 function normalizeNavigation(text: string) {
+  // 只折叠完整导航口令的礼貌词。名称、选区和原文负载仍交给各自的解析器。
+  const category = /^(?:(?:带我)?去设置里(?:看看|看一下)|(?:让我)?(?:看看|查看|打开|调出)\s*)(模型和工具|模型与工具|模型|版本更新|搜索|MCP|Agent\s*模式|智能体)\s*(?:的?设置)(?:给我看看|看看)?$/iu.exec(text)
+    ?? /^(?:带我)?去设置里(?:看看|看一下)(模型和工具|模型与工具|版本更新|搜索|MCP|Agent\s*模式|智能体)$/iu.exec(text)
+  if (category) {
+    const key = category[1].replace(/\s/g, '').toLowerCase()
+    return '打开' + (key.startsWith('模型') ? '模型' : key === '版本更新' ? '更新'
+      : key === 'agent模式' ? '智能体' : key === 'mcp' ? 'MCP' : key) + '设置'
+  }
   return text
+    .replace(/^(?:进|进入|去|打开)(资料库|记忆(?:库)?)看看$|^(?:让我)?看看(资料库|记忆)(?:里(?:面)?都?(?:存了|有)些什么)?$/, (_, name, area) => '打开' + (name || area))
+    .replace(/^(?:收起(?:来)?|折起(?:来)?|折叠|隐藏)(?:旁边|左边|左侧)(?:那个|那条|的)?(?:侧栏|边栏|侧边栏)$/, '收起侧栏')
+    .replace(/^(?:把|将)?(?:左边的?|左侧的?)?(?:侧边栏|侧栏)折起来$/, '收起侧栏')
+    .replace(/^(?:调出来?|打开|显示|展开)(?:这个|当前|本)项目的?(?:文件列表|文件树|文件面板)$/, '打开文件面板')
+    .replace(/^(?:我想|我要)?(?:在这儿|在这里|在首页|在项目首页)?(?:加|添加|新增|建|新建)(?:一?张|一个)(?:任务卡|任务卡片)$/, '新建任务卡')
+    .replace(/^(?:把|将)?(?:项目)?首页(?:上)?的?(?:全部|所有)?(?:任务)?卡片都?刷新(?:一下|一遍)?$/, '刷新任务卡')
+    .replace(/^(?:让我)?看(?:一下|看)(.+?)([这那](?:一)?[条段])(?:对话|会话|聊天)$/, '打开$1$2对话')
     .replace(/^(?:再|重新)?(?:开|建|来|创建|新建|新开|另起|另开)(?:个|一个|一条|条)?新?(?:的)?(?:对话|聊天|会话|聊天窗口|聊天框|对话框)$/, '新建对话')
     .replace(/^(?:带我)?(?:回|回到|返回[到至]?|切回)(项目)?(?:主页|首页|主界面)$/, '回到$1首页')
     .replace(/^(?:带我)?(?:去|到|切换到|跳转到|打开)(项目)?(?:主页|首页|主界面)$/, '打开$1首页')
@@ -209,7 +233,7 @@ function normalizeNavigation(text: string) {
     .replace(/^(?:展开|打开|显示|调出来?)(?:左边的?|左侧的?|左)?(?:侧边栏|侧栏|边栏|项目栏|导航栏)$/, '展开侧栏')
     .replace(/^(打开|展开|显示|关掉|隐藏|关闭|收起来?)(?:右边的?|右侧的?)?(?:文件列表|文件栏|文件面板|文件树|文件侧栏)$/, (_, verb: string) => /打开|展开|显示/.test(verb) ? '打开文件面板' : '关闭文件面板')
     .replace(/^(?:打开|访问)\s*(?:谷歌|google)\s*(?:网站|网页|主页|首页)?$/i, '打开谷歌页面')
-    .replace(/^(?:调出|唤起|叫出)(?:全局)?搜索(?:框|栏|窗口)?$/, '打开全局搜索')
+    .replace(/^(?:调出来?|唤起|叫出)(?:全局)?搜索(?:框|栏|窗口)?$/, '打开全局搜索')
     .replace(/^(?:查找|找|搜|搜索)(?:项目)?(文件|记忆|知识|聊天|对话|会话|消息|技能|任务)$/, (_, scope: string) => '搜索' + (scope === '会话' ? '对话' : scope))
     .replace(/^(?:打开|显示|查看)\s*(?:智能体|代理|Agent)\s*状态(?:面板)?$/i, '打开Agent状态')
     .replace(/^刷新\s*(?:智能体|代理|Agent)\s*状态(?:面板)?$/i, '刷新Agent状态')

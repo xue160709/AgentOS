@@ -200,7 +200,18 @@ function foldCompaction(prev: ChatState, event: Extract<ClaudeChatEvent, { type:
 
 function foldDiff(prev: ChatState, event: Extract<ClaudeChatEvent, { type: 'file_diff' }>): ChatState {
   const index = prev.items.findIndex((item) => item.type === 'file_diff' && item.changeSetId === event.changeSetId)
-  if (index >= 0) { const item = prev.items[index] as ChatFileDiffItem; return { ...prev, items: replaceAt(prev.items, index, { ...item, threadId: item.threadId ?? event.threadId, checkpointId: event.checkpointId ?? item.checkpointId, backendId: event.backendId ?? item.backendId, rewindable: event.rewindable ?? item.rewindable, files: mergeDiffFiles(item.files, event.files), status: item.status === 'reverted' ? item.status : 'captured', detail: undefined }) } }
+  if (event.replaceFiles && !event.files.length) {
+    return index < 0 ? prev : { ...prev, items: prev.items.filter((_, i) => i !== index) }
+  }
+  if (index >= 0) {
+    const item = prev.items[index] as ChatFileDiffItem
+    return { ...prev, items: replaceAt(prev.items, index, {
+      ...item, threadId: item.threadId ?? event.threadId, checkpointId: event.checkpointId ?? item.checkpointId,
+      backendId: event.backendId ?? item.backendId, rewindable: event.rewindable ?? item.rewindable,
+      files: event.replaceFiles ? event.files : mergeDiffFiles(item.files, event.files),
+      status: item.status === 'reverted' ? item.status : 'captured', detail: undefined,
+    }) }
+  }
   return { ...prev, items: [...prev.items, { type: 'file_diff', id: event.changeSetId, requestId: event.requestId, threadId: event.threadId, changeSetId: event.changeSetId, checkpointId: event.checkpointId, backendId: event.backendId, rewindable: event.rewindable, files: event.files, status: 'captured' }] }
 }
 
@@ -245,6 +256,10 @@ function completeAssistantMessage(items: TranscriptItem[], requestId: string, as
           steps: item.steps.map(step => stopStep(step, completedAt, status === 'error')) }
       }
       if (item.type === 'activity' && item.status === 'running') return { ...item, status: status === 'error' ? 'error' : 'info' }
+      if (item.type === 'context_compaction' && item.status === 'running') {
+        // 只有压缩完成回执能确认成功。中断或缺少回执时不能让历史一直显示正在压缩。
+        return { ...item, status: 'error', updatedAt: completedAt, durationMs: Math.max(0, completedAt - (item.createdAt ?? startedAt)) }
+      }
       return stopStep(item, completedAt, status === 'error')
     }
     if (item.type !== 'message' || item.role !== 'assistant' || (item.id !== expectedId && item.id !== assistantMessageId)) return item

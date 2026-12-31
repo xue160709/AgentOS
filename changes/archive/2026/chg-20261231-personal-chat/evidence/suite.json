@@ -1,0 +1,531 @@
+{
+  "revision": 1,
+  "verify_commit": "ed48e5999f41a79cc57f80cef5b932a8c1295c2d",
+  "testFiles": 133,
+  "command": "node --test --test-concurrency=1 <files>",
+  "groups": [
+    {
+      "group": "focus6",
+      "files": [
+        "electron/agent-backend-routing.test.mjs",
+        "electron/agent-backends-cli.test.mjs",
+        "electron/agent-context-home-skill.test.mjs",
+        "electron/bot-manager.test.mjs",
+        "electron/chat-broker-core.test.mjs",
+        "electron/chat-workspace-store.test.mjs",
+        "electron/cli-management.test.mjs",
+        "electron/cli-tools.test.mjs",
+        "electron/desktop-seam.test.mjs",
+        "electron/first-use-models.test.mjs",
+        "electron/first-use-navigation.test.mjs",
+        "electron/model-pick.test.mjs",
+        "electron/personal-chat.test.mjs",
+        "electron/project-chat-broker.test.mjs",
+        "electron/project-chat-ipc.test.mjs",
+        "electron/project-chat-renderer.test.mjs",
+        "electron/project-chat-runtime-services.test.mjs",
+        "electron/runtime-chat-broker.test.mjs",
+        "electron/runtime-chat-ipc.test.mjs",
+        "electron/ui-locale-keys.test.mjs",
+        "electron/workspace-commands.test.mjs",
+        "electron/workspace-session.test.mjs"
+      ],
+      "log": "focus6.log",
+      "summary": {
+        "tests": 465,
+        "pass": 465,
+        "fail": 0,
+        "cancelled": 0,
+        "skipped": 0,
+        "todo": 0
+      },
+      "failures": [],
+      "skips": []
+    },
+    {
+      "group": "rest6",
+      "files": [
+        "electron/agent-command-channel.test.mjs",
+        "electron/agent-home.test.mjs",
+        "electron/agent-mode-files.test.mjs",
+        "electron/agent-mode-settings-store.test.mjs",
+        "electron/agentos-deep-link.test.mjs",
+        "electron/agentos-external-task.test.mjs",
+        "electron/agentos-pairing.test.mjs",
+        "electron/agentos-preview-capture.test.mjs",
+        "electron/app-navigation-history.test.mjs",
+        "electron/app-updater.test.mjs",
+        "electron/auto-save.test.mjs",
+        "electron/bot-commands.test.mjs",
+        "electron/bot-profile-store.test.mjs",
+        "electron/chat-attachment-thumbnail.test.mjs",
+        "electron/chat-intelligent-ui.test.mjs",
+        "electron/chat-run.test.mjs",
+        "electron/chat-timeline.test.mjs",
+        "electron/chat-workspace-coordinator.test.mjs",
+        "electron/claude-agent-runner-executable.test.mjs",
+        "electron/claude-agent-runner-mcp.test.mjs",
+        "electron/claude-agent-runner-web-search.test.mjs",
+        "electron/claude-agent-settings.test.mjs",
+        "electron/claude-chat-event-multiplexer.test.mjs",
+        "electron/claude-cli-message-router.test.mjs",
+        "electron/cli-activity.test.mjs",
+        "electron/collaboration.test.mjs",
+        "electron/composer-drafts.test.mjs",
+        "electron/external-task-receipt-store.test.mjs",
+        "electron/library-citation.test.mjs",
+        "electron/library-content.test.mjs",
+        "electron/library-indexer.test.mjs",
+        "electron/library-page.test.mjs",
+        "electron/library-reader.test.mjs",
+        "electron/library-service.test.mjs",
+        "electron/library-store.test.mjs",
+        "electron/local-app-preview.test.mjs",
+        "electron/mcp-connections.test.mjs",
+        "electron/model-provider-presets.test.mjs",
+        "electron/omni-bridge.test.mjs",
+        "electron/omni-catalog.test.mjs",
+        "electron/omni-control-coverage.test.mjs",
+        "electron/omni-discovery.test.mjs",
+        "electron/omni-intent-voice.test.mjs",
+        "electron/omni-readback.test.mjs",
+        "electron/omni-voice-session.test.mjs",
+        "electron/project-app-backend.test.mjs",
+        "electron/project-app-background.test.mjs",
+        "electron/project-app-build-feedback.test.mjs",
+        "electron/project-app-build-v2.test.mjs",
+        "electron/project-app-builder.test.mjs",
+        "electron/project-app-chat.test.mjs",
+        "electron/project-app-data.test.mjs",
+        "electron/project-app-discussion.test.mjs",
+        "electron/project-app-folder-identity.test.mjs",
+        "electron/project-app-recovery.test.mjs",
+        "electron/project-app-runs.test.mjs",
+        "electron/project-app-shell.test.mjs",
+        "electron/project-app-source.test.mjs",
+        "electron/project-app-tasks.test.mjs",
+        "electron/project-app-web-view.test.mjs",
+        "electron/project-app-window-followup.test.mjs",
+        "electron/project-chat-composition.test.mjs",
+        "electron/project-chat-contract.test.mjs",
+        "electron/project-chat-pairing.test.mjs",
+        "electron/project-chat-presence.test.mjs",
+        "electron/project-chat-view-state-store.test.mjs",
+        "electron/project-chat-window-manager.test.mjs",
+        "electron/project-content.test.mjs",
+        "electron/project-folder-reconnect.test.mjs",
+        "electron/project-pages.test.mjs",
+        "electron/project-runtime-placement.test.mjs",
+        "electron/project-runtime-prompt.test.mjs",
+        "electron/reasoning-effort.test.mjs",
+        "electron/runtime-auto-update.test.mjs",
+        "electron/runtime-development-coordinator.test.mjs",
+        "electron/runtime-development-runtime-bridge.test.mjs",
+        "electron/runtime-development-thread-store.test.mjs",
+        "electron/runtime-development-view-state-store.test.mjs",
+        "electron/runtime-development-window-manager.test.mjs",
+        "electron/runtime-edit-coordinator.test.mjs",
+        "electron/runtime-edit-integration.test.mjs",
+        "electron/runtime-event-state.test.mjs",
+        "electron/runtime-preview-layout-ipc.test.mjs",
+        "electron/runtime-preview-layout-store.test.mjs",
+        "electron/runtime-root-execution-registry.test.mjs",
+        "electron/settings-project-path.test.mjs",
+        "electron/shutdown.test.mjs",
+        "electron/static-runtime.test.mjs",
+        "electron/style-layering.test.mjs",
+        "electron/task-home-plugin-manager.test.mjs",
+        "electron/thread-chat-state-store.test.mjs",
+        "electron/voice-reliability.test.mjs",
+        "electron/voice-window.test.mjs",
+        "electron/website-binding-store.test.mjs",
+        "electron/weixin-assistant.test.mjs",
+        "electron/weixin.test.mjs",
+        "electron/window-chrome.test.mjs",
+        "electron/workbench-first-use.test.mjs",
+        "electron/workspace-command-client.test.mjs",
+        "electron/workspace-tab-project.test.mjs"
+      ],
+      "log": "rest6.log",
+      "summary": {
+        "tests": 899,
+        "pass": 895,
+        "fail": 1,
+        "cancelled": 0,
+        "skipped": 3,
+        "todo": 0
+      },
+      "failures": [
+        "failed or cancelled builds retain the last-good artifact and ignore late events"
+      ],
+      "skips": [
+        "AC-WX-08 · real bundled PDF renderer and isolated output",
+        "AC-WX-12 · synthetic MP4 through project thread and CLI, offline downloader and model, real frames and PDF",
+        "AC-WX-15 · offline HTTPS article capture and translated PDF, including text after URL"
+      ]
+    },
+    {
+      "group": "loop6",
+      "files": [
+        "electron/agentos-ticket-client.test.mjs",
+        "electron/gemini-live.test.mjs",
+        "electron/library-cli.test.mjs",
+        "electron/local-app-runtime.test.mjs",
+        "electron/mcp-protocol.test.mjs",
+        "electron/project-app-services.test.mjs",
+        "electron/project-app-v2.test.mjs",
+        "electron/project-awareness.test.mjs",
+        "electron/shared-models.test.mjs"
+      ],
+      "log": "loop6.log",
+      "summary": {
+        "tests": 114,
+        "pass": 113,
+        "fail": 1,
+        "cancelled": 0,
+        "skipped": 0,
+        "todo": 0
+      },
+      "failures": [
+        "development takeover terminates only the process holding this project Next lock"
+      ],
+      "skips": []
+    },
+    {
+      "group": "heavy6",
+      "files": [
+        "electron/project-app-engine.test.mjs",
+        "electron/group-threads.test.mjs"
+      ],
+      "log": "heavy6.log",
+      "summary": {
+        "tests": 78,
+        "pass": 76,
+        "fail": 2,
+        "cancelled": 0,
+        "skipped": 0,
+        "todo": 0
+      },
+      "failures": [
+        "AC-BOT-008 保存 request 时读取真实工作区，不回滚群聊尾标或误停讨论",
+        "AC-BOT-008 保存 plan 时读取真实工作区，不回滚群聊尾标或误停讨论"
+      ],
+      "skips": []
+    }
+  ],
+  "retests": [
+    {
+      "log": "docsReady6.log",
+      "summary": {
+        "tests": 3,
+        "pass": 3,
+        "fail": 0,
+        "cancelled": 0,
+        "skipped": 0,
+        "todo": 0
+      },
+      "failures": [],
+      "skips": [],
+      "recovered": [],
+      "enabledOptional": [
+        "AC-WX-08 · real bundled PDF renderer and isolated output",
+        "AC-WX-12 · synthetic MP4 through project thread and CLI, offline downloader and model, real frames and PDF",
+        "AC-WX-15 · offline HTTPS article capture and translated PDF, including text after URL"
+      ]
+    },
+    {
+      "log": "lock6a.log",
+      "summary": {
+        "tests": 1,
+        "pass": 0,
+        "fail": 1,
+        "cancelled": 0,
+        "skipped": 0,
+        "todo": 0
+      },
+      "failures": [
+        "development takeover terminates only the process holding this project Next lock"
+      ],
+      "skips": [],
+      "recovered": [],
+      "enabledOptional": []
+    },
+    {
+      "log": "groupRetry6.log",
+      "summary": {
+        "tests": 50,
+        "pass": 48,
+        "fail": 2,
+        "cancelled": 0,
+        "skipped": 0,
+        "todo": 0
+      },
+      "failures": [
+        "AC-BOT-008 保存 request 时读取真实工作区，不回滚群聊尾标或误停讨论",
+        "AC-BOT-008 保存 plan 时读取真实工作区，不回滚群聊尾标或误停讨论"
+      ],
+      "skips": [],
+      "recovered": [],
+      "enabledOptional": []
+    },
+    {
+      "log": "lock6b.log",
+      "summary": {
+        "tests": 1,
+        "pass": 0,
+        "fail": 1,
+        "cancelled": 0,
+        "skipped": 0,
+        "todo": 0
+      },
+      "failures": [
+        "development takeover terminates only the process holding this project Next lock"
+      ],
+      "skips": [],
+      "recovered": [],
+      "enabledOptional": []
+    },
+    {
+      "log": "lock6c.log",
+      "summary": {
+        "tests": 1,
+        "pass": 0,
+        "fail": 1,
+        "cancelled": 0,
+        "skipped": 0,
+        "todo": 0
+      },
+      "failures": [
+        "development takeover terminates only the process holding this project Next lock"
+      ],
+      "skips": [],
+      "recovered": [],
+      "enabledOptional": []
+    },
+    {
+      "log": "groupRetry6b.log",
+      "summary": {
+        "tests": 50,
+        "pass": 48,
+        "fail": 2,
+        "cancelled": 0,
+        "skipped": 0,
+        "todo": 0
+      },
+      "failures": [
+        "AC-BOT-008 保存 request 时读取真实工作区，不回滚群聊尾标或误停讨论",
+        "AC-BOT-008 保存 plan 时读取真实工作区，不回滚群聊尾标或误停讨论"
+      ],
+      "skips": [],
+      "recovered": [],
+      "enabledOptional": []
+    },
+    {
+      "log": "groupRetry6c.log",
+      "summary": {
+        "tests": 50,
+        "pass": 50,
+        "fail": 0,
+        "cancelled": 0,
+        "skipped": 0,
+        "todo": 0
+      },
+      "failures": [],
+      "skips": [],
+      "recovered": [
+        "AC-BOT-008 保存 request 时读取真实工作区，不回滚群聊尾标或误停讨论",
+        "AC-BOT-008 保存 plan 时读取真实工作区，不回滚群聊尾标或误停讨论"
+      ],
+      "enabledOptional": []
+    },
+    {
+      "log": "lock6d.log",
+      "summary": {
+        "tests": 1,
+        "pass": 0,
+        "fail": 1,
+        "cancelled": 0,
+        "skipped": 0,
+        "todo": 0
+      },
+      "failures": [
+        "development takeover terminates only the process holding this project Next lock"
+      ],
+      "skips": [],
+      "recovered": [],
+      "enabledOptional": []
+    },
+    {
+      "log": "lock6e.log",
+      "summary": {
+        "tests": 1,
+        "pass": 0,
+        "fail": 1,
+        "cancelled": 0,
+        "skipped": 0,
+        "todo": 0
+      },
+      "failures": [
+        "development takeover terminates only the process holding this project Next lock"
+      ],
+      "skips": [],
+      "recovered": [],
+      "enabledOptional": []
+    },
+    {
+      "log": "staticRuntime6a.log",
+      "summary": {
+        "tests": 23,
+        "pass": 23,
+        "fail": 0,
+        "cancelled": 0,
+        "skipped": 0,
+        "todo": 0
+      },
+      "failures": [],
+      "skips": [],
+      "recovered": [
+        "failed or cancelled builds retain the last-good artifact and ignore late events"
+      ],
+      "enabledOptional": []
+    },
+    {
+      "log": "lock6f.log",
+      "summary": {
+        "tests": 1,
+        "pass": 0,
+        "fail": 1,
+        "cancelled": 0,
+        "skipped": 0,
+        "todo": 0
+      },
+      "failures": [
+        "development takeover terminates only the process holding this project Next lock"
+      ],
+      "skips": [],
+      "recovered": [],
+      "enabledOptional": []
+    },
+    {
+      "log": "lockVolume6.log",
+      "summary": {
+        "tests": 1,
+        "pass": 0,
+        "fail": 1,
+        "cancelled": 0,
+        "skipped": 0,
+        "todo": 0
+      },
+      "failures": [
+        "development takeover terminates only the process holding this project Next lock"
+      ],
+      "skips": [],
+      "recovered": [],
+      "enabledOptional": []
+    }
+  ],
+  "uniqueResult": {
+    "tests": 1556,
+    "pass": 1555,
+    "fail": 1,
+    "skipped": 0,
+    "cancelled": 0,
+    "todo": 0
+  },
+  "remaining": [
+    "development takeover terminates only the process holding this project Next lock"
+  ],
+  "notes": [
+    "各组之间使用独立临时主目录，每个命令逐个运行测试文件。四组覆盖全部测试文件，复跑只替换与原失败或跳过同名的结果。",
+    "复跑保留仓库的超时时限和断言。受影响的群聊和静态构建分别按完整文件复跑。Next.js 锁测试只在本机创建临时目录以及持锁和对照进程。",
+    "微信三项可选流程额外启用 WX_RENDER_PDF=1，使用仓库现有虚拟环境和离线素材。"
+  ],
+  "timingContext": {
+    "note": "在独立临时文件上使用系统 lsof -t 查询已持锁的本机 Node 进程。此记录用于说明本机时延，与原测试分开，不参与通过计数。应用的查询时限为 1000ms。",
+    "samples": [
+      {
+        "log": "timing6a.timing",
+        "nodeReadyMs": 192,
+        "lookupMs": 4131,
+        "correctOwner": true
+      },
+      {
+        "log": "timing6b.timing",
+        "nodeReadyMs": 814,
+        "lookupMs": 5768,
+        "correctOwner": true
+      },
+      {
+        "log": "timing6c.timing",
+        "nodeReadyMs": 166,
+        "lookupMs": 5933,
+        "correctOwner": true
+      },
+      {
+        "log": "timing6d.timing",
+        "nodeReadyMs": 809,
+        "lookupMs": 7559,
+        "correctOwner": true
+      }
+    ]
+  },
+  "baselineComparison": {
+    "test": "electron/local-app-runtime.test.mjs:401",
+    "base": "48ca620ddce4e30f24dc034932154825559b50fb",
+    "baseline": {
+      "log": "lockBase6.log",
+      "summary": {
+        "tests": 1,
+        "pass": 0,
+        "fail": 1,
+        "cancelled": 0,
+        "skipped": 0,
+        "todo": 0
+      },
+      "failures": [
+        "development takeover terminates only the process holding this project Next lock"
+      ],
+      "skips": [],
+      "sha256": "611ab758d085317d3edce7ae0b81eac126e5d0bc1e809bd6f58353d89ec64309"
+    },
+    "candidate": {
+      "log": "lock6f.log",
+      "summary": {
+        "tests": 1,
+        "pass": 0,
+        "fail": 1,
+        "cancelled": 0,
+        "skipped": 0,
+        "todo": 0
+      },
+      "failures": [
+        "development takeover terminates only the process holding this project Next lock"
+      ],
+      "skips": [],
+      "sha256": "5930c12003f2f809330004aab1fb423a208ceed2772c87983f038575faa9d583"
+    },
+    "identicalFiles": {
+      "electron/local-app-runtime.test.mjs": "28303f08d902fbfd8e5fba32ce7404be13ca98db5b164543440548fbe8d6bffb",
+      "electron/local-app-runtime/child-process.ts": "ab462f697b1e7f7f638e00a14327fa0e3c93b7e44f0f1dc80ab01b4fc9d96f0a",
+      "electron/local-app-runtime/defaults.ts": "fc7a47f26f78afabd0b46c4a6adc237b2d8893efed415e2b24b92d99f53dd354",
+      "electron/local-app-runtime/edit-bridge.ts": "bde8e29a6865576e15950a022ee48f689fd5542fa44201f5777d77074efc1237",
+      "electron/local-app-runtime/index.ts": "ec48f72ba6a11c775253b758d255b6fc73d15cc9936ef2c4b9287a659199fe87",
+      "electron/local-app-runtime/inspect.ts": "91c76702460f50e60a8f43956eed1ea92d8c7c97cb6c2a632a1fc4e29705d694",
+      "electron/local-app-runtime/lease-book.ts": "96a46ac0856f269fa71ef753e3324759cc10380b026a3761d184f13f5fbb34b0",
+      "electron/local-app-runtime/liveness-bridge.ts": "736805fa64765a8214a403d30c1b1e7ca85664ed5da948328b390d420f79206a",
+      "electron/local-app-runtime/loopback.ts": "570cfa9658c60560d5aac3d3aa0a4c54ad63cc0681b39a08b63016ccfffbaad0",
+      "electron/local-app-runtime/manager.ts": "a3925783763ea44772ea07ba1541acc068a4b58513d4680958c5781060edcbdf",
+      "electron/local-app-runtime/paths.ts": "5130f2162ad092e904d6918ebae501062df5b6ac6970e33011491ea451d27ccf",
+      "electron/local-app-runtime/preview.ts": "ec356ce49a7267e5ea163f092066ab29e57167ddf9ca39c7fbe2a3db5514da0a",
+      "electron/local-app-runtime/server-bundle.ts": "7c3cebd068306534da96e2ba048e26568fcb3b8053f9bced587c6132113246d5",
+      "electron/local-app-runtime/snapshot-state.ts": "baaee8aef25fce401df1e2f9acfa7df430d7fe2f58621210bd44bcb3f3f80d16",
+      "electron/local-app-runtime/static-build.ts": "0a88be46a40c3b65ff75bb1d710e59edb185b4ac5fb841889fbd26bae08687cf",
+      "electron/local-app-runtime/static.ts": "292ea84bf78666a95665f344a5f9861502db972b1c182c3f1ae76727c3f4ea59",
+      "electron/local-app-runtime/supervisor.ts": "3f43f35e43ffc1c0307bb11967bd13eff734654061d725af33167c1f53090f67",
+      "electron/local-app-runtime/trust-store.ts": "fee7b2fb158114f37113f21f970b50d935fda8e4550088191b1146e5ad54528a"
+    },
+    "assertion": "deepStrictEqual",
+    "observed": "Both runs found [] instead of the process holding the temporary Next.js lock. The control run is excluded from the suite total.",
+    "additionalRun": "lockVolume6.log used a temporary directory on the workspace volume."
+  }
+}

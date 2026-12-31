@@ -1,0 +1,8 @@
+{
+  "projectName": "读书会",
+  "sameAsActiveId": true,
+  "hasTemplateInPath": true,
+  "pathExists": true,
+  "entry": "mcp",
+  "unique": true
+}

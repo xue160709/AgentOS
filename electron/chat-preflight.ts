@@ -14,6 +14,12 @@ export function validateChatSelection(input: Selection, settings: ClaudeAgentSet
   const { modelPick: pick, attachments, text } = input
   const id = resolveBackendId(pick?.backendId)
   if (cliUsage.locked(id)) return backendDisplayName(id) + ' 正在安装或更新，请稍后重试。'
+  if (isCliBackendId(id) && backends.backends[id]?.nativeIssue === 'path') {
+    return backendDisplayName(id) + ' 的指定位置不可用，请在「模型与工具」中重新选择或清除失效路径。'
+  }
+  if (isCliBackendId(id) && backends.backends[id]?.nativeIssue === 'executable') {
+    return backendDisplayName(id) + ' 无法启动或版本不兼容，请在「模型与工具」中检查安装位置和版本。'
+  }
   if (isCliBackendId(id) && (!backends.backends[id]?.enabled || backends.backends[id].installed === false)) {
     return backendDisplayName(id) + ' 未安装或已停用，请在「模型与工具」中安装或启用，或改选其他工具。'
   }

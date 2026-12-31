@@ -1,3 +1,4 @@
+import { one, sameName, useWorkspaceVoice, voicePlan } from '../../multimodal/workspace-voice'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type {
   AgentMcpServerConfig as Server,
@@ -469,7 +470,7 @@ export function GlobalMcpSettingsPage({ activeProject, projects, agentStatus, on
               : key('add')
   const lede =
     page.kind === 'list'
-      ? key('pageLede')
+      ? key('pageLede', { name: activeProject.name })
       : page.kind === 'form' && page.preset
         ? key('preset.' + page.preset.key)
         : page.kind === 'url'
@@ -518,6 +519,24 @@ export function GlobalMcpSettingsPage({ activeProject, projects, agentStatus, on
   }, [save.status, error])
   const origin = page.kind === 'form' ? page.origin : undefined
   const back = page.kind === 'form' && page.initial.id ? () => open(page.initial) : origin ? () => go(origin) : home
+  const tools = useRef<HTMLDetailsElement>(null)
+  useWorkspaceVoice(!busy && (page.kind === 'list' || !!current) && [page.kind, current?.id, root], {
+    mcpDetails: ([name]) => {
+      const match = one(servers, item => sameName(item.name, name) || sameName(display(item), name))
+      if (!match?.id || (current && current.id !== match.id)) return
+      const last = viewFor(match).probe
+      if (last?.status !== 'connected' || !last.tools.length) return
+      return voicePlan([match.id, last.tools.map(tool => tool.name)], async ({ wait }) => {
+        if (!current) open(match)
+        if (!await wait(() => tools.current?.dataset.server === match.id)) return false
+        const node = tools.current
+        if (!node || node.dataset.server !== match.id) return false
+        node.open = true
+        node.scrollIntoView({ block: 'nearest' })
+        return node.open && !!node.querySelector('.mcp-copy')
+      })
+    },
+  }, '#panel-settings-mcp')
   const backLabel = origin ? key('changeInput') : key(page.kind === 'form' && page.initial.id ? 'backEdit' : 'back')
   return (
     <section
@@ -901,7 +920,7 @@ export function GlobalMcpSettingsPage({ activeProject, projects, agentStatus, on
                 </div>
               )}
               {hasTestedTools && (
-                <details className="mcp-group mcp-tools">
+                <details ref={tools} data-server={current.id} className="mcp-group mcp-tools">
                   <summary data-mm-label={key('tools')}>
                     {key('tools')} · {probe.tools.length}
                   </summary>

@@ -1,3 +1,4 @@
+import { matchesPersonalHome } from './personal-chat'
 import { awarenessGrant } from './project-awareness-turn'
 import { allowsChat } from '../src/project-app/navigation'
 import type {
@@ -15,11 +16,11 @@ import { publicGroup, copiedGroup, groupDelta } from '../src/group-chat'
 import type { GroupCommit } from './collaboration/group-runtime'
 import { familyLink } from '../src/thread-family'
 import {
-  botHomeId, botRef, isInternalHome, isBotHome, isGroupHome, groupHomeId, type NewGroupHome, withoutSessionSecrets,
+  botHomeId, botRef, isInternalHome, isPersonalHome, PERSONAL_HOME_ID, isBotHome, isGroupHome, groupHomeId, type NewGroupHome, withoutSessionSecrets,
   type BotBindInput, type BotLocation, type BotNewInput, type BotRef,
 } from '../src/bot-profiles'
 import {
-  availableBot, bindAssistantMessages, botParticipants, botRewindKey, chatIdentity, checkedModelPick,
+  availableBot, bindAssistantMessages, botParticipants, botRewindKey, personalTurnKey, chatIdentity, checkedModelPick,
   conflictingBotSession, emptyBotWorkspace, ensureBotHome,
   publicBotBinding, scopedDigest, threadHandoff, type BotChatStore,
 } from './bot-chat'
@@ -175,7 +176,7 @@ export class ProjectChatBroker implements ClaudeChatEventSink {
         const state = this.options.store.read()
         const project = state?.projects.find((candidate) => candidate.id === route.scopeId)
         const cwd = project?.space && state?.threads.find(t => t.projectId === project.id && t.id === route.threadId)?.chatState.cwd
-        if (project) await this.options.onProjectRunTerminal?.(project.id, cwd || project.path)
+        if (project && !isPersonalHome(project.id)) await this.options.onProjectRunTerminal?.(project.id, cwd || project.path)
       },
     })
   }
@@ -233,6 +234,10 @@ export class ProjectChatBroker implements ClaudeChatEventSink {
 
   /** 普通群和项目群共用线程与群调度。首条请求的 UUID 也用于找回丢失的建群回执。 */
   private async threadDirectories(project: WorkspaceProject, thread: WorkspaceThread) {
+    if (isPersonalHome(project.id)) {
+      return matchesPersonalHome(project) && thread.chatState.cwd === project.path
+        ? { cwd: project.path, additionalDirectories: [] as string[] } : null
+    }
     if (isGroupHome(project.id) && !this.options.groups?.matches(project)) return null
     return projectDirectories(project,thread)
   }
@@ -304,7 +309,7 @@ export class ProjectChatBroker implements ClaudeChatEventSink {
       const state = this.options.store.read()
       const project = state?.projects.find(p => p.id === input.projectId)
       const thread = state?.threads.find(t => t.projectId === input.projectId && t.id === input.threadId)
-      if (!state || !project || isGroupHome(project.id) || !thread || thread.archivedAt || thread.purpose || thread.creationSource?.kind === 'website') {
+      if (!state || !project || isPersonalHome(project.id) || isGroupHome(project.id) || !thread || thread.archivedAt || thread.purpose || thread.creationSource?.kind === 'website') {
         throw new Error('此对话不能切换助手。')
       }
       if (this.threadBusy(project.id, thread.id)) throw new Error('请等待当前回复或讨论结束后再切换助手。')
@@ -343,7 +348,11 @@ export class ProjectChatBroker implements ClaudeChatEventSink {
     return this.core.enqueue(async () => {
       const state = this.options.store.read()
       const project = state?.projects.find((candidate) => candidate.id === input.projectId)
-      if (isInternalHome(input.projectId)) return this.fail('invalid-argument', '请从助手入口新建私聊。')
+      const personal = isPersonalHome(input.projectId)
+      if (personal && (!project || !matchesPersonalHome(project) || input.source !== 'user' || input.purpose || input.skill)) {
+        return this.fail('invalid-argument', '个人对话不可用，请重新打开。')
+      }
+      if (!personal && isInternalHome(input.projectId)) return this.fail('invalid-argument', '请从助手入口新建私聊。')
       if (!state || !project) return this.fail('project-not-found', 'Project not found.')
       if (!allowsChat(project)) return this.fail('invalid-argument', '该项目已关闭添加对话，请在项目设置中开启。')
       if (!await projectDirectories(project)) return this.fail('project-path-missing', threadFolderMissing)
@@ -363,7 +372,7 @@ export class ProjectChatBroker implements ClaudeChatEventSink {
         id: this.createId('thread'), projectId: project.id, title, createdAt: now, updatedAt: now,
         creationSource: source,
         chatState: {
-          ...(project.space ? { cwd: project.path } : {}),
+          ...(personal || project.space ? { cwd: project.path } : {}),
           model: modelPick?.anthropicModel ?? 'Claude Agent', ...(modelPick ? { modelPick } : {}), items: [],
         },
         ...(input.source === 'user' && input.purpose ? { purpose: input.purpose } : {}),
@@ -458,7 +467,7 @@ export class ProjectChatBroker implements ClaudeChatEventSink {
         throw new Error('unavailable')
       if (this.hasActiveRun(thread.projectId, thread.id) || this.hasCurrentPrompt(thread.projectId, thread.id))
         throw new Error('busy')
-      if (isBotHome(thread.projectId) || (isGroupHome(thread.projectId) &&
+      if (isPersonalHome(thread.projectId) || isBotHome(thread.projectId) || (isGroupHome(thread.projectId) &&
           !this.options.groups?.matches(project))) throw new Error('unavailable')
       const host = change.host as ChatModelPick & { bot?: BotRef }
       if ((change.op === 'append' || change.op === 'exclude') && host.bot?.id !== thread.bot?.active?.id) {
@@ -624,8 +633,12 @@ export class ProjectChatBroker implements ClaudeChatEventSink {
       const run: ProjectChatRunSnapshot = { projectId: input.projectId, threadId: input.threadId, requestId: pendingRequestId, phase: 'submitting', routeGeneration, startedAt: now }
       const permissionMode = this.permissionMode()
       try {
-        await this.options.onProjectRunStarting?.(project.id, directories.cwd)
-        const submitted = await this.core.submit(projectRoute(input.projectId, input.threadId, routeGeneration, now), { text: input.text, projectId: project.id, threadId: input.threadId, modelPick: persistedThread.chatState.modelPick, sessionId: persistedThread.chatState.sessionId, ...directories, permissionMode, promptMode: input.promptMode, agentModeSettingsOverride: input.agentModeSettingsOverride }, pendingRequestId)
+        if (!isPersonalHome(project.id)) await this.options.onProjectRunStarting?.(project.id, directories.cwd)
+        const { modelPick, sessionId, sessionBackendId } = persistedThread.chatState
+        const submitted = await this.core.submit(projectRoute(input.projectId, input.threadId, routeGeneration, now), {
+          text: input.text, projectId: project.id, threadId: input.threadId, modelPick, sessionId, sessionBackendId,
+          ...directories, permissionMode, promptMode: input.promptMode, agentModeSettingsOverride: input.agentModeSettingsOverride,
+        }, pendingRequestId)
         this.registerRuntimeAccepted(input.projectId, submitted.requestId, permissionMode); this.broadcastSnapshot(saved, input.projectId, permissionMode)
         return { ok: true, value: { requestId: submitted.requestId } }
       } catch {
@@ -638,12 +651,7 @@ export class ProjectChatBroker implements ClaudeChatEventSink {
   }
 
   cancelManagedRun(input: { projectId: string; threadId: string; requestId: string }): Promise<ProjectChatResult<void>> {
-    return this.core.enqueue(async () => {
-      if (this.botControlDenied(input, {})) return this.fail('sender-not-authorized', '请在主窗口中操作助手对话。')
-      const cancelled = await this.core.cancel({ scopeKind: 'project', scopeId: input.projectId, threadId: input.threadId, requestId: input.requestId, routeGeneration: this.routeGenerationOf(input.projectId) })
-      if (!cancelled) return this.fail('request-not-found', 'Run request not found.')
-      return { ok: true, value: undefined }
-    })
+    return this.cancelRun({ ...input, routeGeneration: this.routeGenerationOf(input.projectId) })
   }
 
   // The optional CLI handshake stays outside the workspace write queue. The
@@ -754,7 +762,7 @@ export class ProjectChatBroker implements ClaudeChatEventSink {
       const permissionMode = this.permissionMode()
 
       try {
-        await this.options.onProjectRunStarting?.(project.id, directories.cwd)
+        if (!isPersonalHome(project.id)) await this.options.onProjectRunStarting?.(project.id, directories.cwd)
         context.appGuard?.(thread)
         const submitted = await this.core.submit(projectRoute(input.projectId, input.threadId, routeGeneration, now), {
           text: input.text, attachments: runnerAttachments, threadId: input.threadId,
@@ -763,12 +771,12 @@ export class ProjectChatBroker implements ClaudeChatEventSink {
           sessionId: persistedThread.chatState.sessionId,
           ...(persistedThread.chatState.sessionBackendId ? { sessionBackendId: persistedThread.chatState.sessionBackendId } : {}),
           ...directories, projectId: project.id,
-          ...bot?.payload, ...scopedDigest(thread, historyItems, identity),
+          ...(isPersonalHome(project.id) ? { [personalTurnKey]: true as const } : bot?.payload), ...scopedDigest(thread, historyItems, identity),
           ...awarenessGrant(context, thread, privateAudience, input.text),
           ...(libraryAllowed ? { [libraryTurnKey]: true as const } : {}),
           ...(refs.length ? { libraryRefs: refs } : {}),
           ...(privateAudience ? { privateAudience: true } : {}),
-          projectRuntimePrompt: !project.space?.home?.enabled && context.projectRuntimePrompt === true, permissionMode,
+          projectRuntimePrompt: !isPersonalHome(project.id) && !project.space?.home?.enabled && context.projectRuntimePrompt === true, permissionMode,
           ...(thread.purpose === 'home-plugin-card-customization' ? { promptMode: thread.purpose } : {}),
         }, pendingRequestId)
         this.registerRuntimeAccepted(input.projectId, submitted.requestId, permissionMode)
@@ -875,16 +883,16 @@ export class ProjectChatBroker implements ClaudeChatEventSink {
       }
       const permissionMode = this.permissionMode()
       try {
-        await this.options.onProjectRunStarting?.(project.id, directories.cwd)
+        if (!isPersonalHome(project.id)) await this.options.onProjectRunStarting?.(project.id, directories.cwd)
         const editHandoffContext = index > 0 ? threadHandoff(thread, items.slice(0, index)) : undefined
         const submitted = await this.core.submit(projectRoute(input.projectId, thread.id, routeGeneration, now), {
           text, attachments: undefined, threadId: thread.id, modelPick: edited.chatState.modelPick,
           handoffContext: editHandoffContext, sessionId: undefined, ...directories, projectId: project.id,
-          ...bot?.payload, ...scopedDigest(thread, items.slice(0, index), identity),
+          ...(isPersonalHome(project.id) ? { [personalTurnKey]: true as const } : bot?.payload), ...scopedDigest(thread, items.slice(0, index), identity),
           ...awarenessGrant(context, thread, privateAudience, text),
           ...(allowsLibrary(context, thread, privateAudience, text) ? { [libraryTurnKey]: true as const } : {}),
           ...(privateAudience ? { privateAudience: true } : {}),
-          projectRuntimePrompt: !project.space?.home?.enabled && context.projectRuntimePrompt === true, permissionMode,
+          projectRuntimePrompt: !isPersonalHome(project.id) && !project.space?.home?.enabled && context.projectRuntimePrompt === true, permissionMode,
         }, pendingRequestId)
         this.registerRuntimeAccepted(input.projectId, submitted.requestId, permissionMode)
         this.broadcastSnapshot(saved, input.projectId, permissionMode)
@@ -994,6 +1002,7 @@ export class ProjectChatBroker implements ClaudeChatEventSink {
       result = await this.core.rewindFiles({
         requestId: diff.requestId, threadId: thread.id, modelPick: thread.chatState.modelPick,
         changeSetId: diff.changeSetId, checkpointId: diff.checkpointId, cwd: directories.cwd, sessionId: thread.chatState.sessionId,
+        ...(isPersonalHome(project.id) ? { [botRewindKey]: PERSONAL_HOME_ID } : {}),
         ...(identity.bot ? { [botRewindKey]: identity.bot.binding.sessionStamp } : {}),
       })
     } catch { return this.fail('internal-error', 'Unable to rewind file changes.') }
@@ -1005,12 +1014,10 @@ export class ProjectChatBroker implements ClaudeChatEventSink {
   }) }
 
   cancelRun(input: CancelProjectRunInput, context: ProjectChatRunContext = {}): Promise<ProjectChatResult<void>> {
-    return this.core.enqueue(async () => {
-      if (this.botControlDenied(input, context)) return this.fail('sender-not-authorized', '请在主窗口中操作助手对话。')
-      if (input.routeGeneration !== this.routeGenerationOf(input.projectId)) return this.fail('stale-revision', 'Route generation is stale.', true)
-      const cancelled = await this.core.cancel({ scopeKind: 'project', scopeId: input.projectId, threadId: input.threadId, requestId: input.requestId, routeGeneration: input.routeGeneration })
-      if (!cancelled) return this.fail('request-not-found', 'Run request not found.')
-      return { ok: true, value: undefined }
+    return this.core.cancel({ scopeKind: 'project', scopeId: input.projectId, threadId: input.threadId,
+      requestId: input.requestId, routeGeneration: input.routeGeneration }, () => {
+      if (this.botControlDenied(input, context)) return projectChatError('sender-not-authorized', '请在主窗口中操作助手对话。')
+      if (input.routeGeneration !== this.routeGenerationOf(input.projectId)) return projectChatError('stale-revision', 'Route generation is stale.', true)
     })
   }
 
@@ -1096,7 +1103,12 @@ export class ProjectChatBroker implements ClaudeChatEventSink {
     const sequence = (this.sequences.get(projectId) ?? 0) + 1
     this.sequences.set(projectId, sequence)
     const snapshot = this.snapshot(state, projectId, permissionMode)
-    this.broadcast({ type: 'snapshot', projectId, sequence, routeGeneration: snapshot.routeGeneration, workspaceRevision: snapshot.workspaceRevision, snapshot: { ...snapshot, sequence } })
+    try {
+      this.broadcast({ type: 'snapshot', projectId, sequence, routeGeneration: snapshot.routeGeneration, workspaceRevision: snapshot.workspaceRevision, snapshot: { ...snapshot, sequence } })
+    } catch {
+      // 通知失败不能撤销已经提交的消息或制造第二份失败回执。窗口可按 sequence 补拉。
+      console.warn('[project-chat] snapshot delivery failed')
+    }
   }
   private registerRuntimeAccepted(projectId: string, requestId: string, permissionMode: ClaudePermissionMode): void {
     if (this.options.runtimeEditEligible && !this.options.runtimeEditEligible(projectId)) return

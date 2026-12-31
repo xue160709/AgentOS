@@ -40,6 +40,9 @@ function destination(text) {
   }
   if (!text || text.length > 256 || /[\r\n「」『』“”"'‘’：:;；?？/\\]|然后|顺便|接着|同时|别|不要|取消|禁止|发送|输入|提交|删除|归档|保存|执行|为什么|如何|怎么/u.test(text)) return null
   const clean = text.trim().replace(/[。.!！]+$/u, '').replace(/[，,\s]*(?:一下|好吗|谢谢你?|吧|啊|呀)$/u, '').trim()
+  // 同时核对主进程收到的原始口语，仍须匹配已安装目录中的唯一目的地。
+  const browse = /^(?:(?:请你?|帮我|我想要?|我要|麻烦你?)[，,\s]*)*(?:(?:进|进入|去|打开)(资料库|记忆(?:库)?)看看|(?:让我)?看看(资料库|记忆)(?:里(?:面)?都?(?:存了|有)些什么)?)$/u.exec(clean)
+  if (browse) return browse[1] || browse[2]
   if (commandNames.has(compact(clean))) return compact(clean)
   const match = zh.exec(clean) ?? en.exec(clean)
   const name = match && compact(match[1])

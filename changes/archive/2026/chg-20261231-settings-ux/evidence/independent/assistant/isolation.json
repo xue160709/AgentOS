@@ -1,0 +1,27 @@
+{
+  "picker": [
+    {
+      "request": "cancel",
+      "dialogTitle": "选择项目文件夹",
+      "directory": true,
+      "canceled": true
+    },
+    {
+      "request": "choose",
+      "dialogTitle": "选择项目文件夹",
+      "directory": true,
+      "canceled": false,
+      "selected": "/Volumes/macOS/Github/CodeX-UI-Template/test-results/settings-ux-1231/independent-02/assistant/runtime/home/山麓编辑部"
+    }
+  ],
+  "electron": "30.5.1",
+  "blockedRequests": 0,
+  "blockedFetch": 0,
+  "clearInvokes": 0,
+  "errors": [],
+  "preferenceInjected": 0,
+  "searchTest": [],
+  "accountWrites": 0,
+  "startURL": "file:///private/tmp/agentos-settings-verify.vK7R2A/release2/dist/index.html",
+  "hidden": true
+}
